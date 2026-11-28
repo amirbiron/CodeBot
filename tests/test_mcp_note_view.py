@@ -552,19 +552,35 @@ def _board_load_order(suffix: str) -> list[str]:
     """הנכסים של הוובאפ בסיומת ``suffix``, בסדר שבו הם מגיעים לדפדפן בלוח הפתקים.
 
     ``note_board.html`` יורש מ-``base.html`` (דרך ``base_boards.html``), ולכן הסדר בעמוד הוא הסדר
-    של התבנית הבסיסית, כשבמקום כל ``{% block X %}`` נכנס התוכן של הבלוק בלוח. זה מה שהפונקציה
-    עושה — בלי מנוע תבניות, רק לפי מיקום בטקסט, ורק לבלוקים שהלוח ממלא.
+    של התבנית הבסיסית, כשבמקום כל ``{% block X %}`` נכנס התוכן של הבלוק — מהלוח, ואם הלוח אינו
+    ממלא אותו, מ-``base_boards.html``. ``{{ super() }}`` בבלוק של הלוח הוא התוכן של אותו בלוק
+    ב-``base_boards.html``, ומשם ``note-boards.css`` מגיע ללוח. זה מה ש-Jinja עושה (``Context.super``
+    ב-``jinja2/runtime.py``: הבלוק הבא ברשימת הבלוקים בשם הזה, מהיורש אל הבסיס), וזה מה שהפונקציה
+    עושה — בלי מנוע תבניות, רק לפי מיקום בטקסט. הערות ``{# #}`` יורדות קודם: Jinja אינו מריץ אותן.
     """
-    base = (_REPO / "webapp" / "templates" / "base.html").read_text(encoding="utf-8")
-    board = (_REPO / "webapp" / "templates" / "note_board.html").read_text(encoding="utf-8")
-    assert '{% extends "base_boards.html" %}' in board
-    assert '{% extends "base.html" %}' in (_REPO / "webapp" / "templates" / "base_boards.html").read_text(encoding="utf-8")
+    templates = _REPO / "webapp" / "templates"
+
+    def source(name: str) -> str:
+        return re.sub(r"{#.*?#}", "", (templates / name).read_text(encoding="utf-8"), flags=re.S)
+
+    base = source("base.html")
+    # מהיורש אל הבסיס, כמו רשימת הבלוקים של Jinja.
+    chain = [source("note_board.html"), source("base_boards.html")]
+    assert '{% extends "base_boards.html" %}' in chain[0]
+    assert '{% extends "base.html" %}' in chain[1]
+    levels = [dict(re.findall(r"{% block (\w+) %}(.*?){% endblock %}", src, flags=re.S)) for src in chain]
+
+    def block(name: str, level: int = 0) -> str:
+        for depth in range(level, len(levels)):
+            if name in levels[depth]:
+                return levels[depth][name].replace("{{ super() }}", block(name, depth + 1))
+        return ""
+
     pattern = re.compile(r"filename='([^']+" + re.escape(suffix) + r")'")
-    blocks = dict(re.findall(r"{% block (\w+) %}(.*?){% endblock %}", board, flags=re.S))
     order: list[str] = []
     for piece in re.split(r"({% block \w+ %}{% endblock %})", base):
         name = re.fullmatch(r"{% block (\w+) %}{% endblock %}", piece)
-        order += pattern.findall(blocks.get(name.group(1), "") if name else piece)
+        order += pattern.findall(block(name.group(1)) if name else piece)
     return order
 
 

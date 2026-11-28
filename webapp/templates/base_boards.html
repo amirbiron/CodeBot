@@ -1,20 +1,38 @@
 {% extends "base.html" %}
 
-{# בסיס משותף לעמודי הלוחות: רשימת הלוחות ולוח יחיד.
-   תפקידו היחיד הוא לדרוס את בלוק ה-favicon, באותה תבנית שבה
-   ``repo/base_repo.html`` עושה זאת לעמודי דפדפן הריפו.
+{# בסיס משותף לעמודי הלוחות. כל עמוד שיורש ממנו רשום ב-``_BOARD_PAGES`` שב-
+   ``tests/test_note_boards_ui.py``, ו-``test_every_page_that_extends_base_boards_is_listed`` נכשל
+   על עמוד שאינו שם. הוא עושה שני דברים לכל העמודים האלה: דורס את בלוק ה-favicon, באותה
+   תבנית שבה ``repo/base_repo.html`` עושה זאת לעמודי דפדפן הריפו, וטוען את ``note-boards.css``.
 
-   **בסיס משותף ולא בלוק כפול בשתי התבניות** — שתי הצהרות favicon
+   **בסיס משותף ולא בלוק כפול בכל תבנית** — שתי הצהרות favicon
    נפרדות לאותה קבוצת עמודים נסחפות: מי שיחליף את האייקון יעדכן אחת
    וישכח את השנייה, ואז לוח יחיד ורשימת הלוחות יציגו אייקונים שונים.
 
    הוא **אינו** מגדיר ``extra_head`` בכוונה: ``note_board.html`` כן
-   מגדיר אותו (גופני הפתקים), והגדרה כאן הייתה נדרסת שם בשקט. #}
+   מגדיר אותו (גופני הפתקים), והגדרה כאן הייתה נדרסת שם בשקט.
+
+   **``note-boards.css`` נטען כאן, בבלוק ``extra_css``, ולא בכל עמוד בנפרד.** עמוד בן
+   שדורס את ``extra_css`` קורא ``{{ super() }}`` בדיוק במקום שבו הקובץ צריך להיכנס
+   בסדר הטעינה שלו, ובלי הקריאה הקובץ נעלם מהעמוד בשקט. כך היה ב-``notes_search.html``
+   עד נובמבר 2026, כשכל עמוד טען את הקובץ בעצמו: הוא היחיד ששכח, ולכן "חפש" ו"ללוחות"
+   (``class="board-action"``) הוצגו בעיצוב ברירת המחדל של הדפדפן.
+   ``test_every_board_page_loads_note_boards_css_once`` ב-``tests/test_note_boards_ui.py``
+   נכשל על עמוד בן שאינו מקבל את הקובץ, או שמקבל אותו פעמיים.
+
+   **למה ``super()`` ולא בלוק חדש ב-``base.html`` שרק הבסיס הזה ממלא:** ``super()`` משאיר
+   לכל עמוד את המקום של הקובץ בסדר שלו. ב-``note_board.html`` הוא נטען אחרי
+   ``sticky-notes.css``, ובלוק שיושב לפני ``extra_css`` היה מקדים אותו שם, כלומר משנה את
+   המפל בעמוד שלא היה בו באג. וזה המנגנון שכבר בשימוש בריפו (``collections.html``). #}
 
 {% block favicons %}
-<!-- Boards Favicon (only for /boards and /boards/<id>) -->
+<!-- Boards Favicon (every page that extends base_boards.html) -->
 <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='icons/boards-favicon.ico') }}?v={{ static_version }}">
 <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='icons/boards-favicon-32.png') }}?v={{ static_version }}">
 <link rel="icon" type="image/png" sizes="16x16" href="{{ url_for('static', filename='icons/boards-favicon-16.png') }}?v={{ static_version }}">
 <link rel="shortcut icon" href="{{ url_for('static', filename='icons/boards-favicon.ico') }}?v={{ static_version }}">
+{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/note-boards.css') }}?v={{ static_version }}">
 {% endblock %}

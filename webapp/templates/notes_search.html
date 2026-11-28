@@ -11,6 +11,9 @@
 {% block title %}חיפוש בפתקים - CodeKeeper{% endblock %}
 
 {% block extra_css %}
+{# ``note-boards.css``, מ-``base_boards.html``: העיצוב של ``board-action`` ("חפש", "ללוחות").
+   לפני ``notes-search.css``, שמכוונן את הכפתור בתוך ``.notes-search-box``. #}
+{{ super() }}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/notes-search.css') }}?v={{ static_version }}">
 {% endblock %}
 
