@@ -112,3 +112,37 @@ def test_compute_smart_items_exceptions(monkeypatch, mgr_err: CollectionsManager
     mgr_err.code_snippets = None
     res2 = mgr_err.compute_smart_items(4, {}, limit=5)
     assert res2 == []
+
+
+def _capture_smart_items_events(monkeypatch, mgr: CollectionsManager) -> list:
+    """``emit_event`` של המודול **שהמתודה מוגדרת בו**, דרך ``__globals__`` שלה — כמו ב-
+    ``tests/test_mcp_downloads.py``. ``import database.collections_manager`` כאן אינו מספיק: בדיקות אחרות
+    באותו תהליך טוענות את חבילת ``database`` מחדש (למשל ``tests/test_db_manager_noop_snippets_attr.py``),
+    ואז השם מצביע על מודול חדש, בזמן ש-``CollectionsManager`` שיובא בראש הקובץ עדיין קורא מהישן — וה-patch
+    לא מגיע אליו. בהרצה המלאה זה קרה."""
+    events: list = []
+    monkeypatch.setitem(
+        type(mgr).compute_smart_items.__globals__, "emit_event",
+        lambda event, severity="info", **fields: events.append((event, severity, fields)),
+    )
+    return events
+
+
+def test_a_smart_items_failure_is_recorded_not_swallowed(monkeypatch, mgr_err: CollectionsManager):
+    """הערך נשאר ``[]``, אבל הכשל נרשם. עד כאן הוא נבלע בלי שורה, ושגיאה 292 על כלל חיפוש נראתה בדיוק
+    כמו "אין התאמות"."""
+    events = _capture_smart_items_events(monkeypatch, mgr_err)
+
+    assert mgr_err.compute_smart_items(4, {"query": "x"}, limit=5) == []
+    assert [(e, s) for e, s, _ in events] == [("collections_compute_smart_items_error", "error")]
+    # ``DBErr.code_snippets.aggregate`` זורק ``RuntimeError("agg")``.
+    assert events[0][2]["user_id"] == 4 and events[0][2]["error"] == "agg"
+
+
+def test_an_invalid_user_id_is_recorded_and_still_returns_empty(monkeypatch, mgr_err: CollectionsManager):
+    """הכשל כאן הוא ``int(user_id)`` עצמו. הרישום לא ממיר שוב, ולכן ה-``except`` לא זורק מתוכו."""
+    events = _capture_smart_items_events(monkeypatch, mgr_err)
+
+    assert mgr_err.compute_smart_items("not-a-number", {"query": "x"}, limit=5) == []
+    assert [e for e, _, _ in events] == ["collections_compute_smart_items_error"]
+    assert events[0][2]["user_id"] == "not-a-number"

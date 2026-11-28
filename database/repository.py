@@ -517,6 +517,30 @@ def _keep_sort_keys(projection: Dict[str, Any], sort: Dict[str, int]) -> Tuple[D
     return kept, helpers
 
 
+#: המיון שבוחר את הגרסה האחרונה של כל קובץ ב-``_latest_per_file_page``: ``$first`` של כל ``file_name``
+#: אחריו הוא ה-``version`` הגבוה. בלי שובר שוויון, כמו ``_LATEST_BY_NAME_SORT``.
+_LATEST_PER_FILE_SORT: Dict[str, int] = {"file_name": 1, "version": -1}
+
+#: השדות של ה-``match`` היחיד שבו מונגו מקפלת את ``_LATEST_PER_FILE_SORT`` ואת ה-``$group`` שאחריו ל-
+#: ``DISTINCT_SCAN`` על ``idx_snippets_latest_version`` (``database/manager.py``): שוויון על שני השדות
+#: הראשונים של האינדקס, ותו לא. ראו ``_match_folds_into_distinct_scan``.
+_DISTINCT_SCAN_MATCH_FIELDS = frozenset({"user_id", "is_active"})
+
+
+def _match_folds_into_distinct_scan(match: Dict[str, Any]) -> bool:
+    """האם ``_latest_per_file_page`` רשאי להשאיר את ההיטלה אחרי הקיבוץ: ``match`` שכולו שוויון על
+    ``_DISTINCT_SCAN_MATCH_FIELDS``.
+
+    רק בצורה הזו נמדד ``DISTINCT_SCAN``. כל צורה אחרת — שדה נוסף, או אופרטור במקום ערך — הולכת למסלול
+    שבו ההיטלה צמודה ל-``$match``, ושם התשובה זהה, ולכל היותר ממוינת בזיכרון על מסמכים קטנים. כלומר
+    טעות כאן לכיוון "לא" עולה מעט, וטעות לכיוון "כן" היא שגיאה 292. ולכן זו רשימת היתר ולא רשימת
+    חסימה: שדה שיתווסף ל-``match`` בעתיד ייפול למסלול הבטוח בלי שמישהו יזכור לעדכן כאן.
+    """
+    return set(match) == _DISTINCT_SCAN_MATCH_FIELDS and not any(
+        isinstance(value, dict) for value in match.values()
+    )
+
+
 def _latest_per_file_page(
     match: Dict[str, Any],
     *,
@@ -525,36 +549,61 @@ def _latest_per_file_page(
     skip: int = 0,
     projection: Dict[str, Any],
 ) -> List[Dict[str, Any]]:
-    """צינור "הגרסה האחרונה לכל קובץ", ממוין ומעומד — **וההיטלה לפני המיון**.
+    """צינור "הגרסה האחרונה לכל קובץ", ממוין ומעומד — **ואף מיון בו לא מחזיק את הקוד**.
 
-    ``$sort`` לפי ``file_name`` ו-``version`` יורד ואחריו ``$group`` עם ``$first`` בוחרים את הגרסה
-    הגבוהה של כל קובץ; כשה-``match`` הוא ``user_id`` ו-``is_active`` מונגו מקפלת אותם ל-
-    ``DISTINCT_SCAN`` על ``idx_snippets_latest_version``. **המיון השני** — לפי ``sort`` — חוסם
-    בזיכרון, ומונגו מאחדת לתוכו את ה-``$skip`` וה-``$limit`` שאחריו, כלומר הוא מחזיק
-    ``skip + limit`` מסמכים. כשההיטלה ישבה אחריו, אלה היו המסמכים המלאים עם הקוד: נמדד ב-
-    explain על האשכול ב-17.10.2026, למשתמש הראשי (836 קבצים) — ``get_user_file_names`` עם
-    ``limit=1000`` החזיק 20,106,444 בתים במיון (``totalDataSizeSortedBytesEstimate``), כ-60%
-    מתקרת המיון של האשכול, כדי להחזיר שמות; ועם ההיטלה לפניו — 153,253, אותה תוצאה, ו-
-    ``DISTINCT_SCAN`` נשמר. מעל התקרה מונגו מחזירה שגיאה 292 (``allowDiskUse`` לא חל ב-Flex),
-    והקוראים תופסים את החריגה ומחזירים ריק — "אין קבצים", בשקט. זה התיקון שכבר היה ב-
-    ``get_regular_files_paginated``; הצינור שלו נשאר משלו, כי יש בו ``$match`` על התגיות אחרי
-    הקיבוץ.
+    ``_LATEST_PER_FILE_SORT`` ואחריו ``$group`` עם ``$first`` בוחרים את הגרסה הגבוהה של כל קובץ, ו-
+    **המיון השני** — לפי ``sort`` — מסדר את העמוד. שני המיונים חוסמים בזיכרון, ולכן שניהם צריכים
+    לקבל מסמכים בלי השדות הכבדים. איפה ההיטלה יושבת תלוי ב-``match``, ויש שני מסלולים:
 
-    שדה מיון שההיטלה הייתה מורידה נשאר עד אחרי ה-``$limit`` ויורד ב-``$unset``
-    (``_keep_sort_keys``).
+    **1. ``match`` שמתקפל (``_match_folds_into_distinct_scan``) — ההיטלה אחרי הקיבוץ.** מונגו מקפלת
+    את המיון הראשון ואת הקיבוץ ל-``DISTINCT_SCAN`` על ``idx_snippets_latest_version``: אין שם מיון
+    בזיכרון בכלל, ונקרא מסמך אחד לכל קובץ. ``$project`` לפני המיון הראשון היה **מבטל** את זה — נמדד
+    באותו סקריפט של מסלול 2 (הצורה "מוקדם"): בלי ``DISTINCT_SCAN``, והמיון הראשון חוזר ומקבל את כל
+    הגרסאות. המיון השני מחזיק
+    ``skip + limit`` מסמכים, כי מונגו מאחדת לתוכו את ה-``$skip`` וה-``$limit`` שאחריו, ולכן ההיטלה
+    לפניו: נמדד ב-explain על האשכול ב-17.10.2026, למשתמש הראשי (836 קבצים), ש-``get_user_file_names``
+    עם ``limit=1000`` החזיק 20,106,444 בתים במיון (``totalDataSizeSortedBytesEstimate``) כשההיטלה
+    ישבה אחריו, ו-153,253 כשהיא לפניו — אותה תוצאה, ו-``DISTINCT_SCAN`` נשמר.
+
+    **2. כל ``match`` אחר — ההיטלה צמודה ל-``$match``, לפני המיון הראשון.** ``$text`` של
+    ``search_code``, תגית הריפו של ``get_user_files_by_repo``, ``is_favorite`` של ``get_favorites``,
+    ושפה. כאן אין ``DISTINCT_SCAN``, ומונגו ממיינת לפי ``_LATEST_PER_FILE_SORT`` בזיכרון את **כל
+    הגרסאות** שמתאימות. כשההיטלה ישבה אחרי הקיבוץ, המיון הזה קיבל אותן מלאות, עם הקוד: ``$first:
+    "$$ROOT"`` מבקש את המסמך כולו, ומונגו לא הורידה ממנו שדות בעצמה (נמדד — ראו למטה). ככה נפלו הצעות
+    החיפוש בפרודקשן ב-28.11.2026: אירועי ``db_search_code_error`` עם שגיאה 292
+    (``QueryExceededMemoryLimitNoDiskUseAllowed``). ב-``$text`` זה קורה תמיד, כי התוצאות מגיעות
+    מאינדקס הטקסט ולא בסדר של השם. בשדות האחרים זה תלוי באינדקס שמונגו בוחרת: כשהיא בוחרת ב-
+    ``idx_snippets_latest_version`` הסדר מגיע ממנו, וכשהיא בוחרת באינדקס שאינו נותן את הסדר לפי שם —
+    נמדד עם ``user_favorite`` במועדפים ועם ``user_tags`` בתצוגת הריפו — המיון חוזר; ובמועדפים נמדד
+    שהבחירה משתנה עם כמות הנתונים. ההקדמה אינה משנה את התשובה: ה-
+    ``$group`` בוחר לפי ``file_name`` ו-``version`` בלבד, וכל שדה אחר שהיה נגרר דרכו היה יורד בהיטלה
+    ממילא. המדידה, לפני ואחרי: ``scripts/measure_latest_page_sort.py``. ב-28.11.2026, מקומית על MongoDB
+    8.0.38 בתנאים של Flex ועל 1,800 גרסאות עם כ-36MB של קוד, ``search_code`` בצורה הקודמת החזיק במיון
+    הזה 45,238,000 בתים ונפל על 292, ואחרי ההקדמה — 713,420 בתים, בלי שגיאה ועם אותה תשובה.
+
+    בשני המסלולים מעל התקרה מונגו מחזירה שגיאה 292 — ``allowDiskUse`` לא חל ב-Flex
+    (https://www.mongodb.com/docs/atlas/reference/flex-limitations/) — והקוראים תופסים את החריגה
+    ומחזירים ריק, בשקט. ``get_regular_files_paginated`` מחזיק צינור משלו, כי יש בו ``$match`` על
+    התגיות אחרי הקיבוץ.
+
+    שדה שהמיונים צריכים וההיטלה הייתה מורידה — שדה של ``sort``, ובמסלול 2 גם ``file_name`` ו-
+    ``version`` — נשאר עד אחרי ה-``$limit`` ויורד ב-``$unset`` (``_keep_sort_keys``).
 
     **לא לבד כשההיטלה מביאה שדה כבד**: אז המיון היה מחזיק אותו בכל מקרה. בשביל זה
     ``Repository._latest_per_file_rows``.
     """
-    kept, helpers = _keep_sort_keys(projection, sort)
-    stages: List[Dict[str, Any]] = [
-        {"$match": match},
-        {"$sort": {"file_name": 1, "version": -1}},
+    pick_latest: List[Dict[str, Any]] = [
+        {"$sort": dict(_LATEST_PER_FILE_SORT)},
         {"$group": {"_id": "$file_name", "latest": {"$first": "$$ROOT"}}},
         {"$replaceRoot": {"newRoot": "$latest"}},
-        {"$project": kept},
-        {"$sort": dict(sort)},
     ]
+    if _match_folds_into_distinct_scan(match):
+        kept, helpers = _keep_sort_keys(projection, sort)
+        stages: List[Dict[str, Any]] = [{"$match": match}, *pick_latest, {"$project": kept}]
+    else:
+        kept, helpers = _keep_sort_keys(projection, {**_LATEST_PER_FILE_SORT, **sort})
+        stages = [{"$match": match}, {"$project": kept}, *pick_latest]
+    stages.append({"$sort": dict(sort)})
     if skip > 0:
         stages.append({"$skip": int(skip)})
     stages.append({"$limit": int(limit)})
@@ -1665,6 +1714,9 @@ class Repository:
         ל-Drive מבקש ``code`` לכל הקבצים, ו-``get_favorites`` מחזיר אותו — עוברת בשני שלבים, כמו
         ``_iter_latest_by_name``: **מי** — אותו צינור, עם ``_id`` ושדות המיון בלבד; **מה** —
         ``find`` לפי ``_id``, עם ההיטלה המלאה. כך המיון מחזיק מזהה ותאריך לכל קובץ, ולא את הקוד שלו.
+        זה נכון לשני המיונים רק מאז שב-``match`` שאינו מתקפל ההיטלה צמודה ל-``$match``
+        (``_latest_per_file_page``, מסלול 2): עד אז, במועדפים, המיון שבוחר את הגרסה האחרונה קיבל את
+        הגרסאות מלאות בכל פעם שמונגו בחרה ב-``user_favorite``.
 
         הסדר הוא של שלב א: ``find`` עם ``$in`` אינו מבטיח סדר, ולכן התוצאות מסודרות לפי רשימת
         המזהים. ``match`` חל שוב בשלב ב, ולכן מסמך שהפסיק להתאים בין השלבים — נמחק, או הוסר
@@ -1916,8 +1968,11 @@ class Repository:
             search_filter["programming_language"] = programming_language
         if tags:
             search_filter["tags"] = {"$in": tags}
-        # תוצאות חיפוש הן רשימה — אין צורך להחזיר את שדה code המלא כאן, וההיטלה
-        # יושבת לפני המיון לפי ``updated_at`` (``_latest_per_file_page``).
+        # תוצאות חיפוש הן רשימה — אין צורך להחזיר את שדה code המלא כאן. ההיטלה
+        # צמודה ל-``$match``, לפני שני המיונים: ``match`` עם ``$text`` אינו מתקפל ל-
+        # ``DISTINCT_SCAN``, וכשההיטלה ישבה אחרי הקיבוץ המיון שלפניו החזיק את כל
+        # הגרסאות המתאימות עם הקוד — שגיאה 292 בהצעות החיפוש ב-28.11.2026
+        # (``_latest_per_file_page``, מסלול 2).
         #
         # ``version`` והחותמת הם שני מספרים, והם כאן כדי ש-
         # ``codekeeper_search_code`` יוכל לגזור מהם את גיל התיאור

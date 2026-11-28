@@ -52,3 +52,22 @@ def test_compute_tags_and_repo_tag_appends(mgr: CollectionsManager):
     mt = _get_match_from_pipeline(mgr)
     assert isinstance(mt.get('tags'), dict) and '$all' in mt['tags']
     assert set(mt['tags']['$all']) == {'t1', 'repo:core'}
+
+
+def _stage_names(pipeline):
+    return [next(iter(stage)) for stage in pipeline]
+
+
+def test_a_query_rule_is_projected_before_the_sort_that_picks_the_latest(mgr: CollectionsManager):
+    """כלל עם ``query`` מוסיף ``$text``, ובעותק הצינור שהיה כאן המיון שלפני הקיבוץ החזיק את כל הגרסאות
+    המתאימות עם הקוד (שגיאה 292 מעל תקרת המיון). עכשיו זה הצינור של ``_latest_per_file_page``."""
+    _ = mgr.compute_smart_items(4, {"query": "retry"}, limit=5)
+    pl = mgr.code_snippets.last_pipeline  # type: ignore[attr-defined]
+    assert _stage_names(pl)[:3] == ["$match", "$project", "$sort"], pl
+    assert "code" not in pl[1]["$project"]
+
+
+def test_without_rules_the_pipeline_keeps_the_distinct_scan_shape(mgr: CollectionsManager):
+    _ = mgr.compute_smart_items(4, {}, limit=5)
+    pl = mgr.code_snippets.last_pipeline  # type: ignore[attr-defined]
+    assert _stage_names(pl)[:5] == ["$match", "$sort", "$group", "$replaceRoot", "$project"], pl
