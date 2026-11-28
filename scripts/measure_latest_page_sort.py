@@ -21,8 +21,10 @@
 את ``allowDiskUse`` בצד הלקוח.
 
 **רק מול שרת מקומי שלך.** הסקריפט משנה פרמטרים של השרת כולו — את התקרה, וזמנית גם את
-``internalQueryFrameworkControl`` כדי למדוד במנוע הקלאסי — ולכן הוא מסרב לכל מארח שאינו
-``127.0.0.1`` / ``localhost``. הוא כותב **רק** למסד ``ckmeasure_latest_page``, ומוחק אותו בהתחלה ובסוף.
+``internalQueryFrameworkControl`` כדי למדוד במנוע הקלאסי — ולכן הוא מסרב לכל כתובת שאין בה בדיוק מארח
+אחד, ``127.0.0.1`` או ``localhost``, ומתחבר אליו ישירות (``_uri``, ו-``directConnection`` ב-``main``). הוא
+כותב **רק** למסד ``ckmeasure_latest_page``, ומוחק אותו בהתחלה ובסוף. התקרה חוזרת לערך הקודם גם כשמשהו
+נכשל באמצע, כולל המחיקה עצמה.
 
 הרצה::
 
@@ -39,8 +41,7 @@ import os
 import sys
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from typing import Any, Callable, Dict, List
-from urllib.parse import urlsplit
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -65,12 +66,35 @@ WEBAPP_INDEXES = [
 ]
 
 
+_REFUSAL = ("סירוב: הסקריפט משנה פרמטרים של השרת כולו, ולכן רץ רק מול מארח מקומי אחד — 127.0.0.1 או localhost —"
+            " בכתובת mongodb:// בלי רשימת מארחים.")
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost"})
+
+
 def _uri() -> str:
+    """הכתובת מה-argv — רק אם יש בה מארח אחד, והוא מקומי.
+
+    ``urlsplit(uri).hostname`` לבדו לא מספיק: ב-``mongodb://localhost:27017,remote.example:27017`` הוא מחזיר
+    את המארח הראשון בלבד. לכן הרשימה המלאה נקראת מ-``parse_uri`` של pymongo (``nodelist``). ``mongodb+srv://``
+    נדחה **לפני** הפירסור, כי ``parse_uri`` מבצע עליו שאילתות DNS (``_parse_srv`` ב-
+    ``pymongo/synchronous/uri_parser.py``, pymongo 4.15.3), וה-SRV יכול להפנות לכל מארח. והודעת הכשל של
+    הפירסור לא מודפסת: ``InvalidURI`` כולל בחלק מהמקרים את קטע המארחים עם הסיסמה (``_validate_uri`` ב-
+    ``pymongo/uri_parser_shared.py``). גם מארח מקומי אחד יכול להיות חבר ב-replica set — מפני זה מגן
+    ``directConnection=True`` ב-``main``.
+    """
+    from pymongo.errors import ConfigurationError, InvalidURI
+    from pymongo.uri_parser import parse_uri
+
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
     uri = args[0] if args else DEFAULT_URI
-    host = urlsplit(uri).hostname or ""
-    if host not in {"127.0.0.1", "localhost"}:
-        raise SystemExit("סירוב: הסקריפט משנה פרמטרים של השרת כולו, ורץ רק מול 127.0.0.1 או localhost.")
+    if uri.partition("://")[0] != "mongodb":
+        raise SystemExit(_REFUSAL)
+    try:
+        nodes = parse_uri(uri)["nodelist"]
+    except (InvalidURI, ConfigurationError):
+        raise SystemExit(_REFUSAL) from None
+    if len(nodes) != 1 or str(nodes[0][0]).lower() not in _LOCAL_HOSTS:
+        raise SystemExit(_REFUSAL)
     return uri
 
 
@@ -127,6 +151,26 @@ class _FlexRecording:
         self.pipelines.append(list(pipeline))
         kwargs["allowDiskUse"] = False
         return self._real.aggregate(pipeline, *args, **kwargs)
+
+
+def _record_pipeline(call: Callable[[Any], Any], db: Any) -> Tuple[Optional[list], Optional[str]]:
+    """הצינור שהקורא שלח, או ``None`` וסיבה כשהוא לא שלח אף צינור.
+
+    כשל **אחרי** שהצינור נשלח הוא חלק מהמדידה ולא סיבה לעצור: ``_measure`` מריץ את הצינור שוב ומדווח
+    ``run: error``. כשל **לפני** — אין מה למדוד, והסיבה חוזרת לקורא במקום להיבלע. רק סוג החריגה, כמו בהודעת
+    החיבור: אין כאן צורך בגוף ההודעה כדי להבין שהמדידה לא רצה, והכלל בסקריפט הוא שלא מדפיסים הודעות חריגה.
+    """
+    from database.repository import Repository
+
+    recording = _FlexRecording(db.code_snippets)
+    caught: Optional[BaseException] = None
+    try:
+        call(Repository(SimpleNamespace(collection=recording, db=db)))
+    except Exception as exc:
+        caught = exc
+    if recording.pipelines:
+        return recording.pipelines[0], None
+    return None, type(caught).__name__ if caught is not None else "לא נקרא aggregate"
 
 
 def _legacy(pipeline: List[dict]) -> List[dict]:
@@ -221,52 +265,62 @@ def main() -> int:
     import pymongo
     from pymongo.errors import ConnectionFailure
 
-    from database.repository import Repository
-
-    client = pymongo.MongoClient(uri, tz_aware=True, serverSelectionTimeoutMS=5000)
+    # ``directConnection``: גם מארח מקומי אחד יכול להיות חבר ב-replica set, ובלעדיו הלקוח מגלה את שאר
+    # החברים ויכול לבחור אחד מהם — כלומר לשנות פרמטרים בשרת אחר. עם ``True`` הוא מתחבר רק למארח שבכתובת
+    # (התיעוד של ``MongoClient`` ב-pymongo 4.15.3).
+    client = pymongo.MongoClient(uri, tz_aware=True, serverSelectionTimeoutMS=5000, directConnection=True)
+    unmeasured: List[str] = []
     try:
-        previous_cap = client.admin.command("getParameter", 1, internalQueryMaxBlockingSortMemoryUsageBytes=1)[
-            "internalQueryMaxBlockingSortMemoryUsageBytes"]
-    except ConnectionFailure as exc:
-        # ``ServerSelectionTimeoutError`` יורש מ-``ConnectionFailure``. סוג החריגה בלבד: הכתובת וגוף ההודעה
-        # יכולים לשאת סיסמה. כל כשל אחר — אימות, הרשאה — עולה כמו שהוא.
-        print(f"אין חיבור למונגו בכתובת שנמסרה ({type(exc).__name__})")
-        return 2
-    client.admin.command("setParameter", 1, internalQueryMaxBlockingSortMemoryUsageBytes=FLEX_SORT_BYTES)
-    client.drop_database(DB_NAME)
-    db = client[DB_NAME]
-    try:
-        _seed(db)
-        print(f"MongoDB {client.server_info()['version']}, {db.code_snippets.count_documents({})} גרסאות, "
-              f"תקרת מיון {FLEX_SORT_BYTES:,} בתים, allowDiskUse כבוי")
-        callers: Dict[str, Callable[[Any], Any]] = {
-            # ``_search_code_cached`` ולא ``search_code``: הציבורית בולעת את החריגה ומחזירה ריק.
-            "search_code ($text)": lambda r: r._search_code_cached(USER_ID, "return", limit=50),
-            "search_code ($text + שפה)": lambda r: r._search_code_cached(
-                USER_ID, "return", programming_language="python", limit=50),
-            "get_user_files_by_repo": lambda r: r.get_user_files_by_repo(USER_ID, "repo:me/proj", 1, 50),
-            "get_favorites (שלב א)": lambda r: r.get_favorites(USER_ID, limit=50),
-            "get_user_file_names (מתקפל)": lambda r: r.get_user_file_names(USER_ID, 1000),
-        }
-        for name, call in callers.items():
-            recording = _FlexRecording(db.code_snippets)
-            try:
-                call(Repository(SimpleNamespace(collection=recording, db=db)))
-            except Exception:
-                pass  # הצינור נרשם לפני הריצה; התוצאה של הריצה נמדדת ב-``_measure``.
-            sent = recording.pipelines[0]
-            print(f"\n=== {name}")
-            shapes = [("נשלח", sent), ("קודם", _legacy(sent)), ("מוקדם", _early(sent))]
-            for label, pipeline in shapes:
-                if label != "נשלח" and pipeline == sent:
+        try:
+            previous_cap = client.admin.command("getParameter", 1, internalQueryMaxBlockingSortMemoryUsageBytes=1)[
+                "internalQueryMaxBlockingSortMemoryUsageBytes"]
+        except ConnectionFailure as exc:
+            # ``ServerSelectionTimeoutError`` יורש מ-``ConnectionFailure``. סוג החריגה בלבד: הכתובת וגוף ההודעה
+            # יכולים לשאת סיסמה. כל כשל אחר — אימות, הרשאה — עולה כמו שהוא.
+            print(f"אין חיבור למונגו בכתובת שנמסרה ({type(exc).__name__})")
+            return 2
+        client.admin.command("setParameter", 1, internalQueryMaxBlockingSortMemoryUsageBytes=FLEX_SORT_BYTES)
+        # מכאן הכול בתוך ההגנה: התקרה הוחלפה בשרת כולו, ושום כשל — גם לא במחיקת המסד — לא משאיר אותה כך.
+        try:
+            client.drop_database(DB_NAME)
+            db = client[DB_NAME]
+            _seed(db)
+            print(f"MongoDB {client.server_info()['version']}, {db.code_snippets.count_documents({})} גרסאות, "
+                  f"תקרת מיון {FLEX_SORT_BYTES:,} בתים, allowDiskUse כבוי")
+            callers: Dict[str, Callable[[Any], Any]] = {
+                # ``_search_code_cached`` ולא ``search_code``: הציבורית בולעת את החריגה ומחזירה ריק.
+                "search_code ($text)": lambda r: r._search_code_cached(USER_ID, "return", limit=50),
+                "search_code ($text + שפה)": lambda r: r._search_code_cached(
+                    USER_ID, "return", programming_language="python", limit=50),
+                "get_user_files_by_repo": lambda r: r.get_user_files_by_repo(USER_ID, "repo:me/proj", 1, 50),
+                "get_favorites (שלב א)": lambda r: r.get_favorites(USER_ID, limit=50),
+                "get_user_file_names (מתקפל)": lambda r: r.get_user_file_names(USER_ID, 1000),
+            }
+            for name, call in callers.items():
+                sent, reason = _record_pipeline(call, db)
+                if sent is None:
+                    print(f"\n=== {name}: לא נמדד — לא נשלח צינור ({reason})")
+                    unmeasured.append(name)
                     continue
-                print(f"  [{label}] {[next(iter(s)) for s in pipeline]}")
-                for key, value in _measure(client, db, pipeline).items():
-                    print(f"      {key}: {value}")
+                print(f"\n=== {name}")
+                shapes = [("נשלח", sent), ("קודם", _legacy(sent)), ("מוקדם", _early(sent))]
+                for label, pipeline in shapes:
+                    if label != "נשלח" and pipeline == sent:
+                        continue
+                    print(f"  [{label}] {[next(iter(s)) for s in pipeline]}")
+                    for key, value in _measure(client, db, pipeline).items():
+                        print(f"      {key}: {value}")
+        finally:
+            # מקוננים: כשל במחיקה לא מונע את החזרת התקרה, וכשל בשניהם עולה הלאה — הריצה לא מדווחת הצלחה.
+            try:
+                client.drop_database(DB_NAME)
+            finally:
+                client.admin.command("setParameter", 1, internalQueryMaxBlockingSortMemoryUsageBytes=previous_cap)
     finally:
-        client.drop_database(DB_NAME)
-        client.admin.command("setParameter", 1, internalQueryMaxBlockingSortMemoryUsageBytes=previous_cap)
         client.close()
+    if unmeasured:
+        print(f"\nלא נמדדו: {', '.join(unmeasured)}")
+        return 1
     return 0
 
 
