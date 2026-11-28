@@ -6,6 +6,17 @@
 המשתמש הראשי). הגבול כאן הוא שלושה גופי קבצים: הקלט של המיון אינו אמור לגדול עם הקוד בכלל, וכל
 הקבצים יחד חוצים אותו בפער גדול. בצורה הקודמת כל אחת מהמתודות נופלת עליו.
 
+**המדידה הזו רואה רק מיון שהוא שלב של הצינור.** מיון שמונגו דוחפת אל תוך תוכנית השאילתה — ``SORT``
+בתוך ה-``$cursor`` — מנוע SBE מדווח עליו ``totalDataSizeSorted: 0`` גם כשהוא מחזיק מסמכים מלאים
+(נמדד מקומית ב-28.11.2026, MongoDB 8.0.38; במנוע הקלאסי אותו מיון דיווח 1,617,100 בתים). ככה עבר כאן
+``search_code`` בזמן שבפרודקשן הוא נפל על שגיאה 292: עם ``$text`` המיון שבוחר את הגרסה האחרונה ישב
+בתוך תוכנית השאילתה, והבדיקה מדדה רק את המיון השני. לכן יש כאן גם הנחה שאין ``SORT`` בתוכנית השאילתה
+בכלל, כלומר שכל מיון בצינור נמדד. ולצדה — שה-``match`` שמתקפל עדיין מגיע ל-``DISTINCT_SCAN``.
+
+הזרע מקבל את האינדקסים של הייצור על ``code_snippets``, כי הם משנים את התוכנית: על הצורה הקודמת ועל
+הזרע הזה מונגו בחרה ב-``user_tags`` לתצוגת הריפו וב-``user_favorite`` למועדפים — אינדקסים שאינם נותנים
+את הסדר לפי שם — ובשניהם המיון שלפני הקיבוץ חזר אל תוכנית השאילתה.
+
 ולצד המדידה — שהתשובה נכונה: הגרסה האחרונה הפעילה של כל קובץ, בסדר הנכון, עם השדות שהתבקשו, ועם
 הקוד של **הגרסה הזו** כשהוא התבקש.
 
@@ -62,11 +73,24 @@ def seeded():
     מועדף, עשרת הראשונים בתגית ריפו, ובקובץ אחד הגרסה האחרונה כבר לא פעילה."""
     with temp_database("codebot_latest_page_") as db:
         coll = db.code_snippets
-        # כמו ב-``database/manager.py``: ``idx_snippets_latest_version`` ו-``search_text_idx``.
-        coll.create_index([("user_id", ASCENDING), ("is_active", ASCENDING), ("file_name", ASCENDING),
-                           ("version", DESCENDING)], name="idx_snippets_latest_version")
-        coll.create_index([("file_name", TEXT), ("description", TEXT), ("tags", TEXT), ("code", TEXT)],
-                          name="search_text_idx")
+        # האינדקסים של הייצור: ``DatabaseManager`` ב-``database/manager.py`` ו-
+        # ``ensure_code_snippets_indexes`` ב-``webapp/app.py``. השמות כמו שם.
+        for keys, name in [
+            ([("user_id", ASCENDING), ("is_active", ASCENDING), ("file_name", ASCENDING), ("version", DESCENDING)],
+             "idx_snippets_latest_version"),
+            ([("file_name", TEXT), ("description", TEXT), ("tags", TEXT), ("code", TEXT)], "search_text_idx"),
+            ([("user_id", ASCENDING), ("is_active", ASCENDING), ("created_at", DESCENDING)],
+             "user_active_created_at_idx"),
+            ([("user_id", ASCENDING), ("file_name", ASCENDING), ("version", DESCENDING)],
+             "idx_snippets_version_any_state"),
+            ([("user_id", ASCENDING), ("programming_language", ASCENDING)], "user_lang"),
+            ([("user_id", ASCENDING), ("tags", ASCENDING)], "user_tags"),
+            ([("user_id", ASCENDING), ("is_favorite", ASCENDING)], "user_favorite"),
+            ([("user_id", ASCENDING), ("updated_at", DESCENDING)], "user_updated_at"),
+            ([("user_id", ASCENDING), ("is_favorite", ASCENDING), ("favorited_at", DESCENDING)],
+             "user_favorite_favorited_at"),
+        ]:
+            coll.create_index(keys, name=name)
         base = datetime(2026, 10, 1, tzinfo=timezone.utc)
         docs = []
         for i in range(FILES):
@@ -117,26 +141,87 @@ def _sorted_bytes(db, pipeline: list) -> list[int]:
     return found
 
 
+def _query_plan_stages(db, pipeline: list) -> list[str]:
+    """שמות השלבים בתוכנית השאילתה שמונגו בחרה — מה שרץ בתוך ה-``$cursor``. ``SORT`` כאן הוא מיון
+    ש-``_sorted_bytes`` אינו רואה: ב-SBE הוא מדווח 0 בתים (ראו את ה-docstring של המודול)."""
+    explain = db.command("explain", {"aggregate": "code_snippets", "pipeline": pipeline, "cursor": {}},
+                         verbosity="queryPlanner", codec_options=_EXPLAIN_CODEC)
+    stages: list[str] = []
+
+    def walk(node: Any, inside: bool) -> None:
+        if isinstance(node, dict):
+            if inside and isinstance(node.get("stage"), str):
+                stages.append(node["stage"])
+            for key, value in node.items():
+                walk(value, inside or key == "winningPlan")
+        elif isinstance(node, list):
+            for value in node:
+                walk(value, inside)
+
+    walk(explain, False)
+    assert stages, "אין תוכנית שאילתה ב-explain — הבדיקה אינה בודקת דבר"
+    return stages
+
+
 CALLERS = {
     "get_user_files": lambda r: r.get_user_files(USER, 1000),
     "get_user_files+code": lambda r: r.get_user_files(USER, 1000, projection={"file_name": 1, "code": 1, "_id": 1}),
     "get_user_files_by_repo": lambda r: r.get_user_files_by_repo(USER, "repo:me/proj", 1, 500),
     "search_code": lambda r: r.search_code(USER, "return", limit=1000),
+    "search_code+language": lambda r: r.search_code(USER, "return", programming_language="python", limit=1000),
+    "search_code+tags": lambda r: r.search_code(USER, "return", tags=["x"], limit=1000),
     "get_user_file_names": lambda r: r.get_user_file_names(USER, 1000),
     "get_favorites": lambda r: r.get_favorites(USER, limit=1000),
 }
 
+#: ה-``match`` שלהם הוא ``user_id`` ו-``is_active`` בלבד (``_match_folds_into_distinct_scan``).
+FOLDING = ("get_user_files", "get_user_files+code", "get_user_file_names")
+
 
 @pytest.mark.parametrize("call", list(CALLERS.values()), ids=list(CALLERS))
 def test_the_sort_holds_only_what_the_page_needs(seeded, call):
-    """נופל על הצורה הקודמת: שם המיון החזיק את כל הקבצים עם הקוד — עשרות גופים."""
+    """נופל על הצורה הקודמת בשני מקומות: המיון שאחרי הקיבוץ החזיק את כל הקבצים עם הקוד — עשרות גופים;
+    וב-``match`` שאינו מתקפל, המיון **שלפני** הקיבוץ ישב בתוך תוכנית השאילתה עם כל הגרסאות המלאות."""
     rows = call(seeded.repo)
     assert rows, "המתודה החזירה ריק — הבדיקה אינה מודדת דבר"
 
     pipeline = seeded.recording.pipelines[0]
+    plan = _query_plan_stages(seeded.db, pipeline)
+    assert "SORT" not in plan, plan
     sorted_bytes = _sorted_bytes(seeded.db, pipeline)
     assert sorted_bytes, "אין מיון בתוכנית — הבדיקה אינה מודדת דבר"
     assert max(sorted_bytes) < 3 * BODY_BYTES, sorted_bytes
+
+
+@pytest.mark.parametrize("name", FOLDING)
+def test_the_plain_list_still_reads_one_version_per_file(seeded, name):
+    """ההיטלה המוקדמת **לא** הגיעה לכאן: ``$project`` לפני המיון הראשון מבטל את ``DISTINCT_SCAN`` על
+    ``idx_snippets_latest_version`` (נמדד), והרשימה הייתה קוראת את כל הגרסאות במקום אחת לכל קובץ."""
+    CALLERS[name](seeded.repo)
+
+    plan = _query_plan_stages(seeded.db, seeded.recording.pipelines[0])
+    assert "DISTINCT_SCAN" in plan, plan
+
+
+def test_a_smart_collection_with_a_query_rule_sorts_only_names(seeded):
+    """``compute_smart_items`` עם כלל ``query`` — ``$text`` — על הצינור המשותף: אין מיון בתוכנית השאילתה,
+    המיון בצינור קטן מגוף קובץ אחד, והתשובה היא שמות הקבצים, מהעדכני לישן."""
+    from database.collections_manager import CollectionsManager
+
+    manager = CollectionsManager(SimpleNamespace(
+        user_collections=seeded.db.user_collections,
+        collection_items=seeded.db.collection_items,
+        code_snippets=seeded.recording,
+    ))
+    rows = manager.compute_smart_items(USER, {"query": "return"}, limit=200)
+
+    latest = _latest(seeded.coll)
+    assert [row["file_name"] for row in rows] == [
+        d["file_name"] for d in sorted(latest.values(), key=lambda d: d["updated_at"], reverse=True)
+    ]
+    pipeline = seeded.recording.pipelines[-1]
+    assert "SORT" not in _query_plan_stages(seeded.db, pipeline)
+    assert max(_sorted_bytes(seeded.db, pipeline)) < BODY_BYTES
 
 
 def test_the_plain_list_is_the_latest_active_version_of_each_file_newest_first(seeded):

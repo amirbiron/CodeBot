@@ -56,6 +56,9 @@ except Exception:  # pragma: no cover
     def emit_event(event: str, severity: str = "info", **fields: Any) -> None:  # type: ignore
         return None
 
+# צינור "הגרסה האחרונה לכל קובץ" של רשימות הקבצים — ``compute_smart_items`` משתמש בו ולא בעותק.
+from .repository import _latest_per_file_page
+
 # Cache (optional; invalidate_user_cache available on write paths in API layer)
 try:
     from cache_manager import cache  # type: ignore
@@ -1759,15 +1762,16 @@ class CollectionsManager:
                 else:
                     flt["tags"] = repo_tag
 
-            pipeline = [
-                {"$match": flt},
-                {"$sort": {"file_name": 1, "version": -1}},
-                {"$group": {"_id": "$file_name", "latest": {"$first": "$$ROOT"}}},
-                {"$replaceRoot": {"newRoot": "$latest"}},
-                {"$sort": {"updated_at": -1}},
-                {"$project": {"_id": 0, "file_name": 1}},
-                {"$limit": max(1, int(limit or 200))},
-            ]
+            # אותו צינור של רשימות הקבצים ב-``Repository`` ולא עותק שלו: כלל עם ``query`` מוסיף
+            # ``$text``, ובעותק שהיה כאן המיון שלפני הקיבוץ החזיק את כל הגרסאות המתאימות עם הקוד —
+            # מעל תקרת המיון של האשכול זו שגיאה 292. ``_latest_per_file_page`` מחליט איפה ההיטלה
+            # יושבת לפי ה-``match``.
+            pipeline = _latest_per_file_page(
+                flt,
+                sort={"updated_at": -1},
+                limit=max(1, int(limit or 200)),
+                projection={"_id": 0, "file_name": 1},
+            )
             rows = list(self.code_snippets.aggregate(pipeline, allowDiskUse=True))
             out: List[Dict[str, Any]] = []
             for r in rows:
@@ -1775,7 +1779,17 @@ class CollectionsManager:
                 if fn:
                     out.append({"source": "regular", "file_name": fn})
             return out
-        except Exception:
+        except Exception as e:
+            # הערך הריק נשאר — ב-``get_collection_items`` אוסף במצב ``smart`` מוצג אז ריק, וב-``mixed``
+            # רק עם הפריטים הידניים — אבל הכשל נרשם: עד כאן הוא נבלע בלי שורה, ושגיאה 292 על כלל
+            # חיפוש נראתה בדיוק כמו "אין התאמות". ``user_id`` כמו שהתקבל ולא ``int(user_id)``: אם הכשל
+            # הוא ההמרה עצמה, המרה נוספת כאן הייתה זורקת מתוך ה-``except``.
+            emit_event(
+                "collections_compute_smart_items_error",
+                severity="error",
+                user_id=user_id,
+                error=str(e),
+            )
             return []
 
     # --- Public mappers ---
