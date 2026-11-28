@@ -68,6 +68,17 @@
   outline-offset: 2px;
 }
 
+/* "חפש" — הפעולה הראשית בעמוד, ליד שדה גדול. הצבעים, הגבול והפינות מגיעים מ-``.board-action``
+   (``note-boards.css``), שנכתב לפעולות קטנות בכרטיסים — ובגודל שלו הכפתור נראה זעיר ליד השדה.
+   לכן כאן רק הגודל: הטקסט יורש את הגודל שגם השדה יורש (``font: inherit`` שלו), והגובה נמתח לגובה
+   השורה, שהשדה קובע. ``stretch`` ולא ``padding-block`` שמחקה את הריפוד של השדה: אז היו שני מספרים
+   שצריכים להישאר שווים, ושינוי של אחד מהם היה מפריד בשקט בין הגבהים. */
+.notes-search-box .board-action {
+  align-self: stretch;
+  font-size: inherit;
+  padding-inline: 1rem;
+}
+
 .notes-search-colors {
   display: flex;
   align-items: center;

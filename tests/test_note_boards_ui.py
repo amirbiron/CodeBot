@@ -7,6 +7,8 @@
 """
 
 import re
+from pathlib import Path
+
 import pytest
 
 pytest.importorskip("flask")
@@ -302,3 +304,92 @@ def test_each_board_modal_declares_itself_as_a_dialog(logged_in):
         tag = _tag_with_id(html, el_id)
         assert 'role="dialog"' in tag, f'{el_id} אינו מוצהר כדיאלוג'
         assert 'aria-modal="true"' in tag, f'{el_id} חסר aria-modal'
+
+
+# -- note-boards.css בכל עמודי הלוחות --
+
+_TEMPLATES = Path(__file__).resolve().parent.parent / 'webapp' / 'templates'
+_STATIC_JS = Path(__file__).resolve().parent.parent / 'webapp' / 'static' / 'js'
+
+#: כל עמוד שיורש מ-``base_boards.html``, והראוט שמגיש אותו — לפי שם ה-endpoint, ו-``url_for`` גוזר
+#: ממנו את הנתיב. עמוד בן חדש נכנס לכאן: ``test_every_page_that_extends_base_boards_is_listed``
+#: נכשל בלעדיו.
+_BOARD_PAGES = {
+    'note_boards.html': ('boards_ui.boards_page', {}),
+    'note_board.html': ('boards_ui.board_page', {'board_id': '507f1f77bcf86cd799439011'}),
+    'note_archive.html': ('boards_ui.archive_page', {}),
+    'notes_search.html': ('notes_search.notes_search_page', {}),
+}
+
+#: התגית שטוענת את הקובץ, עם מזהה הגרסה — בלעדיו הדפדפן היה מגיש עותק ישן אחרי דיפלוי
+#: (``stale-asset-cache-policy`` ב-amir-bug-patterns).
+_NOTE_BOARDS_LINK = re.compile(r'<link rel="stylesheet" href="[^"]*/static/css/note-boards\.css\?v=[^"]+">')
+#: המחלקה כמילה שלמה: ``editor-clipboard-actions`` מכיל את הרצף ``board-action`` ואינו המחלקה.
+_BOARD_ACTION = re.compile(r'(?<![\w-])board-action(?![\w-])')
+_EXTENDS_BASE_BOARDS = re.compile(r'''{%-?\s*extends\s+["']base_boards\.html["']''')
+_JINJA_COMMENT = re.compile(r'{#.*?#}', re.S)
+
+
+def _templates_matching(pattern) -> set:
+    """התבניות שהדפוס נמצא בהן כפי ש-Jinja מריצה אותן, כלומר בלי הערות ``{# #}``: הערה שמזכירה
+    את המחלקה אינה שימוש בה."""
+    return {
+        str(path.relative_to(_TEMPLATES))
+        for path in _TEMPLATES.rglob('*.html')
+        if pattern.search(_JINJA_COMMENT.sub('', path.read_text(encoding='utf-8')))
+    }
+
+
+def test_every_page_that_extends_base_boards_is_listed():
+    """הרשימה שמעל היא כל מי שיורש מ-``base_boards.html``. עמוד בן שלא נוסף אליה לא היה נבדק
+    בבדיקה שאחרי זו — וזה בדיוק העמוד שעלול לדרוס את ``extra_css`` בלי ``{{ super() }}``."""
+    assert _templates_matching(_EXTENDS_BASE_BOARDS) == set(_BOARD_PAGES)
+
+
+def test_board_action_is_used_only_where_note_boards_css_is_loaded():
+    """``board-action`` מעוצב רק ב-``note-boards.css``, ולכן כל תבנית שמשתמשת בו — גם בסקריפט
+    המוטבע בה — יורשת מ-``base_boards.html``, שטוען אותו.
+
+    **וגם הצד של הסקריפטים.** קובץ ב-``static/js`` שבונה כפתור כזה נטען בכל עמוד שמבקש אותו, גם
+    בעמוד שאינו מעמודי הלוחות, ולכן הוא נכשל כאן עד שמישהו יוודא את העמודים שטוענים אותו.
+    """
+    assert _templates_matching(_BOARD_ACTION) <= set(_BOARD_PAGES)
+    scripts = {
+        str(path.relative_to(_STATIC_JS))
+        for path in _STATIC_JS.rglob('*.js')
+        if _BOARD_ACTION.search(path.read_text(encoding='utf-8', errors='replace'))
+    }
+    assert scripts == set(), scripts
+
+
+@pytest.mark.parametrize('page_template', sorted(_BOARD_PAGES))
+def test_every_board_page_loads_note_boards_css_once(logged_in, page_template):
+    """כל עמוד שיורש מ-``base_boards.html`` מקבל את ``note-boards.css`` פעם אחת בדיוק, עם מזהה גרסה.
+
+    **פעם אחת, ולא "לפחות פעם".** הקובץ נטען בבלוק ``extra_css`` של הבסיס, ועמוד בן שדורס את הבלוק
+    קורא ``{{ super() }}``. בלי הקריאה — אפס, וכך היה ב-``notes_search.html``: "חפש" ו"ללוחות"
+    בעיצוב ברירת המחדל של הדפדפן. עם הקריאה **וגם** תגית משלו — פעמיים, כלומר עותק שני שקובע את
+    המקום של הקובץ במפל בלי שאיש התכוון.
+
+    **ונבדק שהראוט אכן מרנדר את התבנית הזו** (``template_rendered``), כדי שנתיב שזז לתבנית אחרת
+    לא יעבור כאן על העמוד הלא נכון.
+    """
+    from flask import template_rendered, url_for
+    from webapp.app import app
+
+    endpoint, values = _BOARD_PAGES[page_template]
+    with app.test_request_context():
+        path = url_for(endpoint, **values)
+
+    rendered = []
+
+    def record(sender, template, context, **extra):
+        rendered.append(template.name)
+
+    with template_rendered.connected_to(record, app):
+        res = logged_in.get(path)
+
+    assert res.status_code == 200, (path, res.status_code)
+    assert rendered == [page_template], rendered
+    links = _NOTE_BOARDS_LINK.findall(res.get_data(as_text=True))
+    assert len(links) == 1, links

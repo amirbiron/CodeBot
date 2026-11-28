@@ -41,11 +41,25 @@
   gap: .5rem;
 }
 
-/* ``.board-action`` נכתב לכפתור; כקישור הוא צריך גם את התצוגה ואת הקו. */
+/* ``.board-action`` נכתב לכפתור; כקישור הוא צריך גם את התצוגה ואת הקו — וגם את הצבע (הכלל הבא),
+   ובניגודיות גבוהה גם את הרקע (בבלוק של High Contrast בהמשך הקובץ). */
 a.board-action {
   display: inline-flex;
   align-items: center;
   text-decoration: none;
+}
+
+/* **צבע הטקסט של הכפתור, לא של קישור.** ``dark-mode.css`` צובע כל ``a`` בערכות הכהות
+   (``[data-theme="dark"] a`` ו-``a:hover``, (0,1,1) ו-(0,2,1)) ונטען אחרי הקובץ הזה, ולכן ה-``color``
+   של ``.board-action`` לא הגיע לקישור, והוא יצא בצבע של קישור על הרקע של הכפתור — בניגודיות נמוכה
+   בהרבה מזו של הכפתור שלידו (המדידה ב-``docs/whats-new/2026-11.rst``, 2026-11-28). המחלקה כפולה
+   כדי לעלות ל-(0,2,1) ול-(0,3,1) בלי ``!important``, כמו ``.ck-toast.ck-toast`` ב-``toast.css``.
+   ``opacity`` מאותה סיבה: ``a:hover`` שם גם מעמעם, והכפתור אינו מתעמעם בריחוף.
+   ``test_the_boards_link_looks_like_the_search_button_in_every_theme`` משווה את הקישור לכפתור. */
+a.board-action.board-action,
+a.board-action.board-action:hover {
+  color: var(--text-primary, inherit);
+  opacity: 1;
 }
 
 .boards-grid {
@@ -428,6 +442,14 @@ a.board-tile:hover, button.board-tile:hover {
   background: none;
 }
 :root[data-theme="high-contrast"] .board-tile.is-current .board-tile-label { color: #ff0; }
+/* קישור שנראה ככפתור. ``high-contrast.css`` נותן רקע שחור וגבול לבן ל-``button`` ולא ל-``a``, והערכה
+   אינה מגדירה ``--bg-secondary`` — ולכן הקישור נשאר על ה-fallback הבהיר של ``.board-action``, והטקסט
+   הצהוב שהערכה נותנת לכל קישור כמעט לא נראה עליו. כאן הרקע והגבול של כפתור בערכה; הצבע והקו נשארים
+   של קישור, כי זה קישור. */
+:root[data-theme="high-contrast"] a.board-action {
+  background: #000;
+  border: 2px solid #fff;
+}
 
 /* ---------- ארכיון ----------
  *

@@ -2,9 +2,7 @@
 
 {% block title %}לוחות פתקים - CodeKeeper{% endblock %}
 
-{% block extra_css %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/note-boards.css') }}?v={{ static_version }}">
-{% endblock %}
+{# אין כאן ``extra_css``: העמוד צריך רק את ``note-boards.css``, שמגיע מ-``base_boards.html``. #}
 
 {% block content %}
 <div class="boards-page">
