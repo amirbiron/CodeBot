@@ -144,3 +144,77 @@ def test_keep_sort_keys(projection, kept, helpers):
     from database.repository import _keep_sort_keys
 
     assert _keep_sort_keys(projection, {"updated_at": -1}) == (kept, helpers)
+
+
+# ------------------------------------------------- איפה ההיטלה, לפי ה-match (שגיאה 292, 28.11.2026)
+
+#: הקוראים שה-``match`` שלהם אינו מתקפל ל-``DISTINCT_SCAN``: ``$text``, שפה, תגית ריפו ומועדפים.
+#: ``get_favorites`` מביא ``code``, ולכן הצינור שלו הוא שלב א של ``_latest_per_file_rows``.
+NOT_FOLDING = {
+    "search_code ($text)": lambda r: r.search_code(7, "def", limit=1000),
+    "search_code ($text + שפה)": lambda r: r.search_code(7, "def", programming_language="python", limit=1000),
+    "search_code (שפה בלבד)": lambda r: r.search_code(7, "", programming_language="python", limit=1000),
+    "get_user_files_by_repo": CALLERS["get_user_files_by_repo"],
+    "get_favorites": CALLERS["get_favorites"],
+}
+
+#: הקוראים שה-``match`` שלהם הוא ``user_id`` ו-``is_active`` בלבד.
+FOLDING = {
+    "get_user_files": CALLERS["get_user_files"],
+    "get_user_files+code (גיבוי Drive)": CALLERS["get_user_files+code (גיבוי Drive)"],
+    "get_user_file_names": CALLERS["get_user_file_names"],
+}
+
+
+@pytest.mark.parametrize("call", list(NOT_FOLDING.values()), ids=list(NOT_FOLDING))
+def test_a_match_that_does_not_fold_is_projected_before_the_sort_that_picks_the_latest(call):
+    """``$match`` ← ``$project`` ← ``$sort``. בסדר הקודם — ``$match`` ← ``$sort`` ← ``$group`` ← ``$project`` —
+    המיון שבוחר את הגרסה האחרונה קיבל את כל הגרסאות המתאימות עם הקוד, וב-``$text`` זה היה שגיאה 292
+    בהצעות החיפוש. ההיטלה מביאה את ``file_name`` ואת ``version`` שהמיון והקיבוץ צריכים, ולא שדה כבד."""
+    r, collection = _repo(heads=[{"_id": 1, "updated_at": 0, "favorited_at": 0}])
+    call(r)
+
+    pipeline = collection.pipelines[0]
+    assert _stage_names(pipeline)[:5] == ["$match", "$project", "$sort", "$group", "$replaceRoot"], pipeline
+    early = pipeline[1]["$project"]
+    assert early.get("file_name") == 1 and early.get("version") == 1, early
+    assert not any(early.get(field) for field in _HEAVY_FIELDS_EXCLUDE_PROJECTION), early
+    assert pipeline[2]["$sort"] == {"file_name": 1, "version": -1}
+
+
+@pytest.mark.parametrize("call", list(FOLDING.values()), ids=list(FOLDING))
+def test_the_match_that_folds_keeps_the_projection_after_the_group(call):
+    """``$project`` לפני המיון הראשון מבטל את ``DISTINCT_SCAN`` על ``idx_snippets_latest_version`` — נמדד —
+    ולכן כאן הסדר נשאר: המיון הראשון והקיבוץ צמודים ל-``$match``, וההיטלה אחריהם."""
+    r, collection = _repo(heads=[{"_id": 1, "updated_at": 0}])
+    call(r)
+
+    pipeline = collection.pipelines[0]
+    assert _stage_names(pipeline)[:5] == ["$match", "$sort", "$group", "$replaceRoot", "$project"], pipeline
+
+
+def test_what_the_early_projection_adds_for_the_sort_is_dropped_after_the_page():
+    """``get_user_files_by_repo`` לא מבקש ``version``. הוא נכנס להיטלה בשביל המיון שבוחר את הגרסה
+    האחרונה, ויורד ב-``$unset`` אחרי ה-``$limit`` — כדי שהתשובה תהיה מה שהייתה."""
+    r, collection = _repo()
+    r.get_user_files_by_repo(7, "repo:me/proj", 1, 50)
+
+    pipeline = collection.pipelines[0]
+    names = _stage_names(pipeline)
+    assert names[-1] == "$unset" and pipeline[-1]["$unset"] == ["version"]
+    assert names.index("$limit") < names.index("$unset")
+
+
+@pytest.mark.parametrize(("match", "folds"), [
+    ({"user_id": 7, "is_active": True}, True),
+    ({"is_active": True, "user_id": 7}, True),
+    ({"user_id": 7, "is_active": True, "$text": {"$search": "def"}}, False),
+    ({"user_id": 7, "tags": "repo:me/proj", "is_active": True}, False),
+    ({"user_id": 7, "is_favorite": True, "is_active": True}, False),
+    ({"user_id": 7}, False),
+    ({"user_id": {"$in": [7, 8]}, "is_active": True}, False),
+], ids=["שוויון", "סדר-אחר", "text", "תגית", "מועדפים", "בלי-is_active", "אופרטור"])
+def test_only_equality_on_user_and_active_folds(match, folds):
+    from database.repository import _match_folds_into_distinct_scan
+
+    assert _match_folds_into_distinct_scan(match) is folds
