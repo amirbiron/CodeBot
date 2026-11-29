@@ -392,9 +392,12 @@
    הקומפוננטה. ``--primary`` לבדו נבלע ב-classic (סגול על כפתור שקוף מעל רקע סגול) וב-ocean, ולא נראה בכלל בניגודיות
    גבוהה (נמדד בצילומים של כל תשע הערכות, כולל שתי מיובאות). צבע הטקסט קריא על הכפתור בכל ערכה, ולכן התערובת בולטת
    ממנו, והגוון נשאר של הערכה. ``currentColor`` נפתר בשכבה עצמה, שיורשת את הצבע מהכפתור. שכבה מעל הכפתור (``::after``), ולא תמונת רקע נוספת על הכפתור: ``dark-mode.css`` כותב מחדש את ``background``
-   של ``.btn-secondary`` בערכות הכהות, בקיצור שמאפס גם תמונת רקע, והשכבה לא נוגעת ברקע בכלל. ``no-repeat``: עם
-   החזרה של ברירת המחדל, עותק שני של הפס נכנס משמאל בסוף כל סבב ונקטע כשהסבב מתחיל מחדש. ``pointer-events: none``:
+   של ``.btn-secondary`` בערכות הכהות, בקיצור שמאפס גם תמונת רקע, והשכבה לא נוגעת ברקע בכלל. ``pointer-events: none``:
    הלחיצה עוברת לכפתור.
+   **הקצב הוא המסר, ולכן הרקע חוזר על עצמו כמו בקומפוננטה (בלי ``no-repeat``).** נצנוצים תכופים אומרים למשתמש
+   שבלחיצה התשובה תגיע מהר. בכל סבב עובר פס מלא, ואחריו נכנס עוד עותק שלו — וזה העותק שנקטע באמצע הכפתור כשהסבב
+   מתחיל מחדש. ``no-repeat`` סילק את העותק הזה, ואיתו חצי מהנצנוצים: הנצנוץ נראה איטי, למרות שהמהירות זהה (נמדד
+   בצילומים כל 40ms בכרומיום 158, 29.11.2026; ``test_the_shimmer_keeps_the_rhythm_of_the_original_two_passes_each_cycle``).
    ``animation`` ולא ``transition``, כמו בכל אנימציות מעבר המצב (``theming_and_css``, "אנימציות של מעבר מצב"). */
 .docs-extract-btn{
   --docs-extract-invite: color-mix(in srgb, color-mix(in srgb, var(--primary) 50%, currentColor) 35%, transparent);
@@ -409,7 +412,6 @@
   pointer-events:none;
   background-image:linear-gradient(105deg, transparent 40%, var(--docs-extract-invite) 50%, transparent 60%);
   background-size:250% 100%;
-  background-repeat:no-repeat;
   animation:docsExtractInvite 2.8s linear infinite;
 }
 

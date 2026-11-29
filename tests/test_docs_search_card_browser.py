@@ -868,6 +868,45 @@ def test_the_shimmer_runs_left_to_right_in_the_theme_colour_and_stops_while_extr
     assert back["name"] == "docsExtractInvite", back
 
 
+#: עוצר את הנצנוץ בחלק ``fraction`` של הסבב (מהמשך שלו בדפדפן, ולא ממספר שמוקלד כאן), ומשאיר אותו עצור.
+FREEZE_INVITE_JS = """(fraction) => { const b = document.querySelector('[data-docs-extract]');
+  const a = document.getAnimations()
+    .find((x) => x.effect && x.effect.target === b && x.effect.pseudoElement === '::after');
+  a.pause(); a.currentTime = a.effect.getComputedTiming().duration * fraction; }"""
+
+#: רגעים בסבב של ``command-button`` (גרדיאנט ברוחב 250%, ``background-position`` מ-130% ל-‎-130%), כחלק מהסבב.
+#: נמדדו בצילומים כל 40ms בכרומיום 158, 29.11.2026: הפס הראשון נראה ב-16%–46% של הסבב, השני ב-80%–99%, וביניהם
+#: ולפניהם אין פס.
+INVITE_QUIET = (0.05, 0.64)
+INVITE_PASSES = (0.30, 0.90)
+
+
+def test_the_shimmer_keeps_the_rhythm_of_the_original_two_passes_each_cycle(
+        admin_live_server, chromium_executable, wired_mongo, extract_env):
+    """הקצב של הנצנוץ הוא הקצב של ``command-button``: בכל סבב עובר פס מלא, ואחריו נכנס פס שני — כי הרקע חוזר על
+    עצמו — שנקטע כשהסבב מתחיל מחדש. הקצב הוא המסר: נצנוצים תכופים אומרים שהתשובה תגיע מהר. עד 29.11.2026 היה כאן
+    ``background-repeat: no-repeat``, שסילק את הפס השני ואיתו חצי מהנצנוצים, והנצנוץ נראה איטי.
+
+    הכפתור מצולם כשהנצנוץ עצור: ברגעים השקטים הצילום זהה, ובאמצע כל אחד משני המעברים הוא שונה מהם.
+    """
+    search = DocsApi((200, ok_response()))
+    with files_page(admin_live_server, chromium_executable, search) as page:
+        search_docs(page, "קצב")
+        wait_rendered(page)
+        page.add_style_tag(content=NO_TRANSITIONS)
+        page.evaluate(SET_THEME_JS, ["dark", None])
+        page.mouse.move(0, 0)
+        frames = {}
+        for fraction in INVITE_QUIET + INVITE_PASSES:
+            page.evaluate(FREEZE_INVITE_JS, fraction)
+            frames[fraction] = page.locator('[data-docs-extract]').screenshot()
+
+    quiet = [frames[f] for f in INVITE_QUIET]
+    assert quiet[0] == quiet[1], "ברגעים השקטים הכפתור אמור להיראות אותו דבר"
+    for fraction in INVITE_PASSES:
+        assert frames[fraction] != quiet[0], f"אין פס ב-{fraction:.0%} של הסבב"
+
+
 #: התנועה של הכפתור עצמו (בלי ``transition`` של CSS ובלי הנצנוץ): שינוי הרוחב, הקפיצה, ו"מחלץ" — האם הוא כבר זז.
 MOTION_JS = """() => { const b = document.querySelector('[data-docs-extract]');
   const own = document.getAnimations().filter((a) => a.effect && a.effect.target === b && !a.effect.pseudoElement
