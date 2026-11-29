@@ -390,12 +390,13 @@ def _jobs():
     return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
 
 
-def test_the_check_runs_after_a_deployment_that_has_an_export():
+def test_the_check_job_needs_the_deployment_and_reads_the_export_outcome():
+    """מתי הג'וב רץ — אחרי פריסה עם ייצוא, או כדי להתריע על פריסה שנכשלה — מוערך ב-
+    ``tests/test_docs_pipeline_alerts.py``."""
     jobs = _jobs()
     job = jobs["check-docs-index"]
 
     assert set(job["needs"]) == {"build-docs", "deploy-docs"}
-    assert job["if"] == "${{ needs.build-docs.outputs.sections_export == 'success' }}"
     assert jobs["build-docs"]["outputs"]["sections_export"] == "${{ steps.export_sections.outcome }}"
     export_steps = [step for step in jobs["build-docs"]["steps"] if step.get("id") == "export_sections"]
     assert len(export_steps) == 1 and export_steps[0].get("continue-on-error") is True
@@ -413,8 +414,12 @@ def test_the_check_step_gives_the_script_what_it_reads():
 
 
 def test_every_failure_of_the_check_job_reaches_telegram():
+    """ההתראות שאחרי הבדיקה. ההתראה על פריסה שנכשלה באה לפניה, ונבדקת ב-``tests/test_docs_pipeline_alerts.py``."""
     steps = _jobs()["check-docs-index"]["steps"]
-    alerts = [step for step in steps if step.get("uses") == "./.github/actions/telegram-message"]
+    check_index = [step.get("id") for step in steps].index("check")
+    alerts = [
+        step for step in steps[check_index + 1:] if step.get("uses") == "./.github/actions/telegram-message"
+    ]
 
     conditions = sorted(step["if"] for step in alerts)
     assert conditions == [
