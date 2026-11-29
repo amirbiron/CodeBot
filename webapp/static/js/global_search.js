@@ -696,10 +696,32 @@
     timeout: 'החילוץ לא הסתיים בזמן. נסו שוב.'
   };
 
+  // נצנוצים, האייקון של הכפתור. מצויר כאן ולא נלקח מספרייה: ב-Font Awesome 6.4.0 החינמי שהאתר טוען (``base.html``)
+  // יש נצנוצים רק עם שרביט, יד או ספריי, ו-``fa-sparkles`` הוא בחבילה בתשלום. שלושה כוכבים של ארבע קרניים, כל אחד
+  // מארבע קשתות סביב המרכז שלו. ה-``viewBox`` חתוך לציור, כדי שבגודל ``1em`` האייקון ימלא את מקומו כמו אייקון של
+  // Font Awesome. ``currentColor``: הצבע של הטקסט בכפתור, בכל ערכה.
+  const DOCS_EXTRACT_ICON =
+    '<svg viewBox="1.5 2 20.5 20.5" width="1em" height="1em" fill="currentColor" aria-hidden="true" focusable="false">' +
+      '<path d="M9.5 6Q11.3 11.7 17 13.5Q11.3 15.3 9.5 21Q7.7 15.3 2 13.5Q7.7 11.7 9.5 6Z"/>' +
+      '<path d="M18 2.5Q18.84 5.16 21.5 6Q18.84 6.84 18 9.5Q17.16 6.84 14.5 6Q17.16 5.16 18 2.5Z"/>' +
+      '<path d="M18.5 15.5Q19.1 17.4 21 18Q19.1 18.6 18.5 20.5Q17.9 18.6 16 18Q17.9 17.4 18.5 15.5Z"/>' +
+    '</svg>';
+
+  // התוכן של הכפתור כשאינו רץ: האייקון ואחריו הטקסט. מקור אחד, לכפתור החדש ולחזרה אחרי חילוץ. הטקסט עטוף ב-``span``
+  // כי התוכן מופיע בהדרגה (``setDocsExtractRunning``), ואת ה-``opacity`` אפשר להנפיש רק על אלמנט.
+  const DOCS_EXTRACT_IDLE_HTML = DOCS_EXTRACT_ICON + '<span>בקשו מהסוכן לחלץ</span>';
+  // התוכן בזמן ריצה: "מחלץ" ושלוש נקודות, עם התנועה של ``thinking-text`` מ-finesse (``is-thinking`` ב-``global_search.css``).
+  const DOCS_EXTRACT_RUNNING_HTML = '<span class="docs-extract-label">מחלץ</span>' +
+    '<span class="docs-extract-dots" aria-hidden="true"><span></span><span></span><span></span></span>';
+
+  // הכפתור נושא את שלוש המחלקות של "לוחות פתקים" בשורת הקטגוריות (``files.html``): ``btn btn-secondary btn-icon``,
+  // ומשם הגודל, הצבעים והגבול שלו בכל ערכה. ``docs-extract-btn`` מוסיף רק את הנצנוץ ואת מצב הריצה.
   function docsExtractBarHtml(){
     return '<div class="docs-extract" dir="rtl" data-docs-extract-bar data-testid="docs-extract">' +
         '<div class="docs-extract-actions">' +
-          '<button type="button" class="btn btn-secondary docs-extract-btn" data-docs-extract>חלץ</button>' +
+          '<button type="button" class="btn btn-secondary btn-icon docs-extract-btn" data-docs-extract>' +
+            DOCS_EXTRACT_IDLE_HTML +
+          '</button>' +
         '</div>' +
         '<div class="docs-extract-result" data-docs-extract-result hidden></div>' +
       '</div>';
@@ -710,15 +732,64 @@
     if (bar) bar.remove();
   }
 
-  // בזמן ריצה הכפתור מושבת, ובמקום "חלץ" מופיע "מחלץ" עם התנועה של ``thinking-text`` מ-finesse (``global_search.css``).
+  // הקפיצה בלחיצה שרצה עכשיו על הכפתור, כדי שהחזרה בסוף החילוץ תבטל אותה לפני שהיא מודדת רוחב.
+  const docsExtractPresses = new WeakMap();
+
+  // בזמן ריצה הכפתור מושבת, ובמקום "בקשו מהסוכן לחלץ" מופיע "מחלץ". המצב — ``disabled``, ``is-running``, ``aria-busy``
+  // והתוכן — מתחלף מיד, והתנועה היא שכבה מעליו (הכללים של ``AnimUtils`` ב-``utils/animations.js``):
+  // - הרוחב עובר לרוחב של התוכן החדש ב-``animateWidth``, כמו ``morph-popover`` של finesse, והתוכן מופיע בהדרגה.
+  //   ``clip``: בהרחבה בחזרה התוכן הרחב כבר בפנים, והקופסה עוד צרה.
+  // - בלחיצה הכפתור גם קופץ (``pressDocsExtract``). ``animateWidth`` מודד ב-``getBoundingClientRect``, שכולל את ה-``scale``
+  //   של הקפיצה, ולכן היא מתחילה אחרי המדידה, ובחזרה היא מבוטלת לפניה.
+  // - "מחלץ" מתחיל לזוז (``is-thinking``) כשהכיווץ נגמר. כיווץ שבוטל, כי החילוץ נגמר לפניו וההרחבה בחזרה החליפה
+  //   אותו, לא מדליק אותו.
   function setDocsExtractRunning(button, running){
+    const AU = window.AnimUtils;
+    const press = docsExtractPresses.get(button);
+    if (press) {
+      press.cancel();
+      docsExtractPresses.delete(button);
+    }
     button.disabled = running;
     button.classList.toggle('is-running', running);
+    button.classList.remove('is-thinking');
     button.setAttribute('aria-busy', running ? 'true' : 'false');
-    button.innerHTML = running
-      ? '<span class="docs-extract-label">מחלץ</span>' +
-        '<span class="docs-extract-dots" aria-hidden="true"><span></span><span></span><span></span></span>'
-      : 'חלץ';
+    const swap = function(){ button.innerHTML = running ? DOCS_EXTRACT_RUNNING_HTML : DOCS_EXTRACT_IDLE_HTML; };
+    if (!AU || !AU.animateWidth) {
+      swap();
+      if (running) button.classList.add('is-thinking');
+      return;
+    }
+    const morph = AU.animateWidth(button, swap, Object.assign({ clip: true }, AU.MOTION.extractMorph));
+    AU.play(button.children, [{ opacity: 0 }, { opacity: 1 }], AU.MOTION.extractMorphContent);
+    if (!running) return;
+    pressDocsExtract(AU, button);
+    if (!morph) {
+      button.classList.add('is-thinking');
+      return;
+    }
+    morph.finished.then(function(){
+      if (button.classList.contains('is-running')) button.classList.add('is-thinking');
+    }, function(){
+      // ``finished`` נדחה ב-``AbortError`` רק כשהכיווץ מבוטל (MDN, ``Animation.cancel()``), כלומר כשהכפתור כבר חזר
+      // למצבו. אין כשל לדווח ואין מה להדליק.
+    });
+  }
+
+  // הקפיצה בלחיצה, מ-``command-button`` של finesse, בערכים של ``MOTION.extractPress``: עלייה ל-``scale``, החזקה,
+  // וירידה. הקפיץ הוא ה-``easing`` של העלייה ושל הירידה: ``easing`` על מסגרת חל על הקטע שמתחיל בה ועד המסגרת הבאה
+  // (MDN, "Keyframe formats"), ובלי ``easing`` לאנימציה כולה ההחזקה באמצע נשארת קבועה.
+  function pressDocsExtract(AU, button){
+    const motion = AU.MOTION.extractPress;
+    const up = motion.rise / motion.duration;
+    const scaled = 'scale(' + motion.scale + ')';
+    const played = AU.play([button], [
+      { transform: 'scale(1)', easing: motion.easing },
+      { transform: scaled, offset: up },
+      { transform: scaled, offset: 1 - up, easing: motion.easing },
+      { transform: 'scale(1)' }
+    ], { duration: motion.duration });
+    if (played.length) docsExtractPresses.set(button, played[0]);
   }
 
   async function performDocsExtract(button){
