@@ -140,8 +140,8 @@
 
   // ---------------------------------------------------------------------------
   // אנימציות של מעבר מצב: מיזעור פתק, תפריט ⋮ בעמוד הקובץ, קבוצה בפיד האחרון בדשבורד, צעד
-  // בצ'קליסט "צעדים ראשונים", והחלונית "קבצים אחרונים". ההסבר המלא — docs/webapp/theming_and_css.rst,
-  // העוגן ``anim-utils-state-motion``.
+  // בצ'קליסט "צעדים ראשונים", החלונית "קבצים אחרונים", והכפתור "בקשו מהסוכן לחלץ" בחיפוש בתיעוד.
+  // ההסבר המלא — docs/webapp/theming_and_css.rst, העוגן ``anim-utils-state-motion``.
   //
   // **שלושה כללים שכל הפונקציות כאן שומרות:**
   //
@@ -187,6 +187,15 @@
     morph: Object.freeze({ duration: 500, easing: 'cubic-bezier(.2, 1.35, .3, 1)' }),
     morphContent: Object.freeze({ duration: 300, easing: 'ease', delay: 180 }),
     morphBackdrop: Object.freeze({ duration: 300, easing: 'ease' }),
+    // הכפתור "בקשו מהסוכן לחלץ" בחיפוש בתיעוד (``global_search.js``). ``extractPress`` — הקפיצה בלחיצה, מ-``command-button``
+    // של finesse: הכפתור עולה ל-``scale`` במשך ``rise``, נשאר שם, ויורד באותו משך בסוף ``duration``. בקומפוננטה זה
+    // ``transition`` של Tailwind, שמשכו 150ms (``--default-transition-duration`` ב-tailwindcss 4.1.11, ו-``transitionDuration``
+    // ב-3.4.17), ו-``setTimeout`` של 650ms שמחזיר את היעד ל-1 — כלומר 650 ועוד 150 של הירידה. ``easing`` חל על כל אחד
+    // מהשלבים, ולא על האנימציה כולה. ``extractMorph`` ו-``extractMorphContent`` — הכפתור מתכווץ לרוחב של "מחלץ" וחוזר,
+    // והתוכן מופיע בהדרגה: הערכים של ``morph`` ו-``morphContent`` (``morph-popover``).
+    extractPress: Object.freeze({ duration: 800, easing: 'cubic-bezier(.2, 1.6, .3, 1)', rise: 150, scale: 1.06 }),
+    extractMorph: Object.freeze({ duration: 500, easing: 'cubic-bezier(.2, 1.35, .3, 1)' }),
+    extractMorphContent: Object.freeze({ duration: 300, easing: 'ease', delay: 180 }),
   });
 
   /**
@@ -345,47 +354,68 @@
     return anim;
   }
 
-  /** אנימציית הגובה שרצה עכשיו על כל אלמנט, כדי שלחיצה חוזרת תמשיך מהגובה שרואים. */
-  const heightAnims = new WeakMap();
+  /**
+   * לכל ציר: התכונה שמונפשת בגדילה, זו שמונפשת בכיווץ, והמפה של האנימציה שרצה עכשיו על כל אלמנט —
+   * כדי שלחיצה חוזרת תמשיך מהגודל שרואים. מפה לכל ציר, כי גובה ורוחב של אותו אלמנט זזים בנפרד.
+   */
+  const SIZE_AXES = Object.freeze({
+    height: Object.freeze({ grow: 'height', shrink: 'minHeight', running: new WeakMap() }),
+    width: Object.freeze({ grow: 'width', shrink: 'minWidth', running: new WeakMap() }),
+  });
 
   /**
-   * מריץ את ``mutate`` — השינוי שמשנה את גובה ``el`` — ומנפיש את המעבר מהגובה הקודם לחדש.
-   * מחזיר את האנימציה, או ``null`` כשאין מה להנפיש. ``mutate`` רץ תמיד, ובאותו רגע.
+   * מריץ את ``mutate`` — השינוי שמשנה את הגודל של ``el`` בציר ``axis`` (``height`` או ``width``) — ומנפיש
+   * את המעבר מהגודל הקודם לחדש. מחזיר את האנימציה, או ``null`` כשאין מה להנפיש. ``mutate`` רץ תמיד,
+   * ובאותו רגע. ``animateHeight`` ו-``animateWidth`` הם שני השמות שלה.
    *
-   * **גדילה מונפשת ב-``height``, וכיווץ ב-``min-height``.** לפי סדר המפל, הצהרות של
-   * אנימציה גוברות על הצהרות רגילות של העמוד ומפסידות ל-``!important`` שלו (MDN,
+   * **גדילה מונפשת ב-``height`` / ``width``, וכיווץ ב-``min-height`` / ``min-width``.** לפי סדר המפל,
+   * הצהרות של אנימציה גוברות על הצהרות רגילות של העמוד ומפסידות ל-``!important`` שלו (MDN,
    * "Cascade", הטבלה "Cascading order"). פתק ממוזער נשען על ``height: auto !important``
    * (``sticky-notes.css``), ולכן אנימציה של ``height`` אינה משנה אותו כלל — נמדד בכרומיום:
    * הקופסה נשארה בגובה הכותרת לאורך כל האנימציה. ``min-height`` אינו מוצהר שם, והקופסה היא
-   * הגדול מבין הגובה הטבעי ל-``min-height`` — כלומר היא יורדת מהגובה הקודם ונעצרת בדיוק
-   * בגובה החדש, גם כשעקומת הקפיץ עוברת אותו.
+   * הגדול מבין הגודל הטבעי לערך המינימלי — כלומר היא יורדת מהגודל הקודם ונעצרת בדיוק
+   * בגודל החדש, גם כשעקומת הקפיץ עוברת אותו.
    *
    * ``clip``: ``overflow: hidden`` רק בזמן האנימציה — תכונה בדידה עם אותו ערך בשתי
-   * המסגרות מוחזקת לכל אורכה ונעלמת בסופה. בלי זה, תוכן שכבר מוצג במלואו בולט מתחת לקופסה
+   * המסגרות מוחזקת לכל אורכה ונעלמת בסופה. בלי זה, תוכן שכבר מוצג במלואו בולט מחוץ לקופסה
    * שעוד גדלה. לא בפתק: ילדים שלו יושבים מחוצה לו בכוונה (``.is-unclipped``).
+   *
+   * **המדידה היא ``getBoundingClientRect``, ולכן כוללת ``transform`` שרץ על ``el``.** מי שמריץ על אותו
+   * אלמנט גם אנימציה של ``transform`` מבטל אותה לפני הקריאה, או מתחיל אותה רק אחריה.
    */
-  function animateHeight(el, mutate, timing) {
+  function animateSize(el, axis, mutate, timing) {
     const t = timing || {};
-    if (!el) {
+    const size = SIZE_AXES[axis];
+    if (!el || !size) {
       mutate();
       return null;
     }
     // המדידה כוללת אנימציה שעוד רצה, ולכן היא מה שרואים עכשיו. הביטול אחריה: אחרי
-    // ``cancel`` הגובה קופץ לערך האמיתי, והמדידה של "אחרי" לא צריכה לכלול את הישנה.
-    const from = el.getBoundingClientRect().height;
-    const running = heightAnims.get(el);
+    // ``cancel`` הגודל קופץ לערך האמיתי, והמדידה של "אחרי" לא צריכה לכלול את הישנה.
+    const from = el.getBoundingClientRect()[axis];
+    const running = size.running.get(el);
     if (running) running.cancel();
     mutate();
-    const to = el.getBoundingClientRect().height;
+    const to = el.getBoundingClientRect()[axis];
     if (!canAnimate(el) || !from || !to || Math.abs(to - from) < 1) return null;
-    const prop = to > from ? 'height' : 'minHeight';
+    const prop = to > from ? size.grow : size.shrink;
     const first = { [prop]: `${from}px` };
     const last = { [prop]: `${to}px` };
     if (t.clip) {
       first.overflow = 'hidden';
       last.overflow = 'hidden';
     }
-    return remember(heightAnims, el, el.animate([first, last], { duration: t.duration, easing: t.easing }));
+    return remember(size.running, el, el.animate([first, last], { duration: t.duration, easing: t.easing }));
+  }
+
+  /** ``animateSize`` בציר הגובה. */
+  function animateHeight(el, mutate, timing) {
+    return animateSize(el, 'height', mutate, timing);
+  }
+
+  /** ``animateSize`` בציר הרוחב. */
+  function animateWidth(el, mutate, timing) {
+    return animateSize(el, 'width', mutate, timing);
   }
 
   /**
@@ -405,7 +435,7 @@
     return deg <= -90 ? deg + 360 : deg;
   }
 
-  /** אנימציית הסיבוב שרצה עכשיו על כל אלמנט — אותו תפקיד כמו ``heightAnims``. */
+  /** אנימציית הסיבוב שרצה עכשיו על כל אלמנט — אותו תפקיד כמו המפות של ``SIZE_AXES``. */
   const rotationAnims = new WeakMap();
 
   /**
@@ -469,6 +499,7 @@
   window.AnimUtils.byDistanceFrom = byDistanceFrom;
   window.AnimUtils.cascadeFrom = cascadeFrom;
   window.AnimUtils.animateHeight = animateHeight;
+  window.AnimUtils.animateWidth = animateWidth;
   window.AnimUtils.rotationOf = rotationOf;
   window.AnimUtils.rotateFrom = rotateFrom;
   window.AnimUtils.morphFromRect = morphFromRect;
