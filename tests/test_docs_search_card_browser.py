@@ -575,6 +575,11 @@ EXTRACT_ENV = {
     "DOCS_EXTRACT_MODEL": "extract-model",
 }
 
+#: מה שהכפתור מציג כשאינו רץ, ובזמן ריצה (``DOCS_EXTRACT_IDLE_HTML`` ו-``DOCS_EXTRACT_RUNNING_HTML``
+#: ב-``global_search.js``).
+EXTRACT_LABEL = "בקשו מהסוכן לחלץ"
+RUNNING_LABEL = "מחלץ"
+
 #: תשובה של "נמצא": הקטע במארקדאון, והסעיף השני בצורה של כרטיס, בלי המארקדאון שלו.
 FOUND = {
     "ok": True,
@@ -641,12 +646,14 @@ def test_extract_sits_above_the_cards_is_disabled_while_it_runs_and_shows_the_qu
         extract.release(200, FOUND)
         after = poll(page, until(EXTRACT_STATE_JS, "strong", "no quote yet"), "הקטע מרונדר")
 
-    assert (before["bar"], before["above"], before["button"], before["disabled"]) == (True, True, "חלץ", False), before
-    assert (running["disabled"], running["button"]) == (True, "מחלץ"), running
+    assert (before["bar"], before["above"], before["button"], before["disabled"]) == (
+        True, True, EXTRACT_LABEL, False), before
+    assert (running["disabled"], running["button"]) == (True, RUNNING_LABEL), running
     assert extract.requests == [{"query": "איך מחלצים", "section_ids": [r["section_id"] for r in RESULTS]}]
     assert (after["strong"], after["title"], after["trail"]) == ("סעיף קצר", "אינדקס התיעוד", "חיפוש גלובלי"), after
     assert after["href"] == RESULTS[1]["url"] and "noopener" in after["rel"].split(), after
-    assert (after["disabled"], after["running"], after["button"], after["above"]) == (False, False, "חלץ", True), after
+    assert (after["disabled"], after["running"], after["button"], after["above"]) == (
+        False, False, EXTRACT_LABEL, True), after
 
 
 @pytest.mark.parametrize("complete", [True, False], ids=["complete-index", "partial-index"])
@@ -703,7 +710,7 @@ def test_a_new_search_removes_the_extract_at_once_and_a_late_extract_answer_is_n
 
     assert gone == {"ok": True}
     assert [r["query"] for r in search.requests] == ["ישן", "חדש"]
-    assert (final["button"], final["disabled"]) == ("חלץ", False), final
+    assert (final["button"], final["disabled"]) == (EXTRACT_LABEL, False), final
 
 
 def test_without_extract_settings_there_is_no_extract_button(admin_live_server, chromium_executable, wired_mongo,
@@ -728,3 +735,286 @@ def test_a_search_without_results_has_no_extract_button(admin_live_server, chrom
         state = page.evaluate(EXTRACT_STATE_JS)
 
     assert state == {"bar": False}
+
+
+# ---------------------------------------------------------------------------
+# המראה והתנועה של "בקשו מהסוכן לחלץ"
+# ---------------------------------------------------------------------------
+
+#: "לוחות פתקים" בשורת הקטגוריות של אותו עמוד — הכפתור שהמראה נלקח ממנו.
+BOARDS_BUTTON = '.categories-section a[href="/boards"]'
+
+#: מה שרואים בכפתור: צבעים, גבול, פינות, גודל הטקסט והריפוד, הרווח לאייקון, והאייקון — גודלו, ושהוא לפני הטקסט.
+LOOK_FN = """(el) => { const cs = getComputedStyle(el); const icon = el.querySelector('svg');
+  const text = Array.from(el.childNodes).find((n) => n.nodeType === 3 ? n.textContent.trim() : n.tagName !== 'svg');
+  const range = document.createRange(); if (text) range.selectNodeContents(text);
+  return {
+    color: cs.color, background: cs.backgroundColor,
+    border: [cs.borderTopWidth, cs.borderTopStyle, cs.borderTopColor].join(' '), radius: cs.borderTopLeftRadius,
+    fontSize: cs.fontSize, fontWeight: cs.fontWeight, padding: [cs.paddingBlockStart, cs.paddingInlineStart].join(' '),
+    gap: cs.columnGap, icon: icon ? icon.getBoundingClientRect().width : null,
+    iconFirst: !!icon && !!text && icon.getBoundingClientRect().right > range.getBoundingClientRect().right,
+  }; }"""
+
+#: ``<button class="btn btn-secondary btn-icon">`` שנוסף לשורת הקטגוריות ומוסר מיד: מה שהערכה נותנת ל**כפתור** עם
+#: אותן שלוש מחלקות, באותה שורה של "לוחות פתקים".
+PROBE_BUTTON_JS = f"""() => {{ const look = {LOOK_FN};
+  const probe = document.createElement('button'); probe.type = 'button'; probe.className = 'btn btn-secondary btn-icon';
+  probe.textContent = 'x'; document.querySelector('.categories-section').appendChild(probe);
+  const value = look(probe); probe.remove(); return value; }}"""
+
+#: ערכות מיובאות לדוגמה — המשתנים שהמפרסר מייצר, על ``:root``, כמו ב-``tests/test_edit_page_frame_browser.py``.
+LIGHT_IMPORTED = (
+    "--bg-primary:#f5efe6;--bg-secondary:#efe6d8;--bg-tertiary:#e8dcc8;--text-primary:#3b2f2a;"
+    "--text-secondary:#6b5a50;--primary:#8a5a44;--glass:rgba(0,0,0,.04);--glass-border:rgba(0,0,0,.12)"
+)
+DARK_IMPORTED = (
+    "--bg-primary:#1e1e1e;--bg-secondary:#252526;--bg-tertiary:#2d2d30;--text-primary:#d4d4d4;"
+    "--text-secondary:#a0a0a0;--primary:#569cd6;--glass:rgba(255,255,255,.04);--glass-border:rgba(255,255,255,.12)"
+)
+
+SET_THEME_JS = """([theme, variables]) => { const root = document.documentElement;
+  root.setAttribute('data-theme', theme);
+  if (theme === 'custom') root.setAttribute('data-theme-type', 'custom'); else root.removeAttribute('data-theme-type');
+  root.style.cssText = variables || ''; }"""
+
+#: ``dark-mode.css`` מגדיר ``transition`` על הצבעים בערכות הכהות, ומדידה מיד אחרי החלפת ערכה תופסת גוון באמצע המעבר.
+NO_TRANSITIONS = "*, *::before, *::after { transition: none !important; }"
+
+
+def _themes() -> list[tuple[str, str, str | None]]:
+    """``(שם, data-theme, משתנים)``: הערכות המובנות מ-``ALLOWED_UI_THEMES`` — בלי ``custom``, שהצבעים שלו תלויים
+    במשתמש — ושתי ערכות מיובאות, בהירה וכהה."""
+    from webapp.app import ALLOWED_UI_THEMES
+
+    builtin = [(theme, theme, None) for theme in sorted(ALLOWED_UI_THEMES - {"custom"})]
+    return builtin + [("imported-light", "custom", LIGHT_IMPORTED), ("imported-dark", "custom", DARK_IMPORTED)]
+
+
+def test_the_extract_button_takes_the_look_of_the_note_boards_button_in_every_theme(
+        admin_live_server, chromium_executable, wired_mongo, extract_env):
+    """הכפתור נושא את המחלקות של "לוחות פתקים" (``btn btn-secondary btn-icon``), ולכן נראה כמוהו בכל ערכה: אותו גודל
+    טקסט, ריפוד, פינות, רקע וצבעים, ואייקון באותו גודל לפני הטקסט. עד היום ``.docs-extract-btn`` הקטין אותו.
+
+    **שני הבדלים שאינם מהמחלקות, אלא מסוג האלמנט** — "לוחות פתקים" הוא ``<a>``, והכפתור הוא ``<button>``: בניגודיות
+    גבוהה ``high-contrast.css`` נותן לכל ``button`` גבול של 2px, ובערכה מיובאת ``dark-mode.css`` צובע כל ``a`` ב-
+    ``--primary``. בשני המקרים הכפתור נמדד מול כפתור בדיקה עם אותן מחלקות באותה שורה — מה שהערכה נותנת לכפתור.
+    """
+    search = DocsApi((200, ok_response()))
+    with files_page(admin_live_server, chromium_executable, search) as page:
+        search_docs(page, "מראה")
+        wait_rendered(page)
+        page.add_style_tag(content=NO_TRANSITIONS)
+        looks = {}
+        for name, theme, variables in _themes():
+            page.evaluate(SET_THEME_JS, [theme, variables])
+            looks[name] = (page.evaluate(f"(sel) => ({LOOK_FN})(document.querySelector(sel))", "[data-docs-extract]"),
+                           page.evaluate(f"(sel) => ({LOOK_FN})(document.querySelector(sel))", BOARDS_BUTTON),
+                           page.evaluate(PROBE_BUTTON_JS))
+
+    for name, (button, boards, probe) in looks.items():
+        assert button["icon"] == boards["icon"] and button["iconFirst"] and boards["iconFirst"], (name, button, boards)
+        by_element = {"border"} if name == "high-contrast" else {"color"} if name.startswith("imported") else set()
+        for key in ("color", "background", "border", "radius", "fontSize", "fontWeight", "padding", "gap"):
+            expected = probe if key in by_element else boards
+            assert button[key] == expected[key], (name, key, button[key], expected[key])
+        for key in by_element:
+            assert boards[key] != probe[key], (name, key, "ההבדל שהטסט מסביר כבר לא קיים — לעדכן את ה-docstring")
+
+
+#: הנצנוץ: מה שמצויר מעל הכפתור (``::after``), והאנימציה שלו.
+INVITE_JS = """() => { const b = document.querySelector('[data-docs-extract]');
+  const a = document.getAnimations()
+    .find((x) => x.effect && x.effect.target === b && x.effect.pseudoElement === '::after');
+  const cs = getComputedStyle(b, '::after');
+  return { content: cs.content, image: cs.backgroundImage,
+           name: a ? a.animationName : null, state: a ? a.playState : null }; }"""
+
+#: ``background-position`` של הנצנוץ ברגע ``t`` של הסבב: האנימציה נעצרת שם, נמדדת, וממשיכה.
+INVITE_AT_JS = """(t) => { const b = document.querySelector('[data-docs-extract]');
+  const a = document.getAnimations()
+    .find((x) => x.effect && x.effect.target === b && x.effect.pseudoElement === '::after');
+  a.pause(); a.currentTime = t;
+  const position = getComputedStyle(b, '::after').backgroundPosition; a.play(); return position; }"""
+
+
+def test_the_shimmer_runs_left_to_right_in_the_theme_colour_and_stops_while_extracting(
+        admin_live_server, chromium_executable, wired_mongo, extract_env):
+    """במצב רגיל פס של אור עובר על הכפתור בלולאה, משמאל לימין, כמו ב-``command-button`` של finesse. ב-
+    ``background-position`` באחוזים, תמונה רחבה מהקופסה זזה ימינה כשהאחוז יורד — ולכן האחוז יורד לאורך הסבב.
+    הצבע נגזר מ-``--primary`` של הערכה: שינוי שלו לבד משנה את הפס. בזמן חילוץ אין נצנוץ, וכשהחילוץ נגמר הוא חוזר.
+    """
+    search, extract = DocsApi((200, ok_response())), DocsApi(None)
+    with extract_page(admin_live_server, chromium_executable, search, extract) as page:
+        search_docs(page, "נצנוץ")
+        wait_rendered(page)
+        idle = page.evaluate(INVITE_JS)
+        positions = [float(page.evaluate(INVITE_AT_JS, t).split("%")[0]) for t in (0, 700, 1400, 2100)]
+        page.evaluate(SET_THEME_JS, ["custom", LIGHT_IMPORTED])
+        light = page.evaluate(INVITE_JS)["image"]
+        page.evaluate(SET_THEME_JS, ["custom", LIGHT_IMPORTED.replace("--primary:#8a5a44", "--primary:#2f6f3e")])
+        other_primary = page.evaluate(INVITE_JS)["image"]
+        page.evaluate(SET_THEME_JS, ["dark", None])
+        page.click('[data-docs-extract]')
+        running = page.evaluate(INVITE_JS)
+        extract.release(200, FOUND)
+        back_js = f"() => {{ const s = ({INVITE_JS})(); return s.state === 'running' ? {{ok: true, ...s}} : s; }}"
+        back = poll(page, back_js, "הנצנוץ חזר")
+
+    assert (idle["name"], idle["state"]) == ("docsExtractInvite", "running"), idle
+    assert positions == sorted(positions, reverse=True) and len(set(positions)) == 4, positions
+    assert light != other_primary, (light, other_primary)
+    assert (running["content"], running["name"]) == ("none", None), running
+    assert back["name"] == "docsExtractInvite", back
+
+
+#: התנועה של הכפתור עצמו (בלי ``transition`` של CSS ובלי הנצנוץ): שינוי הרוחב, הקפיצה, ו"מחלץ" — האם הוא כבר זז.
+MOTION_JS = """() => { const b = document.querySelector('[data-docs-extract]');
+  const own = document.getAnimations().filter((a) => a.effect && a.effect.target === b && !a.effect.pseudoElement
+                                                && !(a instanceof CSSTransition));
+  const frames = (a) => a.effect.getKeyframes();
+  const size = own.find((a) => frames(a).some((k) => 'minWidth' in k || 'width' in k));
+  const press = own.find((a) => frames(a).some((k) => 'transform' in k));
+  const label = b.querySelector('.docs-extract-label');
+  return {
+    running: b.classList.contains('is-running'), thinking: b.classList.contains('is-thinking'),
+    size: size ? { prop: 'minWidth' in frames(size)[0] ? 'minWidth' : 'width',
+                   frames: frames(size).map((k) => parseFloat(k.minWidth || k.width)),
+                   duration: size.effect.getTiming().duration } : null,
+    press: press ? { frames: frames(press).map((k) => k.transform),
+                     duration: press.effect.getTiming().duration } : null,
+    labelMoves: !!label && getComputedStyle(label).animationName !== 'none',
+    width: b.offsetWidth, minWidth: getComputedStyle(b).minWidth, style: b.getAttribute('style'),
+    thinkingAt: window.__thinkingAt === undefined ? null : window.__thinkingAt,
+    sizeDoneAt: window.__sizeDoneAt === undefined ? null : window.__sizeDoneAt,
+  }; }"""
+
+#: רושם את הרגע (בשעון של האנימציות) שבו ``is-thinking`` נוסף לכפתור.
+WATCH_THINKING_JS = """() => { const b = document.querySelector('[data-docs-extract]'); window.__thinkingAt = null;
+  new MutationObserver(() => { if (window.__thinkingAt === null && b.classList.contains('is-thinking'))
+    window.__thinkingAt = document.timeline.currentTime; }).observe(b, { attributes: true }); }"""
+
+#: רושם את הרגע שבו אנימציית הרוחב שרצה עכשיו על הכפתור נגמרה. ``startTime`` עוד ``null`` מיד אחרי הלחיצה (האנימציה
+#: ממתינה לפריים הראשון), ולכן נמדד הסיום עצמו.
+WATCH_SIZE_JS = """() => { const b = document.querySelector('[data-docs-extract]'); window.__sizeDoneAt = null;
+  const size = document.getAnimations().find((a) => a.effect && a.effect.target === b && !a.effect.pseudoElement
+    && a.effect.getKeyframes().some((k) => 'minWidth' in k || 'width' in k));
+  if (size) size.finished.then(() => { window.__sizeDoneAt = document.timeline.currentTime; }, () => {}); }"""
+
+QUIET_JS = f"() => {{ const s = ({MOTION_JS})(); return !s.size && !s.press ? {{ok: true, ...s}} : s; }}"
+
+
+def test_a_click_shrinks_the_button_to_the_running_label_and_the_thinking_starts_after_it(
+        admin_live_server, chromium_executable, wired_mongo, extract_env):
+    """בלחיצה הכפתור מתכווץ לרוחב של "מחלץ" (``morph-popover``) וקופץ (``command-button``), ו"מחלץ" מתחיל לזוז רק
+    כשהכיווץ נגמר. כשהחילוץ נגמר הכפתור מתרחב בחזרה לרוחב שהיה לו, ושום סגנון לא נשאר עליו.
+
+    התזמונים נקראים מ-``AnimUtils.MOTION`` ולא מוקלדים כאן. הכיווץ מונפש ב-``min-width`` וההרחבה ב-``width``
+    (``animateSize`` ב-``utils/animations.js``).
+    """
+    search, extract = DocsApi((200, ok_response())), DocsApi(None)
+    with extract_page(admin_live_server, chromium_executable, search, extract) as page:
+        search_docs(page, "תנועה")
+        wait_rendered(page)
+        motion = page.evaluate("() => window.AnimUtils.MOTION")
+        before = page.evaluate(MOTION_JS)
+        page.evaluate(WATCH_THINKING_JS)
+        page.click('[data-docs-extract]')
+        clicked = page.evaluate(MOTION_JS)
+        page.evaluate(WATCH_SIZE_JS)
+        thinking = poll(page, f"() => {{ const s = ({MOTION_JS})(); return s.thinking ? {{ok: true, ...s}} : s; }}",
+                        "\"מחלץ\" התחיל לזוז")
+        extract.release(200, FOUND)
+        poll(page, f"() => {{ const s = ({MOTION_JS})(); return !s.running ? {{ok: true}} : s; }}", "החילוץ נגמר")
+        growing = page.evaluate(MOTION_JS)
+        done = poll(page, QUIET_JS, "התנועה נגמרה")
+
+    assert not before["running"] and before["size"] is None and before["press"] is None, before
+    assert clicked["running"] and not clicked["thinking"] and not clicked["labelMoves"], clicked
+    size, press = clicked["size"], clicked["press"]
+    assert size["prop"] == "minWidth" and size["duration"] == motion["extractMorph"]["duration"], size
+    assert abs(size["frames"][0] - before["width"]) < 1 and size["frames"][1] < size["frames"][0] - 40, (size, before)
+    assert press["duration"] == motion["extractPress"]["duration"], press
+    assert f"scale({motion['extractPress']['scale']})" in press["frames"], press
+    assert thinking["labelMoves"], thinking
+    assert thinking["sizeDoneAt"] is not None and thinking["thinkingAt"] >= thinking["sizeDoneAt"], thinking
+    assert growing["size"]["prop"] == "width" and not growing["thinking"], growing
+    assert abs(done["width"] - before["width"]) < 1 and done["minWidth"] == "auto" and done["style"] is None, done
+
+
+def test_an_extract_that_ends_during_the_press_grows_back_to_the_real_width(
+        admin_live_server, chromium_executable, wired_mongo, extract_env):
+    """חילוץ שנגמר בזמן הקפיצה — למשל כשל מהיר. ``animateWidth`` מודד ב-``getBoundingClientRect``, שכולל את ה-``scale``
+    של הקפיצה, ולכן הקפיצה מבוטלת לפני ההרחבה. בלי הביטול, ההרחבה הייתה מכוונת לרוחב מוגדל, וקופצת בסוף לרוחב האמיתי.
+    """
+    body = {"ok": False, "error": "extract_failed"}
+    search, extract = DocsApi((200, ok_response())), DocsApi(None)
+    with extract_page(admin_live_server, chromium_executable, search, extract) as page:
+        search_docs(page, "מהיר")
+        wait_rendered(page)
+        before = page.evaluate(MOTION_JS)
+        page.click('[data-docs-extract]')
+        # הכפתור כבר התכווץ, והקפיצה עוד מחזיקה אותו מוגדל: בלי הכיווץ אין ממה להתרחב, ובלי הקפיצה אין מה לבטל.
+        shrunk = f"""() => {{ const s = ({MOTION_JS})();
+          return s.press && s.width < {before['width']} - 40 ? {{ok: true}} : s; }}"""
+        poll(page, shrunk, "הכפתור התכווץ והקפיצה עוד רצה")
+        extract.release(502, body)
+        growing = poll(page, f"() => {{ const s = ({MOTION_JS})(); return !s.running ? {{ok: true, ...s}} : s; }}",
+                       "החילוץ נגמר")
+        done = poll(page, QUIET_JS, "התנועה נגמרה")
+
+    assert growing["press"] is None, growing
+    assert growing["size"]["prop"] == "width", growing
+    assert abs(growing["size"]["frames"][-1] - before["width"]) < 1, (growing["size"], before["width"])
+    assert abs(done["width"] - before["width"]) < 1, (done, before)
+
+
+#: אנימציות של ``Element.animate`` על הכפתור ועל התוכן שלו — בלי ``transition`` ובלי ``animation`` של CSS.
+SCRIPTED_JS = """() => { const b = document.querySelector('[data-docs-extract]');
+  return document.getAnimations().filter((a) => a.effect && a.effect.target
+    && (a.effect.target === b || b.contains(a.effect.target))
+    && !(a instanceof CSSTransition) && !(a instanceof CSSAnimation)).length; }"""
+
+
+def test_reduced_motion_gets_the_same_states_without_shimmer_shrink_press_or_thinking_motion(
+        admin_live_server, chromium_executable, wired_mongo, extract_env):
+    """מי שביקש פחות תנועה מקבל את אותם מצבים — "מחלץ", הכפתור המושבת, והחזרה — בלי נצנוץ, בלי כיווץ, בלי קפיצה, ובלי
+    השימר והנקודות של "מחלץ". ``is-thinking`` נוסף מיד, כי אין כיווץ לחכות לו."""
+    search, extract = DocsApi((200, ok_response())), DocsApi(None)
+    with extract_page(admin_live_server, chromium_executable, search, extract) as page:
+        page.emulate_media(reduced_motion="reduce")
+        search_docs(page, "פחות תנועה")
+        wait_rendered(page)
+        idle = page.evaluate(INVITE_JS)
+        page.click('[data-docs-extract]')
+        clicked = page.evaluate(MOTION_JS)
+        scripted = page.evaluate(SCRIPTED_JS)
+        extract.release(200, FOUND)
+        poll(page, f"() => {{ const s = ({MOTION_JS})(); return !s.running ? {{ok: true}} : s; }}", "החילוץ נגמר")
+        after = page.evaluate(INVITE_JS)
+        scripted_after = page.evaluate(SCRIPTED_JS)
+
+    assert (idle["content"], idle["name"]) == ("none", None), idle
+    assert clicked["running"] and clicked["thinking"] and not clicked["labelMoves"], clicked
+    assert clicked["size"] is None and clicked["press"] is None and scripted == 0, (clicked, scripted)
+    assert (after["content"], after["name"], scripted_after) == ("none", None, 0), (after, scripted_after)
+
+
+def test_on_a_narrow_phone_the_button_stays_on_one_line(admin_live_server, chromium_executable, wired_mongo,
+                                                        extract_env):
+    """"בקשו מהסוכן לחלץ" ארוך בהרבה מ"חלץ". בטלפון צר הכפתור נשאר בשורה אחת, בגובה של "לוחות פתקים", ובלי גלילה לרוחב.
+    ``white-space: nowrap`` של ``.btn`` (``base.html``) הוא שמחזיק את השורה."""
+    search = DocsApi((200, ok_response()))
+    with files_page(admin_live_server, chromium_executable, search, viewport={"width": 320, "height": 700}) as page:
+        search_docs(page, "טלפון")
+        wait_rendered(page)
+        state = page.evaluate("""(boards) => { const b = document.querySelector('[data-docs-extract]');
+          const text = b.querySelector('span'); const r = b.getBoundingClientRect();
+          return { lines: text.getClientRects().length, height: r.height, left: r.left, right: r.right,
+                   boards: document.querySelector(boards).getBoundingClientRect().height,
+                   overflow: b.scrollWidth > b.clientWidth,
+                   pageScroll: document.documentElement.scrollWidth > window.innerWidth }; }""", BOARDS_BUTTON)
+
+    assert state["lines"] == 1 and not state["overflow"], state
+    assert abs(state["height"] - state["boards"]) < 0.5, state
+    assert state["left"] >= 0 and state["right"] <= 320 and not state["pageScroll"], state
