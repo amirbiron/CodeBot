@@ -48,8 +48,8 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
-    # הבדיקה שאחרי הפריסה (check-docs-index) רצה רק כשהייצוא הצליח: בלי הקובץ אין לאינדקס ממה להתעדכן,
-    # וכשל הייצוא כבר מתריע בעצמו. outcome ולא conclusion — הצעד רץ עם continue-on-error.
+    # הבדיקה של האינדקס אחרי פריסה מוצלחת (check-docs-index) רצה רק כשהייצוא הצליח: בלי הקובץ אין לאינדקס ממה
+    # להתעדכן, וכשל הייצוא כבר מתריע בעצמו. outcome ולא conclusion — הצעד רץ עם continue-on-error.
     outputs:
       sections_export: ${{ steps.export_sections.outcome }}
 
@@ -310,13 +310,24 @@ jobs:
 
   # אחרי הפריסה: האם אינדקס החיפוש בתיעוד בוובאפ הגיע לקומיט שנפרס — ואם לא, בקשת המעבר נשלחת שוב, ובסוף
   # התראה לטלגרם (scripts/docs_index_check.py). ה-webhook של הפריסה נשלח פעם אחת, וכשהוא מגיע בזמן שהוובאפ
-  # עולה מחדש הוא הולך לאיבוד. רץ רק אחרי פריסה מוצלחת עם קובץ ייצוא; ריצה חדשה של ה-workflow על אותו ענף
-  # מבטלת אותו (concurrency למעלה), ולכן הוא אף פעם לא מתריע על פריסה שכבר הוחלפה.
-  # צריך שני ערכים ב-GitHub: המשתנה WEBAPP_URL והסוד CODEBOT_WEBHOOK_SECRET (= GITHUB_WEBHOOK_SECRET בוובאפ).
+  # עולה מחדש הוא הולך לאיבוד. צריך שני ערכים ב-GitHub: המשתנה WEBAPP_URL והסוד CODEBOT_WEBHOOK_SECRET
+  # (= GITHUB_WEBHOOK_SECRET בוובאפ).
+  #
+  # רץ בשני מצבים, וה-if נוקב בשניהם במפורש:
+  # - הפריסה הצליחה וקובץ הייצוא נכתב — מריץ את הבדיקה.
+  # - הפריסה נכשלה — מתריע מיד, בלי הבדיקה, כי אין טעם לחכות לקומיט שלא נפרס. עד 29.11.2026 השומר דולג כשהפריסה
+  #   נכשלה, ופריסה שנכשלה ב-28.11.2026 השאירה את האינדקס מאחור בלי שום התראה.
+  # למה כך: בלי פונקציית מצב ב-if, GitHub מוסיף success() בעצמו, וג'וב שאחד מה-needs שלו נכשל או דולג — מדולג
+  # (expressions, "Status check functions"; workflow-syntax, jobs.<job_id>.needs). !cancelled() מבטל את התוספת, ולכן
+  # התוצאה של deploy-docs נבדקת ב-'success' וב-'failure' ולא "כל מה שאינו success": הפריסה מדולגת בכוונה ברוב
+  # הריצות (למשל ב-PR ובענף שאינו main — ה-if שלה), ושם התוצאה היא 'skipped'. בלי הבדיקה המפורשת השומר היה רץ בכל
+  # PR ומחכה לקומיט שלא נפרס. ‏!cancelled() ולא always(): ריצה חדשה של ה-workflow על אותו ענף מבטלת את הישנה
+  # (concurrency למעלה), ולכן השומר אף פעם לא מתריע על פריסה שכבר הוחלפה. tests/test_docs_pipeline_alerts.py
+  # מעריך את התנאים לכל מצב.
   check-docs-index:
     name: 🔎 Docs search index caught up
     needs: [build-docs, deploy-docs]
-    if: ${{ needs.build-docs.outputs.sections_export == 'success' }}
+    if: ${{ !cancelled() && (needs.deploy-docs.result == 'failure' || (needs.deploy-docs.result == 'success' && needs.build-docs.outputs.sections_export == 'success')) }}
     runs-on: ubuntu-24.04
     # מעל DEADLINE_SECONDS של הסקריפט, עם מרווח להכנת הג'וב. tests/test_docs_index_check.py בודק את היחס.
     timeout-minutes: 40
@@ -328,13 +339,28 @@ jobs:
       with:
         fetch-depth: 1
 
+    # אחרי ה-checkout, כי הפעולה ששולחת לטלגרם נמצאת בריפו.
+    - name: 📨 Alert Telegram that the docs deployment failed
+      if: ${{ needs.deploy-docs.result == 'failure' }}
+      continue-on-error: true
+      uses: ./.github/actions/telegram-message
+      with:
+        bot-token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        chat-id: ${{ secrets.TELEGRAM_CHAT_ID }}
+        text: |
+          ⚠️ הפריסה של אתר התיעוד ל-GitHub Pages נכשלה, ולכן אינדקס החיפוש בתיעוד לא יתעדכן ל-${{ github.sha }}.
+          כדי לפרוס, מריצים שוב (Re-run) את הריצה הזו:
+          ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
     - name: 🐍 Setup Python ${{ env.PYTHON_VERSION }}
+      if: ${{ needs.deploy-docs.result == 'success' }}
       uses: actions/setup-python@v5
       with:
         python-version: ${{ env.PYTHON_VERSION }}
 
     - name: 🔎 Wait for the docs index to reach this commit
       id: check
+      if: ${{ needs.deploy-docs.result == 'success' }}
       env:
         WEBAPP_URL: ${{ vars.WEBAPP_URL }}
         CODEBOT_WEBHOOK_SECRET: ${{ secrets.CODEBOT_WEBHOOK_SECRET }}
@@ -396,15 +422,33 @@ jobs:
             echo '```' >> $GITHUB_STEP_SUMMARY
           fi
 
+  # כשל בבנייה של main — ב-sphinx או בכל צעד אחר של build-docs. הפריסה והשומר שאחריה מדולגים כשהבנייה נכשלת,
+  # ולכן ההתראה לטלגרם על הכשל הזה נשלחת מכאן. עד 29.11.2026 נפתח כאן רק אישו, בלי התראה.
   notify-failure:
     name: 📢 Notify on Failure
     needs: [build-docs]
-    if: failure()
+    if: ${{ failure() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
-    
+
     steps:
+    # הפעולה ששולחת לטלגרם נמצאת בריפו.
+    - name: 📥 Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 1
+
+    # לפני האישו, כדי שכשל ביצירת האישו לא ידלג על ההתראה.
+    - name: 📨 Alert Telegram that the docs build failed
+      continue-on-error: true
+      uses: ./.github/actions/telegram-message
+      with:
+        bot-token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        chat-id: ${{ secrets.TELEGRAM_CHAT_ID }}
+        text: |
+          ❌ הבנייה של אתר התיעוד ב-main נכשלה, ולכן הריצה הזו לא פורסת את האתר, ואינדקס החיפוש בתיעוד לא יתעדכן ל-${{ github.sha }}.
+          ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
     - name: 📢 Create issue for documentation failure
-      if: github.ref == 'refs/heads/main'
       uses: actions/github-script@v7
       with:
         script: |
