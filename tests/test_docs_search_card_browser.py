@@ -588,6 +588,9 @@ FOUND = {
     "section": {key: value for key, value in RESULTS[1].items() if key not in ("markdown", "score")},
 }
 
+#: כשל שאולי יעבור, כמו שהשרת עונה עליו: ``retry`` אמת (``NO_RETRY_CODES`` ב-``services/docs_extract_service.py``).
+RETRYABLE_FAILURE = (429, {"ok": False, "error": "extract_quota", "retry": True})
+
 #: מה שמוצג מעל הכרטיסים: הכפתור, מצבו, והתוצאה — ואיפה הם ביחס לכרטיס הראשון.
 EXTRACT_STATE_JS = """() => {
   const bar = document.querySelector('[data-testid="docs-extract"]');
@@ -600,7 +603,7 @@ EXTRACT_STATE_JS = """() => {
     bar: true,
     above: !!card && bar.getBoundingClientRect().bottom <= card.getBoundingClientRect().top,
     button: button && button.textContent.trim(),
-    disabled: !!button && button.disabled,
+    disabled: !!button && button.getAttribute('aria-disabled') === 'true',
     running: !!button && button.classList.contains('is-running'),
     found: !!found,
     strong: found ? (found.querySelector('[data-docs-extract-body] strong') || {}).textContent || null : null,
@@ -652,8 +655,8 @@ def test_extract_sits_above_the_cards_is_disabled_while_it_runs_and_shows_the_qu
     assert extract.requests == [{"query": "איך מחלצים", "section_ids": [r["section_id"] for r in RESULTS]}]
     assert (after["strong"], after["title"], after["trail"]) == ("סעיף קצר", "אינדקס התיעוד", "חיפוש גלובלי"), after
     assert after["href"] == RESULTS[1]["url"] and "noopener" in after["rel"].split(), after
-    assert (after["disabled"], after["running"], after["button"], after["above"]) == (
-        False, False, EXTRACT_LABEL, True), after
+    # אחרי תשובה הכפתור יורד, והתשובה נשארת מעל הכרטיסים.
+    assert (after["button"], after["above"]) == (None, True), after
 
 
 @pytest.mark.parametrize("complete", [True, False], ids=["complete-index", "partial-index"])
@@ -668,11 +671,13 @@ def test_not_found_says_so_and_mentions_a_partial_index(
 
     assert "לא נמצא" in state["notFound"] and not state["found"], state
     assert ("ייתכן שחסרים" in state["notFound"]) is (not complete), state
+    assert state["button"] is None, state
 
 
 def test_a_failed_extract_names_the_code_and_what_is_missing(
         admin_live_server, chromium_executable, wired_mongo, extract_env):
-    body = {"ok": False, "error": "extract_misconfigured", "detail": "DOCS_EXTRACT_MODEL לא מוגדר"}
+    """הגדרות פגומות: ההודעה נוקבת בקוד ובמה שחסר, והכפתור יורד — ניסיון חוזר ייכשל באותו אופן (``retry`` שקר)."""
+    body = {"ok": False, "error": "extract_misconfigured", "detail": "DOCS_EXTRACT_MODEL לא מוגדר", "retry": False}
     search, extract = DocsApi((200, ok_response())), DocsApi((503, body))
     with extract_page(admin_live_server, chromium_executable, search, extract) as page:
         search_docs(page, "הגדרות")
@@ -681,7 +686,7 @@ def test_a_failed_extract_names_the_code_and_what_is_missing(
         state = poll(page, until(EXTRACT_STATE_JS, "problem", "no answer yet"), "הודעת כשל")
 
     assert "extract_misconfigured" in state["problem"] and "DOCS_EXTRACT_MODEL" in state["problem"], state
-    assert state["disabled"] is False, state
+    assert state["button"] is None, state
 
 
 def test_a_new_search_removes_the_extract_at_once_and_a_late_extract_answer_is_not_shown(
@@ -842,7 +847,8 @@ def test_the_shimmer_runs_left_to_right_in_the_theme_colour_and_stops_while_extr
         admin_live_server, chromium_executable, wired_mongo, extract_env):
     """במצב רגיל פס של אור עובר על הכפתור בלולאה, משמאל לימין, כמו ב-``command-button`` של finesse. ב-
     ``background-position`` באחוזים, תמונה רחבה מהקופסה זזה ימינה כשהאחוז יורד — ולכן האחוז יורד לאורך הסבב.
-    הצבע נגזר מ-``--primary`` של הערכה: שינוי שלו לבד משנה את הפס. בזמן חילוץ אין נצנוץ, וכשהחילוץ נגמר הוא חוזר.
+    הצבע נגזר מ-``--primary`` של הערכה: שינוי שלו לבד משנה את הפס. בזמן חילוץ אין נצנוץ, ואחרי כשל שאולי יעבור הוא
+    חוזר.
     """
     search, extract = DocsApi((200, ok_response())), DocsApi(None)
     with extract_page(admin_live_server, chromium_executable, search, extract) as page:
@@ -857,7 +863,7 @@ def test_the_shimmer_runs_left_to_right_in_the_theme_colour_and_stops_while_extr
         page.evaluate(SET_THEME_JS, ["dark", None])
         page.click('[data-docs-extract]')
         running = page.evaluate(INVITE_JS)
-        extract.release(200, FOUND)
+        extract.release(*RETRYABLE_FAILURE)
         back_js = f"() => {{ const s = ({INVITE_JS})(); return s.state === 'running' ? {{ok: true, ...s}} : s; }}"
         back = poll(page, back_js, "הנצנוץ חזר")
 
@@ -946,7 +952,7 @@ QUIET_JS = f"() => {{ const s = ({MOTION_JS})(); return !s.size && !s.press ? {{
 def test_a_click_shrinks_the_button_to_the_running_label_and_the_thinking_starts_after_it(
         admin_live_server, chromium_executable, wired_mongo, extract_env):
     """בלחיצה הכפתור מתכווץ לרוחב של "מחלץ" (``morph-popover``) וקופץ (``command-button``), ו"מחלץ" מתחיל לזוז רק
-    כשהכיווץ נגמר. כשהחילוץ נגמר הכפתור מתרחב בחזרה לרוחב שהיה לו, ושום סגנון לא נשאר עליו.
+    כשהכיווץ נגמר. אחרי כשל שאולי יעבור הכפתור מתרחב בחזרה לרוחב שהיה לו, ושום סגנון לא נשאר עליו.
 
     התזמונים נקראים מ-``AnimUtils.MOTION`` ולא מוקלדים כאן. הכיווץ מונפש ב-``min-width`` וההרחבה ב-``width``
     (``animateSize`` ב-``utils/animations.js``).
@@ -963,7 +969,7 @@ def test_a_click_shrinks_the_button_to_the_running_label_and_the_thinking_starts
         page.evaluate(WATCH_SIZE_JS)
         thinking = poll(page, f"() => {{ const s = ({MOTION_JS})(); return s.thinking ? {{ok: true, ...s}} : s; }}",
                         "\"מחלץ\" התחיל לזוז")
-        extract.release(200, FOUND)
+        extract.release(*RETRYABLE_FAILURE)
         poll(page, f"() => {{ const s = ({MOTION_JS})(); return !s.running ? {{ok: true}} : s; }}", "החילוץ נגמר")
         growing = page.evaluate(MOTION_JS)
         done = poll(page, QUIET_JS, "התנועה נגמרה")
@@ -986,7 +992,7 @@ def test_an_extract_that_ends_during_the_press_grows_back_to_the_real_width(
     """חילוץ שנגמר בזמן הקפיצה — למשל כשל מהיר. ``animateWidth`` מודד ב-``getBoundingClientRect``, שכולל את ה-``scale``
     של הקפיצה, ולכן הקפיצה מבוטלת לפני ההרחבה. בלי הביטול, ההרחבה הייתה מכוונת לרוחב מוגדל, וקופצת בסוף לרוחב האמיתי.
     """
-    body = {"ok": False, "error": "extract_failed"}
+    body = {"ok": False, "error": "extract_failed", "retry": True}
     search, extract = DocsApi((200, ok_response())), DocsApi(None)
     with extract_page(admin_live_server, chromium_executable, search, extract) as page:
         search_docs(page, "מהיר")
@@ -1017,8 +1023,8 @@ SCRIPTED_JS = """() => { const b = document.querySelector('[data-docs-extract]')
 
 def test_reduced_motion_gets_the_same_states_without_shimmer_shrink_press_or_thinking_motion(
         admin_live_server, chromium_executable, wired_mongo, extract_env):
-    """מי שביקש פחות תנועה מקבל את אותם מצבים — "מחלץ", הכפתור המושבת, והחזרה — בלי נצנוץ, בלי כיווץ, בלי קפיצה, ובלי
-    השימר והנקודות של "מחלץ". ``is-thinking`` נוסף מיד, כי אין כיווץ לחכות לו."""
+    """מי שביקש פחות תנועה מקבל את אותם מצבים — "מחלץ", הכפתור המושבת, והחזרה אחרי כשל שאולי יעבור — בלי נצנוץ, בלי
+    כיווץ, בלי קפיצה, ובלי השימר והנקודות של "מחלץ". ``is-thinking`` נוסף מיד, כי אין כיווץ לחכות לו."""
     search, extract = DocsApi((200, ok_response())), DocsApi(None)
     with extract_page(admin_live_server, chromium_executable, search, extract) as page:
         page.emulate_media(reduced_motion="reduce")
@@ -1028,7 +1034,7 @@ def test_reduced_motion_gets_the_same_states_without_shimmer_shrink_press_or_thi
         page.click('[data-docs-extract]')
         clicked = page.evaluate(MOTION_JS)
         scripted = page.evaluate(SCRIPTED_JS)
-        extract.release(200, FOUND)
+        extract.release(*RETRYABLE_FAILURE)
         poll(page, f"() => {{ const s = ({MOTION_JS})(); return !s.running ? {{ok: true}} : s; }}", "החילוץ נגמר")
         after = page.evaluate(INVITE_JS)
         scripted_after = page.evaluate(SCRIPTED_JS)
@@ -1057,3 +1063,167 @@ def test_on_a_narrow_phone_the_button_stays_on_one_line(admin_live_server, chrom
     assert state["lines"] == 1 and not state["overflow"], state
     assert abs(state["height"] - state["boards"]) < 0.5, state
     assert state["left"] >= 0 and state["right"] <= 320 and not state["pageScroll"], state
+
+
+# ---------------------------------------------------------------------------
+# מה קורה לכפתור כשהחילוץ נגמר
+# ---------------------------------------------------------------------------
+
+#: רושם, ברגע שהכפתור יוצא מהעמוד, את האנימציות שרצות על השורה שלו. הקיפול נוצר באותה פעולה שמוציאה את הכפתור
+#: (``animateHeight`` מריץ את ההוצאה בתוכה), ולכן הוא כבר קיים כשה-``MutationObserver`` רץ.
+WATCH_LEAVE_JS = """() => { const button = document.querySelector('[data-docs-extract]');
+  const row = button.parentElement; window.__left = null;
+  new MutationObserver(() => { if (window.__left === null && !button.isConnected) window.__left = {
+      folds: row.getAnimations().map((a) => ({ frames: a.effect.getKeyframes().map((k) => k.minHeight || null),
+                                               duration: a.effect.getTiming().duration })) }; })
+    .observe(row, { childList: true }); }"""
+
+#: אחרי שהחילוץ נגמר: האם הכפתור בעמוד ובאיזה מצב, האם התשובה מוצגת ומקבלת את הפוקוס, והשורה של הכפתור.
+AFTER_JS = """() => { const bar = document.querySelector('[data-testid="docs-extract"]');
+  const button = bar && bar.querySelector('[data-docs-extract]');
+  const box = bar && bar.querySelector('[data-docs-extract-result]');
+  const row = bar && bar.firstElementChild;
+  return { bar: !!bar, button: !!button, running: !!button && button.classList.contains('is-running'),
+           disabled: !!button && button.getAttribute('aria-disabled') === 'true',
+           label: button ? button.textContent.trim() : null,
+           focusOnButton: !!button && document.activeElement === button,
+           focusOnAnswer: !!box && document.activeElement === box, answerShown: !!box && !box.hidden,
+           rowHeight: row ? row.getBoundingClientRect().height : null,
+           rowStyle: row ? row.getAttribute('style') : null,
+           rowAnimations: row ? row.getAnimations().length : null, left: window.__left || null }; }"""
+
+
+def after_until(field: str, value: bool, waiting: str) -> str:
+    """ביטוי ל-``poll``: המצב של ``AFTER_JS`` כשהשדה ``field`` שווה ל-``value``."""
+    expected = "true" if value else "false"
+    return f"() => {{ const s = ({AFTER_JS})(); return s.{field} === {expected} ? {{ok: true, ...s}} : s; }}"
+
+
+@pytest.mark.parametrize("motion", ["full", "reduced"])
+def test_after_an_answer_the_button_leaves_its_row_folds_and_the_focus_moves_to_the_answer(
+        admin_live_server, chromium_executable, wired_mongo, extract_env, motion):
+    """אחרי "נמצא" הכפתור יורד: הנצנוץ שלו מזמין ללחוץ, ולחיצה כאן רק הייתה מריצה שוב את אותו חילוץ. השורה שלו
+    מתקפלת בקפיץ (``MOTION.extractCollapse``, התנועה של ``sidebar-collapse``) כך שהתשובה עולה למקומו, ובפחות תנועה היא
+    נעלמת בלי אנימציה. מי שהפעיל את הכפתור מהמקלדת לא נשאר עם פוקוס על כפתור שכבר לא בעמוד: הפוקוס עובר לתשובה."""
+    search, extract = DocsApi((200, ok_response())), DocsApi(None)
+    with extract_page(admin_live_server, chromium_executable, search, extract) as page:
+        if motion == "reduced":
+            page.emulate_media(reduced_motion="reduce")
+        search_docs(page, "תשובה")
+        wait_rendered(page)
+        collapse = page.evaluate("() => window.AnimUtils.MOTION.extractCollapse")
+        page.evaluate(WATCH_LEAVE_JS)
+        page.focus('[data-docs-extract]')
+        page.keyboard.press("Enter")
+        poll(page, until(EXTRACT_STATE_JS, "running", "not running yet"), "החילוץ רץ")
+        extract.release(200, FOUND)
+        left = poll(page, after_until("button", False, "הכפתור עוד בעמוד"), "הכפתור ירד")
+        folded = f"() => {{ const s = ({AFTER_JS})(); return s.rowAnimations === 0 ? {{ok: true, ...s}} : s; }}"
+        done = poll(page, folded, "הקיפול נגמר")
+
+    assert left["answerShown"] and left["focusOnAnswer"], left
+    folds = left["left"]["folds"]
+    if motion == "full":
+        assert len(folds) == 1 and folds[0]["duration"] == collapse["duration"], folds
+        assert folds[0]["frames"][0] != "0px" and folds[0]["frames"][-1] == "0px", folds
+    else:
+        assert folds == [], folds
+    assert done["rowHeight"] == 0 and done["rowStyle"] is None and done["focusOnAnswer"], done
+
+
+#: איך עונה ה-``extract`` בטסט הבא: JSON כמו של השרת (עם ``retry`` כמו שהוא נותן אותו), HTML של פרוקסי, או ניתוק.
+FAILURES = [
+    pytest.param(("json", 429, {"ok": False, "error": "extract_quota", "retry": True}), True, id="quota"),
+    pytest.param(("json", 503, {"ok": False, "error": "extract_misconfigured", "retry": False}), False,
+                 id="misconfigured"),
+    pytest.param(("json", 409, {"ok": False, "error": "sections_gone", "retry": False}), False, id="sections-gone"),
+    pytest.param(("html", 502, "<html><body>Bad Gateway</body></html>"), True, id="not-json"),
+    pytest.param(("abort", None, None), True, id="network"),
+]
+
+
+@pytest.mark.parametrize("answer,stays", FAILURES)
+def test_after_a_failure_the_button_stays_only_when_trying_again_can_help(
+        admin_live_server, chromium_executable, wired_mongo, extract_env, answer, stays):
+    """כשל שאולי יעבור — מגבלת קצב, תשובה שאינה JSON מפרוקסי, ניתוק רשת — משאיר את הכפתור: הוא חוזר למצבו, והנצנוץ
+    איתו, כהזמנה לנסות שוב. כשל שניסיון חוזר ייכשל בו שוב באותו אופן (``retry: false`` מהשרת) מוריד אותו. בשני המקרים
+    ההודעה שמסבירה מה קרה מוצגת.
+
+    הכפתור מופעל מהמקלדת, והפוקוס לא נופל לראש העמוד: כשהכפתור נשאר הוא עדיין עליו — בזמן ריצה הכפתור ``aria-disabled``
+    ולא ``disabled``, שהיה מעביר את הפוקוס ל-``body`` כבר בלחיצה — וכשהכפתור יורד, הפוקוס עובר להודעה."""
+    kind, status, body = answer
+
+    def handle(route):
+        if kind == "abort":
+            route.abort()
+        elif kind == "html":
+            route.fulfill(status=status, content_type="text/html", body=body)
+        else:
+            route.fulfill(status=status, content_type="application/json", body=json.dumps(body))
+
+    search = DocsApi((200, ok_response()))
+    with files_page(admin_live_server, chromium_executable, search) as page:
+        page.route(re.compile(r".*/api/search/docs/extract$"), handle)
+        search_docs(page, "כשל")
+        wait_rendered(page)
+        page.focus('[data-docs-extract]')
+        page.keyboard.press("Enter")
+        problem = poll(page, until(EXTRACT_STATE_JS, "problem", "no answer yet"), "הודעת כשל")
+        settled = poll(page, after_until("running", False, "עוד רץ"), "החילוץ נגמר")
+        invite = page.evaluate(INVITE_JS) if settled["button"] else None
+
+    assert problem["problem"], problem
+    assert settled["button"] is stays, settled
+    if stays:
+        assert (settled["disabled"], settled["label"]) == (False, EXTRACT_LABEL), settled
+        assert invite["name"] == "docsExtractInvite", invite
+        assert settled["focusOnButton"], settled
+    else:
+        assert settled["focusOnAnswer"], settled
+
+
+def test_a_new_search_after_an_answer_brings_the_button_back(
+        admin_live_server, chromium_executable, wired_mongo, extract_env):
+    """הכפתור שירד אחרי תשובה חוזר עם החיפוש הבא, בתנאים הרגילים — יש תוצאות וההגדרות של החילוץ קיימות — והתשובה
+    הקודמת לא נשארת."""
+    search, extract = DocsApi((200, ok_response()), (200, ok_response())), DocsApi((200, FOUND))
+    with extract_page(admin_live_server, chromium_executable, search, extract) as page:
+        search_docs(page, "ראשון")
+        wait_rendered(page)
+        page.click('[data-docs-extract]')
+        poll(page, after_until("button", False, "הכפתור עוד בעמוד"), "הכפתור ירד")
+        page.fill("#globalSearchInput", "שני")
+        page.press("#globalSearchInput", "Enter")
+        back = poll(page, after_until("button", True, "אין כפתור"), "הכפתור חזר")
+        state = page.evaluate(EXTRACT_STATE_JS)
+        invite = page.evaluate(INVITE_JS)
+
+    assert [r["query"] for r in search.requests] == ["ראשון", "שני"]
+    assert (back["label"], back["disabled"], back["answerShown"]) == (EXTRACT_LABEL, False, False), back
+    assert not state["found"] and invite["name"] == "docsExtractInvite", (state, invite)
+
+
+def test_a_late_answer_of_an_old_search_leaves_the_button_of_the_new_search_alone(
+        admin_live_server, chromium_executable, wired_mongo, extract_env):
+    """החילוץ של החיפוש הקודם נתקע, ובינתיים החיפוש החדש כבר הציג כפתור משלו. כשהתשובה הישנה — "נמצא" — מגיעה, היא לא
+    מורידה את הכפתור החדש ולא מוצגת: היא שייכת לכפתור שכבר לא בעמוד."""
+    search, extract = DocsApi((200, ok_response()), (200, ok_response())), DocsApi(None)
+    with extract_page(admin_live_server, chromium_executable, search, extract) as page:
+        search_docs(page, "ישן")
+        wait_rendered(page)
+        page.click('[data-docs-extract]')
+        poll(page, until(EXTRACT_STATE_JS, "running", "not running yet"), "החילוץ רץ")
+        page.fill("#globalSearchInput", "חדש")
+        page.press("#globalSearchInput", "Enter")
+        poll(page, f"() => {{ const s = ({AFTER_JS})(); return s.button && !s.running ? {{ok: true}} : s; }}",
+             "הכפתור של החיפוש החדש")
+        with page.expect_event("requestfinished", lambda request: request.url.endswith("/api/search/docs/extract")):
+            extract.release(200, FOUND)
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline:
+            state = page.evaluate(AFTER_JS)
+            shown = page.evaluate(EXTRACT_STATE_JS)
+            assert state["button"] and not state["running"] and not shown["found"], (state, shown)
+            time.sleep(0.1)
+
+    assert (state["label"], state["disabled"]) == (EXTRACT_LABEL, False), state

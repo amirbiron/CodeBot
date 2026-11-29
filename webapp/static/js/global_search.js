@@ -723,7 +723,7 @@
             DOCS_EXTRACT_IDLE_HTML +
           '</button>' +
         '</div>' +
-        '<div class="docs-extract-result" data-docs-extract-result hidden></div>' +
+        '<div class="docs-extract-result" data-docs-extract-result tabindex="-1" hidden></div>' +
       '</div>';
   }
 
@@ -735,8 +735,12 @@
   // הקפיצה בלחיצה שרצה עכשיו על הכפתור, כדי שהחזרה בסוף החילוץ תבטל אותה לפני שהיא מודדת רוחב.
   const docsExtractPresses = new WeakMap();
 
-  // בזמן ריצה הכפתור מושבת, ובמקום "בקשו מהסוכן לחלץ" מופיע "מחלץ". המצב — ``disabled``, ``is-running``, ``aria-busy``
-  // והתוכן — מתחלף מיד, והתנועה היא שכבה מעליו (הכללים של ``AnimUtils`` ב-``utils/animations.js``):
+  // בזמן ריצה הכפתור מושבת, ובמקום "בקשו מהסוכן לחלץ" מופיע "מחלץ". המצב — ``aria-disabled``, ``is-running``,
+  // ``aria-busy`` והתוכן — מתחלף מיד, והתנועה היא שכבה מעליו (הכללים של ``AnimUtils`` ב-``utils/animations.js``):
+  // - **``aria-disabled`` ולא ``disabled``.** כפתור ``disabled`` שהפוקוס עליו מאבד אותו ל-``body`` (ב-HTML, "focus
+  //   fixup"; נמדד בכרומיום 158: מיד עם תחילת הריצה), ומי שהפעיל אותו מהמקלדת היה נזרק לראש העמוד כבר בלחיצה. כך
+  //   הפוקוס נשאר עליו: אחרי כשל שאולי יעבור הוא עדיין שם, ואחרי תשובה הוא עובר לתשובה (``retireDocsExtract``). לחיצה
+  //   בזמן ריצה נעצרת ב-``performDocsExtract``, לפי ``is-running``.
   // - הרוחב עובר לרוחב של התוכן החדש ב-``animateWidth``, כמו ``morph-popover`` של finesse, והתוכן מופיע בהדרגה.
   //   ``clip``: בהרחבה בחזרה התוכן הרחב כבר בפנים, והקופסה עוד צרה.
   // - בלחיצה הכפתור גם קופץ (``pressDocsExtract``). ``animateWidth`` מודד ב-``getBoundingClientRect``, שכולל את ה-``scale``
@@ -750,7 +754,8 @@
       press.cancel();
       docsExtractPresses.delete(button);
     }
-    button.disabled = running;
+    if (running) button.setAttribute('aria-disabled', 'true');
+    else button.removeAttribute('aria-disabled');
     button.classList.toggle('is-running', running);
     button.classList.remove('is-thinking');
     button.setAttribute('aria-busy', running ? 'true' : 'false');
@@ -798,7 +803,7 @@
     const extractUrl = option ? (option.dataset.extractUrl || '') : '';
     const bar = button.closest('[data-docs-extract-bar]');
     const box = bar ? bar.querySelector('[data-docs-extract-result]') : null;
-    if (!context || !extractUrl || !box || button.disabled) return;
+    if (!context || !extractUrl || !box || button.classList.contains('is-running')) return;
     // החילוץ שייך לחיפוש שמוצג עכשיו. חיפוש חדש מקדם את ``searchSeq`` ומוריד את הכפתור, ותשובה שמגיעה אחריו
     // לא מוצגת.
     const seq = searchSeq;
@@ -816,6 +821,7 @@
         signal: AbortSignal.timeout(DOCS_EXTRACT_DEADLINE_MS)
       });
       if (res.status === 401 || res.redirected) {
+        if (seq === searchSeq) setDocsExtractRunning(button, false);
         window.location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search + location.hash);
         return;
       }
@@ -827,16 +833,18 @@
       console.warn('docs extract failed', err);
       // ``AbortSignal.timeout`` מבטל עם ``DOMException`` בשם ``TimeoutError``, כמו בחיפוש.
       showDocsExtractProblem(box, err && err.name === 'TimeoutError' ? 'timeout' : 'network', '');
+      endDocsExtract(button, box, true);
       return;
-    } finally {
-      // הכפתור חוזר רק אם הוא עדיין של החיפוש שמוצג; אחרי חיפוש חדש הוא כבר לא בעמוד.
-      if (seq === searchSeq) setDocsExtractRunning(button, false);
     }
+    // אחרי חיפוש חדש הכפתור והתיבה כבר לא בעמוד, ומה שנשאר לעשות שייך לחיפוש הקודם.
     if (seq !== searchSeq) return;
     if (!res.ok || !data || data.ok !== true || typeof data.found !== 'boolean') {
       const code = data && typeof data.error === 'string' ? data.error : 'http_' + res.status;
       const detail = data && typeof data.detail === 'string' ? data.detail : '';
       showDocsExtractProblem(box, code, detail);
+      // ``retry`` נקבע בשרת (``NO_RETRY_CODES`` ב-``services/docs_extract_service.py``). רק ``false`` מפורש מוריד את
+      // הכפתור: תשובה בלי השדה — ``admin_api_required``, או שרת ישן או פרוקסי שעונים בלי JSON — היא כשל שאולי יעבור.
+      endDocsExtract(button, box, !(data && data.retry === false));
       return;
     }
     if (!data.found) {
@@ -845,9 +853,47 @@
         (context.indexComplete ? '' : ' האינדקס לא מעודכן לפריסה האחרונה של האתר, וייתכן שחסרים בו סעיפים.') +
         '</div>';
       box.hidden = false;
+      endDocsExtract(button, box, false);
       return;
     }
-    await showDocsExtractFound(box, data, seq);
+    // הקטע מוצג לפני שהכפתור יורד, כדי שהשורה של הכפתור תתקפל והתשובה תעלה למקומו. הרינדור של המארקדאון אחר כך.
+    const quote = placeDocsExtractFound(box, data);
+    endDocsExtract(button, box, false);
+    const renderer = await loadDocsRenderer();
+    if (seq !== searchSeq) return;
+    const body = box.querySelector('[data-docs-extract-body]');
+    if (body) await renderDocsMarkdown(body, quote, 'docs-extract-', renderer);
+  }
+
+  // מה קורה לכפתור כשהחילוץ נגמר. אחרי "נמצא" ו"לא נמצא" — וגם אחרי כשל שניסיון חוזר לא יתקן — הכפתור יורד, והוא
+  // חוזר רק עם החיפוש הבא (``renderDocsResults`` בונה אותו מחדש): הנצנוץ שלו מזמין ללחוץ, ולחיצה כאן רק הייתה מריצה
+  // שוב את אותו חילוץ. אחרי כשל שאולי יעבור (``retry``) הכפתור חוזר למצבו, והנצנוץ איתו, כהזמנה לנסות שוב.
+  function endDocsExtract(button, box, retry){
+    if (retry) setDocsExtractRunning(button, false);
+    else retireDocsExtract(button, box);
+  }
+
+  // הכפתור יורד מהמסך, והשורה שלו מתקפלת בקפיץ — התנועה של ``sidebar-collapse`` מ-finesse (``MOTION.extractCollapse``)
+  // — כך שהתשובה שמתחתיה עולה למקומו ולא קופצת. הכפתור יוצא מהעמוד מיד (``animateHeight`` מריץ את ההוצאה בתוכה), והקיפול
+  // הוא רק השורה שנשארת ריקה. השורה היא ההורה של הכפתור, ולא לפי מחלקה: ``docs-extract-actions`` היא גם השורה של
+  // "פתח באתר התיעוד" בתוך התשובה. **פוקוס:** מי שהפעיל את הכפתור מהמקלדת נשאר עם הפוקוס על כפתור שכבר לא בעמוד, והדפדפן
+  // היה מחזיר אותו לראש העמוד; לכן הוא עובר לתיבת התשובה (``tabindex="-1"`` ב-``docsExtractBarHtml``).
+  function retireDocsExtract(button, box){
+    const AU = window.AnimUtils;
+    const row = button.parentElement;
+    const hadFocus = document.activeElement === button;
+    const press = docsExtractPresses.get(button);
+    if (press) {
+      press.cancel();
+      docsExtractPresses.delete(button);
+    }
+    const leave = function(){ button.remove(); };
+    if (row && AU && AU.animateHeight) {
+      AU.animateHeight(row, leave, Object.assign({ clip: true }, AU.MOTION.extractCollapse));
+    } else {
+      leave();
+    }
+    if (hadFocus) box.focus();
   }
 
   function showDocsExtractProblem(box, code, detail){
@@ -859,9 +905,10 @@
     box.hidden = false;
   }
 
-  // הקטע כמו שהמודל החזיר אותו, מרונדר כמו סעיף בכרטיס, עם השביל, הכותרת והקישור של הסעיף שממנו הוא נלקח
-  // (אותו ``url`` של הכרטיס, כולל הקפיצה לעדכון ביומן עדכונים).
-  async function showDocsExtractFound(box, data, seq){
+  // הקטע כמו שהמודל החזיר אותו, עם השביל, הכותרת והקישור של הסעיף שממנו הוא נלקח (אותו ``url`` של הכרטיס, כולל
+  // הקפיצה לעדכון ביומן עדכונים). כאן רק השלד והתיבה הגלויה; המארקדאון מרונדר כמו סעיף בכרטיס ב-``performDocsExtract``,
+  // שמקבל מכאן את הקטע.
+  function placeDocsExtractFound(box, data){
     const section = data.section && typeof data.section === 'object' ? data.section : {};
     const quote = typeof data.quote === 'string' ? data.quote : '';
     const heading = docsHeading(section);
@@ -877,10 +924,7 @@
         '<div class="docs-extract-actions">' + docsSiteLinkHtml(docsSiteUrl(section.url)) + '</div>' +
       '</div>';
     box.hidden = false;
-    const renderer = await loadDocsRenderer();
-    if (seq !== searchSeq) return;
-    const body = box.querySelector('[data-docs-extract-body]');
-    if (body) await renderDocsMarkdown(body, quote, 'docs-extract-', renderer);
+    return quote;
   }
 
   function getSelectedLanguages(){

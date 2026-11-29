@@ -7632,16 +7632,23 @@ def api_search_docs_extract():
     from services import docs_extract_service as docs_extract
     from services import docs_search_service as docs_search
 
+    # לכל כשל ``retry``: האם כדאי לנסות שוב על אותו חיפוש (``retry_makes_sense``). הדפדפן מוריד את הכפתור כשהוא
+    # שקר. ``_docs_index_json_body`` ו-``_docs_index_db`` משותפות לראוטים אחרים ובונות את התשובה בעצמן, ולכן הקוד
+    # נקרא מהתשובה שהן בנו ולא מוקלד כאן שוב. ``admin_api_required`` עונה לפני הראוט ובלי השדה — והדפדפן מתייחס
+    # לתשובה בלי ``retry`` כאל כשל שכדאי לנסות שוב.
+    def failed(payload, status):
+        return jsonify({**payload, 'retry': docs_extract.retry_makes_sense(payload['error'])}), status
+
     body, failure = _docs_index_json_body()
+    if failure is None:
+        db, failure = _docs_index_db()
     if failure is not None:
-        return failure
-    db, failure = _docs_index_db()
-    if failure is not None:
-        return failure
+        response, status = failure
+        return failed(response.get_json(), status)
     try:
         result = docs_extract.extract(db, body.get('query'), body.get('section_ids'))
     except docs_search.DocsSearchError as exc:
-        return jsonify(exc.payload()), exc.http_status
+        return failed(exc.payload(), exc.http_status)
     return jsonify({'ok': True, **result}), 200
 
 
