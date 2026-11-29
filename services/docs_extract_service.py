@@ -58,6 +58,27 @@ EXTRACT_DEADLINE_SECONDS = 60.0
 #: בלי חיתוך שקט.
 MAX_SECTIONS_BYTES = 2 * 291_577
 
+#: הקודים של כשל שניסיון חוזר על אותו חיפוש ייכשל בו שוב, באותו אופן: הגדרות חסרות או פגומות, שרת שלא רץ עם gevent,
+#: סעיפים שכבר אינם באינדקס או ארוכים מדי, ובקשה שאינה תקינה — המזהים, השאלה או הגוף. כשהחילוץ נכשל באחד מהם, התשובה
+#: אומרת ``retry: false`` (:func:`retry_makes_sense`, בראוט ``api_search_docs_extract``), והכפתור יורד מהמסך עד החיפוש
+#: הבא (``global_search.js``): הנצנוץ שלו מזמין ללחוץ, ולחיצה כאן רק הייתה מחזירה את אותו כשל.
+#: חלק מהקודים נקבעים מחוץ למודול: ``invalid_query``, ``empty_query`` ו-``query_too_long`` ב-``validated_query`` של
+#: ``services/docs_search_service.py``, ו-``json_required`` ו-``invalid_json`` ב-``_docs_index_json_body`` של
+#: ``webapp/app.py``. ``tests/test_docs_extract_service.py`` מוודא שכל קוד ברשימה הוא קוד שהשרת באמת מחזיר.
+NO_RETRY_CODES = frozenset({
+    "extract_not_configured",
+    "extract_misconfigured",
+    "extract_needs_gevent",
+    "sections_gone",
+    "sections_too_large",
+    "invalid_section_ids",
+    "invalid_query",
+    "empty_query",
+    "query_too_long",
+    "json_required",
+    "invalid_json",
+})
+
 #: האירוע שנשלח בסוף כל חילוץ, והתוצאות שלו (``docs/observability/events_catalog.rst``).
 EVENT = "docs_extract"
 OUTCOME_FOUND = "found"
@@ -92,6 +113,12 @@ def is_offered(environ: Mapping[str, str] = os.environ) -> bool:
     כשאף אחת מהן לא מוגדרת, לא."""
     endpoint, errors = load_settings(environ)
     return endpoint is not None or bool(errors)
+
+
+def retry_makes_sense(code: str) -> bool:
+    """האם כדאי לנסות שוב, על אותו חיפוש, חילוץ שנכשל בקוד ``code``. שקר רק לקודים של :data:`NO_RETRY_CODES`: כל קוד
+    אחר — זמן שנגמר, מגבלת קצב, מודל שלא ענה, מסד שלא זמין, וגם קוד שעוד לא קיים — הוא כשל שאפשר שיעבור."""
+    return code not in NO_RETRY_CODES
 
 
 def deadline_enforceable() -> bool:

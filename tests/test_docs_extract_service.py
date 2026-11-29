@@ -648,11 +648,14 @@ def test_the_route_answers_not_found(app):
     ],
 )
 def test_the_route_refuses_bad_input_with_json(app, request_kwargs, status, error):
+    """בקשה לא תקינה תיכשל שוב באותו אופן, ולכן ``retry`` שקר — גם כשהסירוב בא מ-``_docs_index_json_body``, שהראוט
+    חולק עם ראוטים אחרים."""
     app.login(1)
 
     response = app.client.post("/api/search/docs/extract", **request_kwargs)
 
     assert (response.status_code, response.get_json()["error"]) == (status, error)
+    assert response.get_json()["retry"] is False
     assert app.world.llm.calls == []
 
 
@@ -664,6 +667,7 @@ def test_the_route_says_when_the_extract_is_not_configured(app, monkeypatch):
     response = app.client.post("/api/search/docs/extract", json=_body(app.world))
 
     assert (response.status_code, response.get_json()["error"]) == (503, "extract_not_configured")
+    assert response.get_json()["retry"] is False
 
 
 def test_the_route_answers_503_without_a_database(app, monkeypatch):
@@ -673,3 +677,46 @@ def test_the_route_answers_503_without_a_database(app, monkeypatch):
     response = app.client.post("/api/search/docs/extract", json=_body(app.world))
 
     assert (response.status_code, response.get_json()["error"]) == (503, "database_unavailable")
+    assert response.get_json()["retry"] is True
+
+
+def test_a_provider_failure_says_it_is_worth_retrying(app):
+    """מגבלת קצב של הספק עשויה לעבור, ולכן ``retry`` אמת, והכפתור נשאר לניסיון נוסף."""
+    app.world.llm.error = openai.RateLimitError("quota", response=_response(429), body=None)
+    app.login(1)
+
+    response = app.client.post("/api/search/docs/extract", json=_body(app.world))
+
+    assert (response.status_code, response.get_json()["error"], response.get_json()["retry"]) == (
+        429, "extract_quota", True)
+
+
+def test_an_answer_carries_no_retry_field(app):
+    """``retry`` שייך רק לכשל: "נמצא" ו"לא נמצא" הן תשובות, והכפתור יורד אחריהן בכל מקרה."""
+    app.world.llm.content = json.dumps({"found": True, "section": 2, "quote": DEADLINE_QUOTE})
+    app.login(1)
+
+    found = app.client.post("/api/search/docs/extract", json=_body(app.world)).get_json()
+
+    assert "retry" not in found and found["found"] is True
+
+
+def test_every_code_that_says_no_retry_is_a_code_the_server_returns():
+    """``NO_RETRY_CODES`` היא רשימה של מחרוזות, וקוד שנכתב בה בטעות — או ששמו השתנה במקום שמחזיר אותו — היה הופך בשקט
+    לכשל "שכדאי לנסות שוב". לכן כל קוד ברשימה צריך להופיע כקוד שהשרת מחזיר: ``DocsSearchError("...")`` בשני
+    המודולים של החיפוש בתיעוד, או ``'error': '...'`` באחת משתי פונקציות העזר של הראוט ב-``webapp/app.py``."""
+    import inspect
+    import re
+
+    import webapp.app as wa
+
+    raised = set()
+    for module in (svc, docs_search):
+        raised |= set(re.findall(r'DocsSearchError\(\s*"([a-z_]+)"', inspect.getsource(module)))
+    for helper in (wa._docs_index_json_body, wa._docs_index_db):
+        raised |= set(re.findall(r"'error': '([a-z_]+)'", inspect.getsource(helper)))
+
+    assert svc.NO_RETRY_CODES <= raised, sorted(svc.NO_RETRY_CODES - raised)
+    for code in raised - svc.NO_RETRY_CODES:
+        assert svc.retry_makes_sense(code), code
+    assert svc.retry_makes_sense("a_code_that_does_not_exist_yet")
