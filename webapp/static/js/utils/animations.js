@@ -192,10 +192,13 @@
     // ``transition`` של Tailwind, שמשכו 150ms (``--default-transition-duration`` ב-tailwindcss 4.1.11, ו-``transitionDuration``
     // ב-3.4.17), ו-``setTimeout`` של 650ms שמחזיר את היעד ל-1 — כלומר 650 ועוד 150 של הירידה. ``easing`` חל על כל אחד
     // מהשלבים, ולא על האנימציה כולה. ``extractMorph`` ו-``extractMorphContent`` — הכפתור מתכווץ לרוחב של "מחלץ" וחוזר,
-    // והתוכן מופיע בהדרגה: הערכים של ``morph`` ו-``morphContent`` (``morph-popover``).
+    // והתוכן מופיע בהדרגה: הערכים של ``morph`` ו-``morphContent`` (``morph-popover``). ``extractCollapse`` — כשהכפתור
+    // יורד מהמסך אחרי תשובה, השורה שלו מתקפלת: ``sidebar-collapse`` של finesse, ‏``.5s`` ו-``cubic-bezier(.2,1.3,.3,1)``,
+    // כמו ``noteFold`` ו-``groupFold``.
     extractPress: Object.freeze({ duration: 800, easing: 'cubic-bezier(.2, 1.6, .3, 1)', rise: 150, scale: 1.06 }),
     extractMorph: Object.freeze({ duration: 500, easing: 'cubic-bezier(.2, 1.35, .3, 1)' }),
     extractMorphContent: Object.freeze({ duration: 300, easing: 'ease', delay: 180 }),
+    extractCollapse: Object.freeze({ duration: 500, easing: 'cubic-bezier(.2, 1.3, .3, 1)' }),
   });
 
   /**
@@ -397,7 +400,10 @@
     if (running) running.cancel();
     mutate();
     const to = el.getBoundingClientRect()[axis];
-    if (!canAnimate(el) || !from || !to || Math.abs(to - from) < 1) return null;
+    // גודל 0 אחרי השינוי הוא קיפול עד הסוף — שורה שהתוכן היחיד שלה יצא (הכפתור "בקשו מהסוכן לחלץ") — והוא מונפש.
+    // מה שלא מונפש הוא אלמנט שאחרי השינוי לא מצויר בכלל (``display: none``, ``hidden``): אין לו קופסה
+    // (``getClientRects`` ריק), ואנימציה עליו לא הייתה נראית.
+    if (!canAnimate(el) || !from || !el.getClientRects().length || Math.abs(to - from) < 1) return null;
     const prop = to > from ? size.grow : size.shrink;
     const first = { [prop]: `${from}px` };
     const last = { [prop]: `${to}px` };

@@ -415,13 +415,16 @@
   animation:docsExtractInvite 2.8s linear infinite;
 }
 
-/* בזמן ריצה אין נצנוץ: "מחלץ" הוא התנועה. כשהחילוץ נגמר, ``is-running`` יורד והנצנוץ מתחיל מההתחלה. */
+/* בזמן ריצה אין נצנוץ: "מחלץ" הוא התנועה. אחרי כשל שאולי יעבור (``retry``), ``is-running`` יורד והנצנוץ מתחיל
+   מההתחלה, כהזמנה לנסות שוב. אחרי תשובה — וגם אחרי כשל שניסיון חוזר לא יתקן — הכפתור יורד מהמסך עד החיפוש הבא
+   (``endDocsExtract`` ב-``global_search.js``), כי הזמנה ללחוץ שם הייתה מזויפת. */
 .docs-extract-btn.is-running::after{
   content:none;
 }
 
-/* הכפתור מושבת בזמן ריצה, ולא נראה כחסום: מה שרואים הוא התנועה של "מחלץ". */
-.docs-extract-btn:disabled{
+/* בזמן ריצה הכפתור לא לחיץ (``aria-disabled``, ולא ``disabled`` — כדי שלא יאבד את הפוקוס; ההסבר ב-
+   ``setDocsExtractRunning``), ולא נראה כחסום: מה שרואים הוא התנועה של "מחלץ". */
+.docs-extract-btn.is-running{
   cursor:progress;
 }
 

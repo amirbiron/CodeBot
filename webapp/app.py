@@ -7447,10 +7447,15 @@ def admin_docs_index_page():
 
 
 def _docs_index_db():
-    """המסד לראוטי האינדקס, או תשובת 503. ``get_db`` מחזיר ``None`` בזמן צינון אחרי כשל חיבור."""
+    """המסד לראוטי האינדקס, או סירוב ``(payload, 503)``. ``get_db`` מחזיר ``None`` בזמן צינון אחרי כשל חיבור.
+
+    הסירוב הוא המילון והסטטוס, ולא ``jsonify``: ראוט מחזיר אותו כמו שהוא, ו-Flask הופך מילון ל-JSON באותה קריאה של
+    ``jsonify`` (``make_response`` ← ``self.json.response``, נבדק ב-Flask 3.1.2). ככה ``api_search_docs_extract`` קורא
+    את הקוד מהמילון, בלי לפרסר בחזרה תשובה שנבנתה כאן.
+    """
     db = get_db()
     if db is None:
-        return None, (jsonify({'ok': False, 'error': 'database_unavailable'}), 503)
+        return None, ({'ok': False, 'error': 'database_unavailable'}, 503)
     return db, None
 
 
@@ -7458,13 +7463,13 @@ def _docs_index_json_body():
     """גוף JSON של בקשת ``POST``, או תשובת סירוב.
 
     ‏``Content-Type`` של JSON הוא חובה: בקשה כזאת מאתר אחר עוברת preflight ונעצרת שם (אין CORS),
-    וטופס רגיל לא יכול לשלוח אותה. אין כאן הגנת CSRF אחרת.
+    וטופס רגיל לא יכול לשלוח אותה. אין כאן הגנת CSRF אחרת. הסירוב הוא ``(payload, status)``, כמו ב-``_docs_index_db``.
     """
     if not request.is_json:
-        return None, (jsonify({'ok': False, 'error': 'json_required'}), 415)
+        return None, ({'ok': False, 'error': 'json_required'}, 415)
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
-        return None, (jsonify({'ok': False, 'error': 'invalid_json'}), 400)
+        return None, ({'ok': False, 'error': 'invalid_json'}, 400)
     return body, None
 
 
@@ -7632,16 +7637,24 @@ def api_search_docs_extract():
     from services import docs_extract_service as docs_extract
     from services import docs_search_service as docs_search
 
+    # לכל כשל ``retry``: האם כדאי לנסות שוב על אותו חיפוש (``retry_makes_sense``). הדפדפן מוריד את הכפתור כשהוא
+    # שקר. ``admin_api_required`` עונה לפני הראוט ובלי השדה — והדפדפן מתייחס לתשובה בלי ``retry`` כאל כשל שכדאי לנסות
+    # שוב. ``payload['error']`` בלי ברירת מחדל, בכוונה: כל סירוב כאן נבנה עם ``error`` (``DocsSearchError.payload`` ושתי
+    # פונקציות העזר), וסירוב בלעדיו הוא חוזה שבור. ``KeyError`` מגיע ל-``handle_exception`` עם traceback; קוד מומצא היה
+    # עונה ``retry: true`` ומסתיר את השבירה ככשל רגיל.
+    def failed(payload, status):
+        return jsonify({**payload, 'retry': docs_extract.retry_makes_sense(payload['error'])}), status
+
     body, failure = _docs_index_json_body()
+    if failure is None:
+        db, failure = _docs_index_db()
     if failure is not None:
-        return failure
-    db, failure = _docs_index_db()
-    if failure is not None:
-        return failure
+        payload, status = failure
+        return failed(payload, status)
     try:
         result = docs_extract.extract(db, body.get('query'), body.get('section_ids'))
     except docs_search.DocsSearchError as exc:
-        return jsonify(exc.payload()), exc.http_status
+        return failed(exc.payload(), exc.http_status)
     return jsonify({'ok': True, **result}), 200
 
 
