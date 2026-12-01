@@ -15,6 +15,9 @@
     קבצים שתצוגת המסמך טוענת, ולכן התצוגה החיה נראית כמו המסמך בכל ערכה. הסדר מול הבאנדל אינו
     מכריע: הכללים שלהם (``#md-content …``) גוברים על כללי הבאנדל בספציפיות, ובתצוגת המסמך הבאנדל
     אף נטען אחריהם.
+  - ``md-reading-tokens.css`` — הערכים ש-``md-content-layout.css`` קורא: הריווח בין השורות והריפוד של
+    קוד בשורה. נטען לפניו; בלעדיו ה-``var()`` שם אינו נפתר. הרוחב המרבי שמוגדר שם הוא של תצוגת
+    המסמך בלבד, ואינו חל על התצוגה החיה.
 
   אין כאן את האייקונים של Bootstrap: הם שימשו רק את הכפתור הקטן בפינת ה-``pre``
   (``bi-clipboard``), והתצוגה החיה בונה במקומו את בלוק הקוד של המסמך (``md-code-blocks.js``), שהאייקונים
@@ -23,4 +26,5 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/split-view.css') }}?v={{ static_version }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/md_preview.bundle.css') }}?v={{ static_version }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/md-content-colors.css') }}?v={{ static_version }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/md-reading-tokens.css') }}?v={{ static_version }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/md-content-layout.css') }}?v={{ static_version }}">

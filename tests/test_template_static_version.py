@@ -33,7 +33,6 @@ KNOWN_MISSING = {
     ("admin_rules.html", "js/rule-builder.js"),
     # אייקון ולא קוד, אבל אותה מחלקת התיישנות בדיוק.
     ("base.html", "icons/apple-touch-icon-180.png"),
-    ("reader_mode.html", "css/reader.css"),
 }
 
 

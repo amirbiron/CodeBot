@@ -9,11 +9,13 @@
 
 {% block extra_css %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/md-content-colors.css') }}?v={{ static_version }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/md-reading-tokens.css') }}?v={{ static_version }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/md-content-layout.css') }}?v={{ static_version }}">
 <style>
 /* אזור התצוגה והביצועים */
 #md-root {
-  /* הרחבת אזור התוכן הלבן לצדדים והרחקה מהשוליים הסגולים */
+  /* הרוחב של שורת הכותרת ושל הכרטיס "תצוגת Markdown" — הם נשארים רחבים. הנייר עצמו (``#md-content``)
+     הוא עמודה ממוסגרת וצרה מהם, בכלל שלו למטה. */
   max-width: min(1600px, 100vw);
   margin: 0 auto;
   padding: 0.5rem 0; /* את הריווח הצדדי ניתן דרך הכרטיס הפנימי */
@@ -27,6 +29,20 @@
   border: none; /* ביטול מסגרת (שנתפסה כ"סגולה") */
   padding: 14px; /* ריווח אחיד ועדין – לא מרחיק את הבלוק מהגבול */
   transition: background-color 0.3s ease, color 0.3s ease;
+  /* **העמודה הממוסגרת.** הנייר רחב לכל היותר ``--md-reading-column-max`` (מ-``md-reading-tokens.css``, אותו ערך
+     כמו רוחב הנייר במצב הקריאה) וממורכז בכרטיס, ומשני צדיו נראה הכרטיס — בלי צבע משלנו, כך שכל ערכה, גם
+     מיובאת, קובעת איך המסגרת נראית. שורת הכותרת, החיפוש והכפתורים יושבים מעליו ונשארים ברוחב המלא.
+
+     **ובמסך צר — כמו קודם.** עד דצמבר 2026 הנייר תמיד חרג מעט מרוחב התוכן של הכרטיס, ``--md-paper-bleed`` מכל
+     צד, כדי להתקרב לשולי הכרטיס (זה ישב ב-``style`` על האלמנט). ``max()`` שומר על זה בכרטיס שצר מהעמודה:
+     האחוזים ב-``margin-inline`` הם מרוחב הכרטיס, ולכן הביטוי השני הוא השוליים שממרכזים עמודה ברוחב המרבי; כשהם
+     שליליים מהחריגה — הכרטיס צר — החריגה היא שנבחרת, והרוחב (שגדל באותה חריגה, עד הרוחב המרבי) משלים בדיוק
+     לרוחב הכרטיס. נוסחה אחת לכל הרוחבים, ולא שתיים שמתחלפות בנקודת שבירה ועלולות להיסחף זו מזו.
+     תכונות לוגיות בלבד (``margin-inline``): הנייר ממורכז, והחריגה סימטרית, בכל כיוון כתיבה. */
+  --md-paper-bleed: 4px;
+  width: calc(100% + 2 * var(--md-paper-bleed));
+  max-width: var(--md-reading-column-max);
+  margin-inline: max(calc(-1 * var(--md-paper-bleed)), calc((100% - var(--md-reading-column-max)) / 2));
 }
 
 /* צבעי רקע חומים לתצוגת מארקדאון — גוונים בהירים ונעימים */
@@ -497,9 +513,10 @@
   font-size: 14px;
   line-height: 1;
 }
-/* הרחבת הקונטיינר בעמוד Markdown כדי לצמצם את הסגול בצדדים */
+/* הקונטיינר בעמוד Markdown ברוחב המלא, כדי ששורת הכותרת, החיפוש והכפתורים ייפרשו לכל הרוחב. הכלל הזה אינו
+   קובע את רוחב הנייר: ``#md-content`` הוא עמודה ממוסגרת עם רוחב מרבי משלו (בכלל שלו, בראש הבלוק), וה-
+   ``!important`` כאן חל על הקונטיינר בלבד ולא עליו. */
 .main-content > .container {
-  /* מכולה רחבה כדי לצמצם "סגול" בצדדים */
   max-width: 100% !important;
   width: 100% !important;
   padding-left: 8px !important;
@@ -1250,7 +1267,7 @@
         <span>מסך מלא</span>
       </button>
     </div>
-    <div id="md-content" style="margin-inline:-4px;width:calc(100% + 8px);"></div>
+    <div id="md-content"></div>
     <button type="button"
             id="mdCopySelectionFab"
             class="md-copy-selection-fab"
