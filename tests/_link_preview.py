@@ -3,11 +3,14 @@
 משותף לעמודים שיש להם תמונת תצוגה מקדימה: ``tests/test_home_page.py`` ו-``tests/test_markdown_editor_page.py``. הכללים כאן הם של הסורק ולא של עמוד מסוים, ולכן הם במקום אחד: עמוד נוסף עם תמונה קורא לאותן שתי פונקציות. מה שייחודי לעמוד — הכותרת, התיאור, הכתובת — נבדק בקובץ שלו.
 
 ``tests/test_gallery_page.py`` בודק את התגיות של הגלריה בעצמו, מול הקבועים של ``scripts/build_gallery_image.py``, שמייצר את התמונה שלה.
+
+גם מה שסורק של מנוע חיפוש קורא מאותו ``<head>`` — ``<link rel="canonical">`` וה-JSON-LD — נקרא כאן, ב-``read_search_head``, כדי ששני העמודים יקראו אותו באותה דרך.
 """
 
 from __future__ import annotations
 
 import io
+import json
 import re
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
@@ -54,6 +57,41 @@ class _PreviewMeta(HTMLParser):
         key = a.get("property") or a.get("name")
         if key:
             self.tags.setdefault(key, []).append(a.get("content") or "")
+
+
+class _SearchHead(HTMLParser):
+    """ה-``href`` של כל ``<link rel="canonical">``, והתוכן של כל ``<script type="application/ld+json">`` — רשימה לכל אחד, כדי שתגית כפולה תיראה."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.canonical: list[str] = []
+        self.ld_json: list[str] = []
+        self._ld_buf: list[str] | None = None
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "link" and a.get("rel") == "canonical":
+            self.canonical.append(a.get("href") or "")
+        elif tag == "script" and a.get("type") == "application/ld+json":
+            self._ld_buf = []
+
+    def handle_data(self, data):
+        if self._ld_buf is not None:
+            self._ld_buf.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "script" and self._ld_buf is not None:
+            self.ld_json.append("".join(self._ld_buf))
+            self._ld_buf = None
+
+
+def read_search_head(html: str) -> tuple[str, dict]:
+    """הכתובת הקנונית והנתונים המובנים של העמוד, כמו שסורק של מנוע חיפוש קורא אותם: כל אחד מופיע פעם אחת בדיוק, וה-JSON-LD מפוענח."""
+    parser = _SearchHead()
+    parser.feed(html)
+    assert len(parser.canonical) == 1, parser.canonical
+    assert len(parser.ld_json) == 1, parser.ld_json
+    return parser.canonical[0], json.loads(parser.ld_json[0])
 
 
 def is_absolute_http_url(url: str) -> bool:

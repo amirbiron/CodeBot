@@ -3,6 +3,7 @@
 - **בראש העמוד.** מבקר שלא התחבר מקבל את ההתחברות ואת הבוט. משתמש מחובר מקבל ברכה עם השם שלו, ואת הדשבורד והקבצים. הקישורים נגזרים מה-HTML שנוצר, בתוך האזור שמסומן ב-``data-testid`` של המצב שרונדר — הסרגל העליון מקשר גם הוא לדשבורד ולקבצים, ולכן חיפוש בכל העמוד לא היה מבחין.
 - **בלי סטטיסטיקות.** הן ירדו מהעמוד, וגם הקוד שחישב אותן בכל כניסה: ה-route לא קורא ל-``fetch_external_uptime``, והעמוד לא מושך את ``/api/public_stats`` ואת ``/api/uptime``. שני ה-API עצמם נשארו.
 - **הקרדיט למפתח** עבר מהמסך לנתונים המובנים: ``author`` ב-JSON-LD.
+- **הזהות של המוצר בנתונים המובנים:** ``url`` הוא הכתובת הקנונית של העמוד, ו-``sameAs`` של המוצר ושל ``author`` הם הרשימות שב-``_product_same_as`` וב-``AUTHOR`` כאן. ההסבר — בהערה מעל ה-JSON-LD ב-``index.html``.
 - **התצוגה המקדימה של הקישור** (וואטסאפ, טלגרם, לינקדאין): מה שמשותף לכל עמוד עם תמונה — התגיות, התמונה והתקרות של וואטסאפ — ב-``tests/_link_preview.py``; כאן מה שייחודי לעמוד הבית: הכותרת עם RLM, התיאור והכתובת.
 
 הקישור למדיניות הפרטיות בתחתית העמוד נבדק ב-``tests/test_privacy_page.py``.
@@ -11,17 +12,39 @@
 from __future__ import annotations
 
 import html as html_lib
-import json
 import re
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
 import pytest
-from _link_preview import check_preview_image, is_absolute_http_url, read_preview_tags
+from _link_preview import check_preview_image, is_absolute_http_url, read_preview_tags, read_search_head
 
 pytest.importorskip("flask")
 
 _RLM = "\u200f"
+
+#: ``author`` כולו. פרופיל ה-GitHub עוסק במפתח ולא במוצר, ולכן הוא כאן ולא ב-``sameAs`` של המוצר (``_product_same_as``)
+AUTHOR = {
+    "@type": "Person",
+    "name": "אמיר בירון",
+    "url": "https://dev-portfolio-clkk.onrender.com/",
+    "sameAs": ["https://github.com/amirbiron"],
+}
+
+
+def _product_same_as() -> list[str]:
+    """``sameAs`` של המוצר, בסדר שבתבנית — דפים שעוסקים ב-CodeKeeper. הבוט נגזר מ-``BOT_USERNAME_CLEAN``, כמו הכפתור לבוט (``test_guest_gets_login_and_bot_at_the_top``)."""
+    from webapp import app as webapp_app
+
+    return [
+        "https://github.com/amirbiron/CodeBot",
+        "https://github.com/amirbiron/codekeeper-plugin",
+        "https://amirbiron.github.io/CodeBot/",
+        f"https://t.me/{webapp_app.BOT_USERNAME_CLEAN}",
+        "https://www.facebook.com/profile.php?id=61586841806316",
+        "https://bulit-ai.com/p/codekeeper-webapp-onrender-com",
+        "https://dev-portfolio-clkk.onrender.com/project/codekeeper",
+    ]
 
 
 #: תגיות בלי תגית סגירה ב-HTML — הן אינן פותחות רמה, ובלעדיהן ספירת העומק לא הייתה חוזרת לאפס
@@ -123,15 +146,27 @@ def test_the_page_neither_computes_nor_fetches_stats(monkeypatch):
 def test_structured_data_names_the_author():
     html = _home_html(_client())
 
-    blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)
-    assert len(blocks) == 1, blocks
-    data = json.loads(blocks[0])
+    _, data = read_search_head(html)
     assert data["@context"] == "https://schema.org"
     assert data["@type"] == "WebApplication"
     assert data["name"] == "CodeKeeper"
-    assert data["author"] == {"@type": "Person", "name": "אמיר בירון"}
-    # התיאור הוא אותו משפט שמוצג בראש העמוד — מוגדר פעם אחת בתבנית
-    assert data["description"] and data["description"] in html.replace(blocks[0], "")
+    assert data["author"] == AUTHOR
+    # התיאור הוא אותו משפט שמוצג בראש העמוד — מוגדר פעם אחת בתבנית. מוציאים את הבלוק של ה-JSON-LD, כדי שהמשפט יימצא מחוצה לו
+    ld_block = re.search(r'<script type="application/ld\+json">.*?</script>', html, re.S).group(0)
+    assert data["description"] and data["description"] in html.replace(ld_block, "")
+
+
+def test_structured_data_points_to_the_canonical_url_and_the_product_pages():
+    """``url`` הוא הכתובת הקנונית של העמוד, ו-``sameAs`` של המוצר הוא בדיוק הרשימה שב-``_product_same_as``, באותו סדר.
+
+    הכתובת הקנונית נגזרת כאן מה-HTML ולא נכתבת בטסט, ולכן ``url`` שנכתב קבוע בתבנית (``https://codekeeper.dev/``) נופל: בטסט ``base_url`` הוא הכתובת של ה-client, ולא הדומיין של הפרודקשן.
+    """
+    html = _home_html(_client())
+
+    canonical, data = read_search_head(html)
+    assert is_absolute_http_url(canonical), canonical
+    assert data["url"] == canonical, (data["url"], canonical)
+    assert data["sameAs"] == _product_same_as(), data["sameAs"]
 
 
 def test_link_preview_tags_point_to_absolute_urls_and_a_servable_image():
@@ -153,7 +188,7 @@ def test_link_preview_tags_point_to_absolute_urls_and_a_servable_image():
     assert not title.startswith(_RLM)
     assert tags["og:title"] == _RLM + title, (tags["og:title"], title)
 
-    ld_json = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', page, re.S).group(1))
+    _, ld_json = read_search_head(page)
     # התיאור פותח בעברית, ולכן בלי RLM
     assert tags["og:description"] == tags["description"] == ld_json["description"]
 

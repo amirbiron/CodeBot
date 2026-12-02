@@ -11,6 +11,8 @@
 
 {% set home_title = 'CodeKeeper - המקום לקוד, למסמכים ול-AI שלך' %}
 {% set home_tagline = 'המקום לשמור את הקוד, המסמכים והפתקים שלך, ולחבר אליהם את סוכני ה-AI שלך.' %}
+{# הכתובת המלאה של העמוד, לסורקים: ``<link rel="canonical">``, ``og:url`` ו-``url`` בנתונים המובנים נבנים מכאן, כדי שלא ייפרדו — כמו ``editor_url`` ב-``markdown_editor.html``. ``base_url`` הוא ``_webapp_base_url`` ב-``webapp/app.py`` #}
+{% set home_url = base_url ~ url_for('index') %}
 
 {% block title %}{{ home_title }}{% endblock %}
 
@@ -24,13 +26,13 @@
 #}
 <meta name="description" content="{{ home_tagline }}">
 {# הכתובת הקנונית של הדף, לסורקים: ``WEBAPP_URL`` כמו ב-``og:url``, ולכן גם דף שנסרק דרך כתובת אחרת מצביע לדומיין הנוכחי. כל הדפים שב-``SITEMAP_ENDPOINTS`` נושאים אותה, ו-``tests/test_legacy_host_redirect.py`` בודק את זה #}
-<link rel="canonical" href="{{ base_url }}{{ url_for('index') }}">
+<link rel="canonical" href="{{ home_url }}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="CodeKeeper">
 <meta property="og:locale" content="he_IL">
 <meta property="og:title" content="{{ '\u200f' ~ home_title }}">
 <meta property="og:description" content="{{ home_tagline }}">
-<meta property="og:url" content="{{ base_url }}{{ url_for('index') }}">
+<meta property="og:url" content="{{ home_url }}">
 {# ``?v=`` לפי התוכן של הקובץ ולא לפי הדיפלוי (``static_url_by_content`` ב-``webapp/app.py``): וואטסאפ וטלגרם שומרים את התצוגה המקדימה לפי הכתובת #}
 <meta property="og:image" content="{{ base_url }}{{ static_url_by_content('og/og-image.jpg') }}">
 <meta property="og:image:type" content="image/jpeg">
@@ -38,14 +40,39 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="מחשב נייד פתוח על שולחן, ועל המסך CodeKeeper עם לוח של פתקים דביקים. סביבו כרטיסים של היכולות: לוחות פתקים, מסמכים חיים, שרת MCP, בוט טלגרם וערכות נושא.">
 <meta name="twitter:card" content="summary_large_image">
-{# נתונים מובנים (schema.org) לגוגל: מי עומד מאחורי המוצר, בלי שורת קרדיט על המסך. ``author`` של ``WebApplication`` מקבל ``Person`` (https://schema.org/WebApplication, ירושה מ-``CreativeWork``). #}
+{#
+  נתונים מובנים (schema.org) לגוגל: מי עומד מאחורי המוצר, בלי שורת קרדיט על המסך, ואילו דפים ברשת עוסקים במוצר הזה.
+
+  - ``author`` של ``WebApplication`` מקבל ``Person`` (https://schema.org/WebApplication, ירושה מ-``CreativeWork``).
+  - ``url`` של המוצר הוא ``home_url``, אותה כתובת של ה-canonical. הבוט ב-``sameAs`` נבנה מ-``bot_username`` (``BOT_USERNAME_CLEAN`` ב-``webapp/app.py``), כמו הכפתור לבוט בראש העמוד, כדי ששניהם יצביעו תמיד לאותו בוט.
+  - ``sameAs`` הוא "URL of a reference Web page that unambiguously indicates the item's identity" (https://schema.org/sameAs). ``url`` ו-``sameAs`` מוגדרים על ``Thing``, ולכן הם תקפים גם ל-``WebApplication`` וגם ל-``Person`` (נקרא ב-``schemaorg-current-https.jsonld``, 2.12.2026).
+  - **למה.** חברה אחרת בשם Codekeeper (codekeeper.co) ממלאת את תוצאות החיפוש של השם, ו-``url`` עם ``sameAs`` הם הרמז לגוגל שזו ישות אחרת, ואילו דפים שייכים לה. רמז ולא יותר: גוגל מתעד את ``sameAs`` בעמוד של ``Organization`` (https://developers.google.com/search/docs/appearance/structured-data/organization), ולא בעמוד של אפליקציות (``software-app``), נכון ל-2.12.2026.
+  - **מה נכנס לאן.** ב-``sameAs`` של המוצר רק דפים שעוסקים במוצר. פרופיל ה-GitHub של המפתח עוסק בו ולא במוצר, ולכן הוא ב-``sameAs`` של ``author``.
+
+  ``tests/test_home_page.py`` בודק את שתי הרשימות ואת ``url`` מול ה-canonical.
+#}
 <script type="application/ld+json">
 {{ {
     "@context": "https://schema.org",
     "@type": "WebApplication",
     "name": "CodeKeeper",
+    "url": home_url,
     "description": home_tagline,
-    "author": {"@type": "Person", "name": "אמיר בירון"}
+    "sameAs": [
+        "https://github.com/amirbiron/CodeBot",
+        "https://github.com/amirbiron/codekeeper-plugin",
+        "https://amirbiron.github.io/CodeBot/",
+        "https://t.me/" ~ bot_username,
+        "https://www.facebook.com/profile.php?id=61586841806316",
+        "https://bulit-ai.com/p/codekeeper-webapp-onrender-com",
+        "https://dev-portfolio-clkk.onrender.com/project/codekeeper"
+    ],
+    "author": {
+        "@type": "Person",
+        "name": "אמיר בירון",
+        "url": "https://dev-portfolio-clkk.onrender.com/",
+        "sameAs": ["https://github.com/amirbiron"]
+    }
 } | tojson }}
 </script>
 {% endblock %}

@@ -9,14 +9,13 @@
 from __future__ import annotations
 
 import html
-import json
 import logging
 import re
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 
 import pytest
-from _link_preview import check_preview_image, read_preview_tags
+from _link_preview import check_preview_image, read_preview_tags, read_search_head
 
 pytest.importorskip("flask")
 
@@ -37,14 +36,12 @@ FAKE_THEME = {
 
 
 class _Head(HTMLParser):
-    """אוסף את מה שסורק רואה: ``<meta>``, ``<link rel=canonical>``, ה-JSON-LD, וה-textarea של העורך."""
+    """אוסף את ה-``<meta>`` ואת ה-textarea של העורך. ה-canonical וה-JSON-LD — ``read_search_head`` ב-``tests/_link_preview.py``."""
 
     def __init__(self) -> None:
         super().__init__()
         self.props: dict[str, str] = {}
         self.names: dict[str, str] = {}
-        self.canonical: str | None = None
-        self.ld_json: list[str] = []
         self.textarea: str | None = None
         self._in = None
         self._buf: list[str] = []
@@ -55,10 +52,6 @@ class _Head(HTMLParser):
             self.props[a["property"]] = a.get("content") or ""
         if tag == "meta" and a.get("name"):
             self.names[a["name"]] = a.get("content") or ""
-        if tag == "link" and a.get("rel") == "canonical":
-            self.canonical = a.get("href")
-        if tag == "script" and a.get("type") == "application/ld+json":
-            self._in, self._buf = "ld", []
         if tag == "textarea" and a.get("id") == "codeTextarea":
             self._in, self._buf = "textarea", []
 
@@ -67,10 +60,7 @@ class _Head(HTMLParser):
             self._buf.append(data)
 
     def handle_endtag(self, tag):
-        if self._in == "ld" and tag == "script":
-            self.ld_json.append("".join(self._buf))
-            self._in = None
-        elif self._in == "textarea" and tag == "textarea":
+        if self._in == "textarea" and tag == "textarea":
             self.textarea = "".join(self._buf)
             self._in = None
 
@@ -245,17 +235,16 @@ def test_the_demo_text_reaches_the_editor_unchanged(wa, theme_available):
 
 
 def test_search_and_share_tags_point_to_the_absolute_url(wa, theme_available):
-    parser = _head(_get(wa))
+    resp = _get(wa)
+    parser = _head(resp)
+    url, data = read_search_head(resp.get_data(as_text=True))
 
-    url = parser.canonical
     assert url and re.match(r"^https?://[^/]+/markdown-editor$", url), url
     assert parser.props.get("og:url") == url
     for key in ("og:title", "og:description", "og:type", "og:site_name", "og:locale"):
         assert parser.props.get(key), key
     assert parser.names.get("description")
 
-    assert len(parser.ld_json) == 1
-    data = json.loads(parser.ld_json[0])
     assert data["@type"] == "WebApplication"
     assert data["url"] == url
     assert data["description"] == parser.names["description"]
