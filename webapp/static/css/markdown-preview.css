@@ -585,6 +585,13 @@
     fill: var(--text-primary, #adbac7) !important;
 }
 
+/* המקרא של תרשים עוגה: התווית מתחילה צמוד לריבוע הצבע ונמשכת ממנו ימינה, ולא שמאלה לתוך העוגה — התצוגה כאן
+   ``direction: rtl``. אותו כלל כמו ב-``md-content-layout.css``, שההסבר המלא שלו שם. */
+svg[aria-roledescription="pie"] .legend text {
+    direction: rtl;
+    text-anchor: end;
+}
+
 /* Light theme: explicit light colors for Mermaid */
 [data-theme="light"] .markdown-preview-content .node rect,
 [data-theme="light"] .markdown-preview-content .node polygon,
