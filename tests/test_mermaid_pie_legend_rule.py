@@ -97,7 +97,9 @@ def test_mermaid_places_the_legend_text_after_the_square_without_an_anchor():
     bundle = _bundle()
     assert bundle.count('legend.append("text")') == 1
     start = bundle.index('legend.append("text")')
-    statement = bundle[start : bundle.index("const longestTextWidth", start)]
+    end = bundle.find("const longestTextWidth", start)
+    assert end != -1, 'אין בבאנדל "const longestTextWidth" אחרי legend.append("text") — ציור המקרא השתנה'
+    statement = bundle[start:end]
     assert statement.startswith('legend.append("text").attr("x", LEGEND_RECT_SIZE + LEGEND_SPACING)'), statement
     assert "text-anchor" not in statement and "direction" not in statement, statement
 
