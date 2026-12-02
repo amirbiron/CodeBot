@@ -85,13 +85,15 @@ class _SearchHead(HTMLParser):
             self._ld_buf = None
 
 
-def read_search_head(html: str) -> tuple[str, dict]:
-    """הכתובת הקנונית והנתונים המובנים של העמוד, כמו שסורק של מנוע חיפוש קורא אותם: כל אחד מופיע פעם אחת בדיוק, וה-JSON-LD מפוענח."""
+def read_search_head(html: str) -> tuple[str, list]:
+    """הכתובת הקנונית והנתונים המובנים של העמוד, כמו שסורק של מנוע חיפוש קורא אותם.
+
+    ה-canonical מופיע פעם אחת בדיוק. ה-JSON-LD חוזר כרשימה של הבלוקים המפוענחים, לפי הסדר בעמוד — כמה בלוקים צריכים להיות, ומה בכל אחד, נבדק בקובץ של כל עמוד.
+    """
     parser = _SearchHead()
     parser.feed(html)
     assert len(parser.canonical) == 1, parser.canonical
-    assert len(parser.ld_json) == 1, parser.ld_json
-    return parser.canonical[0], json.loads(parser.ld_json[0])
+    return parser.canonical[0], [json.loads(block) for block in parser.ld_json]
 
 
 def is_absolute_http_url(url: str) -> bool:

@@ -41,23 +41,23 @@
 <meta property="og:image:alt" content="מחשב נייד פתוח על שולחן, ועל המסך CodeKeeper עם לוח של פתקים דביקים. סביבו כרטיסים של היכולות: לוחות פתקים, מסמכים חיים, שרת MCP, בוט טלגרם וערכות נושא.">
 <meta name="twitter:card" content="summary_large_image">
 {#
-  נתונים מובנים (schema.org) לגוגל: מי עומד מאחורי המוצר, בלי שורת קרדיט על המסך, ואילו דפים ברשת עוסקים במוצר הזה.
+  נתונים מובנים (schema.org) לגוגל, בשני בלוקים: הארגון (``Organization``), עם הדפים ברשת שעוסקים בו, והמוצר (``WebApplication``), שמצביע על הארגון ומציין מי עומד מאחוריו, בלי שורת קרדיט על המסך.
 
-  - ``author`` של ``WebApplication`` מקבל ``Person`` (https://schema.org/WebApplication, ירושה מ-``CreativeWork``).
-  - ``url`` של המוצר הוא ``home_url``, אותה כתובת של ה-canonical. הבוט ב-``sameAs`` נבנה מ-``bot_username`` (``BOT_USERNAME_CLEAN`` ב-``webapp/app.py``), כמו הכפתור לבוט בראש העמוד, כדי ששניהם יצביעו תמיד לאותו בוט.
-  - ``sameAs`` הוא "URL of a reference Web page that unambiguously indicates the item's identity" (https://schema.org/sameAs). ``url`` ו-``sameAs`` מוגדרים על ``Thing``, ולכן הם תקפים גם ל-``WebApplication`` וגם ל-``Person`` (נקרא ב-``schemaorg-current-https.jsonld``, 2.12.2026).
-  - **למה.** חברה אחרת בשם Codekeeper (codekeeper.co) ממלאת את תוצאות החיפוש של השם, ו-``url`` עם ``sameAs`` הם הרמז לגוגל שזו ישות אחרת, ואילו דפים שייכים לה. רמז ולא יותר: גוגל מתעד את ``sameAs`` בעמוד של ``Organization`` (https://developers.google.com/search/docs/appearance/structured-data/organization), ולא בעמוד של אפליקציות (``software-app``), נכון ל-2.12.2026.
-  - **מה נכנס לאן.** ב-``sameAs`` של המוצר רק דפים שעוסקים במוצר. פרופיל ה-GitHub של המפתח עוסק בו ולא במוצר, ולכן הוא ב-``sameAs`` של ``author``.
+  - **למה ``Organization``.** חברה אחרת בשם Codekeeper (codekeeper.co) ממלאת את תוצאות החיפוש של השם. לפי גוגל, נתוני ``Organization`` בעמוד הבית עוזרים לו "disambiguate your organization in search results" (https://developers.google.com/search/docs/appearance/structured-data/organization, עודכן ב-8.9.2026). שם גוגל מתעד את ``sameAs``, ולא בעמוד של אפליקציות (``software-app``), ולכן הרשימה יושבת רק בבלוק של הארגון, בלי עותק ב-``WebApplication``. בלי ``logo``: האייקון של האתר בתוצאות החיפוש כבר מגיע מה-favicon.
+  - ``sameAs`` הוא "URL of a reference Web page that unambiguously indicates the item's identity" (https://schema.org/sameAs). ``url`` ו-``sameAs`` מוגדרים על ``Thing``, ולכן הם תקפים לכל הסוגים כאן, ו-``publisher`` מוגדר על ``CreativeWork`` ומקבל ``Organization`` (נקרא ב-``schemaorg-current-https.jsonld``, גרסה 30.1, 2.12.2026). הבוט ב-``sameAs`` נבנה מ-``bot_username`` (``BOT_USERNAME_CLEAN`` ב-``webapp/app.py``), כמו הכפתור לבוט בראש העמוד, כדי ששניהם יצביעו תמיד לאותו בוט.
+  - **שני בלוקים, ולא ``@graph``.** גוגל מתעד פריטים שכל אחד מהם "separate block on the same page", ומקשר ביניהם ב-``@id`` (https://developers.google.com/search/docs/appearance/structured-data/sd-policies, הסעיף "Multiple items on a page", עודכן ב-10.7.2026). ``@graph`` לא מופיע בעמודים האלה. ``publisher`` של ``WebApplication`` הוא node reference, אובייקט שיש בו רק ``@id`` (https://www.w3.org/TR/json-ld11/#dfn-node-reference), אל ``home_org_id`` של הארגון.
+  - ``url`` של שני הבלוקים הוא ``home_url``, אותה כתובת של ה-canonical, וגם ``home_org_id`` נבנה ממנה. ``author`` של ``WebApplication`` מקבל ``Person`` (https://schema.org/WebApplication, ירושה מ-``CreativeWork``). פרופיל ה-GitHub של המפתח עוסק בו ולא במוצר, ולכן הוא ב-``sameAs`` של ``author``.
 
-  ``tests/test_home_page.py`` בודק את שתי הרשימות ואת ``url`` מול ה-canonical.
+  ``tests/test_home_page.py`` בודק את שני הבלוקים, את ``publisher`` מול ``@id`` של הארגון, ואת ``url`` מול ה-canonical.
 #}
+{% set home_org_id = home_url ~ '#organization' %}
 <script type="application/ld+json">
 {{ {
     "@context": "https://schema.org",
-    "@type": "WebApplication",
+    "@type": "Organization",
+    "@id": home_org_id,
     "name": "CodeKeeper",
     "url": home_url,
-    "description": home_tagline,
     "sameAs": [
         "https://github.com/amirbiron/CodeBot",
         "https://github.com/amirbiron/codekeeper-plugin",
@@ -66,7 +66,17 @@
         "https://www.facebook.com/profile.php?id=61586841806316",
         "https://bulit-ai.com/p/codekeeper-webapp-onrender-com",
         "https://dev-portfolio-clkk.onrender.com/project/codekeeper"
-    ],
+    ]
+} | tojson }}
+</script>
+<script type="application/ld+json">
+{{ {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "CodeKeeper",
+    "url": home_url,
+    "description": home_tagline,
+    "publisher": {"@id": home_org_id},
     "author": {
         "@type": "Person",
         "name": "אמיר בירון",

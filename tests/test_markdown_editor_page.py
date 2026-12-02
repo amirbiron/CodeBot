@@ -237,7 +237,9 @@ def test_the_demo_text_reaches_the_editor_unchanged(wa, theme_available):
 def test_search_and_share_tags_point_to_the_absolute_url(wa, theme_available):
     resp = _get(wa)
     parser = _head(resp)
-    url, data = read_search_head(resp.get_data(as_text=True))
+    url, blocks = read_search_head(resp.get_data(as_text=True))
+    assert len(blocks) == 1, blocks
+    data = blocks[0]
 
     assert url and re.match(r"^https?://[^/]+/markdown-editor$", url), url
     assert parser.props.get("og:url") == url
