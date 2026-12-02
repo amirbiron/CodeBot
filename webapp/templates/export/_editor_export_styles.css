@@ -118,3 +118,10 @@
             text-align: center;
             overflow-x: auto;
         }
+
+        /* המקרא של תרשים עוגה: התווית מתחילה צמוד לריבוע הצבע ונמשכת ממנו ימינה, ולא שמאלה לתוך העוגה. אותו כלל כמו
+           ב-``md-content-layout.css``, שההסבר המלא שלו שם. */
+        svg[aria-roledescription="pie"] .legend text {
+            direction: rtl;
+            text-anchor: end;
+        }

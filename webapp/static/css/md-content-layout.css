@@ -286,3 +286,28 @@
 #md-content h3:hover .header-anchor {
   opacity: 1;
 }
+
+/* המקרא של תרשים עוגה ב-Mermaid: כל תווית מתחילה צמוד לריבוע הצבע שלה ונמשכת ממנו ימינה.
+
+   **למה.** Mermaid מצייר כל שורה במקרא כריבוע ואחריו ``text`` בנקודה שמימין לו, בלי ``text-anchor`` — כלומר עם
+   ברירת המחדל ``start`` (``draw`` ב-``src/diagrams/pie/pieRenderer.ts``; ו-``.legend text`` ב-``pieStyles.ts`` קובע
+   רק צבע, גופן וגודל. נקרא מול ``mermaid@11.12.0``, שממנו הבאנדל בנוי). ה-SVG יורש מהעמוד ``direction: rtl``, ובכיוון
+   הזה ``start`` הוא הקצה הימני של הטקסט: עד דצמבר 2026 התווית נתלתה בנקודה שאחרי הריבוע ונמשכה שמאלה — על הריבוע
+   ולתוך העוגה. בכיוון RTL ‏``end`` הוא הקצה השמאלי, ולכן הטקסט נתלה ליד הריבוע ונמשך ימינה, כמו ש-Mermaid תכנן. כך
+   באלגוריתם פריסת הטקסט של SVG 2, וכך בשלושת המנועים: ``svg_text_layout_algorithm.cc`` ב-Blink,
+   ``SVGTextLayoutAlgorithm.cpp`` ב-WebKit ו-``SVGTextFrame.cpp`` ב-Gecko.
+
+   **מה לא משתנה.** הכיוון נשאר ``rtl`` כמו בשאר העמוד, ולכן סדר התווים וסימני הפיסוק בתווית לא זזים (``C++`` מוצג
+   ``++C`` לפני התיקון ואחריו), וריבוע הצבע נשאר משמאל לתווית, גם בעברית. ``direction: rtl`` כתוב במפורש כדי ש-``end``
+   יישאר הקצה השמאלי גם בעמוד LTR. שום תרשים אחר לא נתפס: את ``aria-roledescription`` Mermaid שם על כל SVG לפי סוג
+   התרשים (``setA11yDiagramInfo`` ב-``src/accessibility.ts``), ולעוגה הערך הוא ``pie``.
+
+   **בלי ``#md-content``, ובעוד שני גיליונות.** הכלל לא תלוי במכל של התרשים, ולכן הוא חל על כל עוגה בעמוד שטוען את
+   הקובץ. אותו כלל יושב גם בגיליונות של המשטחים שלא טוענים את הקובץ הזה: ``markdown-preview.css`` (דפדפן הריפו)
+   ו-``export/_editor_export_styles.css`` (הקובץ המיוצא וקישורי השיתוף). ``tests/test_mermaid_pie_legend_rule.py``
+   מוודא שהכלל זהה בשלושתם ושהבאנדל עדיין מצייר את המקרא כמו שהכלל מניח, ו-``tests/test_mermaid_pie_legend_browser.py``
+   מודד את המקרא בדפדפן בכל משטח. */
+svg[aria-roledescription="pie"] .legend text {
+  direction: rtl;
+  text-anchor: end;
+}
