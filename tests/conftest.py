@@ -222,6 +222,31 @@ def _check_fits_against_sent(name, fits, result):
 
 
 @pytest.fixture(autouse=True)
+def _fresh_webapp_rate_limits():
+    """כל טסט מתחיל בלי בקשות שנספרו מול המגבלה הגורפת של הוובאפ (``default_limits`` של ``limiter`` ב-``webapp/app.py``).
+
+    ‏``limiter`` נבנה פעם אחת, בייבוא של ``webapp.app``, וכשאין ``REDIS_URL`` האחסון שלו בזיכרון התהליך
+    (``memory://``) — כלומר כל הבקשות של כל הטסטים שרצים באותו תהליך נספרות יחד מול "50 per hour". טסט שמשתמש
+    שאינו פטור שולח בו בקשות קיבל 429 במקום התשובה שהוא בודק, רק כי טסטים אחרים רצו לפניו באותו תהליך: כך נפלו
+    הטסטים של הראוט ב-``tests/test_file_ask_service.py`` כשרצו אחרי ``tests/test_md_ask_browser.py`` (נמדד
+    ב-3.12.2026, בהרצה מקומית של שני הקבצים יחד). ספירה בתוך אותו טסט נשארת, ולכן טסט שבודק את המגבלה עצמה לא
+    מושפע.
+
+    **רק אחסון בזיכרון מתאפס.** ב-CI ``REDIS_URL`` מוגדר (``ci.yml``), ושם האחסון של המגביל הוא Redis — איפוס שלו
+    היה פונה לרשת מכל טסט. פעיל רק כש-``webapp.app`` כבר מיובא — שאר הטסטים אינם נוגעים בו — ו-``getattr`` כי טסט
+    יכול להציב במקום המודול דמה בלי ``limiter``.
+    """
+    wa = sys.modules.get("webapp.app")
+    limiter = getattr(wa, "limiter", None) if wa is not None else None
+    if limiter is not None:
+        from limits.storage import MemoryStorage
+
+        if isinstance(limiter.storage, MemoryStorage):
+            limiter.storage.reset()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def answer_fits_match_what_was_sent():
     """כל ``call_tool`` בטסטים נבדק מול הכלל של ``answer_fit.attempt``: נרשם רק מה שיצא.
 

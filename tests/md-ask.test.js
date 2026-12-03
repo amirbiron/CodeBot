@@ -115,6 +115,54 @@ check('טבלה ובלוק קוד אחרי שורת עוגן', () => {
   eq([lines[fence.range.start], lines[fence.range.end - 1]], ['```js', '```'], 'בלוק הקוד, מהגדר ועד הגדר');
 });
 
+console.log('\nשורות בתוך בלוק קוד (codeLines)');
+
+/**
+ * בלוק הקוד הראשון ב-``text`` כמו שהתצוגה מציירת אותו, מדומה: בבלוק עם גדרות הסימון על ה-``<code>`` שבתוך ה-``<pre>``,
+ * ובבלוק מוזח על ה-``<pre>`` — כמו שהתוסף כותב אותו (``fence`` / ``code_block``). הטקסט הוא ``token.content``, מה
+ * שנכנס ל-``<code>``. ``lines(from, to)`` — מה ש-``codeLines`` מחזיר למקום ``from``–``to`` בשורות של השרת (מ-1, כולל).
+ */
+function codeBlock(text) {
+  const md = new MarkdownIt({ html: false });
+  md.use(MdSourceLines.plugin);
+  const source = MdAnchors.extractExplicitAnchors(text.replace(/\r\n?/g, '\n')).source;
+  const lineMap = MdAsk.lineMapFor(text, MdAnchors);
+  const token = md.parse(source, {}).find((t) => t.type === 'fence' || t.type === 'code_block');
+  const attrs = { 'data-source-line': String(token.map[0]), 'data-source-line-end': String(token.map[1]) };
+  const code = { tagName: 'CODE', textContent: token.content, getAttribute: (n) => (n in attrs ? attrs[n] : null) };
+  const pre = { tagName: 'PRE', textContent: token.content, querySelector: () => ({ textContent: token.content }),
+    getAttribute: (n) => (n in attrs ? attrs[n] : null) };
+  code.parentElement = pre;
+  const el = token.type === 'fence' ? code : pre;
+  return (from, to) => MdAsk.codeLines(el, lineMap, from - 1, to);
+}
+
+check('בלוק עם גדרות: שורה באמצע — רק היא; כל התוכן, או רק גדר — הבלוק כולו', () => {
+  const lines = codeBlock('# כותרת\n\n```js\na = 1\nb = 2\nc = 3\n```\n');
+  eq(lines(5, 5), { first: 1, last: 1 }, 'שורה 5 (b = 2)');
+  eq(lines(5, 7), { first: 1, last: 2 }, 'מ-b עד הגדר הסוגרת');
+  eq(lines(4, 6), null, 'כל התוכן');
+  eq(lines(3, 7), null, 'מהגדר עד הגדר');
+  eq(lines(3, 3), null, 'רק הגדר הפותחת');
+});
+
+check('בלוק עם גדרות שלא נסגר עד סוף המסמך', () => {
+  const lines = codeBlock('```\na\nb\n');
+  eq(lines(2, 2), { first: 0, last: 0 }, 'שורה 2 (a)');
+});
+
+check('בלוק מוזח: אין שורת גדר, והתוכן מתחיל בשורה הראשונה', () => {
+  const lines = codeBlock('פסקה\n\n    a\n    b\n    c\n');
+  eq(lines(4, 4), { first: 1, last: 1 }, 'שורה 4 (b)');
+  eq(lines(3, 5), null, 'כל התוכן');
+});
+
+check('בלוק קוד אחרי שורה שכולה עוגן — השורות מתורגמות לשורות של הקובץ', () => {
+  const text = '# כותרת\n<a id="x"></a>\n\n```yaml\na: 1\nb: 2\nc: 3\n```\n';
+  eq(serverLines(text)[5], 'b: 2', 'שורה 6 בשרת');
+  eq(codeBlock(text)(6, 6), { first: 1, last: 1 }, 'שורה 6 (b: 2)');
+});
+
 check('בלוק בלי data-source-line-end הוא שורה אחת', () => {
   const el = { getAttribute: (n) => (n === 'data-source-line' ? '4' : null) };
   eq(MdAsk.rawRange(el, null), { start: 4, end: 5 }, 'rawRange');
