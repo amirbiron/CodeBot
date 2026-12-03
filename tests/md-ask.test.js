@@ -54,13 +54,14 @@ function blockOf(token) {
 }
 
 /**
- * מה שהתצוגה עושה: חילוץ העוגנים מהטקסט המקורי (``renderWithAnchors``), ופענוח של התוצאה. לכל בלוק עם תוכן — הטקסט
- * של השורה הראשונה שלו בטקסט שפוענח, והטווח שלו בשורות של הקובץ דרך ``MdAsk.rawRange``.
+ * מה שהתצוגה עושה: נרמול של סופי השורות (``MD_TEXT_LF`` ב-``md_preview.html``), חילוץ העוגנים מהטקסט המנורמל
+ * (``renderWithAnchors``), ופענוח של התוצאה. לכל בלוק עם תוכן — הטקסט של השורה הראשונה שלו בטקסט שפוענח, והטווח שלו
+ * בשורות של הקובץ דרך ``MdAsk.rawRange``.
  */
 function blocks(text) {
   const md = new MarkdownIt({ html: false });
   md.use(MdSourceLines.plugin);
-  const source = MdAnchors.extractExplicitAnchors(text).source;
+  const source = MdAnchors.extractExplicitAnchors(text.replace(/\r\n?/g, '\n')).source;
   const parsedLines = source.replace(/\r\n?/g, '\n').split('\n');
   const lineMap = MdAsk.lineMapFor(text, MdAnchors);
   return md.parse(source, {})
@@ -93,6 +94,16 @@ check('עם \\r\\n, \\r בודד ו-U+2028 — כמו בשרת', () => {
   }
   const separated = blocks(text).find((b) => b.first.startsWith('שורה'));
   eq(lines[separated.range.start], 'שורה\u2028עם מפריד', 'U+2028 אינו מפריד שורות');
+});
+
+check('\\r בודד שמפריד שורות, ושורה שכולה עוגן ביניהן — כמו בשרת', () => {
+  const text = '# כותרת\r<a id="x"></a>\rפסקה אחרי העוגן\r\rפסקה שנייה\n';
+  const lines = serverLines(text);
+  const found = blocks(text);
+  for (const block of found) {
+    eq(lines[block.range.start], block.first, `${block.type} "${block.first}"`);
+  }
+  eq(found.find((b) => b.first === 'פסקה שנייה').range, { start: 4, end: 5 }, 'הטווח של "פסקה שנייה" (שורה 5 בשרת)');
 });
 
 check('טבלה ובלוק קוד אחרי שורת עוגן', () => {

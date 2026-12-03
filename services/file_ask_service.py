@@ -309,7 +309,8 @@ def parse_answer(content: object, lines: List[str]) -> Optional[List[Dict[str, A
 
 def _read_text(read_text: Callable[[], Optional[str]]) -> str:
     """הטקסט של הקובץ, או ``FileAskError``. ``read_text`` הוא של הראוט: ``None`` — אין למשתמש קובץ כזה; ``PyMongoError``
-    — כשל של המסד. חריגת זמן ומסד שאינו זמין מקבלים קוד משלהם, וכל כשל אחר של המסד — באג — עולה כמו שהוא."""
+    — כשל של המסד; ``FileAskError`` משלו — כשל שהראוט מזהה לפני הקריאה (מסד בצינון, ``database_unavailable``), והוא עובר
+    כמו שהוא. חריגת זמן ומסד שאינו זמין מקבלים קוד משלהם, וכל כשל אחר של המסד — באג — עולה כמו שהוא."""
     try:
         with pymongo.timeout(FILE_DB_TIMEOUT_SECONDS):
             text = read_text()

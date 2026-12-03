@@ -952,7 +952,7 @@ class ConfigService:
             key="FILE_ASK_API_KEY",
             services=("webapp",),
             default="",
-            description="מפתח ה-API של מודל השפה של \"שאל את המסמך\" בתצוגת ה-Markdown (פרימיום), למשל מפתח Gemini",
+            description="מפתח ה-API של מודל השפה של \"שאל את המסמך\" בתצוגת ה-Markdown (פרימיום ואדמין), למשל מפתח Gemini",
             category="ai",
             sensitive=True,
         ),

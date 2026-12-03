@@ -832,6 +832,52 @@ def test_the_route_answers_503_without_a_database(app, monkeypatch):
         503, "database_unavailable", True)
 
 
+@pytest.mark.parametrize("setup, body, expected", [
+    ("none", {"question": "  "}, (400, "empty_question", False)),
+    ("none", {"question": 7}, (400, "invalid_question", False)),
+    ("none", {"question": "א" * 1001}, (400, "question_too_long", False)),
+    ("unset", None, (503, "ask_not_configured", False)),
+    ("partial", None, (503, "ask_misconfigured", False)),
+    ("no_gevent", None, (503, "ask_needs_gevent", False)),
+], ids=["empty", "not-a-string", "too-long", "no-settings", "partial-settings", "no-gevent"])
+def test_with_the_database_in_cooldown_a_request_that_fails_anyway_gets_its_own_code(
+        app, monkeypatch, setup, body, expected):
+    """**המסד נלקח רק כשהשירות קורא את הקובץ.** כש-``get_db`` מחזיר ``None`` (צינון אחרי כשל חיבור), בקשה שנכשלת ממילא
+    — בשאלה, בהגדרות או בתהליך — מקבלת את הקוד שלה, ולא ``database_unavailable``. אלה כל המקרים שהתשובה עליהם השתנתה
+    כשבדיקת המסד עברה מהראוט אל ``read_text``: עד אז כולם קיבלו ``database_unavailable``. ומסד לא נשאל בכלל."""
+    asked = []
+    monkeypatch.setattr(app.wa, "get_db", lambda: asked.append(1))
+    if setup == "unset":
+        for name in ENV:
+            monkeypatch.delenv(name)
+    elif setup == "partial":
+        monkeypatch.delenv("FILE_ASK_MODEL")
+    elif setup == "no_gevent":
+        monkeypatch.setattr(svc, "deadline_enforceable", lambda: False)
+    app.login(PREMIUM)
+
+    response = app.post(json=body if body is not None else {"question": QUESTION})
+
+    data = response.get_json()
+    assert (response.status_code, data["error"], data["retry"]) == expected
+    assert asked == []
+    assert app.world.llm.calls == []
+
+
+def test_a_database_in_cooldown_is_reported_as_an_event_like_any_failure(app, monkeypatch):
+    """``database_unavailable`` מהצינון עובר עכשיו דרך ``ask``, ולכן נשלח עליו האירוע ``file_ask`` כמו על כל כשל אחר.
+    עד שהבדיקה עברה ל-``read_text`` הראוט ענה לפני ``ask``, ובלי אירוע."""
+    events = []
+    monkeypatch.setattr(svc, "emit_event", lambda name, **fields: events.append((name, fields)))
+    monkeypatch.setattr(app.wa, "get_db", lambda: None)
+    app.login(PREMIUM)
+
+    app.post()
+
+    assert [(name, fields["outcome"], fields["code"]) for name, fields in events] == [
+        ("file_ask", "failed", "database_unavailable")]
+
+
 def test_a_provider_failure_says_it_is_worth_retrying(app):
     app.world.llm.error = openai.RateLimitError("quota", response=_response(429), body=None)
     app.login(PREMIUM)

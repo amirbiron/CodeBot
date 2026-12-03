@@ -478,8 +478,7 @@ HOLD_MERMAID_JS = """(() => {
   });
 })();"""
 
-#: מסמך עם דיאגרמה **מתחת** למקום — המקרה שדורש מדידה מחדש (ראו ``test_the_frames_follow_content_that_changes_height_after_rendering``).
-#: עד שהדיאגרמה מצוירת במקומה מכל ריק, והיא עצמה גבוהה.
+#: מסמך עם דיאגרמה בין שני מקומות. עד שהדיאגרמה מצוירת במקומה מכל ריק, והיא עצמה גבוהה.
 MERMAID_DOCUMENT = (
     "# דיאגרמה\n"
     "\n"
@@ -493,45 +492,57 @@ MERMAID_DOCUMENT = (
     "  D --> E[אחרון]\n"
     "```\n"
     "\n"
-    "פסקה אחרונה\n"
+    "פסקה אחרי הדיאגרמה MARK-BELOW\n"
 )
 
 
-def test_a_mermaid_diagram_that_renders_after_the_answer_keeps_the_frame_on_its_location(site):
-    """דיאגרמת Mermaid אמיתית שמתרנדרת **אחרי** שהמסגרת כבר במקומה: הכפתור מוכן לפני הדיאגרמות (``MdAsk.create`` רץ
-    בסוף הרינדור של ה-Markdown, ו-Mermaid אחריו), ולכן תשובה מהירה יכולה להגיע כשהדיאגרמה עוד לא צוירה. במקומה יש אז
-    מכל ריק: ``md_preview.html`` מחליף את בלוק הקוד במכל לפני ש-``mermaid.render`` מסתיים, וממלא אותו כשהוא מסתיים.
-    הדיאגרמה כאן מתחת למקום, ולכן כשהיא נכנסת רק המכל של המסגרות יורד, והמסגרת חייבת להימדד מחדש כדי להישאר סביב המקום
-    (``ResizeObserver`` על המסמך). מוטציה שמסירה אותו נופלת כאן."""
+def test_the_button_appears_only_when_the_page_finished_rendering(site):
+    """הכפתור מוצג רק בסוף הרינדור (``ready``, ``md:rendered``). ``MdAsk.create`` רץ באמצע הרינדור, ואחריו התצוגה עוד
+    משנה את המסמך: מחליפה בלוק Mermaid במכל וממלאת אותו כשהתרשים מצויר, עוטפת בלוקי קוד, ומפצלת מסמך ארוך ("טען עוד").
+    תשובה שהייתה מגיעה באמצע הייתה מסמנת אלמנטים שיוצאים מהמסמך אחר כך. כאן תרשים Mermaid אמיתי מוחזק לפני שהוא מצויר:
+    הכפתור מוסתר, וכשהתרשים נכנס — הכפתור מופיע, ומקום מתחת לתרשים מסומן במקומו."""
     page = site.open(MERMAID_DOCUMENT, init_script=HOLD_MERMAID_JS, ready="""() => {
       const parts = {
-        button: !!document.querySelector('#mdAskBtn:not([hidden]) svg'),
         content: !!document.querySelector('#md-content [data-source-line]'),
         waiting: !document.querySelector('#md-content code.language-mermaid')
           && !document.querySelector('#md-content svg[id^="mmd_"]'),
         held: typeof window.__releaseMermaid === 'function',
-        fonts: document.fonts.status === 'loaded',
+        button: !!document.getElementById('mdAskBtn'),
       };
       return {ok: Object.values(parts).every(Boolean), ...parts};
     }""")
-    site.answer = locations("MARK-ABOVE")
-    ask(page)
-    answered(page)
-    poll(page, FRAME_ON_JS, "המסגרת סביב המקום", ["MARK-ABOVE"])
-    assert page.evaluate("() => window.__mdRendered !== true"), "הדיאגרמה כבר רונדרה — הבדיקה לא בודקת דבר"
-    # המכל של המסגרות ביחס לנייר: הוא יורד כשהדיאגרמה נכנסת — כך יודעים שהבדיקה בודקת את המקרה שדורש מדידה מחדש.
-    layer_js = """() => document.querySelector('.md-ask-layer').getBoundingClientRect().top
-      - document.getElementById('md-content').getBoundingClientRect().top"""
-    before = page.evaluate(layer_js)
+    page.wait_for_timeout(500)  # זמן לכפתור להופיע, אילו היה מופיע לפני סוף הרינדור
+    held = page.evaluate("""() => ({hidden: document.getElementById('mdAskBtn').hidden,
+                                    rendered: window.__mdRendered === true})""")
+    assert held == {"hidden": True, "rendered": False}, held
 
     page.evaluate("() => window.__releaseMermaid()")
-    poll(page, f"""([before]) => {{
-      const drawn = window.__mdRendered === true && !!document.querySelector('#md-content svg[id^="mmd_"]');
-      const layer = ({layer_js})();
-      return {{ok: drawn && layer > before + 50, drawn, layer, before}};
-    }}""", "הדיאגרמה צוירה, והתוכן שמתחת למקום גדל", [before])
-    poll(page, FRAME_ON_JS, "המסגרת סביב המקום אחרי שהדיאגרמה צוירה", ["MARK-ABOVE"])
+    poll(page, """() => window.__mdRendered === true && !!document.querySelector('#md-content svg[id^="mmd_"]')
+      && !!document.querySelector('#mdAskBtn:not([hidden]) svg')""", "התרשים צויר והכפתור הופיע")
+    site.answer = locations("MARK-BELOW")
+    ask(page)
+    answered(page)
+    poll(page, FRAME_ON_JS, "המסגרת סביב המקום שמתחת לתרשים", ["MARK-BELOW"])
     assert site.errors == []
+
+
+#: ``\r`` בודד מפריד שורות, ושורה שכולה עוגן באמצע. markdown-it מנרמל ``\r`` ל-``\n``, והשרת ממספר באותו כלל
+#: (``source_lines``); חילוץ העוגנים מפצל רק לפי ``\n``. לכן התצוגה מרנדרת טקסט מנורמל (``MD_TEXT_LF``).
+LONE_CR_DOCUMENT = '# כותרת\r<a id="cr-anchor"></a>\rפסקה אחרי העוגן MARK-CR\r\rפסקה שנייה MARK-CR2\n'
+
+
+def test_a_document_with_lone_carriage_returns_and_an_anchor_line_lands_on_the_right_block(site):
+    """במסמך שמפריד שורות ב-``\r`` בודד, עם שורה שכולה עוגן: הטווח מהשרת נוחת על הבלוק הנכון. עד שהתצוגה רינדרה טקסט
+    מנורמל, חילוץ העוגנים ראה את כל המסמך כשורה אחת: העוגן לא חולץ, והמספור של הבלוקים לא התאים למפה של השורות."""
+    page = site.open(LONE_CR_DOCUMENT)
+    site.answer = locations("MARK-CR2", "MARK-CR")
+    ask(page)
+    answered(page)
+
+    now = state(page)
+    assert now["count"] == "1/2", now
+    assert encloses(now["frames"][0], target(page, "MARK-CR2")), now
+    assert page.evaluate("() => !!document.getElementById('cr-anchor')"), "העוגן לא חולץ"
 
 
 def test_a_location_on_an_empty_line_is_dropped_and_alone_it_is_not_found(site):
@@ -795,17 +806,32 @@ def test_the_active_location_is_brought_into_view_below_the_sticky_toolbar(site)
     assert seen["scrolled"] > 0, seen
 
 
-def test_editing_the_text_removes_the_answer_like_the_literal_search(site):
+def test_editing_the_text_keeps_the_answer_and_a_running_question(site):
+    """שינוי של הטקסט בתיבה אינו נוגע בשאלה (החלטת המשתמש מ-3.12.2026): התשובה שמוצגת נשארת, עם הניווט שלה, ושאלה שעוד
+    רצה ממשיכה ומוצגת כשהיא מגיעה — היא כבר שולמה. מבטלים רק Enter, ✕ ושאלה חדשה (הטסטים שלהם למעלה)."""
     page = site.open()
-    site.answer = locations("MARK-PARA")
+    site.answer = locations("MARK-PARA", "MARK-ROW")
     ask(page, "שאלה")
     answered(page)
-    assert len(state(page)["frames"]) == 1
 
+    page.type("#mdSearchInput", " נוספת")
+    kept = state(page)
+    assert (len(kept["frames"]), kept["count"], kept["status"]) == (2, "1/2", ""), kept
+    page.click("#mdSearchNext")
+    assert state(page)["count"] == "2/2"
+
+    site.hold = True
+    ask(page, "שאלה שנייה")
+    poll(page, "() => document.getElementById('mdAskBtn').getAttribute('aria-disabled') === 'true'", "השאלה רצה")
     page.type("#mdSearchInput", "!")
-
+    line = site.svc.source_lines(DOCUMENT).index(next(
+        text for text in site.svc.source_lines(DOCUMENT) if "MARK-ROW" in text)) + 1
+    site.held.pop().fulfill(status=200, content_type="application/json",
+                            body=json.dumps({"ok": True, "found": True, "locations": [{"start": line, "end": line}]}))
+    answered(page)
     now = state(page)
-    assert now["frames"] == [] and now["count"] == "" and now["status"] == ""
+    assert (now["count"], now["running"]) == ("1/1", False), now
+    assert encloses(now["frames"][0], target(page, "MARK-ROW")), now
 
 
 def test_the_thinking_motion_is_shared_with_the_extract_button(site):

@@ -1558,6 +1558,13 @@ const MD_TEXT = (function(){
     return JSON.parse(el.textContent || '""');
   } catch(_) { return ""; }
 })();
+// **הטקסט בשורות של markdown-it:** ``\r\n`` ו-``\r`` בודד הופכים ל-``\n``, כמו הנרמול של markdown-it לפני הפירוק
+// (``NEWLINES_RE``, 14.1.0). כל מי שמתרגם בין שורות המקור לבלוקים בתצוגה (``data-source-line``) עובד על הטקסט הזה —
+// הרינדור, "שאל את המסמך" (שהשרת שלו ממספר באותו כלל, ``source_lines`` ב-``services/file_ask_service.py``) ו"העתק
+// כמארקדאון". על הטקסט הגולמי, חילוץ העוגנים (``MdAnchors``) מפצל רק לפי ``\n``, ובמסמך עם ``\r`` בודד הוא ראה שורות
+// אחרות מאלה של markdown-it. במסמך עם ``\r\n`` אין הבדל: נבדק שה-HTML, המפה והעוגנים זהים. העתקה של כל המקור
+// (``copyMarkdownSource``) נשארת על ``MD_TEXT``, כמו שהקובץ נשמר.
+const MD_TEXT_LF = MD_TEXT.replace(/\r\n?/g, '\n');
 
 // שמירת מצב רשימות משימות (לפי קובץ) ב-localStorage
 const STORAGE_KEY = `md_tasks_state:{{ file.id }}`;
@@ -1918,9 +1925,9 @@ try { if (typeof window !== 'undefined') { window.attachColorSwatches = attachCo
     // "שאל את המסמך" קורא לה לפני שהוא מסמן, כי מקום יכול להיות בחלק הזה.
     let loadRestOfDocument = null;
     if (window.MdAnchors) {
-      window.MdAnchors.renderWithAnchors(MD_TEXT || '', (src) => md.render(src), container);
+      window.MdAnchors.renderWithAnchors(MD_TEXT_LF, (src) => md.render(src), container);
     } else {
-      container.innerHTML = md.render(MD_TEXT || '');
+      container.innerHTML = md.render(MD_TEXT_LF);
     }
     attachColorSwatches(container);
     // בדיקת smoke מהירה: האם ::: tip מומר ל-admonition (לוג בלבד)
@@ -2266,7 +2273,7 @@ try { if (typeof window !== 'undefined') { window.attachColorSwatches = attachCo
             win: window,
             container,
             md,
-            mdText: MD_TEXT || '',
+            mdText: MD_TEXT_LF,
             anchors: window.MdAnchors || null,
             highlighter,
             markFrame: window.MarkFrame,
@@ -2279,6 +2286,9 @@ try { if (typeof window !== 'undefined') { window.attachColorSwatches = attachCo
             url: askButton.getAttribute('data-ask-url'),
             loadAll: () => { if (loadRestOfDocument) loadRestOfDocument(); },
             onBeforeAsk: () => { controller.forget(); clearLiteral(); },
+            // הכפתור מוצג רק בסוף הרינדור — אחרי Mermaid, עטיפת בלוקי הקוד והפיצול של מסמך ארוך, שבא אחריהם. הבקר נבנה
+            // כאן, באמצע, כי החיפוש המילולי שלמעלה מחובר אליו; ``md:rendered`` נשלח בסוף הפונקציה הזו.
+            ready: new Promise((resolve) => { document.addEventListener('md:rendered', resolve, { once: true }); }),
           });
         }
       }
@@ -3306,7 +3316,7 @@ function copyMarkdownSource(ev){
   const fab = document.getElementById('mdCopySelectionFab');
   if (!container || !fab) return;
 
-  const sourceLines = (typeof MD_TEXT === 'string' ? MD_TEXT : '').split('\n');
+  const sourceLines = MD_TEXT_LF.split('\n');
   if (!sourceLines.length) return;
 
   var labelEl = fab.querySelector('.md-copy-selection-label') || fab.querySelector('span');

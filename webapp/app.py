@@ -18350,13 +18350,17 @@ def api_file_ask(file_id):
     if uid is None or not (is_admin(uid) or is_premium(uid)):
         return failed({'ok': False, 'error': 'not_premium'}, 403)
     body, failure = _docs_index_json_body()
-    if failure is None:
-        db, failure = _docs_index_db()
     if failure is not None:
         payload, status = failure
         return failed(payload, status)
 
+    # **המסד נלקח רק כשהשירות קורא את הקובץ** — אחרי שהשאלה, ההגדרות והתהליך נבדקו (``ask``). כך שאלה לא תקינה או
+    # הגדרות חסרות מקבלות את הקוד שלהן גם כשהמסד בצינון (``get_db`` מחזיר ``None``), ולא ``database_unavailable``.
     def read_text():
+        db, db_failure = _docs_index_db()
+        if db_failure is not None:
+            payload, status = db_failure
+            raise file_ask.FileAskError(payload['error'], status)
         doc, _kind = _find_user_any_file_by_id(db, user_id, file_id)
         return _display_text(doc) if doc else None
 
@@ -22983,6 +22987,8 @@ def public_share(share_id):
             bot_username=BOT_USERNAME_CLEAN,
             is_public=True,
             can_save_shared=can_save_shared,
+            # "שאל את המסמך" אינו בשיתוף ציבורי: התבנית קוראת את הדגל, ולכן הוא נמסר במפורש ולא נשען על משתנה חסר.
+            file_ask_shown=False,
         )
 
     # ברירת מחדל: תצוגת קוד (כמו קודם)

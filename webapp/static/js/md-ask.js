@@ -8,7 +8,12 @@
  *
  * **Enter נשאר חיפוש מילולי** (``utils/search-submit.js``). רק לחיצה על הכפתור שולחת למודל, כי כל שאלה עולה כסף.
  * חיפוש מילולי חדש או ✕ מנקים את תוצאת השאלה, ושאלה חדשה מנקה את ההדגשות של החיפוש המילולי. ▲▼ והמונה עוברים בין
- * המקומות ("2/5"). תשובה שמגיעה אחרי שהתחילה פעולה חדשה לא מוצגת, לא גוללת ולא משנה את מצב הכפתור.
+ * המקומות ("2/5"). תשובה שמגיעה אחרי שהתחילה פעולה חדשה לא מוצגת, לא גוללת ולא משנה את מצב הכפתור. **שינוי של הטקסט
+ * בתיבה אינו פעולה כזו** (החלטת המשתמש מ-3.12.2026): התשובה שמוצגת נשארת, ושאלה שעוד רצה ממשיכה ומוצגת כשהיא מגיעה —
+ * השאלה כבר שולמה.
+ *
+ * **הכפתור מוצג רק כשהתצוגה סיימה לרנדר** (``opts.ready``): עד אז היא עוד משנה את המסמך — מחליפה בלוקי Mermaid בתרשים,
+ * עוטפת בלוקי קוד, ומפצלת מסמך ארוך ("טען עוד") — ומקומות שסומנו לפני כן היו נשארים על אלמנטים שכבר יצאו מהמסמך.
  *
  * **מהטווח לבלוקים** (:func:`blocksFor`). כל בלוק בתצוגה מסומן בשורות המקור שלו (``data-source-line`` /
  * ``data-source-line-end``, ``md-source-lines-plugin.js``), והמקום הוא האלמנטים שהטווח שלהם נחתך עם הטווח מהתשובה.
@@ -82,8 +87,9 @@
    *
    * ``extractExplicitAnchors`` הוא החילוץ שהתצוגה הריצה לפני הרינדור (``renderWithAnchors``, בלי אפשרויות — כמו
    * בתצוגה), על אותו טקסט. הוא רץ כאן על הטקסט אחרי הנרמול של סופי השורות של markdown-it (``\r\n`` ו-``\r`` בודד ←
-   * ``\n``), כי במספור הזה גם הבלוקים וגם השרת סופרים. **מקרה אחד שלא מתורגם נכון:** שורה שכולה עוגן, או שורת כותרת,
-   * שיש בתוכה ``\r`` בודד — שם החילוץ על הטקסט המקורי ועל הטקסט המנורמל אינם מסירים אותן שורות.
+   * ``\n``), כי במספור הזה גם הבלוקים וגם השרת סופרים. ``md_preview.html`` מרנדר את אותו טקסט מנורמל (``MD_TEXT_LF``),
+   * ולכן החילוץ כאן והחילוץ של התצוגה מסירים אותן שורות גם במסמך עם ``\r`` בודד. הנרמול כאן נשאר בשביל מי שמעביר
+   * טקסט גולמי, והוא לא משנה טקסט שכבר נורמל.
    */
   function lineMapFor(text, anchors) {
     if (!anchors || typeof anchors.extractExplicitAnchors !== 'function') return null;
@@ -187,15 +193,21 @@
     return { top: box.top, bottom: Math.max(box.top, first.getBoundingClientRect().top) };
   }
 
-  /** הבלוקים העליונים מתוך ``picked`` — בלי בלוק שיושב בתוך בלוק אחר מהרשימה — לחיפוש של הציטוט. */
-  function topmost(picked) {
+  /**
+   * הבלוקים העליונים מתוך ``picked`` — בלי בלוק שיושב בתוך בלוק אחר מהרשימה — לחיפוש של הציטוט. לכל בלוק עולים
+   * בשרשרת ההורים שלו עד ``root`` ובודקים מול קבוצה של הבלוקים שנבחרו: העבודה היא כמספר הבלוקים כפול העומק, ולא כריבוע
+   * מספר הבלוקים — מקום על רשימה ארוכה בוחר מאות פריטים. נקרא רק למקום שיש לו ציטוט.
+   */
+  function topmost(picked, root) {
+    var chosen = new Set();
+    for (var i = 0; i < picked.length; i += 1) chosen.add(picked[i].el);
     var out = [];
-    for (var i = 0; i < picked.length; i += 1) {
+    for (var k = 0; k < picked.length; k += 1) {
       var inside = false;
-      for (var j = 0; j < picked.length && !inside; j += 1) {
-        inside = j !== i && picked[j].el !== picked[i].el && picked[j].el.contains(picked[i].el);
+      for (var el = picked[k].el.parentElement; el && el !== root && !inside; el = el.parentElement) {
+        inside = chosen.has(el);
       }
-      if (!inside) out.push(picked[i].el);
+      if (!inside) out.push(picked[k].el);
     }
     return out;
   }
@@ -264,6 +276,7 @@
    * - ``button``, ``input``, ``countEl``, ``statusEl``, ``toolbar`` (הסרגל שנצמד בזמן חיפוש), ``url``.
    * - ``loadAll`` — טוען את מה שהתצוגה עוד לא הכניסה (מסמך ארוך נטען בחלקים, "טען עוד"); ``onBeforeAsk`` — מנקה את
    *   החיפוש המילולי לפני שאלה.
+   * - ``ready`` — הבטחה שמתקיימת כשהתצוגה סיימה לרנדר; הכפתור מוצג רק אחריה. בלעדיה — מיד כשהעמוד נטען.
    *
    * מחזיר ``{hasResults, step, cancel, ask}`` — ``md_preview.html`` מחבר אליהם את ▲▼, את ✕ ואת אנטר.
    */
@@ -281,9 +294,8 @@
 
     var seq = 0;
     var pending = null;
-    var question = '';
     var shown = false; // יש על המסך משהו של השאלה: ריצה, תוצאה, או הודעה
-    var results = null; // {items: [{picked, roots, range, frame}], active}
+    var results = null; // {items: [{loc, picked, range, frame}], active}
     var layer = null;
     var observer = null;
     var scheduled = false;
@@ -297,7 +309,8 @@
       else button.removeAttribute('aria-disabled');
       button.classList.toggle('is-running', running);
       button.setAttribute('aria-busy', running ? 'true' : 'false');
-      countEl.classList.toggle('is-thinking', running);
+      // המחלקה שמדליקה את התנועה, מאותו מודול שבונה את התוכן שלה (``AgentUi.THINKING_CLASS``). בלי המודול אין תוכן כזה.
+      if (opts.agentUi) countEl.classList.toggle(opts.agentUi.THINKING_CLASS, running);
       if (running) {
         // ``thinkingHtml`` הוא תוכן קבוע של הקוד ("מחפש" ונקודות), ולא טקסט של משתמש.
         if (opts.agentUi) countEl.innerHTML = opts.agentUi.thinkingHtml('מחפש');
@@ -443,7 +456,7 @@
         if (!loc || typeof loc.start !== 'number' || typeof loc.end !== 'number') continue;
         var picked = blocksFor(container, loc, lineMap);
         if (!picked.length) continue;
-        items.push({ loc: loc, picked: picked, roots: topmost(picked), range: null, frame: null });
+        items.push({ loc: loc, picked: picked, range: null, frame: null });
       }
       if (!items.length) {
         showNotFound();
@@ -457,7 +470,7 @@
       for (var k = 0; k < items.length; k += 1) {
         var item = items[k];
         if (canHighlight && typeof item.loc.quote === 'string' && item.loc.quote) {
-          item.range = findQuote(item.loc.quote, item.roots, highlighter, opts.md, doc);
+          item.range = findQuote(item.loc.quote, topmost(item.picked, container), highlighter, opts.md, doc);
         }
         if (!item.range) {
           item.frame = doc.createElement('div');
@@ -491,7 +504,6 @@
       if (typeof opts.onBeforeAsk === 'function') opts.onBeforeAsk();
       cancel();
       var mine = seq;
-      question = text;
       shown = true;
       setRunning(true);
       var controller = new win.AbortController();
@@ -547,14 +559,10 @@
       event.preventDefault();
       ask();
     });
-    // התשובה שייכת לשאלה שבתיבה, כמו ההדגשות של החיפוש המילולי לטקסט שלו: שינוי של הטקסט מוריד אותה, ומבטל שאלה שעוד
-    // לא נענתה.
-    input.addEventListener('input', function () {
-      if (shown && String(input.value || '').trim() !== question) cancel();
-    });
 
-    // הכפתור מוצג רק כשהוא מוכן: ``AgentUi`` (``utils/agent-ui.js``) נטען מ-``base.html`` אחרי התוכן של העמוד, ולכן
-    // האייקון נכנס אחרי ``DOMContentLoaded``. בלי המודול — הכפתור עם טקסט במקום האייקון.
+    // הכפתור מוצג רק כששני דברים קרו: התצוגה סיימה לרנדר (``opts.ready``, ראו בראש הקובץ), ו-``DOMContentLoaded`` —
+    // ``AgentUi`` (``utils/agent-ui.js``) נטען מ-``base.html`` אחרי התוכן של העמוד, ולכן האייקון נכנס רק אחריו. בלי
+    // המודול — הכפתור עם טקסט במקום האייקון. רינדור שנכשל לא מקיים את ``ready``, והכפתור נשאר מוסתר: אין מסמך לשאול עליו.
     function reveal() {
       var agentUi = opts.agentUi || win.AgentUi || null;
       opts.agentUi = agentUi;
@@ -562,8 +570,11 @@
       else button.textContent = 'שאל';
       button.hidden = false;
     }
-    if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', reveal, { once: true });
-    else reveal();
+    var domReady = new Promise(function (resolve) {
+      if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', resolve, { once: true });
+      else resolve();
+    });
+    Promise.all([domReady, opts.ready]).then(reveal);
 
     return Object.freeze({ hasResults: hasResults, step: step, cancel: cancel, ask: ask });
   }

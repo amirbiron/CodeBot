@@ -708,6 +708,12 @@
   // התוכן בזמן ריצה: "מחלץ" ושלוש נקודות, עם התנועה של ``thinking-text`` מ-finesse (``is-thinking`` ב-``global_search.css``).
   const DOCS_EXTRACT_RUNNING_HTML = AGENT_UI ? AGENT_UI.thinkingHtml('מחלץ') : '<span>מחלץ</span>';
 
+  // מדליק או מכבה את התנועה של "מחלץ" — המחלקה מאותו מודול שבונה את התוכן שלה (``AgentUi.THINKING_CLASS``). בלי המודול
+  // התוכן הוא טקסט בלבד, ואין מה להדליק.
+  function setDocsExtractThinking(button, on){
+    if (AGENT_UI) button.classList.toggle(AGENT_UI.THINKING_CLASS, on);
+  }
+
   // הכפתור נושא את שלוש המחלקות של "לוחות פתקים" בשורת הקטגוריות (``files.html``): ``btn btn-secondary btn-icon``,
   // ומשם הגודל, הצבעים והגבול שלו בכל ערכה. ``docs-extract-btn`` מוסיף רק את הנצנוץ ואת מצב הריצה.
   function docsExtractBarHtml(){
@@ -751,12 +757,12 @@
     if (running) button.setAttribute('aria-disabled', 'true');
     else button.removeAttribute('aria-disabled');
     button.classList.toggle('is-running', running);
-    button.classList.remove('is-thinking');
+    setDocsExtractThinking(button, false);
     button.setAttribute('aria-busy', running ? 'true' : 'false');
     const swap = function(){ button.innerHTML = running ? DOCS_EXTRACT_RUNNING_HTML : DOCS_EXTRACT_IDLE_HTML; };
     if (!AU || !AU.animateWidth) {
       swap();
-      if (running) button.classList.add('is-thinking');
+      if (running) setDocsExtractThinking(button, true);
       return;
     }
     const morph = AU.animateWidth(button, swap, Object.assign({ clip: true }, AU.MOTION.extractMorph));
@@ -764,11 +770,11 @@
     if (!running) return;
     pressDocsExtract(AU, button);
     if (!morph) {
-      button.classList.add('is-thinking');
+      setDocsExtractThinking(button, true);
       return;
     }
     morph.finished.then(function(){
-      if (button.classList.contains('is-running')) button.classList.add('is-thinking');
+      if (button.classList.contains('is-running')) setDocsExtractThinking(button, true);
     }, function(){
       // ``finished`` נדחה ב-``AbortError`` רק כשהכיווץ מבוטל (MDN, ``Animation.cancel()``), כלומר כשהכפתור כבר חזר
       // למצבו. אין כשל לדווח ואין מה להדליק.
