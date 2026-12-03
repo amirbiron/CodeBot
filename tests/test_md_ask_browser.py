@@ -1001,6 +1001,30 @@ def test_a_code_block_in_the_loaded_part_is_framed_whole_without_navigating(site
     assert encloses(frame, pre), (frame, pre)
 
 
+def test_an_animation_paused_while_the_frame_waits_for_it_does_not_hold_the_frame_forever(site):
+    """המדידה מחכה ל-``finished`` של אנימציה שמזיזה את הבלוק — אבל אנימציה שנעצרה באמצע (``pause()``, או
+    ``animation-play-state: paused``) לא מקיימת את ``finished`` לעולם. בלי דדליין על ההמתנה כולה, המסגרת נשארה מוסתרת
+    והמקום לא נגלל, לתמיד. כאן האנימציה רצה כשהתשובה מוצגת, ונעצרת אחרי שההמתנה כבר התחילה (המונה כבר אומר "1/1")."""
+    page = site.open()
+    site.hold = True
+    ask(page)
+    poll(page, "() => document.getElementById('mdAskBtn').getAttribute('aria-disabled') === 'true'", "השאלה רצה")
+    page.evaluate("""() => {
+      const p = [...document.querySelectorAll('#md-content p')].find((e) => e.textContent.includes('MARK-AFTER'));
+      window.__moving = p.animate([{transform: 'translateY(30px)'}, {transform: 'none'}], {duration: 1500});
+    }""")
+    line = site.svc.source_lines(DOCUMENT).index(next(
+        text for text in site.svc.source_lines(DOCUMENT) if "MARK-AFTER" in text)) + 1
+    site.hold = False
+    site.held.pop().fulfill(status=200, content_type="application/json",
+                            body=json.dumps({"ok": True, "found": True, "locations": [{"start": line, "end": line}]}))
+    poll(page, "() => document.getElementById('mdSearchCount').textContent === '1/1'", "התשובה הוצגה")
+    page.evaluate("() => window.__moving.pause()")
+
+    poll(page, "() => { const f = document.querySelector('.md-ask-frame'); return !!f && !f.hidden; }",
+         "המסגרת הוצגה למרות האנימציה שנעצרה")
+
+
 def test_the_active_location_is_brought_into_view_below_the_sticky_toolbar(site):
     """ראש המקום הפעיל עולה לראש השטח הגלוי, מתחת לסרגל החיפוש שנצמד בזמן חיפוש. בוובאפ ``body`` הוא שנגלל ולא החלון
     (``scrollerOf`` ב-``utils/mark-frame.js``) — גלילה של החלון לא הייתה מזיזה כלום."""

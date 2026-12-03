@@ -54,8 +54,8 @@
   var REVEAL_GAP_PX = 8;
 
   /**
-   * אנימציה שנשאר לה יותר מזה (באלפיות שנייה) אינה כניסה של בלוק אלא קישוט, והמדידה לא מחכה לה (:func:`settled`).
-   * הכניסות בעמוד קצרות ממנה בהרבה: ``fadeIn`` על ``#md-content > *`` ועל ``#md-content pre`` (``md_preview.html`` —
+   * באלפיות שנייה, שני תפקידים ב-:func:`settled`: אנימציה שנשאר לה יותר מזה אינה כניסה של בלוק אלא קישוט, והמדידה לא
+   * מחכה לה; וזה גם הדדליין של ההמתנה כולה — אחריו מודדים בכל מקרה. הכניסות בעמוד קצרות ממנו בהרבה: ``fadeIn`` על ``#md-content > *`` ועל ``#md-content pre`` (``md_preview.html`` —
    * ובפועל זו של ``bookmarks.css``, שנטענת אחריה באותו שם), ו-``slideDown`` על ``.details-content``
    * (``markdown-enhanced.css``).
    */
@@ -364,23 +364,42 @@
    * שינוי גודל שיתקן את המסגרת: נמדד בתצוגה, על בלוק קוד בחלק שנטען, מסגרת נמוכה ב-11.5 פיקסלים וקצרה ב-33 — עד
    * שעברו למקום אחר וחזרו. ההמתנה היא ל-``finished`` של כל אנימציה, ולא לטיימר: היא נגמרת בדיוק כשהתנועה נגמרת.
    *
-   * **מה מגביל את ההמתנה:** אנימציה ארוכה מ-:data:`SETTLE_MAX_MS` (או אינסופית) לא נכנסת אליה, ואחרי
-   * :data:`SETTLE_ROUNDS` סבבים מודדים בכל מקרה. דפדפן בלי ``getAnimations`` — הכרעה סטטית על יכולת — מודד מיד.
+   * **מה מגביל את ההמתנה — דדליין על ההמתנה כולה:** :data:`SETTLE_MAX_MS` מהרגע שהיא התחילה, ואז מודדים בכל מקרה.
+   * ``finished`` לבדו אינו גבול: אנימציה שרצה כשבדקנו ונעצרה בזמן ההמתנה (``pause()``, ``animation-play-state:
+   * paused``, ``playbackRate`` אפס) לא מקיימת אותו לעולם, ועד שהדדליין נוסף המסגרת נשארה אז מוסתרת והמקום לא נגלל —
+   * לתמיד. הדדליין אינו מנגנון המדידה: בדרך הרגילה ההמתנה נגמרת כשהתנועה נגמרת, הרבה לפניו. בנוסף, אנימציה ארוכה
+   * מ-:data:`SETTLE_MAX_MS` (או אינסופית) לא נכנסת להמתנה בכלל, ו-:data:`SETTLE_ROUNDS` מגביל כמה פעמים בודקים שוב.
+   * דפדפן בלי ``getAnimations`` — הכרעה סטטית על יכולת — מודד מיד.
    */
   function settled(blocks, root) {
     if (typeof root.getAnimations !== 'function') return Promise.resolve();
-    var rounds = 0;
-    function next() {
-      var running = runningAnimations(blocks, root);
-      if (!running.length || rounds >= SETTLE_ROUNDS) return undefined;
-      rounds += 1;
-      return Promise.all(running.map(function (a) {
-        // ``finished`` נדחית כשהאנימציה בוטלה — אלמנט שיצא מהמסמך או שהאנימציה שלו הוחלפה. מבחינת המדידה זה בדיוק
-        // "נגמרה": אין יותר תנועה לחכות לה, ואין כאן כשל לדווח עליו.
-        return a.finished.catch(function () { return null; });
-      })).then(next);
-    }
-    return Promise.resolve().then(next);
+    var win = root.ownerDocument.defaultView;
+    return new Promise(function (resolve) {
+      var done = false;
+      var deadline = win.setTimeout(finish, SETTLE_MAX_MS);
+      var rounds = 0;
+      function finish() {
+        if (done) return;
+        done = true;
+        win.clearTimeout(deadline);
+        resolve();
+      }
+      function next() {
+        if (done) return;
+        var running = runningAnimations(blocks, root);
+        if (!running.length || rounds >= SETTLE_ROUNDS) {
+          finish();
+          return;
+        }
+        rounds += 1;
+        Promise.all(running.map(function (a) {
+          // ``finished`` נדחית כשהאנימציה בוטלה — אלמנט שיצא מהמסמך או שהאנימציה שלו הוחלפה. מבחינת המדידה זה בדיוק
+          // "נגמרה": אין יותר תנועה לחכות לה, ואין כאן כשל לדווח עליו.
+          return a.finished.catch(function () { return null; });
+        })).then(next);
+      }
+      Promise.resolve().then(next);
+    });
   }
 
   /**
