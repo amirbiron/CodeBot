@@ -9,43 +9,43 @@
 
 **ההגדרות משלו** — ``DOCS_EXTRACT_API_KEY``, ``DOCS_EXTRACT_BASE_URL``, ``DOCS_EXTRACT_MODEL`` — באותם כללים
 כמו של היועץ (``services/llm_endpoint_settings.py``), אבל נפרדות ממנו: החלפת מודל ביועץ לא משנה את החילוץ,
-והצריכה של כל אחד נספרת לחוד. הלקוח סינכרוני (``openai.OpenAI``), כי הוובאפ רץ ב-Flask עם worker של gevent
-ואין בו לולאת asyncio (``docs/observability/asyncio-loop-safety.rst``). לקוח חדש נבנה לכל לחיצה.
+והצריכה של כל אחד נספרת לחוד.
 
-**תקרת הזמן היא** ``gevent.Timeout`` **על הקריאה כולה** (:data:`EXTRACT_DEADLINE_SECONDS`). התקרה של ה-SDK
-חלה על כל פעולה מול הרשת בנפרד (httpcore2 קובע ``settimeout`` לכל ``recv``), ולכן תשובה שמגיעה טיפה אחרי
-טיפה עוברת אותה בלי סוף, וה-worker של gevent אינו מגביל את אורך הבקשה (``wait-without-own-deadline``).
-``gevent.Timeout`` נקטע גם באמצע קריאה מהרשת — אבל רק בתהליך שעבר ``monkey.patch_all()``, כמו ה-worker של
-gunicorn (``gunicorn/workers/ggevent.py``, ``GeventWorker.patch``); בתהליך אחר הוא חסר אונים (gevent 24.11.1,
-``gevent/timeout.py``). לכן בתהליך כזה החילוץ מסרב (``extract_needs_gevent``) במקום לרוץ בלי תקרה.
-``tests/test_docs_extract_deadline_under_gevent.py`` מודד, מול שרת שמטפטף תשובה, שהתקרה של ה-SDK לבדה לא עוצרת את
-הקריאה ו-``gevent.Timeout`` כן. שבלי ``patch_all`` הוא לא עוצר אותה — נמדד מול אותו שרת ב-28.11.2026, בניסוי נפרד.
+**הקריאה למודל עצמה משותפת ל"שאל את המסמך"** (``services/llm_call.py``): הלקוח הסינכרוני, תקרת הזמן, מיפוי השגיאות
+של ה-SDK, הלוג וקריאת ה-JSON — וההסבר המלא שם. כאן נשארים מה ששייך לחילוץ: ההנחיה, הסעיפים, צורת התשובה והקודים.
+**תקרת הזמן היא** ``gevent.Timeout`` **על הקריאה כולה** (:data:`EXTRACT_DEADLINE_SECONDS`), ובתהליך ש-gevent לא החליף
+בו את הרשת החילוץ מסרב (``extract_needs_gevent``) במקום לרוץ בלי תקרה. ``tests/test_docs_extract_deadline_under_gevent.py``
+מודד, מול שרת שמטפטף תשובה, שהתקרה של ה-SDK לבדה לא עוצרת את הקריאה ו-``gevent.Timeout`` כן. שבלי ``patch_all`` הוא
+לא עוצר אותה — נמדד מול אותו שרת ב-28.11.2026, בניסוי נפרד.
 
 **השאלה ותשובת המודל אינן נרשמות** — לא בלוג ולא באירוע ``docs_extract``, כמו שהחיפוש לא רושם את השאלה.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import time
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
-import gevent
 import pymongo
 from pymongo.errors import ConnectionFailure, PyMongoError
 
 from observability import emit_event
 from services import docs_search_contract as contract
 from services import docs_search_service as docs_search
+from services import llm_call
 from services.docs_search_service import DocsSearchError
-from services.llm_endpoint_settings import LlmEndpoint, load_endpoint
+from services.llm_call import deadline_enforceable
+from services.llm_endpoint_settings import LlmEndpoint, endpoint_offered, load_endpoint
 
 logger = logging.getLogger(__name__)
 
 #: הקידומת של משתני הסביבה של החילוץ: ``DOCS_EXTRACT_API_KEY``, ``DOCS_EXTRACT_BASE_URL``, ``DOCS_EXTRACT_MODEL``.
 ENV_PREFIX = "DOCS_EXTRACT_"
+
+#: מה שפותח כל שורה של החילוץ בלוג של הקריאה למודל (``llm_call.call_model``).
+LOG_LABEL = "docs extract"
 
 #: תקרת הזמן לקריאה למודל, מהחיבור ועד סוף התשובה. קריאת הסעיפים מהמסד שלפניה מוגבלת לחוד, ב-
 #: ``SEARCH_DB_TIMEOUT_SECONDS`` של החיפוש. ההמתנה של הדפדפן (``DOCS_EXTRACT_DEADLINE_MS`` ב-
@@ -79,11 +79,19 @@ NO_RETRY_CODES = frozenset({
     "invalid_json",
 })
 
-#: האירוע שנשלח בסוף כל חילוץ, והתוצאות שלו (``docs/observability/events_catalog.rst``).
+#: האירוע שנשלח בסוף כל חילוץ, והתוצאות שלו (``docs/observability/events_catalog.rst``). השדות משותפים ל"שאל את
+#: המסמך" (``llm_call.outcome_event_fields``).
 EVENT = "docs_extract"
-OUTCOME_FOUND = "found"
-OUTCOME_NOT_FOUND = "not_found"
-OUTCOME_FAILED = "failed"
+OUTCOME_FOUND = llm_call.OUTCOME_FOUND
+OUTCOME_NOT_FOUND = llm_call.OUTCOME_NOT_FOUND
+OUTCOME_FAILED = llm_call.OUTCOME_FAILED
+
+#: הקוד של כל סוג כשל של הקריאה למודל (``llm_call.KIND_*``).
+MODEL_FAILURE_CODES = {
+    llm_call.KIND_TIMEOUT: "extract_timeout",
+    llm_call.KIND_QUOTA: "extract_quota",
+    llm_call.KIND_FAILED: "extract_failed",
+}
 
 #: ההנחיה למודל. סטטית, בלי שום דבר שמשתנה בין לחיצות, ולכן היא גם תחילית זהה שספקים שומרים במטמון.
 SYSTEM_PROMPT = """אתה קורא תיעוד טכני של פרויקט תוכנה בשם CodeBot, ובוחר מתוכו את הקטע שעונה על שאלה.
@@ -110,23 +118,14 @@ def load_settings(environ: Mapping[str, str] = os.environ) -> Tuple[Optional[Llm
 
 def is_offered(environ: Mapping[str, str] = os.environ) -> bool:
     """האם להציג את הכפתור: כן כשההגדרות תקינות, וגם כשהן חלקיות או פגומות — אז הלחיצה אומרת מה חסר.
-    כשאף אחת מהן לא מוגדרת, לא."""
-    endpoint, errors = load_settings(environ)
-    return endpoint is not None or bool(errors)
+    כשאף אחת מהן לא מוגדרת, לא (``endpoint_offered``)."""
+    return endpoint_offered(ENV_PREFIX, environ)
 
 
 def retry_makes_sense(code: str) -> bool:
     """האם כדאי לנסות שוב, על אותו חיפוש, חילוץ שנכשל בקוד ``code``. שקר רק לקודים של :data:`NO_RETRY_CODES`: כל קוד
     אחר — זמן שנגמר, מגבלת קצב, מודל שלא ענה, מסד שלא זמין, וגם קוד שעוד לא קיים — הוא כשל שאפשר שיעבור."""
     return code not in NO_RETRY_CODES
-
-
-def deadline_enforceable() -> bool:
-    """האם ``gevent.Timeout`` יכול לקטוע קריאה מהרשת בתהליך הזה: רק כש-``socket`` ו-``ssl`` הוחלפו בגרסאות
-    השיתופיות של gevent (``gevent.monkey.is_module_patched``, ``gevent/monkey/_state.py``)."""
-    from gevent.monkey import is_module_patched
-
-    return is_module_patched("socket") and is_module_patched("ssl")
 
 
 def validated_section_ids(value: object) -> List[str]:
@@ -179,75 +178,22 @@ def build_messages(query: str, sections: List[Dict[str, Any]]) -> List[Dict[str,
 
 
 def _openai_client(endpoint: LlmEndpoint) -> Any:
-    """לקוח ל-``endpoint``. ``timeout`` הוא תקרה לכל פעולה מול הרשת, כדי שלא תהיה ארוכה מהקריאה כולה (ברירת
-    המחדל של ה-SDK היא 600 שניות, ``openai/_constants.py``, ``DEFAULT_TIMEOUT``). בלי ניסיון חוזר: התקרה
-    היא אחת ללחיצה, וניסיון שני היה מתחיל מאוחר ונקטע בה — האדמין לוחץ שוב."""
-    import openai  # ייבוא של כ-0.4 שניות, ולכן רק כשבאמת קוראים למודל ולא ברינדור של עמוד הקבצים
-
-    return openai.OpenAI(
-        api_key=endpoint.api_key, base_url=endpoint.base_url, timeout=EXTRACT_DEADLINE_SECONDS, max_retries=0
-    )
-
-
-def _log_provider_failure(exc: Exception) -> None:
-    """בלוג רק הסוג והקודים: גוף השגיאה הוא טקסט של הספק, ואין ערובה שהוא לא מצטט את מה שנשלח אליו."""
-    import openai
-
-    status = exc.status_code if isinstance(exc, openai.APIStatusError) else None
-    request_id = exc.request_id if isinstance(exc, openai.APIStatusError) else None
-    code = exc.code if isinstance(exc, openai.APIError) else None
-    logger.warning(
-        "docs extract: the model call failed: %s status=%s code=%s request_id=%s",
-        type(exc).__name__, status, code, request_id,
-    )
+    """הלקוח המשותף (``llm_call.openai_client``), עם תקרה לכל פעולה מול הרשת שאינה ארוכה מהקריאה כולה
+    (:data:`EXTRACT_DEADLINE_SECONDS`, כפי שהוא במודול בזמן הקריאה)."""
+    return llm_call.openai_client(endpoint, EXTRACT_DEADLINE_SECONDS)
 
 
 def _call_model(endpoint: LlmEndpoint, messages: List[Dict[str, str]],
                 client_factory: Callable[[LlmEndpoint], Any]) -> object:
-    """תוכן התשובה של המודל, או ``DocsSearchError``. חריגה שאינה של ה-SDK — באג — עולה כמו שהיא.
-
-    הפרמטרים הם ``model`` ו-``messages`` בלבד: רק הם מופיעים בכל הדוגמאות של ``chat.completions.create`` בעמוד
-    התאימות של Gemini. ``max_completion_tokens`` ו-``response_format`` לא מופיעים שם, ואורך התשובה מוגבל ממילא
-    על ידי התקרה.
-    """
-    import openai
-
-    timer = gevent.Timeout(EXTRACT_DEADLINE_SECONDS)
-    timer.start()
+    """תוכן התשובה של המודל, או ``DocsSearchError`` עם הקוד של :data:`MODEL_FAILURE_CODES`. הקריאה עצמה — התקרה,
+    מיפוי השגיאות והלוג — ב-``llm_call.call_model``; חריגה שאינה של ה-SDK — באג — עולה משם כמו שהיא."""
     try:
-        with client_factory(endpoint) as client:
-            response = client.chat.completions.create(model=endpoint.model, messages=messages)
-    except gevent.Timeout as fired:
-        # ``Timeout`` הוא ``BaseException``, ולכן ה-SDK לא תופס אותו בדרך (``request`` ב-``openai/_base_client.py``
-        # תופס רק את החריגות של הרשת ושל ה-SDK). ייתכן שזו תקרה של מי שקרא לנו, ואז היא לא שלנו להשתיק.
-        if fired is not timer:
-            raise
-        logger.warning("docs extract: the model did not answer within %.0f seconds", EXTRACT_DEADLINE_SECONDS)
-        raise DocsSearchError("extract_timeout", 504) from None
-    # המחלקות הספציפיות לפני מחלקות הבסיס שלהן.
-    except openai.RateLimitError as exc:
-        _log_provider_failure(exc)
-        raise DocsSearchError("extract_quota", 429) from exc
-    except openai.APITimeoutError as exc:
-        _log_provider_failure(exc)
-        raise DocsSearchError("extract_timeout", 504) from exc
-    except openai.APIStatusError as exc:
-        _log_provider_failure(exc)
-        raise DocsSearchError("extract_failed", 502, detail=f"status {exc.status_code}") from exc
-    except openai.OpenAIError as exc:
-        # מחלקת הבסיס של כל שגיאות ה-SDK (חיבור, תשובה שלא בצורה, אימות) — והמצב "הקריאה למודל נכשלה" הוצהר
-        # לכל אחת מהן.
-        _log_provider_failure(exc)
-        raise DocsSearchError("extract_failed", 502, detail=type(exc).__name__) from exc
-    finally:
-        timer.close()
-    choice = response.choices[0] if response.choices else None
-    if choice is None:
-        logger.warning("docs extract: the model returned no choices")
-        return None
-    if choice.finish_reason != "stop":
-        logger.warning("docs extract: the model stopped with finish_reason=%s", choice.finish_reason)
-    return choice.message.content
+        return llm_call.call_model(
+            endpoint, messages, client_factory,
+            deadline_seconds=EXTRACT_DEADLINE_SECONDS, logger=logger, label=LOG_LABEL,
+        )
+    except llm_call.ModelCallFailed as exc:
+        raise DocsSearchError(MODEL_FAILURE_CODES[exc.kind], exc.http_status, detail=exc.detail) from exc.__cause__
 
 
 def _bad_answer(reason: str) -> DocsSearchError:
@@ -262,17 +208,10 @@ def parse_answer(content: object, count: int, max_quote_bytes: int) -> Tuple[Opt
     פוסל תשובה (החלטה מ-28.11.2026). ה-JSON נקרא מה-``{`` הראשון ב-``raw_decode``, כך שגדר קוד סביבו לא
     מפריעה. קטע ארוך מכל מה שנשלח למודל (``max_quote_bytes``) אינו קטע מתוכו, ונפסל.
     """
-    if not isinstance(content, str) or not content.strip():
-        raise _bad_answer("empty")
-    start = content.find("{")
-    if start < 0:
-        raise _bad_answer("not_json")
     try:
-        data, _end = json.JSONDecoder().raw_decode(content, start)
-    except json.JSONDecodeError:
-        raise _bad_answer("not_json") from None
-    if not isinstance(data, dict):
-        raise _bad_answer("not_an_object")
+        data = llm_call.json_object(content)
+    except llm_call.AnswerFormError as exc:
+        raise _bad_answer(exc.reason) from None
     found = data.get("found")
     if found is False:
         return None, ""
@@ -292,14 +231,7 @@ def parse_answer(content: object, count: int, max_quote_bytes: int) -> Tuple[Opt
 
 def _emit(outcome: str, code: Optional[str], model: Optional[str], started: float,
           clock: Callable[[], float]) -> None:
-    emit_event(
-        EVENT,
-        severity="warning" if outcome == OUTCOME_FAILED else "info",
-        outcome=outcome,
-        code=code,
-        model=model,
-        duration_ms=int(round((clock() - started) * 1000)),
-    )
+    emit_event(EVENT, **llm_call.outcome_event_fields(outcome, code, model, started, clock))
 
 
 def extract(

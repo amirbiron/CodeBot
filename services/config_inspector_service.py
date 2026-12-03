@@ -948,6 +948,28 @@ class ConfigService:
             description="שם המודל ש-\"חלץ\" בחיפוש בתיעוד פונה אליו",
             category="ai",
         ),
+        "FILE_ASK_API_KEY": ConfigDefinition(
+            key="FILE_ASK_API_KEY",
+            services=("webapp",),
+            default="",
+            description="מפתח ה-API של מודל השפה של \"שאל את המסמך\" בתצוגת ה-Markdown (פרימיום), למשל מפתח Gemini",
+            category="ai",
+            sensitive=True,
+        ),
+        "FILE_ASK_BASE_URL": ConfigDefinition(
+            key="FILE_ASK_BASE_URL",
+            services=("webapp",),
+            default="",
+            description="כתובת ה-API התואם OpenAI של מודל השפה של \"שאל את המסמך\", כולל https://",
+            category="ai",
+        ),
+        "FILE_ASK_MODEL": ConfigDefinition(
+            key="FILE_ASK_MODEL",
+            services=("webapp",),
+            default="",
+            description="שם המודל ש-\"שאל את המסמך\" בתצוגת ה-Markdown פונה אליו",
+            category="ai",
+        ),
         "SEMANTIC_SEARCH_ENABLED": ConfigDefinition(
             key="SEMANTIC_SEARCH_ENABLED",
             services=("webapp", "bot"),

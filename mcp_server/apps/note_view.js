@@ -997,15 +997,18 @@
     // ``window`` — מנוע שעבר את הבדיקה הזו הוא המנוע של כל מה שקורה בפתק עד הרינדור הבא. גם
     // ``isViewControl`` ו-``sourceOffsetAt`` — מה לחיצה בגוף הפתק פוגעת בו (``onBodyClick``) — ו-
     // ``buildStrokeIcon`` לאייקונים של הכפתורים. ולסימון (``applyMark``): ``openDetailsAround`` ו-
-    // ``GENERATED_TEXT_CLASS`` מהמנוע, ומודול ההדגשה ``TextHighlight``, שגם הוא נכנס לדף ב-``build_note_view``.
+    // ``GENERATED_TEXT_CLASS`` מהמנוע, מודול ההדגשה ``TextHighlight``, ומודול המסגרת ``MarkFrame`` — גם הם נכנסים
+    // לדף ב-``build_note_view``.
     var hl = this.win.TextHighlight;
+    var frames = this.win.MarkFrame;
     if (!md || typeof md.render !== 'function' || !md.MD_SAFE_LINK || typeof md.MD_SAFE_LINK.test !== 'function'
         || typeof md.isViewControl !== 'function' || typeof md.sourceOffsetAt !== 'function'
         || typeof md.buildStrokeIcon !== 'function' || typeof md.openDetailsAround !== 'function'
         || typeof md.GENERATED_TEXT_CLASS !== 'string'
         || !hl || typeof hl.highlightWithin !== 'function' || typeof hl.hitsWithin !== 'function'
         || typeof hl.setActive !== 'function' || typeof hl.clearHighlights !== 'function'
-        || typeof hl.scrollIntoViewWithin !== 'function' || typeof hl.isRendered !== 'function') {
+        || typeof hl.scrollIntoViewWithin !== 'function' || typeof hl.isRendered !== 'function'
+        || !frames || typeof frames.span !== 'function' || typeof frames.revealTop !== 'function') {
       this.settle();
       this.showStatus('התצוגה של הפתק לא נטענה במלואה, ולכן הפתק לא מוצג.', true);
       return;
@@ -1048,6 +1051,7 @@
     this.view.notice = notice;
     this.view.md = md;
     this.view.highlighter = hl;
+    this.view.markFrame = frames;
     this.view.head = head;
     this.view.debug = debug;
     this.view.title = null;
@@ -1163,30 +1167,25 @@
   };
 
   /** **המיקום והגובה של המסגרת** — מראש השורה המצוירת הראשונה של הקטע ועד תחתית האחרונה, יחסית למכל התוכן,
-   *  ב-``--ck-frame-top`` וב-``--ck-frame-height``. **רק אנכי, ורק מדידה:** הרוחב, והמרווח בין המסגרת לשורות,
-   *  הם ב-``note_view.css`` (``.ck-section-frame``), בתכונות לוגיות — הנוסחה שם ולא כאן (``amir-bug-patterns``
-   *  H7, "שתי נוסחאות לאותו מימד"). שורה שאינה מצוירת — בבלוק שהמשתמש קיפל — אינה נכנסת: המלבן שלה אינו מתאר
-   *  שום דבר על המסך (``TextHighlight.isRendered``). כשאף שורה אינה מצוירת המסגרת מוסתרת, וחוזרת כשהבלוק נפתח. */
+   *  ב-``--ck-frame-top`` וב-``--ck-frame-height``. המדידה היא ``MarkFrame.span`` (``utils/mark-frame.js``), המשותף
+   *  למקומות של "שאל את המסמך" בתצוגת ה-Markdown. **רק אנכי, ורק מדידה:** הרוחב, והמרווח בין המסגרת לשורות, הם
+   *  ב-``note_view.css`` (``.ck-section-frame``), בתכונות לוגיות — הנוסחה שם ולא כאן (``amir-bug-patterns`` H7, "שתי
+   *  נוסחאות לאותו מימד"). שורה שאינה מצוירת — בבלוק שהמשתמש קיפל — אינה נכנסת: המלבן שלה אינו מתאר שום דבר על המסך
+   *  (``TextHighlight.isRendered``). כשאף שורה אינה מצוירת המסגרת מוסתרת, וחוזרת כשהבלוק נפתח. */
   NoteView.prototype.placeFrame = function () {
     var v = this.view;
     if (!v || !v.frame || !v.frameRows) return;
-    var top = Infinity;
-    var bottom = -Infinity;
-    for (var i = 0; i < v.frameRows.length; i += 1) {
-      var row = v.frameRows[i];
-      if (!v.highlighter.isRendered(row)) continue;
-      var box = row.getBoundingClientRect();
-      if (box.top < top) top = box.top;
-      if (box.bottom > bottom) bottom = box.bottom;
-    }
-    if (!(bottom > top)) {
+    var hl = v.highlighter;
+    var box = v.markFrame.span(v.frameRows, v.content, function (row) {
+      return hl.isRendered(row) ? row.getBoundingClientRect() : null;
+    });
+    if (!box) {
       v.frame.hidden = true;
       return;
     }
-    var base = v.content.getBoundingClientRect();
     v.frame.hidden = false;
-    v.frame.style.setProperty('--ck-frame-top', (top - base.top) + 'px');
-    v.frame.style.setProperty('--ck-frame-height', (bottom - top) + 'px');
+    v.frame.style.setProperty('--ck-frame-top', box.top + 'px');
+    v.frame.style.setProperty('--ck-frame-height', box.height + 'px');
   };
 
   /** **``query``: כל המופעים בטקסט המוצג, בהדגשה של החיפוש בתוך פתק בוובאפ** — אותו מודול (``TextHighlight``),
@@ -1235,10 +1234,7 @@
     }
     this.placeFrame();
     if (!v.frame || v.frame.hidden) return;
-    var b = v.body.getBoundingClientRect();
-    var f = v.frame.getBoundingClientRect();
-    var top = b.top + v.body.clientTop;
-    if (f.top < top || f.bottom > top + v.body.clientHeight) v.body.scrollTop += f.top - top;
+    v.markFrame.revealTop(v.frame, v.body, 0);
   };
 
   /** האם להציג "הקודם/הבא" — ``query`` עם יותר מהתאמה אחת בטקסט המוצג (החלטת המשתמש). */

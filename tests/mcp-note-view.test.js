@@ -20,6 +20,9 @@ import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MODULE_PATH = path.join(__dirname, '..', 'mcp_server', 'apps', 'note_view.js');
+// מודול המסגרת האמיתי (``utils/mark-frame.js``), כמו שהוא נכנס לדף ב-``build_note_view``: הוא טהור, והמדידה שלו
+// נשענת על ``getBoundingClientRect`` של הדמה. ``opts.noMarkFrame`` — דף שנבנה בלעדיו.
+const MARK_FRAME_PATH = path.join(__dirname, '..', 'webapp', 'static', 'js', 'utils', 'mark-frame.js');
 // **התקרה ש-``content_too_long`` נושא ב-``max``** — ``sticky_notes_target.MAX_NOTE_CHARS``, נקראת מהמקור כדי
 // שהתשובה המדומה תהיה זו שהשרת שולח, ולא עותק של מספר שנשאר מאחור בהגדלה הבאה של התקרה.
 const SERVER_MAX_NOTE_CHARS = Number(/^MAX_NOTE_CHARS\s*=\s*([\d_]+)/m
@@ -328,6 +331,7 @@ function load(opts = {}) {
   }
   const sandbox = { window: win, JSON, Object, Array, Math, String, parseInt, isFinite };
   vm.createContext(sandbox);
+  if (!opts.noMarkFrame) vm.runInContext(fs.readFileSync(MARK_FRAME_PATH, 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(MODULE_PATH, 'utf8'), sandbox);
   const host = {
     win, document, main, sent, created, timers, observed, unobserved, parent, zoom, mdCalls, vv, hl, detailsCalls,
@@ -2012,6 +2016,14 @@ console.log('\nסימון קטע — בלי מודול ההדגשה');
     h.deliver(toolResult(NOTE));
     check(`TextHighlight בלי ${missing} — הודעה`, h.main.textContent.indexOf('לא נטענה במלואה') !== -1 && !h.find('ck-paper'), h.main.textContent);
   }
+}
+
+console.log('\nסימון קטע — בלי מודול המסגרת');
+{
+  const host = load({ noMarkFrame: true });
+  initialize(host);
+  host.deliver(toolResult(NOTE));
+  check('בלי MarkFrame — הודעה, כמו בלי המנוע', host.main.textContent.indexOf('לא נטענה במלואה') !== -1 && !host.find('ck-paper'), host.main.textContent);
 }
 
 console.log(`\n${passed} עברו, ${failed} נכשלו`);

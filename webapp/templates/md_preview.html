@@ -11,6 +11,10 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/md-content-colors.css') }}?v={{ static_version }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/md-reading-tokens.css') }}?v={{ static_version }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/md-content-layout.css') }}?v={{ static_version }}">
+{% if file_ask_shown and not is_public %}
+{# "שאל את המסמך" — רק כשהכפתור מוצג (``_file_ask_shown`` ב-``webapp/app.py``). #}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/md-ask.css') }}?v={{ static_version }}">
+{% endif %}
 <style>
 /* אזור התצוגה והביצועים */
 #md-root {
@@ -1257,17 +1261,26 @@
       <div class="md-search-capsule">
         <input type="text" class="md-search-input" id="mdSearchInput" placeholder="חפש במסמך..." enterkeyhint="search">
         <span class="md-search-count" id="mdSearchCount"></span>
+        {% if file_ask_shown and not is_public %}
+        {# "שאל את המסמך" (``md-ask.js``): שולח את הטקסט שבתיבה כשאלה למודל. מוסתר עד ש-``md-ask.js`` מכניס את האייקון. #}
+        <button class="md-icon-btn md-ask-btn" id="mdAskBtn" type="button" hidden
+                title="שאל את המסמך" aria-label="שאל את המסמך"
+                data-ask-url="{{ url_for('api_file_ask', file_id=file.id) }}"></button>
+        {% endif %}
         <div class="md-divider"></div>
         <button class="md-icon-btn" id="mdSearchPrev" type="button" title="הקודם">▲</button>
         <button class="md-icon-btn" id="mdSearchNext" type="button" title="הבא">▼</button>
         <button class="md-icon-btn" id="mdSearchClear" type="button" title="נקה">✕</button>
+        {% if file_ask_shown and not is_public %}
+        <p class="md-ask-status" id="mdAskStatus" role="status" hidden></p>
+        {% endif %}
       </div>
       <button class="md-fullscreen-btn" id="mdFullscreenBtn2" type="button" title="מסך מלא">
         <i class="fas fa-expand"></i>
         <span>מסך מלא</span>
       </button>
     </div>
-    <div id="md-content"></div>
+    <div id="md-content"{% if file_ask_shown and not is_public %} class="md-ask-host"{% endif %}></div>
     <button type="button"
             id="mdCopySelectionFab"
             class="md-copy-selection-fab"
@@ -1472,6 +1485,11 @@
 <script src="{{ url_for('static', filename='js/md-code-blocks.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/utils/text-highlight.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/utils/search-submit.js') }}?v={{ static_version }}"></script>
+{% if file_ask_shown and not is_public %}
+{# "שאל את המסמך": המדידה של המסגרות (משותפת לתצוגת הפתק בתוך Claude), והבקר של הכפתור. לפני הרינדור, שמחבר אותם. #}
+<script src="{{ url_for('static', filename='js/utils/mark-frame.js') }}?v={{ static_version }}"></script>
+<script src="{{ url_for('static', filename='js/md-ask.js') }}?v={{ static_version }}"></script>
+{% endif %}
 <script src="{{ url_for('static', filename='js/utils/safe-highlight.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/restore-version.js') }}?v={{ static_version }}"></script>
 <script>
@@ -1896,6 +1914,9 @@ try { if (typeof window !== 'undefined') { window.attachColorSwatches = attachCo
     // ומוחלים אחריו כאלמנטי יעד — ה-renderer רץ עם html:false ולכן התגית עצמה לא שורדת.
     // ראו webapp/static/js/md-anchors.js.
     const container = document.getElementById('md-content');
+    // מסמך ארוך נטען בחלקים ("טען עוד", בווירטואליזציה שלמטה). כשנשאר חלק שעוד לא בעמוד, זו הפונקציה שמכניסה אותו —
+    // "שאל את המסמך" קורא לה לפני שהוא מסמן, כי מקום יכול להיות בחלק הזה.
+    let loadRestOfDocument = null;
     if (window.MdAnchors) {
       window.MdAnchors.renderWithAnchors(MD_TEXT || '', (src) => md.render(src), container);
     } else {
@@ -2200,22 +2221,67 @@ try { if (typeof window !== 'undefined') { window.attachColorSwatches = attachCo
         updateCount(all.length, controller.submitted);
       }
 
+      function clearLiteral(){
+        highlighter.clearHighlights(container, HIGHLIGHT_OPTS.className);
+        updateCount(0, '');
+      }
+
+      // **"שאל את המסמך"** (``md-ask.js``) חולק עם החיפוש את התיבה, את ▲▼ ואת המונה. אנטר נשאר חיפוש מילולי, ומנקה את
+      // תוצאת השאלה; ✕ מנקה את שתיהן; ו-▲▼ עוברים בין המקומות כשיש תוצאת שאלה (``navigates``). שאלה חדשה מנקה את
+      // ההדגשות של החיפוש המילולי ושוכחת אותו, כך שאנטר על אותו טקסט מחפש מחדש.
+      let ask = null;
+
       // החיפוש עצמו מסמן את ההתאמה הראשונה, ולכן אנטר נוסף עובר לשנייה.
       // ``highlightWithin`` מנקה בעצמו הדגשה קודמת.
       const controller = submitSearch.bind({
         input, nextBtn, prevBtn, clearBtn,
+        navigates() { return !!ask && ask.hasResults(); },
         search(term) {
+          if (ask) ask.cancel();
           const n = highlighter.highlightWithin(container, term, HIGHLIGHT_OPTS).length;
           if (n > 0) setActiveAndScroll(hits()[0]);
           updateCount(n, term);
         },
-        next() { navigateHighlight(1); },
-        prev() { navigateHighlight(-1); },
+        next() {
+          if (ask && ask.hasResults()) { ask.step(1); return; }
+          navigateHighlight(1);
+        },
+        prev() {
+          if (ask && ask.hasResults()) { ask.step(-1); return; }
+          navigateHighlight(-1);
+        },
         reset() {
-          highlighter.clearHighlights(container, HIGHLIGHT_OPTS.className);
-          updateCount(0, '');
+          if (ask) ask.cancel();
+          clearLiteral();
         },
       });
+
+      const askButton = document.getElementById('mdAskBtn');
+      if (askButton) {
+        // **הכרעה סטטית על היעדר יכולת:** בלי הבקר או בלי מודול המסגרות הכפתור נשאר מוסתר, והחיפוש המילולי עובד כרגיל.
+        if (!window.MdAsk || !window.MarkFrame || typeof highlighter.rangesWithin !== 'function') {
+          console.warn('md_preview: md-ask.js or utils/mark-frame.js did not load; the ask button stays hidden');
+        } else {
+          ask = window.MdAsk.create({
+            win: window,
+            container,
+            md,
+            mdText: MD_TEXT || '',
+            anchors: window.MdAnchors || null,
+            highlighter,
+            markFrame: window.MarkFrame,
+            agentUi: window.AgentUi || null,
+            button: askButton,
+            input,
+            countEl,
+            statusEl: document.getElementById('mdAskStatus'),
+            toolbar: document.getElementById('md-search'),
+            url: askButton.getAttribute('data-ask-url'),
+            loadAll: () => { if (loadRestOfDocument) loadRestOfDocument(); },
+            onBeforeAsk: () => { controller.forget(); clearLiteral(); },
+          });
+        }
+      }
     })();
 
     // Lazy loading לתמונות
@@ -2448,12 +2514,14 @@ try { if (typeof window !== 'undefined') { window.attachColorSwatches = attachCo
         const more = document.createElement('button');
         more.className = 'btn btn-secondary btn-icon';
         more.textContent = 'טען עוד…';
-        more.addEventListener('click', () => {
+        loadRestOfDocument = () => {
+          loadRestOfDocument = null;
           const frag = document.createDocumentFragment();
           rest.forEach(n => frag.appendChild(n));
           container.appendChild(frag);
           more.remove();
-        });
+        };
+        more.addEventListener('click', () => { if (loadRestOfDocument) loadRestOfDocument(); });
         container.appendChild(document.createElement('hr'));
         container.appendChild(more);
       }

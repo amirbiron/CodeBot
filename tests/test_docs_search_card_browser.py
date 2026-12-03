@@ -576,7 +576,7 @@ EXTRACT_ENV = {
 }
 
 #: מה שהכפתור מציג כשאינו רץ, ובזמן ריצה (``DOCS_EXTRACT_IDLE_HTML`` ו-``DOCS_EXTRACT_RUNNING_HTML``
-#: ב-``global_search.js``).
+#: ב-``global_search.js``, מ-``utils/agent-ui.js``).
 EXTRACT_LABEL = "בקשו מהסוכן לחלץ"
 RUNNING_LABEL = "מחלץ"
 
@@ -920,7 +920,7 @@ MOTION_JS = """() => { const b = document.querySelector('[data-docs-extract]');
   const frames = (a) => a.effect.getKeyframes();
   const size = own.find((a) => frames(a).some((k) => 'minWidth' in k || 'width' in k));
   const press = own.find((a) => frames(a).some((k) => 'transform' in k));
-  const label = b.querySelector('.docs-extract-label');
+  const label = b.querySelector('.agent-thinking-label');
   return {
     running: b.classList.contains('is-running'), thinking: b.classList.contains('is-thinking'),
     size: size ? { prop: 'minWidth' in frames(size)[0] ? 'minWidth' : 'width',

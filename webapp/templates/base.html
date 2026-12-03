@@ -2947,6 +2947,9 @@
     {# ערכת המסמך — אותו שיקול: בלי defer, ולפני מודאל הערכות שלמטה ו-``block extra_js`` (``theme-importer.js``),
        שני הצרכנים של ``window.CkMdDocTheme``. #}
     <script src="{{ url_for('static', filename='js/utils/md-doc-theme.js') }}?v={{ static_version }}"></script>
+    {# האייקון של הסוכן ו"חושב" — אותו שיקול: בלי defer, ולפני שני הצרכנים: ``global_search.js`` (דחוי, למטה), ו-``md-ask.js``
+       של תצוגת ה-Markdown, שקורא אותו אחרי ``DOMContentLoaded``. #}
+    <script src="{{ url_for('static', filename='js/utils/agent-ui.js') }}?v={{ static_version }}"></script>
     <script src="{{ url_for('static', filename='js/utils/animations.js') }}?v={{ static_version }}" defer></script>
     <script src="{{ url_for('static', filename='js/global_search.js') }}?v={{ static_version }}" defer></script>
     <script src="{{ url_for('static', filename='js/dark-mode.js') }}?v={{ static_version }}" defer></script>

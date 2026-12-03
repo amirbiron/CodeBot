@@ -309,5 +309,72 @@ check('בתצוגת הקוד אף מנוע לא מאזין לתיבה בעצמו
     'view-codemirror-toggle.js נוגע ברכיבי החיפוש');
 });
 
+// ── מנוע אחר באותה תיבה: "שאל את המסמך" (``navigates`` ו-``forget``) ─────────────
+/** כמו ``setup``, עם ``navigates`` שהבדיקה שולטת בו — כמו תוצאת שאלה שמוצגת או לא. */
+function setupWithOther() {
+  const log = [];
+  const state = { other: false };
+  const input = mkEl({ value: '' });
+  const nextBtn = mkEl();
+  const prevBtn = mkEl();
+  const clearBtn = mkEl();
+  const ctl = SubmitSearch.bind({
+    input, nextBtn, prevBtn, clearBtn,
+    navigates: () => state.other,
+    search: (t) => log.push(`search:${t}`),
+    next: () => log.push('next'),
+    prev: () => log.push('prev'),
+    reset: () => log.push('reset'),
+  });
+  return {
+    log, input, nextBtn, prevBtn, clearBtn, ctl, state,
+    type(v) { input.value = v; input.fire('input'); },
+    enter(shiftKey = false) { return input.fire('keydown', { key: 'Enter', shiftKey }); },
+  };
+}
+
+check('כשמנוע אחר מציג תוצאות, ▲▼ עוברים ביניהן — בלי לחפש את הטקסט', () => {
+  const h = setupWithOther();
+  h.type('שאלה');
+  h.state.other = true;
+  h.nextBtn.fire('click'); h.nextBtn.fire('click'); h.prevBtn.fire('click');
+  eq(h.log.join(','), 'next,next,prev', 'היומן');
+  eq(h.ctl.submitted, '', 'submitted — לא חיפשו');
+});
+
+check('אנטר אינו משתנה כשמנוע אחר מציג תוצאות: הוא תמיד החיפוש של התיבה', () => {
+  const h = setupWithOther();
+  h.type('שאלה');
+  h.state.other = true;
+  h.enter();
+  eq(h.log.join(','), 'search:שאלה', 'היומן');
+});
+
+check('בלי תוצאות של המנוע האחר, ▲▼ מתנהגים כמו תמיד', () => {
+  const h = setupWithOther();
+  h.type('alice');
+  h.nextBtn.fire('click');
+  h.nextBtn.fire('click');
+  eq(h.log.join(','), 'search:alice,next', 'היומן');
+});
+
+check('forget — שוכח את החיפוש בלי reset ובלי לרוקן את התיבה, ואנטר על אותו טקסט מחפש מחדש', () => {
+  const h = setupWithOther();
+  h.type('alice'); h.enter();
+  h.ctl.forget();
+  eq(h.ctl.submitted, '', 'submitted');
+  eq(h.input.value, 'alice', 'התיבה');
+  h.enter();
+  eq(h.log.join(','), 'search:alice,search:alice', 'היומן — בלי reset, וחיפוש חדש');
+});
+
+check('navigates שאינו פונקציה — TypeError', () => {
+  let threw = null;
+  try {
+    SubmitSearch.bind({ input: mkEl(), search() {}, next() {}, prev() {}, reset() {}, navigates: true });
+  } catch (e) { threw = e; }
+  eq(threw && threw.name, 'TypeError', 'השגיאה');
+});
+
 console.log(`\n${passed} עברו, ${failed} נכשלו`);
 process.exit(failed === 0 ? 0 : 1);

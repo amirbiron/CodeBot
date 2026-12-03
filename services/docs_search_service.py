@@ -20,11 +20,12 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pymongo
-from pymongo.errors import OperationFailure, PyMongoError, ServerSelectionTimeoutError
+from pymongo.errors import OperationFailure, PyMongoError
 
 from services import docs_index_service as docs_index
 from services import docs_search_contract as contract
 from services.chunking_service import CHUNK_MAX_BYTES
+from services.db_failure import ran_out_of_time
 from services.embedding_service import (
     EMBEDDING_DETAIL_DEADLINE_EXCEEDED,
     EMBEDDING_DETAIL_MISSING_API_KEY,
@@ -301,10 +302,9 @@ def _results(db: Any, ranked: List[Tuple[str, float]]) -> List[Dict[str, Any]]:
     return results
 
 
-def _ran_out_of_time(exc: PyMongoError) -> bool:
-    """חריגת זמן של שאילתה. שרת שלא נמצא בכלל (``ServerSelectionTimeoutError``, גם הוא ``timeout``)
-    הוא מסד שאינו זמין, ולא חיפוש איטי — הוא עולה לראוט, שמחזיר ``database_unavailable``."""
-    return bool(exc.timeout) and not isinstance(exc, ServerSelectionTimeoutError)
+#: חריגת זמן של שאילתה, מול מסד שאינו זמין — ``ran_out_of_time`` ב-``services/db_failure.py``, המשותף גם ל"שאל את
+#: המסמך". כשל שאינו חריגת זמן עולה לראוט, שמחזיר ``database_unavailable``. השם הפרטי נשאר, כי החילוץ קורא לו מכאן.
+_ran_out_of_time = ran_out_of_time
 
 
 def search_docs(

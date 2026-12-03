@@ -1,0 +1,76 @@
+/* "שאל את המסמך" בתצוגת ה-Markdown — הכפתור בתיבת החיפוש, שורת ההודעה, והסימון של המקומות במסמך
+   (``webapp/static/js/md-ask.js``). נטען מ-``md_preview.html`` רק כשהכפתור מוצג.
+
+   **הגוון הוא הזוג של המארקר בפתקים** — ``--sticky-mark-bg``, ``--sticky-mark-line`` ו-``--sticky-mark-ink``. הערכים
+   שלהם במקום אחד, ``sticky-md-render.css``, שמצהיר עליהם גם על ``.md-ask-host`` (``#md-content`` כשהכפתור מוצג); כאן אין
+   עותק שני של צבע. המארקר קובע גם צבע טקסט משלו, ולכן הוא קריא על כל ערכה, כהה או בהירה. ובכוונה **לא** המארקר של
+   המסמך עצמו (``--md-mark-*``): אחרת סימון של המודל היה נראה כמו ``==...==`` שהמשתמש כתב בעצמו. */
+
+/* הכפתור — ``md-icon-btn`` של תיבת החיפוש (הגודל, הצבע והריחוף שם). בלי נצנוץ לפני הלחיצה (החלטת המשתמש). בזמן ריצה
+   הוא לא לחיץ (``aria-disabled``, ולא ``disabled`` — כפתור ``disabled`` שהפוקוס עליו מאבד אותו לראש העמוד), ולא נראה
+   כחסום: מה שרואים הוא "מחפש" במקום המונה. */
+.md-search-capsule .md-ask-btn.is-running {
+  cursor: progress;
+}
+
+/* שורת ההודעה — "לא נמצא" ושגיאות עם הסיבה. שורה משלה בתוך הקפסולה, מתחת לתיבה. */
+.md-search-capsule .md-ask-status {
+  flex-basis: 100%;
+  margin: 0;
+  padding-inline: 4px;
+  font-size: 13px;
+  color: var(--text-secondary, rgba(255, 255, 255, 0.85));
+}
+
+/* **השכבה של המסגרות** — בלוק בגובה אפס בסוף ``#md-content``, ולכן ברוחב של הטקסט במסמך. ``position: relative`` עליה
+   ולא על ``#md-content``: מיקום על הנייר היה משנה את ``offsetTop`` של כל הכותרות, שתוכן העניינים נשען עליו. המסגרות
+   ממוקמות ממנה: הקצה העליון והגובה מהמדידה (``MarkFrame.span``, ``--md-ask-frame-top`` ו-``--md-ask-frame-height``),
+   והרוחב והמרווחים כאן, בתכונות לוגיות (``amir-bug-patterns`` H7). ``animation: none`` — הכלל של ``#md-content > *``
+   ב-``md_preview.html`` מכניס כל ילד בהזזה של 10px, והמסגרות היו זזות איתה. */
+#md-content > .md-ask-layer {
+  position: relative;
+  block-size: 0;
+  margin: 0;
+  padding: 0;
+  pointer-events: none;
+  animation: none;
+}
+
+.md-ask-host {
+  /* המרווח בין המסגרת לבלוקים. לרוחב — פחות מהריפוד של הנייר (``#md-content``), כך שהמסגרת נשארת עליו. */
+  --md-ask-gap-inline: 6px;
+  --md-ask-gap-block: .2em;
+}
+
+/* מסגרת מקווקוות מלאה סביב כל מקום. כל המקומות מסומנים, והפעיל בולט: אותו קו, עבה יותר ובשקיפות מלאה; השאר דהויים.
+   ``pointer-events: none`` — לחיצה ובחירה של טקסט בתוך המסגרת עובדות כמו בלעדיה. */
+.md-ask-frame {
+  position: absolute;
+  inset-inline: calc(-1 * var(--md-ask-gap-inline));
+  inset-block-start: calc(var(--md-ask-frame-top, 0px) - var(--md-ask-gap-block));
+  block-size: calc(var(--md-ask-frame-height, 0px) + 2 * var(--md-ask-gap-block));
+  box-sizing: border-box;
+  border: 1.5px dashed var(--sticky-mark-line);
+  border-radius: 8px;
+  opacity: .5;
+  pointer-events: none;
+}
+
+.md-ask-frame.is-active {
+  border-width: 2.5px;
+  opacity: 1;
+}
+
+/* **ציטוט בתוך שורה** — CSS Custom Highlight API: טווח טקסט מסומן בלי לעטוף אותו באלמנטים, ומותר לשנות בו רק צבעים, רקע
+   וקו תחתון, ולכן הוא לא יכול לדרוס משקל, גופן או ריפוד של דגש וקוד. הפעיל — מילוי מלא בזוג של המארקר; השאר — קו תחתון
+   בגוון הקו. */
+::highlight(md-ask-quote-active) {
+  background-color: var(--sticky-mark-bg);
+  color: var(--sticky-mark-ink);
+}
+
+::highlight(md-ask-quote) {
+  text-decoration-line: underline;
+  text-decoration-color: var(--sticky-mark-line);
+  text-decoration-thickness: 2px;
+}

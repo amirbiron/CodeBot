@@ -600,10 +600,16 @@ def test_the_page_holds_every_part_in_the_order_the_board_loads_them():
             text = (_REPO / ("mcp_server/apps" if root == "apps" else "webapp/static") / rel).read_text(encoding="utf-8")
             assert text in view.html, rel
     for suffix, parts in ((".css", note_view.STYLE_PARTS), (".js", note_view.SCRIPT_PARTS)):
-        ours = [rel for root, rel in parts if root == "webapp"]
+        ours = [rel for root, rel in parts if root == "webapp" and rel not in note_view.DOC_VIEW_PARTS]
         board = _board_load_order(suffix)
         assert set(ours) <= set(board), (ours, board)
         assert [rel for rel in board if rel in ours] == ours, board
+    # החריג (``DOC_VIEW_PARTS``): לא של הפתק ולא בלוח — של תצוגת קובץ Markdown, שטוענת אותו.
+    doc_view = (_REPO / "webapp" / "templates" / "md_preview.html").read_text(encoding="utf-8")
+    for rel in note_view.DOC_VIEW_PARTS:
+        assert rel in [r for _root, r in note_view.SCRIPT_PARTS + note_view.STYLE_PARTS], rel
+        assert rel not in _board_load_order(".js"), rel
+        assert f"filename='{rel}'" in doc_view, rel
 
 
 def test_importing_the_module_reads_no_file(monkeypatch):

@@ -1,0 +1,836 @@
+""""שאל את המסמך" בכרומיום אמיתי — העמוד האמיתי של ``/md/<id>``, הראוט האמיתי, ומודל מדומה.
+
+**איך העמוד מוגש.** הוובאפ האמיתי מול מסד מדומה (``tests/_fake_mongo.py``), עם משתמש פרימיום מחובר ב-``test_client``:
+כל בקשה של הדפדפן לאתר הבדיקה עוברת ל-``test_client`` — העמוד (``md_preview``, עם ה-CSP שלו), הסטטיקה, והשאלה
+(``api_file_ask``). בקשה לאתר אחר נחסמת. **המודל מדומה, אבל קורא את המסמך כמו מודל אמיתי:** הוא מקבל את המסמך הממוספר
+שהשרת בנה, ומחזיר את המספר שמופיע ליד השורה שמכילה סימן (``MARK-...``) — כך כל בדיקה כאן היא גם בדיקה שהמספור של השרת
+נוחת על הבלוק הנכון בתצוגה.
+
+**מה נבדק** — הרשימה של "בדיקות שחייבות להיות" בתוכנית: מספור מול התצוגה (``\\r\\n``, U+2028, עוגן מפורש, טבלה,
+בלוק קוד); המסגרות — כמה מקומות והפעיל בולט, פריט ברשימה ושורה בטבלה, פריט עם תת-רשימה, בלוק קוד, בלוק מתקפל, תוכן
+שמשנה גובה אחרי הרינדור מעל המקום ומתחתיו, דיאגרמת Mermaid אמיתית שמצוירת אחרי התשובה, מקום על שורה ריקה, שהטקסט לא זז; הציטוט — שחוצה ``<code>`` ו-``<strong>`` ושומר על הגופן
+והמשקל, ציטוט עם תו שונה, ודפדפן בלי ``CSS.highlights``; והממשק — Enter מילולי, תשובה ישנה, ✕, "מחפש", והודעות.
+השרת לבד — ``tests/test_file_ask_service.py``. התרגום של שורות עוגן ב-node — ``tests/md-ask.test.js``.
+
+מדולג כשאין Chromium.
+"""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+from urllib.parse import urlsplit
+
+import pytest
+
+pytest.importorskip("playwright", reason="playwright אינו מותקן")
+
+from bson import ObjectId  # noqa: E402
+from openai.types.chat import ChatCompletion  # noqa: E402
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+# ‏``tests`` אינו חבילה — ראה את ה-docstring של ``tests/conftest.py``.
+from _browser_harness import poll  # noqa: E402
+from _fake_mongo import FakeDB  # noqa: E402
+
+HOST = "ck.test"
+ORIGIN = f"https://{HOST}"
+PREMIUM = 2
+
+#: המסמך: כל סימן ``MARK-...`` הוא שורה אחת במקור, ובלוק אחד בתצוגה. בראשו ``\r\n`` ושורה שכולה עוגן — התצוגה מסירה
+#: אותה לפני הרינדור, ולכן מספרי השורות של הבלוקים שאחריה זזים (``md-ask.js``, ``lineMapFor``).
+DOCUMENT = (
+    "# מסמך בדיקה\r\n"
+    "\r\n"
+    '<a id="anchor-one"></a>\r\n'
+    "## סעיף עם עוגן\r\n"
+    "\r\n"
+    "פסקה רגילה MARK-PARA עם טקסט.\r\n"
+    "\n"
+    "- פריט עליון MARK-ITEM\n"
+    "  - תת פריט MARK-SUB\n"
+    "- פריט שני\n"
+    "\n"
+    "| עמודה | ערך |\n"
+    "|---|---|\n"
+    "| שורה | MARK-ROW |\n"
+    "| אחרת | ערך |\n"
+    "\n"
+    "```python\n"
+    "x = 1  # MARK-CODE\n"
+    "y = 2\n"
+    "```\n"
+    "\n"
+    "::: details פרטים נסתרים\n"
+    "תוכן מוסתר MARK-HIDDEN\n"
+    ":::\n"
+    "\n"
+    "שורה\u2028עם מפריד MARK-SEP\n"
+    "\n"
+    "פסקה אחרי MARK-AFTER\n"
+    "\n"
+    "> ציטוט MARK-QUOTE\n"
+    "\n"
+    "משפט ראשון בפסקה. המשפט עם **הדגשה** ו-`קוד_עם_קו` MARK-INLINE שחוצה. משפט אחרון.\n"
+    "\n"
+    "An English paragraph MARK-LTR in left to right.\n"
+)
+
+#: הציטוט שחוצה ``<strong>`` ו-``<code>``, כמו שהמודל מעתיק אותו — עם סימני המארקדאון.
+INLINE_QUOTE = "המשפט עם **הדגשה** ו-`קוד_עם_קו` MARK-INLINE שחוצה."
+INLINE_SHOWN = "המשפט עם הדגשה ו-קוד_עם_קו MARK-INLINE שחוצה."
+
+
+def _completion(content: str) -> ChatCompletion:
+    return ChatCompletion.model_validate({
+        "id": "c1", "object": "chat.completion", "created": 0, "model": "ask-model",
+        "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": content}}],
+    })
+
+
+def numbered_line(sent: str, needle: str) -> int:
+    """המספר שליד השורה הראשונה שמכילה את ``needle`` במסמך הממוספר — מה שמודל אמיתי מעתיק."""
+    document = sent.split("<document>\n", 1)[1].split("\n</document>", 1)[0]
+    for line in document.split("\n"):
+        number, _, text = line.partition(": ")
+        if needle in text:
+            return int(number)
+    raise AssertionError(f"{needle!r} לא נמצא במסמך שנשלח")
+
+
+class _Model:
+    """``client_factory`` של השירות: ``answer(document)`` של הבדיקה קובע את התשובה."""
+
+    def __init__(self, world):
+        self.world = world
+
+    def __call__(self, endpoint):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return None
+
+    @property
+    def chat(self):
+        return self
+
+    @property
+    def completions(self):
+        return self
+
+    def create(self, **kwargs):
+        sent = kwargs["messages"][1]["content"]
+        self.world.sent.append(sent)
+        return _completion(json.dumps(self.world.answer(sent)))
+
+
+def locations(*specs):
+    """תשובה של מודל: לכל סימן — הטווח של השורה שלו, ולפעמים ציטוט (``(סימן, ציטוט)``)."""
+    def answer(sent):
+        out = []
+        for spec in specs:
+            marker, quote = (spec, None) if isinstance(spec, str) else spec
+            line = numbered_line(sent, marker)
+            location = {"start": line, "end": line}
+            if quote is not None:
+                location["quote"] = quote
+            out.append(location)
+        return {"found": True, "locations": out}
+    return answer
+
+
+@pytest.fixture(scope="module")
+def browser(chromium_executable):
+    with sync_playwright() as pw:
+        try:
+            b = (
+                pw.chromium.launch(executable_path=chromium_executable)
+                if chromium_executable
+                else pw.chromium.launch()
+            )
+        except Exception as exc:  # כשל חולף בהרמה, אחרי שהשער כבר אמר שיש דפדפן
+            pytest.skip(f"Chromium לא עלה: {exc}")
+        try:
+            yield b
+        finally:
+            b.close()
+
+
+@pytest.fixture
+def site(monkeypatch, browser):
+    import webapp.app as wa
+    from services import file_ask_service as svc
+
+    db = FakeDB()
+    world = SimpleNamespace(answer=locations("MARK-PARA"), sent=[], asks=[], hold=False, held=[], errors=[])
+    for name, value in {"FILE_ASK_API_KEY": "ask-key", "FILE_ASK_BASE_URL": "https://llm.example.test/v1/",
+                        "FILE_ASK_MODEL": "ask-model"}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("PREMIUM_USER_IDS", str(PREMIUM))
+    monkeypatch.setenv("ADMIN_USER_IDS", "1")
+    monkeypatch.setattr(wa, "get_db", lambda: db)
+    monkeypatch.setattr(svc, "_openai_client", _Model(world))
+    monkeypatch.setattr(svc, "deadline_enforceable", lambda: True)
+    monkeypatch.setattr(svc, "emit_event", lambda *args, **kwargs: None)
+    monkeypatch.setitem(wa.app.config, "SECRET_KEY", "md-ask-browser")
+    client = wa.app.test_client()
+    with client.session_transaction() as sess:
+        sess["user_id"] = PREMIUM
+        sess["user_data"] = {"id": PREMIUM}
+
+    def handle(route):
+        request = route.request
+        url = urlsplit(request.url)
+        if url.hostname != HOST:
+            return route.abort()
+        if request.method == "POST" and url.path.endswith("/ask"):
+            world.asks.append(json.loads(request.post_data or "{}"))
+            if world.hold:
+                world.held.append(route)
+                return None
+        response = client.open(
+            url.path + (f"?{url.query}" if url.query else ""), method=request.method, data=request.post_data_buffer,
+            headers={"Content-Type": request.headers.get("content-type", ""),
+                     "Accept": request.headers.get("accept", "")},
+        )
+        return route.fulfill(
+            status=response.status_code, body=response.data,
+            headers={k: v for k, v in response.headers.items()
+                     if k.lower() in ("content-type", "content-security-policy")},
+        )
+
+    context = browser.new_context(viewport={"width": 1000, "height": 800}, device_scale_factor=2)
+    context.route("**/*", handle)
+    pages = []
+
+    def open_page(text=DOCUMENT, *, init_script=None, ready=None):
+        """``ready`` — תנאי ההמתנה במקום ``READY_JS`` ו-``STABLE_JS``, לבדיקה שהעמוד בה עוד לא סיים לרנדר."""
+        file_id = ObjectId()
+        db.code_snippets.insert_one({"_id": file_id, "user_id": PREMIUM, "file_name": "doc.md", "code": text,
+                                     "programming_language": "markdown", "version": 1, "is_active": True})
+        page = context.new_page()
+        pages.append(page)
+        page.on("pageerror", lambda exc: world.errors.append(str(exc)))
+        page.add_init_script(RENDERED_FLAG_JS)
+        if init_script:
+            page.add_init_script(init_script)
+        page.goto(f"{ORIGIN}/md/{file_id}")
+        if ready is not None:
+            poll(page, ready, "העמוד מוכן לבדיקה")
+            return page
+        poll(page, READY_JS, "העמוד רונדר והכפתור מוכן")
+        poll(page, STABLE_JS, "הפריסה של המסמך התייצבה")
+        return page
+
+    world.open = open_page
+    world.client = client
+    world.svc = svc
+    try:
+        yield world
+    finally:
+        for page in pages:
+            page.close()
+        context.close()
+
+
+#: ``md:rendered`` נשלח בסוף הרינדור (אחרי הדיאגרמות, הדגשת התחביר והבלוקים המתקפלים). הדגל נרשם לפני כל סקריפט בעמוד.
+RENDERED_FLAG_JS = "document.addEventListener('md:rendered', () => { window.__mdRendered = true; });"
+
+READY_JS = """() => window.__mdRendered === true
+  && !!document.querySelector('#mdAskBtn:not([hidden])')
+  && !!document.querySelector('#md-content [data-source-line]')
+  && !!document.querySelector('#mdAskBtn svg')
+  && document.fonts.status === 'loaded'"""
+
+#: הפריסה יציבה: אותו מלבן לכל בלוק בשני פריימים רצופים, ואף אנימציה לא רצה בתוך המסמך — כמו ``CENTER_JS`` ב-
+#: ``tests/_browser_harness.py``.
+STABLE_JS = """async () => {
+  const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+  const snap = () => [...document.querySelectorAll('#md-content [data-source-line]')]
+    .map((e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].join(','); }).join('|');
+  await frame();
+  const before = snap();
+  await frame();
+  const moving = document.getAnimations().some((a) => a.playState === 'running' && a.effect && a.effect.target
+    && document.getElementById('md-content').contains(a.effect.target));
+  return !moving && snap() === before;
+}"""
+
+#: המצב של השאלה: המונה, שורת ההודעה, הכפתור, המסגרות (מלבן, פעילה, מוסתרת, סגנון) וההדגשות.
+STATE_JS = """() => {
+  const count = document.getElementById('mdSearchCount');
+  const status = document.getElementById('mdAskStatus');
+  const button = document.getElementById('mdAskBtn');
+  const frames = [...document.querySelectorAll('.md-ask-frame')].map((f) => {
+    const r = f.getBoundingClientRect();
+    const cs = getComputedStyle(f);
+    return {top: r.top, bottom: r.bottom, left: r.left, right: r.right, active: f.classList.contains('is-active'),
+            hidden: f.hidden, width: parseFloat(cs.borderTopWidth), opacity: parseFloat(cs.opacity),
+            color: cs.borderTopColor, style: cs.borderTopStyle};
+  });
+  const reg = (name) => (window.CSS && CSS.highlights && CSS.highlights.get(name))
+    ? [...CSS.highlights.get(name)].map((r) => r.toString()) : [];
+  return {
+    count: count.textContent, thinking: count.classList.contains('is-thinking'),
+    status: status.hidden ? '' : status.textContent,
+    running: button.getAttribute('aria-disabled') === 'true',
+    frames, active: reg('md-ask-quote-active'), others: reg('md-ask-quote'),
+    literal: document.querySelectorAll('#md-content .md-highlight').length,
+  };
+}"""
+
+#: המלבן של הבלוק שמכיל סימן — הבלוק העמוק ביותר עם ``data-source-line`` שמכיל אותו, ובלוק קוד ב-``<pre>``. ``own``:
+#: פריט ברשימה נמדד רק עד תחילת הבלוק המסומן הראשון שבתוכו (התת-רשימה).
+TARGET_JS = """([marker, own]) => {
+  const els = [...document.querySelectorAll('#md-content [data-source-line]')].filter((e) => e.textContent.includes(marker));
+  const deepest = els.filter((e) => !els.some((o) => o !== e && e.contains(o)));
+  const el = own ? els.find((e) => e.tagName === 'LI' && e.firstChild.textContent.includes(marker)) : deepest[0];
+  if (!el) return null;
+  const target = (el.tagName === 'CODE' && el.parentElement.tagName === 'PRE') ? el.parentElement : el;
+  const r = target.getBoundingClientRect();
+  let bottom = r.bottom;
+  if (own) { const inner = el.querySelector('[data-source-line]'); if (inner) bottom = inner.getBoundingClientRect().top; }
+  const content = document.getElementById('md-content').getBoundingClientRect();
+  return {tag: target.tagName, top: r.top, bottom, contentLeft: content.left, contentRight: content.right};
+}"""
+
+
+#: המסגרת הראשונה סביב הפסקה שמכילה סימן — אותו תנאי כמו ``encloses``, בדפדפן, כדי לדגום אותו עד שהמדידה מחדש קרתה.
+FRAME_ON_JS = """([marker]) => {
+  const frame = document.querySelector('.md-ask-frame').getBoundingClientRect();
+  const block = [...document.querySelectorAll('#md-content p')].find((e) => e.textContent.includes(marker))
+    .getBoundingClientRect();
+  const ok = block.top - 8 <= frame.top && frame.top <= block.top
+    && block.bottom <= frame.bottom && frame.bottom <= block.bottom + 8;
+  return {ok, frame: [frame.top, frame.bottom], block: [block.top, block.bottom]};
+}"""
+
+
+def ask(page, question="איפה כתוב?"):
+    page.fill("#mdSearchInput", question)
+    page.click("#mdAskBtn")
+
+
+def answered(page):
+    return poll(page, """() => {
+      const c = document.getElementById('mdSearchCount').textContent;
+      const s = document.getElementById('mdAskStatus');
+      return /^\\d+\\/\\d+$/.test(c) || !s.hidden;
+    }""", "התשובה הוצגה")
+
+
+def state(page):
+    return page.evaluate(STATE_JS)
+
+
+def target(page, marker, own=False):
+    found = page.evaluate(TARGET_JS, [marker, own])
+    assert found, marker
+    return found
+
+
+def encloses(frame, block, slack=8.0):
+    """המסגרת סביב הבלוק — ורק סביבו: הקצוות שלה במרחק של עד ``slack`` פיקסלים מהבלוק, מבחוץ."""
+    return (block["top"] - slack <= frame["top"] <= block["top"]
+            and block["bottom"] <= frame["bottom"] <= block["bottom"] + slack)
+
+
+# ---------------------------------------------------------------------------
+# מספור מול התצוגה, והמסגרות
+# ---------------------------------------------------------------------------
+
+
+def test_a_range_from_the_server_lands_on_its_block(site):
+    """``\\r\\n`` ושורה שכולה עוגן לפני הבלוקים, U+2028 בתוך שורה, שורה בטבלה ובלוק קוד: כל טווח שהשרת מחזיר נוחת על
+    הבלוק שלו."""
+    page = site.open()
+    site.answer = locations("MARK-PARA", "MARK-SEP", "MARK-ROW", "MARK-CODE", "MARK-AFTER")
+    ask(page)
+    answered(page)
+
+    poll(page, STABLE_JS, "הפריסה התייצבה אחרי הגלילה")
+    frames = state(page)["frames"]
+    assert len(frames) == 5
+    for frame, (marker, tag) in zip(frames, [("MARK-PARA", "P"), ("MARK-SEP", "P"), ("MARK-ROW", "TR"),
+                                             ("MARK-CODE", "PRE"), ("MARK-AFTER", "P")]):
+        block = target(page, marker)
+        assert block["tag"] == tag, (marker, block)
+        assert encloses(frame, block), (marker, frame, block)
+    assert site.errors == []
+
+
+def test_every_location_is_marked_and_the_active_one_stands_out(site):
+    page = site.open()
+    site.answer = locations("MARK-PARA", "MARK-AFTER", "MARK-LTR")
+    ask(page)
+    answered(page)
+
+    first = state(page)
+    assert first["count"] == "1/3"
+    assert [f["active"] for f in first["frames"]] == [True, False, False]
+    active, other = first["frames"][0], first["frames"][1]
+    # אותו קו — מקווקו ובגוון של המארקר — עבה יותר ובשקיפות מלאה, והשאר דהויים.
+    assert active["style"] == other["style"] == "dashed"
+    assert active["color"] == other["color"] == "rgb(223, 118, 168)"
+    assert active["width"] > other["width"] and active["opacity"] == 1 and other["opacity"] < 1
+
+    page.click("#mdSearchNext")
+    assert state(page)["count"] == "2/3"
+    assert [f["active"] for f in state(page)["frames"]] == [False, True, False]
+    page.click("#mdSearchPrev")
+    page.click("#mdSearchPrev")
+    assert state(page)["count"] == "3/3"
+
+
+def test_a_list_item_and_a_table_row_get_the_frame_and_not_the_whole_list(site):
+    """מכל לא מקבל מסגרת: פריט ברשימה — רק הטקסט שלו, בלי התת-רשימה שבתוכו; תת-פריט — רק הוא; שורה בטבלה — רק היא."""
+    page = site.open()
+    site.answer = locations("MARK-ITEM", "MARK-SUB", "MARK-ROW")
+    ask(page)
+    answered(page)
+
+    item, sub, row = state(page)["frames"]
+    assert encloses(item, target(page, "MARK-ITEM", own=True)), item
+    whole_item = target(page, "MARK-SUB")
+    assert item["bottom"] <= whole_item["top"] + 8, "המסגרת של הפריט נמתחה על התת-רשימה"
+    assert encloses(sub, target(page, "MARK-SUB")), sub
+    assert encloses(row, target(page, "MARK-ROW")), row
+    table = page.evaluate("() => { const r = document.querySelector('#md-content table').getBoundingClientRect(); "
+                          "return {top: r.top, bottom: r.bottom}; }")
+    assert row["bottom"] - row["top"] < (table["bottom"] - table["top"]) / 2, "המסגרת של השורה נמתחה על הטבלה"
+
+
+def test_a_code_block_is_framed_around_its_pre_and_not_inside_its_padding(site):
+    page = site.open()
+    site.answer = locations("MARK-CODE")
+    ask(page)
+    answered(page)
+
+    [frame] = state(page)["frames"]
+    pre = target(page, "MARK-CODE")
+    assert pre["tag"] == "PRE"
+    assert frame["top"] <= pre["top"] and frame["bottom"] >= pre["bottom"], (frame, pre)
+
+
+def test_a_closed_details_block_opens_for_the_active_location(site):
+    page = site.open()
+    site.answer = locations("MARK-HIDDEN")
+    assert page.evaluate("() => [...document.querySelectorAll('#md-content details')].every((d) => !d.open)")
+    ask(page)
+    answered(page)
+
+    assert page.evaluate("() => [...document.querySelectorAll('#md-content details')].some((d) => d.open)")
+    # התוכן של בלוק שנפתח נכנס באנימציה (``slideDown``) — מחכים שהמסגרת תתיישב סביב הבלוק.
+    poll(page, f"""() => {{
+      const f = document.querySelector('.md-ask-frame');
+      const t = ({TARGET_JS})(['MARK-HIDDEN', false]);
+      const r = f.getBoundingClientRect();
+      return {{ok: !f.hidden && r.top <= t.top && r.top >= t.top - 8 && r.bottom >= t.bottom && r.bottom <= t.bottom + 8,
+               frame: [r.top, r.bottom], target: [t.top, t.bottom]}};
+    }}""", "המסגרת סביב הבלוק שנפתח")
+
+
+def test_the_frames_follow_content_that_changes_height_after_rendering(site):
+    """דיאגרמות ותמונות נטענות אחרי הרינדור ומשנות גבהים, אחרי שהמסגרת כבר במקומה. כאן נוסף תוכן — כמו תמונה שנטענה —
+    פעם מעל המקום ופעם מתחתיו, והמסגרת נשארת סביבו.
+
+    **המקרה שדורש מדידה מחדש הוא תוכן שגדל מתחת למקום.** המסגרות יושבות במכל שבסוף המסמך (``.md-ask-layer``), והמיקום
+    שלהן נמדד ביחס אליו. תוכן שגדל מעל המקום מזיז את המקום ואת המכל באותה מידה, ולכן המסגרת נשארת סביבו גם בלי מדידה.
+    תוכן שגדל מתחתיו מזיז רק את המכל, ובלי מדידה מחדש (``ResizeObserver`` על המסמך) המסגרת הייתה יורדת יחד איתו.
+    מוטציה שמסירה את ה-``ResizeObserver`` עוברת את המקרה הראשון ונופלת בשני — הגרסה הראשונה של הבדיקה הזו בדקה רק את
+    הראשון, ולא תפסה את המוטציה."""
+    page = site.open()
+    site.answer = locations("MARK-AFTER")
+    ask(page)
+    answered(page)
+    poll(page, FRAME_ON_JS, "המסגרת סביב המקום", ["MARK-AFTER"])
+
+    for neighbour in ("MARK-PARA", "MARK-LTR"):  # פסקה מעל המקום, והפסקה האחרונה במסמך — מתחתיו
+        page.evaluate("""([marker]) => {
+          const spacer = document.createElement('div');
+          spacer.style.height = '240px';
+          const blocks = [...document.querySelectorAll('#md-content p')].filter((e) => e.textContent.includes(marker));
+          blocks[0].after(spacer);
+        }""", [neighbour])
+        poll(page, FRAME_ON_JS, f"המסגרת סביב המקום אחרי תוכן שנוסף אחרי {neighbour}", ["MARK-AFTER"])
+
+
+#: עוצר את הרינדור של Mermaid עד ש-``window.__releaseMermaid()`` נקרא. הבאנדל חושף את הספרייה ב-``window.mermaid = ...``
+#: (``webapp/static_build/md-preview-entry.js``), והמלכודת עוטפת רק את ``render``; כל השאר עובר לספרייה האמיתית.
+HOLD_MERMAID_JS = """(() => {
+  let gated;
+  const gate = new Promise((resolve) => { window.__releaseMermaid = resolve; });
+  Object.defineProperty(window, 'mermaid', {
+    configurable: true,
+    get() { return gated; },
+    set(real) {
+      gated = new Proxy(real, {
+        get(target, key) {
+          if (key === 'render') return async (...args) => { await gate; return target.render(...args); };
+          const value = target[key];
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+    },
+  });
+})();"""
+
+#: מסמך עם דיאגרמה **מתחת** למקום — המקרה שדורש מדידה מחדש (ראו ``test_the_frames_follow_content_that_changes_height_after_rendering``).
+#: עד שהדיאגרמה מצוירת במקומה מכל ריק, והיא עצמה גבוהה.
+MERMAID_DOCUMENT = (
+    "# דיאגרמה\n"
+    "\n"
+    "פסקה לפני הדיאגרמה MARK-ABOVE\n"
+    "\n"
+    "```mermaid\n"
+    "graph TD\n"
+    "  A[התחלה] --> B[אמצע]\n"
+    "  B --> C[סוף]\n"
+    "  C --> D[עוד שלב]\n"
+    "  D --> E[אחרון]\n"
+    "```\n"
+    "\n"
+    "פסקה אחרונה\n"
+)
+
+
+def test_a_mermaid_diagram_that_renders_after_the_answer_keeps_the_frame_on_its_location(site):
+    """דיאגרמת Mermaid אמיתית שמתרנדרת **אחרי** שהמסגרת כבר במקומה: הכפתור מוכן לפני הדיאגרמות (``MdAsk.create`` רץ
+    בסוף הרינדור של ה-Markdown, ו-Mermaid אחריו), ולכן תשובה מהירה יכולה להגיע כשהדיאגרמה עוד לא צוירה. במקומה יש אז
+    מכל ריק: ``md_preview.html`` מחליף את בלוק הקוד במכל לפני ש-``mermaid.render`` מסתיים, וממלא אותו כשהוא מסתיים.
+    הדיאגרמה כאן מתחת למקום, ולכן כשהיא נכנסת רק המכל של המסגרות יורד, והמסגרת חייבת להימדד מחדש כדי להישאר סביב המקום
+    (``ResizeObserver`` על המסמך). מוטציה שמסירה אותו נופלת כאן."""
+    page = site.open(MERMAID_DOCUMENT, init_script=HOLD_MERMAID_JS, ready="""() => {
+      const parts = {
+        button: !!document.querySelector('#mdAskBtn:not([hidden]) svg'),
+        content: !!document.querySelector('#md-content [data-source-line]'),
+        waiting: !document.querySelector('#md-content code.language-mermaid')
+          && !document.querySelector('#md-content svg[id^="mmd_"]'),
+        held: typeof window.__releaseMermaid === 'function',
+        fonts: document.fonts.status === 'loaded',
+      };
+      return {ok: Object.values(parts).every(Boolean), ...parts};
+    }""")
+    site.answer = locations("MARK-ABOVE")
+    ask(page)
+    answered(page)
+    poll(page, FRAME_ON_JS, "המסגרת סביב המקום", ["MARK-ABOVE"])
+    assert page.evaluate("() => window.__mdRendered !== true"), "הדיאגרמה כבר רונדרה — הבדיקה לא בודקת דבר"
+    # המכל של המסגרות ביחס לנייר: הוא יורד כשהדיאגרמה נכנסת — כך יודעים שהבדיקה בודקת את המקרה שדורש מדידה מחדש.
+    layer_js = """() => document.querySelector('.md-ask-layer').getBoundingClientRect().top
+      - document.getElementById('md-content').getBoundingClientRect().top"""
+    before = page.evaluate(layer_js)
+
+    page.evaluate("() => window.__releaseMermaid()")
+    poll(page, f"""([before]) => {{
+      const drawn = window.__mdRendered === true && !!document.querySelector('#md-content svg[id^="mmd_"]');
+      const layer = ({layer_js})();
+      return {{ok: drawn && layer > before + 50, drawn, layer, before}};
+    }}""", "הדיאגרמה צוירה, והתוכן שמתחת למקום גדל", [before])
+    poll(page, FRAME_ON_JS, "המסגרת סביב המקום אחרי שהדיאגרמה צוירה", ["MARK-ABOVE"])
+    assert site.errors == []
+
+
+def test_a_location_on_an_empty_line_is_dropped_and_alone_it_is_not_found(site):
+    page = site.open()
+    blank = DOCUMENT.replace("\r\n", "\n").split("\n").index("") + 1
+    site.answer = lambda sent: {"found": True, "locations": [{"start": blank, "end": blank}]}
+    ask(page)
+    answered(page)
+
+    now = state(page)
+    assert now["frames"] == [] and now["count"] == "לא נמצא" and now["status"], now
+
+    site.answer = lambda sent: {"found": True, "locations": [
+        {"start": blank, "end": blank}, {"start": numbered_line(sent, "MARK-PARA"), "end": numbered_line(sent, "MARK-PARA")}]}
+    ask(page, "שאלה אחרת")
+    answered(page)
+    assert state(page)["count"] == "1/1"
+
+
+def test_the_text_does_not_move_when_the_frames_appear(site):
+    page = site.open()
+    blocks_js = ("() => [...document.querySelectorAll('#md-content [data-source-line]')].map((e) => "
+                 "{ const r = e.getBoundingClientRect(); return [r.left, r.width, r.height]; })")
+    before = page.evaluate(blocks_js)
+    site.answer = locations("MARK-PARA", "MARK-ITEM", "MARK-ROW")
+    ask(page)
+    answered(page)
+
+    assert page.evaluate(blocks_js) == before
+
+
+def test_the_frame_spans_the_width_of_the_text_in_rtl_and_ltr_paragraphs(site):
+    """הרוחב מה-CSS, בתכונות לוגיות — לא מהמדידה: אותו רוחב לפסקה בעברית ולפסקה באנגלית, מעט מעבר לרוחב הטקסט."""
+    page = site.open()
+    site.answer = locations("MARK-PARA", "MARK-LTR")
+    ask(page)
+    answered(page)
+
+    rtl, ltr = state(page)["frames"]
+    box = page.evaluate("""() => { const c = document.getElementById('md-content');
+      const r = c.getBoundingClientRect(), cs = getComputedStyle(c);
+      return {left: r.left + parseFloat(cs.paddingLeft), right: r.right - parseFloat(cs.paddingRight),
+              paperLeft: r.left, paperRight: r.right}; }""")
+    for frame in (rtl, ltr):
+        assert box["paperLeft"] <= frame["left"] < box["left"], (frame, box)
+        assert box["right"] < frame["right"] <= box["paperRight"], (frame, box)
+    assert (rtl["left"], rtl["right"]) == (ltr["left"], ltr["right"])
+
+
+# ---------------------------------------------------------------------------
+# הציטוט
+# ---------------------------------------------------------------------------
+
+
+def test_a_quote_across_code_and_strong_is_highlighted_and_keeps_their_style(site):
+    page = site.open()
+    style_js = """() => { const s = [...document.querySelectorAll('#md-content strong')].find((e) => e.textContent === 'הדגשה');
+      const c = [...document.querySelectorAll('#md-content code')].find((e) => e.textContent.includes('קוד_עם_קו'));
+      const cs = getComputedStyle(s), cc = getComputedStyle(c);
+      return {weight: cs.fontWeight, codeFont: cc.fontFamily, codePad: cc.paddingInlineStart,
+              fill: getComputedStyle(s, '::highlight(md-ask-quote-active)').backgroundColor}; }"""
+    before = page.evaluate(style_js)
+    site.answer = locations(("MARK-INLINE", INLINE_QUOTE), "MARK-PARA")
+    ask(page)
+    answered(page)
+
+    now = state(page)
+    assert now["active"] == [INLINE_SHOWN], now
+    # ציטוט שנמצא הוא הסימון של המקום — בלי מסגרת. המקום השני (בלי ציטוט) — במסגרת.
+    assert len(now["frames"]) == 1 and encloses(now["frames"][0], target(page, "MARK-PARA"))
+    after = page.evaluate(style_js)
+    assert (after["weight"], after["codeFont"], after["codePad"]) == (
+        before["weight"], before["codeFont"], before["codePad"])
+    assert after["fill"] == "rgb(255, 154, 201)", after  # ``--sticky-mark-bg``
+
+    page.click("#mdSearchNext")
+    now = state(page)
+    assert now["active"] == [] and now["others"] == [INLINE_SHOWN], now
+
+
+def test_a_quote_with_a_different_character_falls_back_to_the_frame(site):
+    """המודל שינה תו אחד בציטוט. המקום לא נפסל — הטווח נכון — והוא מסומן במסגרת, בלי הודעה."""
+    page = site.open()
+    site.answer = locations(("MARK-INLINE", INLINE_QUOTE.replace("שחוצה", "שחוצה!")))
+    ask(page)
+    answered(page)
+
+    now = state(page)
+    assert now["active"] == [] and now["status"] == ""
+    assert len(now["frames"]) == 1 and encloses(now["frames"][0], target(page, "MARK-INLINE"))
+
+
+def test_a_browser_without_css_highlights_gets_the_frame_without_an_error(site):
+    page = site.open(init_script="delete window.Highlight; if (window.CSS) { try { delete CSS.highlights; } catch (e) {} "
+                                 "Object.defineProperty(CSS, 'highlights', {value: undefined}); }")
+    assert page.evaluate("() => !(window.CSS && CSS.highlights)")
+    site.answer = locations(("MARK-INLINE", INLINE_QUOTE))
+    ask(page)
+    answered(page)
+
+    now = state(page)
+    assert now["count"] == "1/1" and len(now["frames"]) == 1
+    assert encloses(now["frames"][0], target(page, "MARK-INLINE"))
+    assert site.errors == []
+
+
+# ---------------------------------------------------------------------------
+# הממשק
+# ---------------------------------------------------------------------------
+
+
+def test_enter_stays_a_literal_search_and_sends_nothing_to_the_model(site):
+    page = site.open()
+    page.fill("#mdSearchInput", "MARK-PARA")
+    page.press("#mdSearchInput", "Enter")
+
+    now = state(page)
+    assert now["literal"] == 1 and now["count"] == "1/1"
+    assert site.asks == []
+
+
+def test_a_new_question_clears_the_literal_search_and_a_new_search_clears_the_answer(site):
+    page = site.open()
+    page.fill("#mdSearchInput", "MARK")
+    page.press("#mdSearchInput", "Enter")
+    assert state(page)["literal"] > 1
+
+    site.answer = locations("MARK-PARA", "MARK-ROW")
+    page.click("#mdAskBtn")
+    answered(page)
+    now = state(page)
+    assert now["literal"] == 0 and len(now["frames"]) == 2 and now["count"] == "1/2"
+
+    page.press("#mdSearchInput", "Enter")
+    now = state(page)
+    assert now["frames"] == [] and now["literal"] > 1
+
+
+def test_the_clear_button_removes_the_answer(site):
+    page = site.open()
+    site.answer = locations(("MARK-INLINE", INLINE_QUOTE), "MARK-PARA")
+    ask(page)
+    answered(page)
+
+    page.click("#mdSearchClear")
+
+    now = state(page)
+    assert now["frames"] == [] and now["active"] == [] and now["others"] == [] and now["count"] == ""
+    assert page.evaluate("() => document.querySelectorAll('.md-ask-layer').length") == 0
+
+
+def test_while_asking_the_counter_says_searching_and_the_button_waits(site):
+    page = site.open()
+    site.hold = True
+    ask(page)
+    poll(page, "() => document.getElementById('mdSearchCount').classList.contains('is-thinking')", "מחפש")
+
+    now = state(page)
+    assert now["thinking"] and now["running"] and now["count"] == "מחפש"
+    assert page.evaluate("() => !!document.querySelector('#mdSearchCount .agent-thinking-dots')")
+    # כפתור ``aria-disabled`` ולא ``disabled``: לחיצה נוספת לא שולחת בקשה שנייה.
+    assert page.evaluate("() => document.getElementById('mdAskBtn').disabled") is False
+    page.evaluate("() => document.getElementById('mdAskBtn').click()")
+    page.wait_for_timeout(200)
+    assert len(site.asks) == 1
+
+    site.hold = False
+    route = site.held.pop()
+    route.fulfill(status=200, content_type="application/json",
+                  body=json.dumps({"ok": True, "found": True, "locations": [{"start": 6, "end": 6}]}))
+    answered(page)
+    now = state(page)
+    assert not now["running"] and not now["thinking"] and now["count"] == "1/1"
+
+
+def test_an_answer_that_arrives_after_a_new_search_is_not_shown(site):
+    """האחרונה שהתחילה היא שמוצגת: תשובה של שאלה שמגיעה אחרי חיפוש מילולי חדש — לא מסמנת, לא גוללת, ולא משנה את מצב
+    הכפתור."""
+    page = site.open()
+    site.hold = True
+    ask(page, "MARK-PARA")
+    poll(page, "() => document.getElementById('mdAskBtn').getAttribute('aria-disabled') === 'true'", "השאלה רצה")
+
+    page.press("#mdSearchInput", "Enter")
+    page.wait_for_timeout(200)  # הביטול של השאלה (``abort``) נדחה ברגע הבא — שלא ישאיר אחריו הודעה
+    after_search = state(page)
+    assert (after_search["literal"], after_search["count"], after_search["status"]) == (1, "1/1", "")
+    assert not after_search["running"]
+    scrolled = poll(page, """async () => {
+      const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+      const a = document.body.scrollTop; for (let i = 0; i < 5; i += 1) await frame();
+      return {ok: document.body.scrollTop === a, top: a};
+    }""", "הגלילה של החיפוש המילולי נגמרה")["top"]
+
+    route = site.held.pop()
+    route.fulfill(status=200, content_type="application/json",
+                  body=json.dumps({"ok": True, "found": True, "locations": [{"start": 30, "end": 30}]}))
+    page.wait_for_timeout(500)
+    now = state(page)
+    assert (now["frames"], now["count"], now["status"], now["running"]) == ([], "1/1", "", False)
+    assert page.evaluate("() => document.body.scrollTop") == scrolled
+
+
+def test_a_failure_says_its_reason(site, monkeypatch):
+    monkeypatch.setattr(site.svc, "MAX_FILE_BYTES", 10)
+    page = site.open()
+    ask(page)
+    answered(page)
+
+    now = state(page)
+    assert now["count"] == "שגיאה" and "גדול מדי" in now["status"] and "10" in now["status"], now
+    assert now["frames"] == []
+
+
+def test_not_found_says_so_and_not_as_no_results(site):
+    page = site.open()
+    site.answer = lambda sent: {"found": False}
+    ask(page)
+    answered(page)
+
+    now = state(page)
+    assert now["count"] == "לא נמצא" and now["status"] and "אין תוצאות" not in now["count"]
+
+
+def test_a_location_in_the_part_of_a_long_document_that_is_not_loaded_yet_loads_it(site):
+    """מסמך ארוך נטען בחלקים ("טען עוד"). מקום בחלק שעוד לא בעמוד — החלק נטען, והמקום מסומן."""
+    text = "\n\n".join(f"פסקה מספר {n}" for n in range(1, 1200)) + "\n\nהפסקה האחרונה MARK-END\n"
+    page = site.open(text)
+    # בתוך המסמך המרונדר — הטקסט הגולמי מוטמע בעמוד כ-JSON (``#mdText``), ושם הוא תמיד.
+    assert page.evaluate("() => !document.getElementById('md-content').textContent.includes('MARK-END')")
+    site.answer = locations("MARK-END")
+    ask(page)
+    answered(page)
+
+    now = state(page)
+    assert now["count"] == "1/1" and len(now["frames"]) == 1
+    # הבלוקים שנטענו נכנסים באנימציה (``#md-content > *``) — מחכים שהמסגרת תתיישב סביב הבלוק.
+    poll(page, f"""() => {{
+      const f = document.querySelector('.md-ask-frame').getBoundingClientRect();
+      const t = ({TARGET_JS})(['MARK-END', false]);
+      return {{ok: f.top <= t.top && f.top >= t.top - 8 && f.bottom >= t.bottom && f.bottom <= t.bottom + 8,
+               frame: [f.top, f.bottom], target: [t.top, t.bottom]}};
+    }}""", "המסגרת סביב הבלוק שנטען")
+
+
+def test_the_active_location_is_brought_into_view_below_the_sticky_toolbar(site):
+    """ראש המקום הפעיל עולה לראש השטח הגלוי, מתחת לסרגל החיפוש שנצמד בזמן חיפוש. בוובאפ ``body`` הוא שנגלל ולא החלון
+    (``scrollerOf`` ב-``utils/mark-frame.js``) — גלילה של החלון לא הייתה מזיזה כלום."""
+    page = site.open()
+    site.answer = locations("MARK-LTR")
+    assert page.evaluate("() => document.body.scrollTop") == 0
+    ask(page)
+    answered(page)
+
+    seen = poll(page, """() => {
+      const f = document.querySelector('.md-ask-frame.is-active').getBoundingClientRect();
+      const bar = document.getElementById('md-search').getBoundingClientRect();
+      return {ok: f.top >= bar.bottom && f.bottom <= innerHeight, frame: [f.top, f.bottom], bar: bar.bottom,
+              scrolled: document.body.scrollTop};
+    }""", "המקום הפעיל גלוי מתחת לסרגל")
+    assert seen["scrolled"] > 0, seen
+
+
+def test_editing_the_text_removes_the_answer_like_the_literal_search(site):
+    page = site.open()
+    site.answer = locations("MARK-PARA")
+    ask(page, "שאלה")
+    answered(page)
+    assert len(state(page)["frames"]) == 1
+
+    page.type("#mdSearchInput", "!")
+
+    now = state(page)
+    assert now["frames"] == [] and now["count"] == "" and now["status"] == ""
+
+
+def test_the_thinking_motion_is_shared_with_the_extract_button(site):
+    """"מחפש" במקום המונה ו"מחלץ" על הכפתור של "חלץ" — אותו תוכן (``AgentUi.thinkingHtml``) ואותה תנועה
+    (``agent-thinking-*`` ב-``global_search.css``, שנטען בכל עמוד). הכפתור של "חלץ" נבנה כאן בצורה ש-
+    ``setDocsExtractRunning`` בונה אותו, כי הבדיקות של עמוד הקבצים דורשות מונגו אמיתי."""
+    page = site.open()
+    site.hold = True
+    ask(page)
+    poll(page, "() => document.getElementById('mdSearchCount').classList.contains('is-thinking')", "מחפש")
+
+    motion = page.evaluate("""() => {
+      const button = document.createElement('button');
+      button.className = 'btn btn-secondary btn-icon docs-extract-btn is-running is-thinking';
+      button.innerHTML = window.AgentUi.thinkingHtml('מחלץ');
+      document.body.appendChild(button);
+      const read = (root) => ({
+        label: getComputedStyle(root.querySelector('.agent-thinking-label')).animationName,
+        color: getComputedStyle(root.querySelector('.agent-thinking-label')).color,
+        dot: getComputedStyle(root.querySelector('.agent-thinking-dots span')).animationName,
+      });
+      return {extract: read(button), ask: read(document.getElementById('mdSearchCount'))};
+    }""")
+
+    expected = {"label": "docsExtractShine", "color": "rgba(0, 0, 0, 0)", "dot": "docsExtractDot"}
+    assert motion == {"extract": expected, "ask": expected}, motion
+    site.hold = False
+    site.held.pop().fulfill(status=200, content_type="application/json", body=json.dumps({"ok": True, "found": False}))

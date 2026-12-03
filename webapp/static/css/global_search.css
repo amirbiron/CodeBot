@@ -454,12 +454,14 @@
   overflow-wrap:anywhere;
 }
 
-/* "מחלץ": שימר שעובר על הטקסט ושלוש נקודות שקופצות — התנועה של thinking-text מ-finesse, בלי React. השימר
-   נע מימין לשמאל, בכיוון הקריאה. ``animation`` ולא ``transition``, כמו בכל אנימציות מעבר המצב
-   (``theming_and_css``, "אנימציות של מעבר מצב").
-   **התנועה מתחילה רק עם ``is-thinking``**, ש-``setDocsExtractRunning`` מוסיף כשהכפתור סיים להתכווץ לרוחב של "מחלץ".
-   עד אז "מחלץ" עומד בצבע של הכפתור, והנקודות עומדות בשקיפות שהקפיצה שלהן מתחילה ממנה. */
-.docs-extract-btn.is-thinking .docs-extract-label{
+/* "חושב" — "מחלץ" על הכפתור של "חלץ", ו"מחפש" במקום המונה של "שאל את המסמך" בתצוגת ה-Markdown (``md-ask.js``): שימר
+   שעובר על הטקסט ושלוש נקודות שקופצות — התנועה של thinking-text מ-finesse, בלי React. התוכן נבנה ב-``thinkingHtml``
+   (``utils/agent-ui.js``), והכללים כאן משותפים לשני המקומות: הקובץ נטען בכל עמוד מ-``base.html``. השימר נע מימין
+   לשמאל, בכיוון הקריאה. ``animation`` ולא ``transition``, כמו בכל אנימציות מעבר המצב (``theming_and_css``, "אנימציות
+   של מעבר מצב").
+   **התנועה מתחילה רק עם ``is-thinking`` על האב**: ב"חלץ" ``setDocsExtractRunning`` מוסיף אותו כשהכפתור סיים להתכווץ
+   לרוחב של "מחלץ"; עד אז "מחלץ" עומד בצבע של הכפתור, והנקודות עומדות בשקיפות שהקפיצה שלהן מתחילה ממנה. */
+.is-thinking .agent-thinking-label{
   background-image:linear-gradient(90deg, var(--search-meta-text) 30%, var(--text-primary) 50%, var(--search-meta-text) 70%);
   background-size:200% 100%;
   -webkit-background-clip:text;
@@ -468,13 +470,13 @@
   animation:docsExtractShine 1.6s linear infinite;
 }
 
-.docs-extract-dots{
+.agent-thinking-dots{
   display:inline-flex;
   align-items:center;
   gap:0.2rem;
 }
 
-.docs-extract-dots span{
+.agent-thinking-dots span{
   inline-size:0.35rem;
   block-size:0.35rem;
   border-radius:50%;
@@ -482,12 +484,12 @@
   opacity:0.5;
 }
 
-.docs-extract-btn.is-thinking .docs-extract-dots span{
+.is-thinking .agent-thinking-dots span{
   animation:docsExtractDot 1.2s ease-in-out infinite;
 }
 
-.docs-extract-btn.is-thinking .docs-extract-dots span:nth-child(2){ animation-delay:0.18s; }
-.docs-extract-btn.is-thinking .docs-extract-dots span:nth-child(3){ animation-delay:0.36s; }
+.is-thinking .agent-thinking-dots span:nth-child(2){ animation-delay:0.18s; }
+.is-thinking .agent-thinking-dots span:nth-child(3){ animation-delay:0.36s; }
 
 @keyframes docsExtractShine{
   0%{ background-position:-180% 0; }
@@ -499,20 +501,20 @@
   30%{ transform:translateY(-5px); opacity:1; }
 }
 
-/* פחות תנועה: בלי נצנוץ, הטקסט נשאר בצבע אחיד והנקודות עומדות. "מחלץ" והכפתור המושבת אומרים את אותו דבר. בלי
-   כיווץ ובלי קפיצה — ``AnimUtils.canAnimate`` בודקת את אותה העדפה, ולכן ``is-thinking`` נוסף מיד.
+/* פחות תנועה: בלי נצנוץ, הטקסט נשאר בצבע אחיד והנקודות עומדות. "מחלץ" ("מחפש") והכפתור המושבת אומרים את אותו דבר.
+   בלי כיווץ ובלי קפיצה — ``AnimUtils.canAnimate`` בודקת את אותה העדפה, ולכן ``is-thinking`` נוסף מיד.
    ``animation: none`` מפורש ולא רק הכלל הגלובלי של ``animations.css``: הוא מקצר את המשך ולא עוצר אנימציה
    אינסופית. */
 @media (prefers-reduced-motion: reduce){
   .docs-extract-btn::after{
     content:none;
   }
-  .docs-extract-btn.is-thinking .docs-extract-label{
+  .is-thinking .agent-thinking-label{
     animation:none;
     background:none;
     color: var(--text-primary);
   }
-  .docs-extract-btn.is-thinking .docs-extract-dots span{
+  .is-thinking .agent-thinking-dots span{
     animation:none;
     opacity:1;
   }

@@ -91,6 +91,9 @@ _SHELL_FILE = "note_view.html"
 #: ב-``sticky-md-render.css`` תחום ב-``.sticky-note`` וגובר בספציפיות, וסגנון מחושב של פתקים
 #: מרונדרים יצא זהה בשני הסדרים. התצוגה הולכת אחרי הלוח, המשטח הראשי של הפתקים, כך שכלל עתידי
 #: שישווה בספציפיות יכריע כאן כמו שם. ``tests/test_mcp_note_view.py`` גוזר את הסדר הזה מהתבניות.
+#:
+#: **החריג — :data:`DOC_VIEW_PARTS`:** מודול המסגרת של סימון קטע (``utils/mark-frame.js``) אינו חלק מהפתק, והלוח אינו
+#: טוען אותו. הצרכן השני שלו הוא תצוגת קובץ Markdown ("שאל את המסמך", ``md_preview.html``), ולכן הוא נבדק מולה.
 STYLE_PARTS: tuple[tuple[str, str], ...] = (
     ("webapp", "css/sticky-md-render.css"),
     ("webapp", "css/markdown-enhanced.css"),
@@ -101,9 +104,13 @@ SCRIPT_PARTS: tuple[tuple[str, str], ...] = (
     ("webapp", "js/admonition-icons.js"),
     ("webapp", "js/utils/rtl-code.js"),
     ("webapp", "js/utils/text-highlight.js"),
+    ("webapp", "js/utils/mark-frame.js"),
     ("webapp", "js/sticky-md-render.js"),
     ("apps", "note_view.js"),
 )
+#: חלקים מהוובאפ שאינם של הפתק, אלא משותפים לתצוגת קובץ Markdown (``md_preview.html``), שגם טוענת אותם: המדידה של
+#: המסגרת והגלילה אליה (``MarkFrame``), שסימון קטע כאן והמקומות של "שאל את המסמך" שם משתמשים בהם.
+DOC_VIEW_PARTS: frozenset[str] = frozenset({"js/utils/mark-frame.js"})
 
 #: הסימנים בשלד שבמקומם נכנסים הסגנון והסקריפט. כל אחד חייב להופיע בשלד **פעם אחת בדיוק**.
 STYLE_SLOT = "/*NOTE_VIEW_STYLE*/"

@@ -4013,7 +4013,7 @@ def _compute_file_etag(doc: Dict[str, Any], *, variant: str = '') -> str:
             updated_str = ''
     except Exception:
         updated_str = ''
-    raw_code = (doc.get('code') or doc.get('content') or '')
+    raw_code = _display_text(doc)
     file_name = (doc.get('file_name') or '')
     version = str(doc.get('version') or '')
     # Hash a compact JSON string of identifying fields + content digest
@@ -4051,10 +4051,24 @@ def _compute_file_etag(doc: Dict[str, Any], *, variant: str = '') -> str:
         return f'W/"{int(time.time())}"'
 
 
+def _user_file_filters(user_id: int, obj_id: ObjectId) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """המסננים של "הקובץ הזה של המשתמש הזה": מסמך רגיל לפי בעלות, ו-``large_files`` לפי בעלות ובלי מסמך שכובה.
+    מקום אחד לכלל, לשתי הפונקציות שקוראות קובץ לפי מזהה (:func:`_get_user_any_file_by_id`,
+    :func:`_find_user_any_file_by_id`)."""
+    return (
+        {'_id': obj_id, 'user_id': user_id},
+        {'_id': obj_id, 'user_id': user_id, 'is_active': {'$ne': False}},
+    )
+
+
 def _get_user_any_file_by_id(db_ref, user_id: int, file_id: str) -> Tuple[Optional[Dict[str, Any]], str]:
     """שליפת קובץ לפי ObjectId ממסמך רגיל או large_files, עם וידוא בעלות משתמש.
 
     מחזיר (doc, kind) כאשר kind הוא "regular" או "large" או "" אם לא נמצא.
+
+    **כשל של המסד נבלע כאן ומוחזר כ"לא נמצא"**, ונרשם בלוג. כך התנהגו כל הקוראים הוותיקים, ואחדים מהם מתעדים את
+    זה (``_resolve_latest_user_file``). קורא חדש שצריך להבדיל בין "אין קובץ" לבין "המסד נכשל" — למשל כדי לא לענות
+    "הקובץ לא נמצא" על קובץ שקיים — קורא ל-:func:`_find_user_any_file_by_id`, שמעלה את הכשל.
     """
     if not file_id:
         return None, ""
@@ -4062,26 +4076,53 @@ def _get_user_any_file_by_id(db_ref, user_id: int, file_id: str) -> Tuple[Option
         obj_id = ObjectId(file_id)
     except (InvalidId, TypeError):
         return None, ""
+    regular_filter, large_filter = _user_file_filters(user_id, obj_id)
     try:
-        doc = db_ref.code_snippets.find_one({'_id': obj_id, 'user_id': user_id})
+        doc = db_ref.code_snippets.find_one(regular_filter)
         if isinstance(doc, dict):
             return doc, "regular"
     except Exception:
-        pass
+        logger.warning("could not read a file from code_snippets; answering as not found", exc_info=True)
     try:
         large_coll = getattr(db_ref, 'large_files', None)
         if large_coll is None:
             return None, ""
-        doc = large_coll.find_one({
-            '_id': obj_id,
-            'user_id': user_id,
-            'is_active': {'$ne': False},
-        })
+        doc = large_coll.find_one(large_filter)
         if isinstance(doc, dict):
             return doc, "large"
     except Exception:
-        pass
+        logger.warning("could not read a file from large_files; answering as not found", exc_info=True)
     return None, ""
+
+
+def _find_user_any_file_by_id(db_ref, user_id: int, file_id: str) -> Tuple[Optional[Dict[str, Any]], str]:
+    """כמו :func:`_get_user_any_file_by_id` — אותם מסננים ואותה תשובה — אבל **כשל של המסד עולה** (``PyMongoError``)
+    ולא מוחזר כ"לא נמצא". ``(None, "")`` הוא רק מזהה שאינו ``ObjectId``, או קובץ שאין למשתמש."""
+    if not file_id:
+        return None, ""
+    try:
+        obj_id = ObjectId(file_id)
+    except (InvalidId, TypeError):
+        return None, ""
+    regular_filter, large_filter = _user_file_filters(user_id, obj_id)
+    doc = db_ref.code_snippets.find_one(regular_filter)
+    if isinstance(doc, dict):
+        return doc, "regular"
+    # הכרעה סטטית על היעדר יכולת (דמות בדיקה בלי האוסף), כמו ב-``_get_user_any_file_by_id`` — לא נפילה על כשל.
+    large_coll = getattr(db_ref, 'large_files', None)
+    if large_coll is None:
+        return None, ""
+    doc = large_coll.find_one(large_filter)
+    if isinstance(doc, dict):
+        return doc, "large"
+    return None, ""
+
+
+def _display_text(doc: Dict[str, Any]) -> str:
+    """הטקסט של קובץ כמו שתצוגת הקובץ מציגה אותו: ``code``, ואם אין — ``content`` (במסמך של ``large_files``).
+    התצוגה של ה-Markdown, "שאל את המסמך" וה-ETag של הקובץ קוראים כולם מכאן, כדי שהטקסט שמוצג יהיה הטקסט שנשלח
+    ונמדד."""
+    return doc.get('code') or doc.get('content') or ''
 
 
 _SOURCE_URL_SCHEMES = {'http', 'https'}
@@ -18064,7 +18105,11 @@ def md_preview(file_id):
     # אם סומן כ-text אך הסיומת .md – התייחס אליו כ-markdown
     if (not language or language == 'text') and file_name.lower().endswith('.md'):
         language = 'markdown'
-    code = (file.get('code') or file.get('content') or '')
+    code = _display_text(file)
+    # הכפתור "שאל את המסמך" מרונדר לתוך ה-HTML ואינו נגזר מהמסמך שמוצג, ולכן הוא נכנס לוולידטור ולמפתח הקאש, כמו
+    # הערכה וגופן הפתקים: בלעדיו, משתמש שהפך לפרימיום — או אדמין שנכנס למצב צפייה כמשתמש — היה מקבל 304 עם הכפתור
+    # הישן. הוא נוסף רק כשהכפתור מוצג, כך שמי שאינו מקבל אותו מקבל את אותו ETag ואותו מפתח כמו קודם.
+    file_ask_shown = _file_ask_shown(user_id)
 
     # כיבוי קאש יזום לפי פרמטר no_cache/nc
     try:
@@ -18112,6 +18157,8 @@ def md_preview(file_id):
     _etag_variant = f"{theme_key}|{note_fonts_key}|{_banner_key}"
     if md_doc_theme_key:
         _etag_variant += f"|{md_doc_theme_key}"
+    if file_ask_shown:
+        _etag_variant += "|ask"
     etag = _compute_file_etag(file, variant=_etag_variant)
     last_modified_dt = _file_last_modified(file)
     last_modified_str = http_date(last_modified_dt)
@@ -18164,6 +18211,9 @@ def md_preview(file_id):
             # ערכת המסמך — אותו ערך כמו ב-ETag, ורק כשיש כזו, כדי שמפתח של מי שאין לו לא ישתנה.
             if md_doc_theme_key:
                 _params['dt'] = md_doc_theme_key
+            # "שאל את המסמך" — אותה החלטה כמו ב-ETag שלמעלה, ומאותה סיבה.
+            if file_ask_shown:
+                _params['ask'] = 1
             _raw = json.dumps(_params, sort_keys=True, ensure_ascii=False)
             _hash = hashlib.sha256(_raw.encode('utf-8')).hexdigest()[:24]
             md_cache_key = f"web:md_preview:user:{user_id}:{file_id}:{_hash}"
@@ -18215,6 +18265,7 @@ def md_preview(file_id):
         can_save_shared=False,
         is_admin=user_is_admin,
         md_doc_theme=_md_doc_theme_template_context(md_doc_theme),
+        file_ask_shown=file_ask_shown,
     )
     # אפשרות לעקיפת קאש לדף הזה לפי פרמטר no_cache/nc — לאחר הרנדר אך לפני אחסון בקאש
     if force_no_cache:
@@ -18247,6 +18298,73 @@ def md_preview(file_id):
     resp.headers['ETag'] = etag
     resp.headers['Last-Modified'] = last_modified_str
     return resp
+
+
+def _file_ask_shown(user_id: Any) -> bool:
+    """האם להציג בתצוגת ה-Markdown את הכפתור "שאל את המסמך" (``services/file_ask_service.py``).
+
+    פרימיום או אדמין, **בערכים האפקטיביים** — כמו ``user_is_premium`` ו-``user_is_admin`` של ``inject_globals``: במצב
+    צפייה כמשתמש (``is_impersonating_safe``) הכפתור לא מוצג. וההגדרות מוגדרות, גם אם חלקית (``is_offered``, כמו
+    "חלץ"). הנתיב עצמו (``api_file_ask``) בודק את הערכים האמיתיים.
+    """
+    from services import file_ask_service as file_ask
+
+    try:
+        uid = int(user_id)
+    except (TypeError, ValueError):
+        return False
+    if is_impersonating_safe():
+        return False
+    return (is_admin(uid) or is_premium(uid)) and file_ask.is_offered()
+
+
+@app.route('/api/file/<file_id>/ask', methods=['POST'])
+@login_required
+def api_file_ask(file_id):
+    """"שאל את המסמך" בתצוגת ה-Markdown, לפרימיום ומעלה: גוף ``{"question": ...}``, ותשובה עם המקומות בקובץ שעונים
+    על השאלה, או ``found: false``.
+
+    הלוגיקה, הקודים והאירוע ב-``services/file_ask_service.py``. הקובץ נקרא כאן ולא נשלח מהדפדפן: עם בדיקת הבעלות, קובץ
+    רגיל או של ``large_files``, וגרסה ישנה בדיוק כמו שהיא מוצגת (``_find_user_any_file_by_id``), והטקסט באותו כלל של
+    התצוגה (``_display_text``). ``_find_user_any_file_by_id`` ולא ``_get_user_any_file_by_id``: האחרונה בולעת כשל של
+    המסד ועונה "לא נמצא", והתשובה כאן הייתה אומרת "הקובץ לא נמצא" — בלי ניסיון חוזר — על קובץ שקיים.
+
+    **ההרשאה נבדקת על הערכים האמיתיים** (``is_admin`` / ``is_premium`` מ-``user_roles``), עם סירוב ב-JSON
+    (``not_premium``, 403). לא ``premium_or_admin_required``: הוא מפנה להתחברות או מחזיר עמוד שגיאה, וזה לא מתאים
+    לנקודת קצה שהדפדפן קורא ב-``fetch``. **אין מגבלת קצב משלו:** המגבלה הגורפת של Flask-Limiter (``default_limits``)
+    חלה עליו, ומשתמשי פרימיום אינם פטורים ממנה (``_is_rate_limit_exempt_user`` פוטר רק אדמין ורשימת היתר). כשל של
+    המסד שאינו "לא זמין" או "איטי" הוא באג ולא נתפס כאן: הוא מגיע ל-``handle_exception``, שרושם אותו עם ה-traceback.
+    """
+    from services import file_ask_service as file_ask
+
+    # לכל כשל ``retry``: האם כדאי לנסות שוב על אותה שאלה (``retry_makes_sense``). ``payload['error']`` בלי ברירת מחדל,
+    # מאותה סיבה כמו ב-``api_search_docs_extract``: סירוב בלי ``error`` הוא חוזה שבור, ועדיף ``KeyError`` עם traceback.
+    def failed(payload, status):
+        return jsonify({**payload, 'retry': file_ask.retry_makes_sense(payload['error'])}), status
+
+    user_id = session['user_id']
+    try:
+        uid = int(user_id)
+    except (TypeError, ValueError):
+        uid = None
+    if uid is None or not (is_admin(uid) or is_premium(uid)):
+        return failed({'ok': False, 'error': 'not_premium'}, 403)
+    body, failure = _docs_index_json_body()
+    if failure is None:
+        db, failure = _docs_index_db()
+    if failure is not None:
+        payload, status = failure
+        return failed(payload, status)
+
+    def read_text():
+        doc, _kind = _find_user_any_file_by_id(db, user_id, file_id)
+        return _display_text(doc) if doc else None
+
+    try:
+        result = file_ask.ask(body.get('question'), read_text)
+    except file_ask.FileAskError as exc:
+        return failed(exc.payload(), exc.http_status)
+    return jsonify({'ok': True, **result}), 200
 
 
 @app.route('/read/<path:filename>')

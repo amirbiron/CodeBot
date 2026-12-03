@@ -178,8 +178,12 @@
  * על הוורוד היה בלתי קריא. הטוקן הוא ``var(--note-ink)`` — מקור אחד לצבע — ומאפיין מותאם יורש את
  * הערך שכבר הוכרע על ``.sticky-note``, כך שהחלפה של ``--note-ink`` באלמנט פנימי אינה מגיעה אליו.
  * בפתק ובתצוגה בתוך Claude הערך המחושב זהה למה שהיה.
+ *
+ * **ו-``.md-ask-host`` — הזוג משמש גם את "שאל את המסמך"** בתצוגת ה-Markdown: המסגרות והציטוט של המקומות שהמודל
+ * מחזיר (``css/md-ask.css``). ההצהרה כאן ולא עותק שני של הערכים שם. ``#md-content`` אינו פתק, ואין עליו
+ * ``--note-ink``, ולכן הדיו שם הוא ברירת המחדל — אותו דיו כמו על הנייר של פתק.
  */
-.sticky-note { --sticky-mark-bg: #ff9ac9; --sticky-mark-line: #df76a8; --sticky-mark-ink: var(--note-ink, #2b3f6a); }
+.sticky-note, .md-ask-host { --sticky-mark-bg: #ff9ac9; --sticky-mark-line: #df76a8; --sticky-mark-ink: var(--note-ink, #2b3f6a); }
 .sticky-md-mark {
   /* **``!important`` כאן אינו עצלנות — הוא הדרך היחידה שנשארה.**
    * לאפליקציה יש כללי ערכה שמכוונים ל-``mark`` כאלמנט:
