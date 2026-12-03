@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import json
 from pathlib import Path
@@ -67,6 +68,26 @@ def _stored_now():
 BOARD_HOST = '<div id="boardSurface" style="position:relative;min-height:600px"></div>'
 
 
+def _sent_fields(req, path):
+    """מה שבקשת שמירה נושאת, לכל פתק שבה: ``{מזהה: {שדה: ערך}}``. הגוף מפוענח מ-``content_b64`` — כלומר מה שהדף שלח,
+    לפני שהשרת (או עצירה של הבדיקה) החליט מה לעשות איתו."""
+    try:
+        body = json.loads(req.post_data_buffer or b"null")
+    except ValueError:
+        return {}
+
+    def fields(item):
+        out = {k: v for k, v in item.items() if k not in ("id", "content_b64")}
+        if "content_b64" in item:
+            out["content"] = base64.b64decode(item["content_b64"]).decode("utf-8")
+        return out
+
+    if path.endswith("/batch"):
+        updates = body.get("updates", []) if isinstance(body, dict) else []
+        return {str(u.get("id")): fields(u) for u in updates if isinstance(u, dict)}
+    return {path.rsplit("/", 1)[1]: fields(body)} if isinstance(body, dict) else {}
+
+
 class LivePage:
     """עמוד אמיתי עם מנהל פתקים, שהבקשות שלו נענות מה-blueprint האמיתי מול הדמה."""
 
@@ -80,6 +101,9 @@ class LivePage:
         # במסד של בדיקה אחרת, והיא נכשלת על תוכן שמעולם לא כתבה (נמדד בריצת הבקרה).
         self._closed = False
         self.requests: list[tuple[str, str]] = []
+        #: מה שכל בקשת שמירה נשאה, לפי הסדר שבו יצאו מהדף — ``{מזהה פתק: {שדה: ערך}}`` לכל בקשה (``_sent_fields``).
+        #: נרשם כשהבקשה מגיעה, גם אם היא נעצרת או נכשלת אחר כך: זו הראיה למה שהדף ניסה לכתוב.
+        self.sent: list[dict] = []
         #: (שיטה, נתיב, סטטוס) של כל תשובה שה-blueprint החזיר — כולל 409 בתוך תשובה מרוכזת.
         self.answers: list[tuple[str, str, int]] = []
         self.fail_note_get = 0
@@ -166,6 +190,8 @@ class LivePage:
                 return
             is_save = req.method in ("POST", "PUT") and (
                 path.endswith("/batch") or (path.startswith("/api/sticky-notes/note/") and path.count("/") == 4))
+            if is_save:
+                self.sent.append(_sent_fields(req, path))
             if self.hold_saves and is_save:
                 self.held_saves.append(route)
                 return
@@ -321,6 +347,84 @@ def board(browser, client):
     yield lp
     assert not lp.errors, lp.errors
     lp.close()
+
+
+# --- טיוטה שנמצאה באחסון של הדפדפן: הרצועה "נמצאה טיוטה מקומית" -------------------------------------------------------
+#
+# מדצמבר 2026 טיוטה כזו אינה חוזרת לתיבה ואינה נשמרת לבד: היא מוצגת ברצועה בתוך הפתק, ומחכה ל"שמור טיוטה" או "ותר על
+# הטיוטה" (``_restoreHeldDraft`` ב-``sticky-notes.js``). העזרים כאן קוראים את הרצועה כמו שהמשתמש רואה אותה.
+
+DRAFT_SAVE, DRAFT_DISCARD = ".sticky-note-draft-save", ".sticky-note-draft-discard"
+
+#: רצועת הטיוטה של פתק — מה שהמשתמש רואה ומה שמותר לו ללחוץ — או ``null`` כשאין רצועה.
+DRAFT_BAR_JS = """(sel) => { const bar = document.querySelector(sel);
+  if (!bar) return null;
+  const text = (q) => { const el = bar.querySelector(q); return el ? el.textContent : null; };
+  const off = (q) => { const el = bar.querySelector(q); return el ? el.disabled : null; };
+  return { text: text('.sticky-note-draft-text'), status: text('.sticky-note-draft-status'),
+           title: text('.sticky-note-draft-title'), body: text('.sticky-note-draft-body'),
+           saveOff: off('.sticky-note-draft-save'), discardOff: off('.sticky-note-draft-discard') }; }"""
+
+#: כל הטיוטות של פתק שבאחסון, **כמו שהן שמורות** — ``{מפתח: המחרוזת}``. מי שבודק שטיוטה לא השתנתה משווה את המחרוזות.
+STORED_DRAFTS_JS = """(id) => { const exact = 'sticky-notes:held-draft:' + id; const out = {};
+  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i);
+    if (k === exact || k.startsWith(exact + ':')) out[k] = localStorage.getItem(k); } return out; }"""
+
+#: כותב טיוטה לפתק שבמסך, כמו שלשונית אחרת השאירה אותה. **הבסיס שלה הוא מה שהשרת מחזיק עכשיו** — הגוף, השם והאסימון
+#: שהמנהל קרא — כלומר טיוטה שהשרת לא השתנה מאז שנכתבה: המצב שבו הקוד שלפני דצמבר 2026 שמר אותה בלי לשאול. האסימון
+#: נלקח מהעמוד ולא נבנה בבדיקה, כדי שיהיה בדיוק המחרוזת שהשרת מחזיר.
+SEED_DRAFT_JS = """([id, key, content, title, over]) => {
+    const m = window.__mgr; const e = m.notes.get(id); const b = m._noteBase(e);
+    const shown = (e.data && typeof e.data.title === 'string') ? e.data.title : '';
+    const now = Date.now();
+    const d = Object.assign({ v: 1, ts: now, at: now,
+      base: { content: b.content, title: shown, updated_at: b.updated_at || null },
+      local: { content, title: title === null ? shown : title }, unconfirmed: [] }, over || {});
+    const k = 'sticky-notes:held-draft:' + id + (key ? ':' + key : '');
+    localStorage.setItem(k, JSON.stringify(d));
+    return k; }"""
+
+
+def _seed_draft(lp, nid, content, *, title=None, key="another-tab", over=None, page=None):
+    """טיוטה של ``nid`` באחסון של הדפדפן — ראו ``SEED_DRAFT_JS``. ``title=None`` — הטיוטה אינה משנה את השם. מחזיר את המפתח."""
+    return (page or lp.page).evaluate(SEED_DRAFT_JS, [nid, key, content, title, over])
+
+
+def _draft_bar(lp, nid, page=None):
+    return (page or lp.page).evaluate(DRAFT_BAR_JS, lp.sel(nid, ".sticky-note-draft"))
+
+
+def _wait_draft_bar(lp, nid, ready=True, page=None, timeout=8000):
+    """ממתין לרצועת הטיוטה של הפתק, ומחזיר אותה. ``ready`` — עד ש"שמור טיוטה" פעיל, כלומר הטיוטה כבר נבדקה מול השרת."""
+    page = page or lp.page
+    page.wait_for_selector(lp.sel(nid, ".sticky-note-draft"), timeout=timeout)
+    if ready:
+        page.wait_for_function("(sel) => { const b = document.querySelector(sel); return !!b && !b.disabled; }",
+                               arg=lp.sel(nid, DRAFT_SAVE), timeout=timeout)
+    return _draft_bar(lp, nid, page)
+
+
+def _wait_no_draft_bar(lp, nid, page=None, timeout=8000):
+    (page or lp.page).wait_for_selector(lp.sel(nid, ".sticky-note-draft"), state="detached", timeout=timeout)
+
+
+def _wait_draft_status(lp, nid, fragment, page=None, timeout=8000):
+    """ממתין ששורת המצב של הרצועה תכיל את ``fragment``, ומחזיר את הרצועה."""
+    page = page or lp.page
+    page.wait_for_function(
+        "([sel, part]) => { const s = document.querySelector(sel); return !!s && s.textContent.includes(part); }",
+        arg=[lp.sel(nid, ".sticky-note-draft-status"), fragment], timeout=timeout)
+    return _draft_bar(lp, nid, page)
+
+
+def _sent_to(lp, nid, since=0):
+    """מה שהדף שלח לשמירה עבור ``nid`` — ``{שדה: ערך}`` לכל בקשה שכללה אותו, מאז ``since`` ב-``lp.sent``."""
+    return [req[nid] for req in lp.sent[since:] if nid in req]
+
+
+def _sent_texts(lp, nid, since=0):
+    """הגופים שהדף שלח לשמירה עבור ``nid``, לפי הסדר. בקשה בלי גוף (הזזה, גודל) אינה כאן."""
+    return [fields["content"] for fields in _sent_to(lp, nid, since) if "content" in fields]
 
 
 def test_entering_edit_after_an_agent_update_edits_the_new_content_and_overwrites_nothing(board):
@@ -965,26 +1069,29 @@ def test_archiving_a_note_with_a_waiting_decision_is_refused(browser, client):
     lp.close()
 
 
-def test_switching_away_with_a_waiting_decision_keeps_the_draft_and_shows_it_again(board):
-    """הכרעת המשתמש: מעבר קובץ בדפדפן הריפו מפרק את המנהל, ואי אפשר לעצור אותו. מה שהוקלד נשמר בדפדפן
-    ומוצג שוב — עם ההתראה, וההחלטה עדיין בידי המשתמש."""
+def test_switching_away_with_a_waiting_decision_keeps_the_draft_and_offers_it_again(board):
+    """הכרעת המשתמש: מעבר קובץ בדפדפן הריפו מפרק את המנהל, ואי אפשר לעצור אותו. מה שהוקלד נשמר בדפדפן, וכשהפתק מוצג
+    שוב הוא מוצע ברצועה — בלי להיכנס לתיבה ובלי להישמר — וההחלטה עדיין בידי המשתמש."""
     _show_notice(board)
     board.page.keyboard.type("!")
     local = board.textarea(N1)
-    # בלי הקאש של הלוח — כך הטיוטה פוגשת ישר את הפתק מהשרת (``_restoreHeldDraft`` מתוך ``loadNotes``), ולא
-    # הרשימה היא שמעלה את ההתראה אחרי שהקאש הוצג.
+    # בלי הקאש של הלוח — כך הטיוטה פוגשת ישר את הפתק מהשרת (``_restoreHeldDraft`` מתוך ``loadNotes``).
     board.page.evaluate("async () => { await window.__mgr.destroy(); localStorage.removeItem('sticky-notes:board:%s'); %s }"
                         % (BOARD, BOARD_MANAGER))
-    since = len(board.answers)
+    since, sent = len(board.answers), len(board.sent)
     board.wait_note(N1)
-    board.page.wait_for_selector(board.sel(N1, ".sticky-note-remote"), timeout=8000)
-    assert board.textarea(N1) == local, "הטקסט שהוקלד לא חזר"
+    bar = _wait_draft_bar(board, N1)
+    assert bar["body"] == local, "הטקסט שהוקלד אינו מוצע ברצועה"
+    assert "השתנה בשרת" in bar["status"], bar
+    assert board.textarea(N1) == "עדכון", "התיבה אינה מציגה את מה שהשרת מחזיק"
     board.page.wait_for_timeout(1500)
     assert board.doc(N1)["content"] == "עדכון", "הטיוטה נשמרה מעל העדכון בלי החלטה"
-    # הטיוטה עוברת את הפיוס **לפני** שהיא נכנסת לתור — שמירה שלה לפני ההחלטה הייתה רק נדחית ב-409.
-    assert not [a for a in board.answers[since:] if a[2] == 409], board.answers[since:]
-    board.page.click(board.sel(N1, ".sticky-note-remote-ignore"))
+    assert not board.sent[sent:], board.sent[sent:]
+    board.page.click(board.sel(N1, DRAFT_SAVE))
     board.wait_saved(N1, local)
+    assert _sent_texts(board, N1, sent) == [local]
+    # ההחלטה נעשתה מול הגרסה שמוצגת, עם האסימון שלה — ולכן השרת אינו דוחה אותה.
+    assert not [a for a in board.answers[since:] if a[2] == 409], board.answers[since:]
 
 
 def test_an_update_that_waited_for_a_press_does_not_override_the_newer_version_the_edit_brought(md_board):
@@ -1128,7 +1235,7 @@ def test_closing_an_open_note_whose_save_was_rejected_keeps_it_open(browser, cli
 
 def test_switching_away_while_a_save_is_refused_keeps_the_draft_even_without_a_notice(board):
     """הפירוק מסמן את המנהל כמת לפני שהוא מרוקן את התור, ולכן 409 בזמן הפירוק אינו מגיע לפיוס ואינו פותח
-    התראה. מה שהוקלד נשמר בכל זאת, וכשהפתק מוצג שוב — ההתראה פתוחה וההחלטה בידי המשתמש."""
+    התראה. מה שהוקלד נשמר בכל זאת, וכשהפתק מוצג שוב — הוא מוצע ברצועה, וההחלטה בידי המשתמש."""
     board.page.click(board.sel(N1, ".sticky-note-content"))
     board.page.wait_for_timeout(400)
     board.page.keyboard.press("End")
@@ -1139,8 +1246,10 @@ def test_switching_away_while_a_save_is_refused_keeps_the_draft_even_without_a_n
                         % (BOARD, BOARD_MANAGER))
     assert [a for a in board.answers[since:] if a[2] == 409], "הפירוק לא פגש 409 — הבדיקה אינה בודקת את מה שהיא מתיימרת"
     board.wait_note(N1)
-    board.page.wait_for_selector(board.sel(N1, ".sticky-note-remote"), timeout=8000)
-    assert board.textarea(N1) == "גרסה ישנה — שלי", "מה שהוקלד אבד בפירוק"
+    bar = _wait_draft_bar(board, N1)
+    assert bar["body"] == "גרסה ישנה — שלי", "מה שהוקלד אבד בפירוק"
+    assert "השתנה בשרת" in bar["status"], bar
+    assert board.textarea(N1) == "גרסה חדשה מהסוכן", "התיבה אינה מציגה את מה שהשרת מחזיק"
     assert board.doc(N1)["content"] == "גרסה חדשה מהסוכן"
 
 
@@ -1264,7 +1373,7 @@ def test_a_draft_whose_text_already_landed_shows_no_notice(board):
 # ---------------------------------------------------------------------------
 
 #: הטיוטה האחרונה של הפתק במאגר (JSON), או ``null``. מפתח לכל טיוטה — ``sticky-notes:held-draft:<פתק>:<טיוטה>`` —
-#: ולכן מחפשים לפי הקידומת, כמו ``_findHeldDraft``.
+#: ולכן מחפשים לפי הקידומת, כמו ``_listHeldDrafts``.
 DRAFT_JS = """(id) => { const exact = 'sticky-notes:held-draft:' + id; let best = null;
   for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i);
     if (k === exact || k.startsWith(exact + ':')) { const v = localStorage.getItem(k);
@@ -1277,43 +1386,51 @@ DRAFT_KEYS_JS = """(id) => { const exact = 'sticky-notes:held-draft:' + id; cons
 
 def test_a_waiting_decision_survives_closing_and_reopening_the_page(board):
     """דווח בשימוש: עדכון מהשרת בזמן עריכה, הקלדה, סגירת הלשונית ופתיחה מחדש — מה שהוקלד נעלם, והגרסה מהשרת
-    נטענה בלי בחירה. הטיוטה חיה רק בזיכרון של הלשונית, כי השמירה לשרת מוחזקת כשבחירה ממתינה."""
+    נטענה בלי בחירה. הטיוטה חיה רק בזיכרון של הלשונית, כי השמירה לשרת מוחזקת כשבחירה ממתינה. אחרי פתיחה מחדש היא
+    מוצעת ברצועה, מול הגרסה שבשרת."""
     _show_notice(board)
     board.page.keyboard.type("!")
     local = board.textarea(N1)
     # הטיוטה נכתבת כבר בהקלדה — לא רק באירוע סגירה, שאולי לא יגיע (לשונית שנהרגת ברקע בטאבלט).
     stored = json.loads(board.page.evaluate(DRAFT_JS, N1) or "null")
     assert stored and stored["local"]["content"] == local, stored
+    sent = len(board.sent)
     board.reopen()
     board.wait_note(N1)
-    board.page.wait_for_selector(board.sel(N1, ".sticky-note-remote"), timeout=8000)
-    assert board.textarea(N1) == local, "מה שהוקלד לא חזר אחרי פתיחה מחדש"
+    bar = _wait_draft_bar(board, N1)
+    assert bar["body"] == local, "מה שהוקלד אינו מוצע אחרי פתיחה מחדש"
+    assert board.textarea(N1) == "עדכון", "התיבה אינה מציגה את מה שהשרת מחזיק"
     assert board.doc(N1)["content"] == "עדכון", "הטיוטה נשמרה מעל העדכון בלי בחירה"
-    # הבחירה מוחקת את הטיוטה — ובפתיחה הבאה אין מה להחליט.
-    board.page.click(board.sel(N1, ".sticky-note-remote-update"))
-    assert board.page.evaluate(DRAFT_JS, N1) is None, "טיוטה שהבחירה עליה נעשתה נשארה באחסון"
+    # הוויתור מוחק את הטיוטה ואינו כותב לשרת — ובפתיחה הבאה אין מה להחליט.
+    board.page.click(board.sel(N1, DRAFT_DISCARD))
+    _wait_no_draft_bar(board, N1)
+    assert board.page.evaluate(DRAFT_KEYS_JS, N1) == [], "טיוטה שוויתרו עליה נשארה באחסון"
     board.page.wait_for_timeout(800)
     board.reopen()
     board.wait_note(N1)
     board.page.wait_for_timeout(1200)
-    assert board.page.query_selector(board.sel(N1, ".sticky-note-remote")) is None
+    assert board.page.query_selector(board.sel(N1, ".sticky-note-draft")) is None
     assert board.textarea(N1) == "עדכון"
+    assert board.doc(N1)["content"] == "עדכון"
+    assert not board.sent[sent:], f"ויתור על טיוטה כתב לשרת: {board.sent[sent:]}"
 
 
-def test_ignore_after_reopening_saves_the_draft_and_clears_it(board):
+def test_saving_the_draft_after_reopening_saves_it_and_clears_it(board):
     _show_notice(board)
     board.page.keyboard.type("!")
     local = board.textarea(N1)
     board.reopen()
     board.wait_note(N1)
-    board.page.wait_for_selector(board.sel(N1, ".sticky-note-remote"), timeout=8000)
-    board.page.click(board.sel(N1, ".sticky-note-remote-ignore"))
+    _wait_draft_bar(board, N1)
+    board.page.click(board.sel(N1, DRAFT_SAVE))
     board.wait_saved(N1, local)
-    assert board.page.evaluate(DRAFT_JS, N1) is None
+    _wait_no_draft_bar(board, N1)
+    assert board.page.evaluate(DRAFT_KEYS_JS, N1) == []
+    assert board.textarea(N1) == local
     board.reopen()
     board.wait_note(N1)
     board.page.wait_for_timeout(1200)
-    assert board.page.query_selector(board.sel(N1, ".sticky-note-remote")) is None
+    assert board.page.query_selector(board.sel(N1, ".sticky-note-draft")) is None
     assert board.textarea(N1) == local
 
 
@@ -1333,8 +1450,8 @@ def test_a_draft_without_local_changes_is_not_kept(board):
 
 
 def test_a_draft_is_compared_with_the_server_not_with_the_cache(board):
-    """הקאש ישן מהשרת: העדכון שהעלה את ההתראה לא נכנס אליו. שחזור מולו היה מחליט "אין על מה להחליט" ושולח את
-    הטיוטה — רק כדי שתידחה ב-409. הטיוטה נשארת במאגר עד שהרשימה מהשרת מגיעה, ונבדקת מולה."""
+    """הקאש ישן מהשרת: העדכון שהעלה את ההתראה לא נכנס אליו. הכרעה מולו הייתה אומרת "השרת לא השתנה" על פתק שהשתנה.
+    לכן בציור מהקאש הטיוטה מוצגת בלי שאפשר לשמור אותה, ורק הרשימה מהשרת מכריעה מה היא משנה ומה השתנה מאז."""
     _show_notice(board)
     board.page.keyboard.type("!")
     local = board.textarea(N1)
@@ -1342,15 +1459,20 @@ def test_a_draft_is_compared_with_the_server_not_with_the_cache(board):
     since = len(board.requests)
     board.reopen()
     board.wait_note(N1)  # מהקאש
+    _wait_draft_bar(board, N1, ready=False)
     board.page.wait_for_timeout(1500)  # מעבר ל-debounce של השמירה
     assert board.held, "הרשימה לא נעצרה — הבדיקה אינה בודקת את מה שהיא מתיימרת"
     assert not _saves(board, since), "הטיוטה נשלחה על סמך הקאש"
+    bar = _draft_bar(board, N1)
+    assert bar["saveOff"] is True, "אפשר לשמור טיוטה שנבדקה רק מול הקאש"
+    assert "בודק מה שמור בשרת" in bar["status"] and "השתנה בשרת" not in bar["status"], bar
     # וגם לא בחירה על הקאש: "עדכן" היה מחיל גרסה ישנה מזו שבשרת.
     assert board.page.query_selector(board.sel(N1, ".sticky-note-remote")) is None, "התראה על גרסה מהקאש"
     assert board.page.evaluate(DRAFT_JS, N1) is not None, "הטיוטה נצרכה מול הקאש"
     board.release_list()
-    board.page.wait_for_selector(board.sel(N1, ".sticky-note-remote"), timeout=8000)
-    assert board.textarea(N1) == local
+    bar = _wait_draft_bar(board, N1)
+    assert bar["body"] == local and "השתנה בשרת" in bar["status"], bar
+    assert board.textarea(N1) == "עדכון"
     assert not [a for a in board.answers if a[2] == 409], board.answers
 
 
@@ -1408,10 +1530,9 @@ def test_a_clean_tab_does_not_delete_the_draft_of_the_tab_where_you_typed(board)
     tab_b.close()
 
 
-def test_a_draft_shown_from_the_cache_keeps_both_the_draft_and_what_you_type_before_the_server_answers(board):
-    """בטעינה מהקאש הטיוטה מוצגת מיד — לא הגרסה מהקאש — וההחלטה ממתינה לשרת. מה שמוקלד לפני שהרשימה מגיעה נבנה
-    על הטיוטה, ושניהם נשמרים. עד היום הטיוטה לא שוחזרה בטעינה מהקאש, הפתק נערך על הגרסה מהקאש, והכתיבה הבאה
-    של הטיוטה דרסה את הטקסט שחיכה."""
+def test_a_note_with_a_waiting_draft_is_locked_and_typing_changes_neither_the_note_nor_the_draft(board):
+    """**התיבה נעולה כל עוד טיוטה מחכה** — כבר בציור מהקאש, לפני שהשרת ענה. מה שהיה מוקלד בה לא היה נשמר עד ההחלטה,
+    וההחלטה הייתה מוחקת אותו. הקלדה אינה משנה את התיבה, אינה נשלחת, ואינה נכתבת מעל הטיוטה שמחכה."""
     _show_notice(board)
     board.page.keyboard.type("!")
     local = board.textarea(N1)
@@ -1420,21 +1541,27 @@ def test_a_draft_shown_from_the_cache_keeps_both_the_draft_and_what_you_type_bef
     board.reopen()
     board.wait_note(N1)
     assert board.held, "הרשימה לא נעצרה — הבדיקה אינה בודקת את מה שהיא מתיימרת"
-    assert board.textarea(N1) == local, "בטעינה מהקאש הוצגה הגרסה מהקאש ולא הטיוטה"
-    # הרענון בכניסה לעריכה הוא קריאה טרייה שהייתה מסיימת את השחזור — כאן הוא נכשל, כדי לבדוק את ההמתנה עצמה.
+    _wait_draft_bar(board, N1, ready=False)
+    # אחרי הפתיחה מחדש: הלשונית שנסגרה, שבה הטקסט הוקלד, עוד כתבה את הטיוטה שלה בסגירה.
+    stored = board.page.evaluate(STORED_DRAFTS_JS, N1)
+    assert len(stored) == 1, stored
+    shown = board.textarea(N1)
+    assert shown != local, "בטעינה מהקאש הטיוטה נכנסה לתיבה"
+    # הרענון בכניסה לעריכה הוא קריאה טרייה שהייתה מכריעה על הטיוטה — כאן הוא נכשל, כדי לבדוק את ההמתנה עצמה.
     board.fail_note_get = 1
     board.page.click(board.sel(N1, ".sticky-note-content"))
     board.page.keyboard.press("Control+End")
     board.page.keyboard.type("?")
     board.page.wait_for_timeout(1200)
-    assert not _saves(board, since), "הטיוטה נשלחה לפני שנבדקה מול השרת"
-    stored = json.loads(board.page.evaluate(DRAFT_JS, N1) or "null")
-    assert stored and stored["local"]["content"] == local + "?", stored
+    assert board.textarea(N1) == shown, "הקלדה שינתה תיבה נעולה"
+    assert not _saves(board, since), "נשלחה שמירה מפתק שטיוטה מחכה בו"
+    assert board.page.evaluate(STORED_DRAFTS_JS, N1) == stored, "הטיוטה שמחכה השתנתה"
     board.release_list()
-    board.page.wait_for_selector(board.sel(N1, ".sticky-note-remote"), timeout=8000)
-    assert board.textarea(N1) == local + "?"
+    bar = _wait_draft_bar(board, N1)
+    assert bar["body"] == local
+    assert board.textarea(N1) == "עדכון"
     assert board.doc(N1)["content"] == "עדכון"
-    assert len(board.page.evaluate(DRAFT_KEYS_JS, N1)) == 1, board.page.evaluate(DRAFT_KEYS_JS, N1)
+    assert board.page.evaluate(STORED_DRAFTS_JS, N1) == stored
 
 
 def test_blocked_browser_storage_does_not_stop_the_save_when_the_tab_is_hidden(browser, client):
@@ -1467,8 +1594,8 @@ def test_blocked_browser_storage_does_not_stop_the_save_when_the_tab_is_hidden(b
     lp.close()
 
 
-def test_a_draft_kept_in_the_previous_key_format_is_restored_and_cleared(board):
-    """מפתח בלי מזהה טיוטה — הצורה שהגרסה הקודמת כתבה. טיוטה כזו אולי מחכה בדפדפן, והיא מוצגת ונמחקת כמו כל טיוטה."""
+def test_a_draft_kept_in_the_previous_key_format_is_offered_and_cleared(board):
+    """מפתח בלי מזהה טיוטה — הצורה שהגרסה הקודמת כתבה. טיוטה כזו אולי מחכה בדפדפן, והיא מוצעת ונמחקת כמו כל טיוטה."""
     board.agent_writes(N1, "גרסה חדשה מהסוכן")
     draft = {"v": 1, "ts": 0, "base": {"content": "גרסה ישנה", "title": "", "updated_at": T0.isoformat()},
              "local": {"content": "גרסה ישנה + מהגרסה הקודמת", "title": ""}}
@@ -1477,10 +1604,12 @@ def test_a_draft_kept_in_the_previous_key_format_is_restored_and_cleared(board):
                         [N1, json.dumps(draft, ensure_ascii=False)])
     board.reopen()
     board.wait_note(N1)
-    board.page.wait_for_selector(board.sel(N1, ".sticky-note-remote"), timeout=8000)
-    assert board.textarea(N1) == "גרסה ישנה + מהגרסה הקודמת"
-    board.page.click(board.sel(N1, ".sticky-note-remote-ignore"))
+    bar = _wait_draft_bar(board, N1)
+    assert bar["body"] == "גרסה ישנה + מהגרסה הקודמת", bar
+    assert board.textarea(N1) == "גרסה חדשה מהסוכן"
+    board.page.click(board.sel(N1, DRAFT_SAVE))
     board.wait_saved(N1, "גרסה ישנה + מהגרסה הקודמת")
+    _wait_no_draft_bar(board, N1)
     assert board.page.evaluate(DRAFT_KEYS_JS, N1) == []
 
 
@@ -1504,27 +1633,42 @@ def test_two_tabs_that_both_typed_keep_two_drafts(board):
     tab_b.close()
 
 
-def test_a_restored_draft_with_nothing_to_decide_is_saved(board):
-    """טיוטה שנשמרה בפירוק אחרי שמירה שנכשלה, והשרת לא השתנה מאז: אין על מה להחליט — הטקסט נשמר כרגיל."""
+def test_a_draft_found_in_the_browser_is_not_saved_by_itself(board):
+    """**הכרעת המשתמש, דצמבר 2026.** טיוטה שנשמרה בפירוק אחרי שמירה שנכשלה, והשרת לא השתנה מאז. עד התיקון הטעינה הבאה
+    החזירה אותה לתיבה ושמרה אותה בלי לשאול — וכך טקסט זר שהגיע לתיבות נשמר לפתקים. היום היא מוצגת ברצועה, התיבה מציגה
+    את מה שהשרת מחזיק, ושום דבר אינו נשלח עד "שמור טיוטה"."""
     board.page.click(board.sel(N1, ".sticky-note-content"))
     board.page.wait_for_timeout(400)
     board.page.keyboard.press("End")
     board.fail_saves = 50
     board.page.keyboard.type(" — שלי")
     board.page.evaluate("async () => { await window.__mgr.destroy(); localStorage.removeItem('sticky-notes:board:%s'); }" % BOARD)
-    assert board.page.evaluate(DRAFT_JS, N1) is not None, "לא נשמרה טיוטה — הבדיקה אינה בודקת את מה שהיא מתיימרת"
+    stored = board.page.evaluate(STORED_DRAFTS_JS, N1)
+    assert len(stored) == 1, "לא נשמרה טיוטה — הבדיקה אינה בודקת את מה שהיא מתיימרת"
     board.fail_saves = 0
+    sent = len(board.sent)
     board.page.evaluate("() => { %s }" % BOARD_MANAGER)
     board.wait_note(N1)
+    board.page.wait_for_timeout(4500)  # ה-debounce, וגם סבב של השמירה הכפויה ברקע (3.5 שניות)
+    # קודם מה שהגיע לשרת — זה הבאג; הרצועה נבדקת אחריו.
+    assert not board.sent[sent:], f"טיוטה נשלחה בלי החלטה: {board.sent[sent:]}"
+    assert board.doc(N1)["content"] == "גרסה ישנה"
+    assert board.page.evaluate(STORED_DRAFTS_JS, N1) == stored, "הטיוטה שמחכה השתנתה או נמחקה בלי החלטה"
+    bar = _wait_draft_bar(board, N1)
+    assert bar["text"] == "נמצאה טיוטה מקומית לפתק הזה. היא עדיין לא נשמרה בשרת.", bar
+    assert bar["body"] == "גרסה ישנה — שלי" and "השתנה בשרת" not in bar["status"], bar
+    assert board.textarea(N1) == "גרסה ישנה", "הטיוטה נכנסה לתיבה"
+    board.page.click(board.sel(N1, DRAFT_SAVE))
     board.wait_saved(N1, "גרסה ישנה — שלי")
-    board.page.wait_for_timeout(500)
-    assert board.page.query_selector(board.sel(N1, ".sticky-note-remote")) is None
+    _wait_no_draft_bar(board, N1)
+    assert _sent_texts(board, N1, sent) == ["גרסה ישנה — שלי"]
     assert board.page.evaluate(DRAFT_KEYS_JS, N1) == []
+    assert board.textarea(N1) == "גרסה ישנה — שלי"
 
 
-def test_the_poll_finishes_a_restore_when_the_list_failed(board):
-    """הרשימה מהשרת נכשלה בטעינה: הפתק מוצג מהקאש עם הטיוטה, והדגימה — שמושכת פתק שהטיוטה שלו מחכה לשרת, גם
-    כשהשמירות שלו מוחזקות — מסיימת את השחזור."""
+def test_the_poll_checks_a_waiting_draft_against_the_server_when_the_list_failed(board):
+    """הרשימה מהשרת נכשלה בטעינה: הפתק מוצג מהקאש עם הטיוטה, והדגימה — שמושכת פתק שהטיוטה שלו עוד לא נבדקה מול השרת,
+    גם כשהשמירות שלו מוחזקות — היא הקריאה הטרייה שמכריעה."""
     _show_notice(board)
     board.page.keyboard.type("!")
     local = board.textarea(N1)
@@ -1532,24 +1676,26 @@ def test_the_poll_finishes_a_restore_when_the_list_failed(board):
     board.reopen()
     board.wait_note(N1)
     # הדגימה הראשונה רצה מיד אחרי הטעינה (שנכשלה), ומושכת את הפתק.
-    board.page.wait_for_selector(board.sel(N1, ".sticky-note-remote"), timeout=8000)
+    bar = _wait_draft_bar(board, N1)
     assert board.fail_list == 0, "הרשימה לא נכשלה — הבדיקה אינה בודקת את מה שהיא מתיימרת"
-    assert board.textarea(N1) == local
+    assert bar["body"] == local and "השתנה בשרת" in bar["status"], bar
+    assert board.textarea(N1) == "עדכון"
 
 
-def test_entering_edit_on_a_draft_from_the_cache_decides_against_the_server_right_away(board):
-    """הרענון בכניסה לעריכה הוא קריאה טרייה מהשרת, ולכן גם הוא מסיים את השחזור — בלי לחכות לרשימה."""
+def test_entering_edit_on_a_draft_from_the_cache_checks_it_against_the_server_right_away(board):
+    """הרענון בכניסה לעריכה הוא קריאה טרייה מהשרת, ולכן גם הוא מכריע על הטיוטה — בלי לחכות לרשימה."""
     _show_notice(board)
     board.page.keyboard.type("!")
     local = board.textarea(N1)
     board.hold_list = True
     board.reopen()
     board.wait_note(N1)
-    assert board.held and board.page.query_selector(board.sel(N1, ".sticky-note-remote")) is None
+    bar = _wait_draft_bar(board, N1, ready=False)
+    assert board.held and bar["saveOff"] is True, bar
     board.page.click(board.sel(N1, ".sticky-note-content"))
-    board.page.wait_for_selector(board.sel(N1, ".sticky-note-remote"), timeout=8000)
-    assert board.held, "ההתראה הגיעה מהרשימה ולא מהרענון — הבדיקה אינה בודקת את מה שהיא מתיימרת"
-    assert board.textarea(N1) == local
+    bar = _wait_draft_bar(board, N1)
+    assert board.held, "הקריאה הטרייה הגיעה מהרשימה ולא מהרענון — הבדיקה אינה בודקת את מה שהיא מתיימרת"
+    assert bar["body"] == local and board.textarea(N1) == "עדכון", bar
     board.release_list()
 
 
@@ -1579,23 +1725,32 @@ def test_a_new_note_from_the_server_lands_above_the_notes_you_touched(board):
     assert board.page.evaluate(TOP_AT_JS, box) == N2, "פתק קיים שהתעדכן קפץ מעל הפתק החדש"
 
 
-def test_a_draft_waiting_for_the_server_is_released_when_its_only_note_was_deleted(board):
-    """טיוטה ששוחזרה מהקאש ומחכה לשרת, והפתק — היחיד בלוח — נמחק. הדגימה אינה מכירה אף פתק מהמסך, ולכן לא בדקה
-    חסרים — והפתק נשאר מוחזק לתמיד. עכשיו פתק כזה נבדק ישירות, ו-404 מסיים את השחזור."""
+def test_a_draft_of_a_note_that_was_deleted_stays_until_you_give_it_up(board):
+    """טיוטה שמוצגת מהקאש, והפתק — היחיד בלוח — נמחק. הדגימה אינה מכירה אף פתק מהמסך, ולכן אינה בודקת חסרים; פתק שטיוטה
+    מחכה בו נבדק ישירות. 404 אומר שלשמירה אין לאן להגיע: "שמור טיוטה" מושבת, **והטיוטה נשארת** — הטקסט שלה מוצג, ורק
+    המשתמש מוותר עליה. עד דצמבר 2026 היא נמחקה כאן לבד."""
     _show_notice(board)
     board.page.keyboard.type("!")
+    local = board.textarea(N1)
     board.db.sticky_notes.docs[:] = []  # נמחק לפני הפתיחה מחדש — הדגימה הראשונה כבר לא מכירה אותו
     board.fail_list = 1
     board.reopen()
     board.wait_note(N1)  # מהקאש, עם הטיוטה
     board.page.wait_for_function("() => !!window.__mgr._livePoll", timeout=8000)
     board.poll_now()
-    board.page.wait_for_function("(id) => window.__mgr.notes.get(id).draftAwaitingServer === false", arg=N1, timeout=8000)
+    bar = _wait_draft_status(board, N1, "נמחק בשרת")
+    assert bar["saveOff"] is True and bar["discardOff"] is False, bar
+    assert bar["body"] == local, "הטקסט של הטיוטה אינו מוצג"
+    assert len(board.page.evaluate(DRAFT_KEYS_JS, N1)) == 1, "טיוטה של פתק שנמחק נמחקה בלי החלטה"
+    sent = len(board.sent)
+    board.page.click(board.sel(N1, DRAFT_DISCARD))
+    _wait_no_draft_bar(board, N1)
+    assert board.page.evaluate(DRAFT_KEYS_JS, N1) == []
     assert board.page.evaluate("(id) => window.__mgr._isSaveHeld(id)", N1) is False
-    assert board.page.evaluate(DRAFT_KEYS_JS, N1) == [], "טיוטה של פתק שנמחק נשארה במאגר"
+    assert not board.sent[sent:], board.sent[sent:]
 
 
-def test_a_404_on_entering_edit_releases_a_draft_waiting_for_the_server(board):
+def test_a_404_on_entering_edit_keeps_the_draft_and_says_the_note_is_gone(board):
     _show_notice(board)
     board.page.keyboard.type("!")
     board.hold_list = True
@@ -1603,29 +1758,44 @@ def test_a_404_on_entering_edit_releases_a_draft_waiting_for_the_server(board):
     board.wait_note(N1)
     board.db.sticky_notes.docs[:] = []
     board.page.click(board.sel(N1, ".sticky-note-content"))
-    board.page.wait_for_function("(id) => window.__mgr.notes.get(id).draftAwaitingServer === false", arg=N1, timeout=8000)
-    assert board.page.evaluate(DRAFT_KEYS_JS, N1) == []
+    bar = _wait_draft_status(board, N1, "נמחק בשרת")
+    assert bar["saveOff"] is True, bar
     board.release_list()
+    board.page.wait_for_timeout(600)
+    # הרשימה שהגיעה אחר כך — ריקה — אינה מורידה פתק שטיוטה מחכה בו, ואינה נוגעת בטיוטה.
+    assert "נמחק בשרת" in _draft_bar(board, N1)["status"]
+    assert len(board.page.evaluate(DRAFT_KEYS_JS, N1)) == 1, "טיוטה של פתק שנמחק נמחקה בלי החלטה"
 
 
-def test_a_tab_that_restores_a_draft_takes_it_to_its_own_key(board):
-    """לשונית ב' שנפתחת בזמן שלשונית א' עדיין פתוחה עם טיוטה לאותו פתק — מעבירה את הטיוטה למפתח משלה. לקיחה של
-    המפתח עצמו שיתפה אותו בין השתיים: הקלדה באחת דרסה את הטקסט של השנייה, ובחירה באחת מחקה את הטיוטה של השנייה."""
-    _show_notice(board)
-    board.page.keyboard.type("!")
-    tab_b = board.new_tab()
-    tab_b.wait_for_selector(board.sel(N1, ".sticky-note-remote"), timeout=8000)
-    board.page.keyboard.type("1")
-    tab_b.click(board.sel(N1, ".sticky-note-content"))
-    tab_b.keyboard.press("Control+End")
-    tab_b.keyboard.type("2")
-    a_text = board.textarea(N1)
-    tab_b.click(board.sel(N1, ".sticky-note-remote-update"))
-    stored = [json.loads(v)["local"]["content"] for v in board.page.evaluate(
-        "(id) => { const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i);"
-        " if (k.startsWith('sticky-notes:held-draft:' + id)) out.push(localStorage.getItem(k)); } return out; }", N1)]
-    assert stored == [a_text], f"הבחירה בלשונית ב' נגעה בטיוטה של לשונית א': {stored!r}"
-    tab_b.close()
+@pytest.mark.parametrize("button", [DRAFT_SAVE, DRAFT_DISCARD])
+def test_a_draft_that_changed_since_it_was_shown_is_shown_again_and_the_click_is_not_used(board, button):
+    """הכרעת המשתמש: ההחלטה היא על הטיוטה **שהוצגה**. הלשונית שכתבה אותה עוד פתוחה, וכתבה בינתיים גרסה חדשה תחת אותו
+    מפתח. הלחיצה אינה שומרת את החדשה (המשתמש לא ראה אותה), אינה שומרת את הישנה (היא כבר אינה הטיוטה), ואינה מוחקת:
+    מה שבאחסון מוצג מחדש, והמשתמש מחליט שוב על מה שהוא רואה."""
+    key = _seed_draft(board, N1, "טיוטה א")
+    board.reopen()
+    board.wait_note(N1)
+    assert _wait_draft_bar(board, N1)["body"] == "טיוטה א"
+    board.page.evaluate("""([key, text]) => { const d = JSON.parse(localStorage.getItem(key)); d.local.content = text;
+        d.ts = Date.now(); d.at = d.ts; localStorage.setItem(key, JSON.stringify(d)); }""", [key, "טיוטה ב"])
+    sent = len(board.sent)
+    board.page.click(board.sel(N1, button))
+    bar = _wait_draft_status(board, N1, "השתנתה בינתיים")
+    assert bar["body"] == "טיוטה ב", bar
+    board.page.wait_for_timeout(800)
+    assert not board.sent[sent:], f"הלחיצה שמרה טיוטה שהמשתמש לא ראה: {board.sent[sent:]}"
+    assert board.doc(N1)["content"] == "גרסה ישנה"
+    assert board.page.evaluate(DRAFT_KEYS_JS, N1) == [key], "הלחיצה מחקה טיוטה שהמשתמש לא ראה"
+    # ועכשיו, על מה שמוצג — הלחיצה עובדת.
+    board.page.click(board.sel(N1, button))
+    _wait_no_draft_bar(board, N1)
+    if button == DRAFT_SAVE:
+        board.wait_saved(N1, "טיוטה ב")
+        assert _sent_texts(board, N1, sent) == ["טיוטה ב"]
+    else:
+        assert not board.sent[sent:], board.sent[sent:]
+        assert board.doc(N1)["content"] == "גרסה ישנה"
+    assert board.page.evaluate(DRAFT_KEYS_JS, N1) == []
 
 
 def test_drafts_written_in_the_same_millisecond_are_ordered_reliably(board):
@@ -1643,14 +1813,14 @@ def test_drafts_written_in_the_same_millisecond_are_ordered_reliably(board):
         localStorage.setItem('sticky-notes:held-draft:' + id + ':' + newerKey,
           JSON.stringify({ v: 1, ts, at: ts + 0.75, base, local: { content: 'החדשה', title: '' } })); }""" % T0.isoformat()
     for newer, older in (("a", "z"), ("z", "a")):
-        # הלשונית שנסגרת אינה מחזיקה טיוטה משלה — אחרת הכתיבה שלה בסגירה הייתה מתערבבת בטיוטות שזורעים כאן.
-        if board.page.query_selector(board.sel(N1, ".sticky-note-remote")):
-            board.page.click(board.sel(N1, ".sticky-note-remote-update"))
+        # הלשונית שנסגרת אינה כותבת טיוטה משלה לפתק שטיוטה מחכה בו, ולכן אין מה שיתערבב בטיוטות שזורעים כאן.
         board.page.evaluate(seed, [N1, newer, older])
         board.reopen()
         board.wait_note(N1)
-        board.page.wait_for_selector(board.sel(N1, ".sticky-note-remote"), timeout=8000)
-        assert board.textarea(N1) == "החדשה", (newer, older, board.textarea(N1))
+        bar = _wait_draft_bar(board, N1)
+        assert bar["body"] == "החדשה", (newer, older, bar)
+        assert sorted(board.page.evaluate(DRAFT_KEYS_JS, N1)) == sorted(
+            f"sticky-notes:held-draft:{N1}:{k}" for k in (newer, older)), "ההצגה מחקה טיוטה"
 
 
 # ---------------------------------------------------------------------------
@@ -1736,9 +1906,9 @@ def test_closing_the_tab_while_a_large_save_is_in_flight_asks_first(board):
     assert not board.page.is_closed(), "בחירה להישאר משאירה את העמוד"
 
 
-def test_a_tablet_tab_closed_while_a_large_save_is_in_flight_keeps_the_text_and_saves_it_on_return(board):
+def test_a_tablet_tab_closed_while_a_large_save_is_in_flight_keeps_the_text_and_offers_it_on_return(board):
     """**הטאבלט:** סגירת לשונית אינה מציגה את שאלת ``beforeunload``. השמירה באוויר בבקשה רגילה, הלשונית מוסתרת
-    ונסגרת לפני שהיא נוחתת — והטקסט נשמר כטיוטה בדפדפן. בפתיחה מחדש הוא חוזר למסך ונשמר."""
+    ונסגרת לפני שהיא נוחתת — והטקסט נשמר כטיוטה בדפדפן. בפתיחה מחדש הוא מוצע ברצועה, ו"שמור טיוטה" שומר אותו."""
     from sticky_notes_target import MAX_NOTE_CHARS
 
     text = "א" * MAX_NOTE_CHARS
@@ -1746,10 +1916,7 @@ def test_a_tablet_tab_closed_while_a_large_save_is_in_flight_keeps_the_text_and_
     _paste(board, N1, text)
     _wait_until(board, lambda: len(board.held_saves) >= 1, what="השמירה יצאה")
     _set_visibility(board, "hidden")
-    drafts = board.page.evaluate(
-        "(id) => { const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i);"
-        " if (k.startsWith('sticky-notes:held-draft:' + id)) out.push(JSON.parse(localStorage.getItem(k)).local.content); }"
-        " return out; }", N1)
+    drafts = _drafts_of(board, N1)
     assert drafts == [text], f"אין טיוטה של הטקסט שבדרך ({len(drafts)} טיוטות)"
     # השמירה שבאוויר לא תגיע: הלשונית נסגרת לפני שהשרת עונה, והשרת לא רואה אותה.
     board.hold_saves = False
@@ -1757,10 +1924,13 @@ def test_a_tablet_tab_closed_while_a_large_save_is_in_flight_keeps_the_text_and_
     assert board.doc(N1)["content"] == "גרסה ישנה"
     board.reopen()
     board.wait_note(N1)
-    board.page.wait_for_function("(sel) => document.querySelector(sel).value.length > 100",
-                                 arg=board.sel(N1, ".sticky-note-content"), timeout=10_000)
-    assert board.textarea(N1) == text, "הטקסט לא חזר מהטיוטה"
+    bar = _wait_draft_bar(board, N1)
+    assert bar["body"] == text, "הטקסט אינו מוצע מהטיוטה"
+    assert board.textarea(N1) == "גרסה ישנה"
+    board.page.click(board.sel(N1, DRAFT_SAVE))
     board.wait_saved(N1, text, timeout_s=15.0)
+    _wait_no_draft_bar(board, N1)
+    assert board.textarea(N1) == text
     assert board.page.query_selector(board.sel(N1, ".sticky-note-remote")) is None, "התראה על הטקסט של המשתמש עצמו"
 
 
@@ -1776,10 +1946,10 @@ def _close_while_a_save_is_in_flight_and_let_it_land(lp, nid):
     lp.wait_note(nid)
 
 
-def test_a_tablet_tab_closed_with_an_edit_behind_a_save_that_landed_saves_the_edit_without_a_notice(board):
-    """עריכה שהוקלדה בזמן ששמירה הייתה באוויר נשמרת כטיוטה בסגירה. השמירה שבאוויר נחתה בשרת, ובפתיחה מחדש הפיוס
-    מזהה אותה **כשלנו** — כי הטיוטה זוכרת את השמירות שבאוויר — ולכן אין "יש עדכון חדש" על הטקסט של המשתמש עצמו,
-    והעריכה נשמרת מעליה."""
+def test_a_tablet_tab_closed_with_an_edit_behind_a_save_that_landed_offers_the_edit_without_calling_it_a_conflict(board):
+    """עריכה שהוקלדה בזמן ששמירה הייתה באוויר נשמרת כטיוטה בסגירה. השמירה שבאוויר נחתה בשרת, ובפתיחה מחדש היא מזוהה
+    **כשלנו** — כי הטיוטה זוכרת את השמירות שבאוויר. לכן הרצועה מציעה את העריכה בלי לומר שהפתק השתנה ממקום אחר, ואין
+    "יש עדכון חדש" על הטקסט של המשתמש עצמו."""
     board.page.click(board.sel(N1, ".sticky-note-content"))
     board.page.wait_for_timeout(400)
     board.page.keyboard.press("End")
@@ -1790,15 +1960,20 @@ def test_a_tablet_tab_closed_with_an_edit_behind_a_save_that_landed_saves_the_ed
     board.page.wait_for_timeout(800)  # ה-debounce עבר, והמסלול המרוכז דילג על הפתק שבאוויר
     _close_while_a_save_is_in_flight_and_let_it_land(board, N1)
     assert board.doc(N1)["content"] == "גרסה ישנה א", "בקרת שפיות: השמירה שבאוויר נחתה"
+    bar = _wait_draft_bar(board, N1)
+    assert bar["body"] == "גרסה ישנה א ב", bar
+    assert "השתנה בשרת" not in bar["status"], "שמירה של המשתמש עצמו הוצגה כשינוי ממקום אחר"
+    assert board.textarea(N1) == "גרסה ישנה א"
+    board.page.click(board.sel(N1, DRAFT_SAVE))
     board.wait_saved(N1, "גרסה ישנה א ב")
+    _wait_no_draft_bar(board, N1)
     assert board.textarea(N1) == "גרסה ישנה א ב"
-    board.page.wait_for_timeout(800)
     assert board.page.query_selector(board.sel(N1, ".sticky-note-remote")) is None, "התראה על הטקסט של המשתמש עצמו"
 
 
-def test_a_tablet_tab_closed_after_reverting_the_text_behind_a_save_keeps_the_revert(board):
+def test_a_tablet_tab_closed_after_reverting_the_text_behind_a_save_offers_the_revert(board):
     """המשתמש שינה, השמירה יצאה, והוא החזיר את הטקסט בדיוק למה שהיה — מה שבמסך שווה לבסיס, אבל מטען בתור. השמירה
-    שבאוויר נוחתת והלשונית נסגרת: בפתיחה מחדש השרת מחזיק את השינוי, והטיוטה מחזירה את מה שהמשתמש השאיר."""
+    שבאוויר נוחתת והלשונית נסגרת: בפתיחה מחדש השרת מחזיק את השינוי, והרצועה מציעה לשמור את מה שהמשתמש השאיר."""
     board.page.click(board.sel(N1, ".sticky-note-content"))
     board.page.wait_for_timeout(400)
     board.page.keyboard.press("End")
@@ -1811,7 +1986,12 @@ def test_a_tablet_tab_closed_after_reverting_the_text_behind_a_save_keeps_the_re
     board.page.wait_for_timeout(800)
     _close_while_a_save_is_in_flight_and_let_it_land(board, N1)
     assert board.doc(N1)["content"] == "גרסה ישנה א", "בקרת שפיות: השמירה שבאוויר נחתה"
+    bar = _wait_draft_bar(board, N1)
+    assert bar["body"] == "גרסה ישנה" and "השתנה בשרת" not in bar["status"], bar
+    assert board.textarea(N1) == "גרסה ישנה א"
+    board.page.click(board.sel(N1, DRAFT_SAVE))
     board.wait_saved(N1, "גרסה ישנה")
+    _wait_no_draft_bar(board, N1)
     assert board.textarea(N1) == "גרסה ישנה"
     assert board.page.query_selector(board.sel(N1, ".sticky-note-remote")) is None
 
@@ -1828,19 +2008,19 @@ def _failed_saves(lp):
     return sum(1 for _method, _path, status in lp.answers if status == 503)
 
 
-#: **מסתיר את הלשונית ברגע שהמצב מוכן, באותה משימה של הדפדפן**: אין שחזור שממתין לשרת, אין שמירה באוויר, ויש מטען
+#: **מסתיר את הלשונית ברגע שהמצב מוכן, באותה משימה של הדפדפן**: אין טיוטה שמחכה להחלטה, אין שמירה באוויר, ויש מטען
 #: בתור — ואז ``visibilitychange``, בלי שום ``await`` ביניהם. בדיקה ואחריה הסתרה בשתי קריאות נפרדות השאירו חלון שבו
 #: טיימר השמירה (ה-debounce או הניסיון החוזר ברקע) שלח ``POST /batch``, והפתק היה נשאר בתור. מחזיר ``true`` רק כשהסתיר.
 HIDE_WHEN_QUEUED_JS = """(id) => {
     const m = window.__mgr; const e = m && m.notes.get(id);
-    if (!e || e.draftAwaitingServer || m._inFlight.has(id) || !m._pending.has(id)) return false;
+    if (!e || e.heldDraft || m._inFlight.has(id) || !m._pending.has(id)) return false;
     Object.defineProperty(document, 'visibilityState', { get: () => 'hidden', configurable: true });
     document.dispatchEvent(new Event('visibilitychange'));
     return true; }"""
 
 
 #: **טיימרי השמירה של העמוד נעצרים** — ה-debounce והניסיון החוזר ברקע — כמו בלשונית שנסגרת, שאינה מגיעה אליהם. מטען
-#: שהשחזור מוסיף לתור, או שחוזר אליו אחרי כשל, נשאר בתור עד ההסתרה, ויוצא רק בה (``_flushPendingKeepalive``). ההסתרה
+#: שחוזר לתור אחרי כשל נשאר בו עד ההסתרה, ויוצא רק בה (``_flushPendingKeepalive``). ההסתרה
 #: עצמה אינה משתנה: ``flush`` של debounce שאין לו טיימר מחזיר ``undefined`` גם בקוד האמיתי, ואז ``_flushDebounceTimer``
 #: שולח את מה שנשאר בתור. בלי העצירה, ה-debounce (``AUTO_SAVE_DEBOUNCE_MS``) יכול לשלוח ``POST /batch`` לפני שהבדיקה
 #: מתחילה לחכות למצב — והיא נכשלת בתום הזמן, לפי מהירות המכונה. מסמן את העמוד (``__saveTimersFrozen``).
@@ -1861,8 +2041,8 @@ def _hidden_with_the_text_leaving_in_keepalive(lp, nid):
     שבאוויר היא ``PUT`` עם ``keepalive`` — הטקסט "בדרך". שמירה מרוכזת שהייתה יוצאת במקום (הניסיון החוזר ברקע) הייתה
     משאירה את הפתק בתור, ואז טיוטה נכתבת ממילא, והבדיקה הייתה עוברת בלי קשר לתיקון.
 
-    **הקורא עוצר את טיימרי השמירה לפני שהמטען נכנס לתור** (``_freeze_save_timers``) — לפני הטעינה שבה השחזור מוסיף
-    אותו, או לפני הכשל שמחזיר אותו לתור. עצירה כאן הייתה מאוחרת מדי: הטיימר כבר דרוך, ואולי כבר שלח."""
+    **הקורא עוצר את טיימרי השמירה לפני שהמטען נכנס לתור** (``_freeze_save_timers``) — לפני הכשל שמחזיר אותו לתור.
+    עצירה כאן הייתה מאוחרת מדי: הטיימר כבר דרוך, ואולי כבר שלח."""
     assert lp.page.evaluate("() => window.__saveTimersFrozen === true"), "טיימרי השמירה לא נעצרו לפני שהמטען נכנס לתור"
     lp.hold_saves = True
     lp.page.wait_for_function(HIDE_WHEN_QUEUED_JS, arg=nid, timeout=8000)
@@ -1921,10 +2101,10 @@ def test_a_tablet_tab_closed_again_after_failed_saves_comes_back_with_the_newest
     assert board.textarea(N1) == "גרסה ישנה א ב ג"
 
 
-def test_a_tablet_tab_closed_offline_keeps_the_text_of_a_short_note_and_saves_it_on_return(board):
+def test_a_tablet_tab_closed_offline_keeps_the_text_of_a_short_note_and_offers_it_on_return(board):
     """**בלי רשת, גם טקסט שיוצא ב-keepalive נשמר כטיוטה.** השמירות נכשלות, והלשונית מוסתרת ונסגרת. השמירה שיוצאת
-    בהסתרה היא keepalive (הגוף קטן), אבל היא לא מגיעה לשרת. עד התיקון לא נכתבה טיוטה, כי הטקסט נחשב "בדרך" — והוא
-    אבד. בפתיחה מחדש הוא חוזר מהטיוטה ונשמר."""
+    בהסתרה היא keepalive (הגוף קטן), אבל היא לא מגיעה לשרת. עד נובמבר 2026 לא נכתבה טיוטה, כי הטקסט נחשב "בדרך" — והוא
+    אבד. בפתיחה מחדש הוא מוצע ברצועה, ו"שמור טיוטה" שומר אותו."""
     board.fail_saves = 50
     board.page.click(board.sel(N1, ".sticky-note-content"))
     board.page.wait_for_timeout(400)
@@ -1945,52 +2125,553 @@ def test_a_tablet_tab_closed_offline_keeps_the_text_of_a_short_note_and_saves_it
     assert board.doc(N1)["content"] == "גרסה ישנה"
     board.reopen()
     board.wait_note(N1)
+    bar = _wait_draft_bar(board, N1)
+    assert bar["body"] == "גרסה ישנה בלי רשת", bar
+    board.page.click(board.sel(N1, DRAFT_SAVE))
     board.wait_saved(N1, "גרסה ישנה בלי רשת", timeout_s=15.0)
+    _wait_no_draft_bar(board, N1)
     assert board.textarea(N1) == "גרסה ישנה בלי רשת"
     assert board.page.query_selector(board.sel(N1, ".sticky-note-remote")) is None
 
 
-@pytest.mark.parametrize("save_path", ["PUT", "POST"])
-def test_a_restored_draft_survives_until_its_save_is_confirmed_even_when_the_save_fails_after_the_close(board, save_path):
-    """**טיוטה ששוחזרה נשארת עד שהשמירה של הטקסט שלה מאושרת.** השרת לא השתנה מאז הטיוטה, ולכן אין על מה להחליט:
-    הטקסט ששוחזר נשלח לשמירה — ``PUT`` עם ``keepalive`` כשהלשונית מוסתרת מיד (``_flushPendingKeepalive``), או
-    ``POST /batch`` כשה-debounce הספיק לשלוח אותו. הלשונית נסגרת לפני שהשמירה מגיעה לשרת. עד התיקון הטיוטה נמחקה
-    ברגע השחזור, ובמסלול של ``PUT`` הטקסט ששוחזר אבד: הוא נחשב "בדרך", ולא נכתב שוב."""
+def test_a_draft_stays_when_the_tab_closes_before_its_save_reaches_the_server(board):
+    """**הטיוטה יוצאת מהאחסון רק כשקריאה של השרת מראה שהוא מחזיק אותה.** "שמור טיוטה" נלחץ, והלשונית נסגרת לפני שהבקשה
+    מגיעה לשרת: הטיוטה נשארת כמו שהיא, והטעינה הבאה מציעה אותה שוב."""
     restored = "גרסה ישנה + מהטיוטה"
-    draft = {"v": 1, "ts": 0, "base": {"content": "גרסה ישנה", "title": "", "updated_at": T0.isoformat()},
-             "local": {"content": restored, "title": ""}, "unconfirmed": []}
-    board.page.evaluate("""([id, raw]) => { const d = JSON.parse(raw); d.ts = Date.now(); d.at = d.ts;
-        localStorage.setItem('sticky-notes:held-draft:' + id + ':earlier-tab', JSON.stringify(d)); }""",
-                        [N1, json.dumps(draft, ensure_ascii=False)])
-    board.hold_saves = True
-    # במסלול של ``PUT`` הטיימרים נעצרים לפני שהשחזור מסתיים: הרשימה מהשרת — הקריאה שמסיימת אותו ומוסיפה את הטקסט
-    # לתור — מוחזקת עד שהם עצורים.
-    board.hold_list = save_path == "PUT"
+    _seed_draft(board, N1, restored, key="earlier-tab")
     board.reopen()
-    if save_path == "PUT":
-        _freeze_save_timers(board)
-        board.release_list()
     board.wait_note(N1)
-    if save_path == "PUT":
-        _hidden_with_the_text_leaving_in_keepalive(board, N1)
-    else:
-        _wait_until(board, lambda: len(board.held_saves) >= 1, what="השמירה המרוכזת יצאה")
-        assert board.held_saves[0].request.method == "POST", "בקרת שפיות: המסלול המרוכז"
-        # **לפני ההסתרה**: במסלול המרוכז הפתק נשאר בתור בזמן שהשמירה באוויר, והסתרה כותבת טיוטה לכל פתק שבתור — ולכן
-        # רק כאן נראה אם השחזור מחק אותה (נמדד: בלי הבדיקה הזו, המסלול הזה עבר גם על הקוד שמחק).
-        assert _drafts_of(board, N1) == [restored], "השחזור מחק את הטיוטה לפני שהשמירה של הטקסט אושרה"
-        _set_visibility(board, "hidden")
-        board.page.wait_for_timeout(300)
-    assert board.textarea(N1) == restored, "בקרת שפיות: הטקסט ששוחזר במסך"
-    assert _drafts_of(board, N1) == [restored], "אין טיוטה של הטקסט ששוחזר בזמן שהשמירה שלו באוויר"
+    _wait_draft_bar(board, N1)
+    stored = board.page.evaluate(STORED_DRAFTS_JS, N1)
+    board.hold_saves = True
+    board.page.click(board.sel(N1, DRAFT_SAVE))
+    _wait_until(board, lambda: len(board.held_saves) >= 1, what="השמירה של הטיוטה יצאה")
+    bar = _draft_bar(board, N1)
+    assert bar["saveOff"] is True and bar["discardOff"] is True and "שומר" in bar["status"], bar
+    assert board.page.evaluate(STORED_DRAFTS_JS, N1) == stored, "הטיוטה השתנתה או נמחקה לפני שהשמירה שלה אומתה"
     # השמירה לא מגיעה לשרת: הלשונית נסגרת לפני כן.
     board.hold_saves = False
     board.held_saves = []
     assert board.doc(N1)["content"] == "גרסה ישנה"
     board.reopen()
     board.wait_note(N1)
+    bar = _wait_draft_bar(board, N1)
+    assert bar["body"] == restored, bar
+    board.page.click(board.sel(N1, DRAFT_SAVE))
     board.wait_saved(N1, restored, timeout_s=15.0)
+    _wait_no_draft_bar(board, N1)
     assert board.textarea(N1) == restored
-    assert board.page.query_selector(board.sel(N1, ".sticky-note-remote")) is None
-    board.page.wait_for_timeout(500)
-    assert _drafts_of(board, N1) == [], "השמירה אושרה — הטיוטה יצאה"
+    assert _drafts_of(board, N1) == [], "השרת מחזיק את הטיוטה — היא יוצאת"
+
+
+# ---------------------------------------------------------------------------
+# דצמבר 2026: טיוטה שנמצאה באחסון מחכה להחלטה, ואינה נשמרת לבד
+# ---------------------------------------------------------------------------
+#
+# ב-3.12.2026 שישה פתקים קיבלו גוף של פתקים אחרים: טקסט זר הגיע לתיבות בלי ``input``, נכתב כטיוטה כשהלשונית הוסתרה,
+# והטעינה הבאה שמרה אותו בלי לשאול. הבדיקות כאן בודקות **מה הגיע לשרת** (``lp.sent`` והמסמך שבדמה), ולא רק מה בתיבה.
+
+#: נקודה על כותרת הפתק שגרירה מתחילה ממנה — לא כפתור, ולא שדה שם בעריכה (``_isDragExempt``).
+DRAG_POINT_JS = """(sel) => { const h = document.querySelector(sel); const r = h.getBoundingClientRect();
+  const y = r.top + r.height / 2;
+  for (let x = r.left + 4; x < r.right - 4; x += 4) { const t = document.elementFromPoint(x, y);
+    if (!t || !h.contains(t) || t.closest('.sticky-note-btn')) continue;
+    const title = t.closest('.sticky-note-title');
+    if (title && !title.hasAttribute('readonly')) continue;
+    return { x, y }; }
+  return null; }"""
+
+
+def _drag_note(lp, nid, dx, dy):
+    """גרירה אמיתית של הפתק בעכבר, מהכותרת."""
+    at = lp.page.evaluate(DRAG_POINT_JS, lp.sel(nid, ".sticky-note-header"))
+    assert at, "אין בכותרת נקודה שגרירה מתחילה ממנה"
+    lp.page.mouse.move(at["x"], at["y"])
+    lp.page.mouse.down()
+    lp.page.mouse.move(at["x"] + dx / 2, at["y"] + dy / 2, steps=4)
+    lp.page.mouse.move(at["x"] + dx, at["y"] + dy, steps=4)
+    lp.page.mouse.up()
+
+
+@pytest.mark.parametrize("foreign", ["גוף של פתק אחר", ""])
+def test_save_draft_sends_the_draft_that_was_shown_and_never_what_the_textarea_holds(board, foreign):
+    """**המוטציה שהמשתמש דרש.** מוצגת טיוטה עם גוף א'; מה שבתיבה מוחלף בשקט — בלי ``input``, כמו ערך שהדפדפן מציב
+    בשחזור טפסים — לגוף אחר או לריק; ואז "שמור טיוטה". לשרת מגיע רק א'. עד דצמבר 2026 השחזור שלח את מה שהיה בתיבה ברגע
+    השליחה."""
+    draft = "גוף א — הטיוטה שהוצגה"
+    _seed_draft(board, N1, draft)
+    board.reopen()
+    board.wait_note(N1)
+    assert _wait_draft_bar(board, N1)["body"] == draft
+    board.page.eval_on_selector(board.sel(N1, ".sticky-note-content"), "(t, v) => { t.value = v; }", foreign)
+    assert board.textarea(N1) == foreign, "בקרת שפיות: מה שבתיבה הוחלף"
+    sent = len(board.sent)
+    board.page.click(board.sel(N1, DRAFT_SAVE))
+    board.wait_saved(N1, draft)
+    _wait_no_draft_bar(board, N1)
+    board.page.wait_for_timeout(4500)  # ה-debounce וסבב של השמירה הכפויה — שמירה של מה שבתיבה הייתה יוצאת כאן
+    assert _sent_texts(board, N1, sent) == [draft], _sent_to(board, N1, sent)
+    assert board.doc(N1)["content"] == draft
+    assert board.textarea(N1) == draft, "התיבה אינה מציגה את מה שהשרת מחזיק"
+
+
+def test_saving_a_draft_of_the_name_sends_the_name_that_was_shown(browser, client):
+    """אותו כלל לשם הפתק: נשלח השם שבטיוטה שהוצגה, ולא מה שבשדה השם ברגע הלחיצה."""
+    client.db.sticky_notes.docs.append(_doc(N1, "גוף", title="שם ישן"))
+    lp = LivePage(browser, client, BOARD_MANAGER)
+    lp.wait_note(N1)
+    _seed_draft(lp, N1, "גוף", title="שם מהטיוטה")
+    lp.reopen()
+    lp.wait_note(N1)
+    bar = _wait_draft_bar(lp, N1)
+    assert bar["title"] == "שם: שם מהטיוטה" and bar["body"] is None, bar
+    lp.page.eval_on_selector(lp.sel(N1, ".sticky-note-title"), "t => { t.value = 'שם זר'; }")
+    sent = len(lp.sent)
+    lp.page.click(lp.sel(N1, DRAFT_SAVE))
+    _wait_until(lp, lambda: lp.doc(N1).get("title") == "שם מהטיוטה", what="השם שבטיוטה נשמר")
+    _wait_no_draft_bar(lp, N1)
+    sent_now = _sent_to(lp, N1, sent)
+    assert [s.get("title") for s in sent_now] == ["שם מהטיוטה"] and "content" not in sent_now[0], sent_now
+    assert lp.doc(N1)["content"] == "גוף"
+    assert lp.page.eval_on_selector(lp.sel(N1, ".sticky-note-title"), "t => t.value") == "שם מהטיוטה"
+    assert not lp.errors, lp.errors
+    lp.close()
+
+
+def test_reloading_the_board_sends_no_draft_and_no_note_gets_the_body_of_another(browser, client):
+    """**מה שקרה ב-3.12.2026, מהצד של השרת.** שלושה פתקים, ולכל אחד טיוטה שמחזיקה גוף של פתק אחר — אחת מהן ריקה — עם
+    האסימון הנוכחי של הפתק, כך שהשרת היה מקבל אותה כשמירה חוקית. טעינת הלוח אינה שולחת כלום: אף פתק אינו מקבל גוף של
+    אחר, וריק אינו מחליף תוכן. כל טיוטה מוצגת בפתק שלה, לפי המזהה שלו, והתיבות מציגות את מה שהשרת מחזיק."""
+    bodies = {N1: "הגוף של הראשון", N2: "הגוף של השני", N3: "הגוף של השלישי"}
+    for i, (nid, body) in enumerate(bodies.items()):
+        client.db.sticky_notes.docs.append(_doc(nid, body, position_x=20 + 380 * i))
+    lp = LivePage(browser, client, BOARD_MANAGER, viewport=(1280, 800))
+    for nid in bodies:
+        lp.wait_note(nid)
+    # הערבוב: כל פתק מקבל כטיוטה את הגוף של הפתק שלפניו, והראשון — ריק.
+    mixed = {N1: "", N2: bodies[N1], N3: bodies[N2]}
+    for nid, text in mixed.items():
+        _seed_draft(lp, nid, text)
+    stored = {nid: lp.page.evaluate(STORED_DRAFTS_JS, nid) for nid in bodies}
+    sent = len(lp.sent)
+    lp.reopen()
+    for nid in bodies:
+        lp.wait_note(nid)
+    lp.page.wait_for_timeout(4500)  # ה-debounce, וגם סבב של השמירה הכפויה ברקע (3.5 שניות)
+    # קודם מה שהגיע לשרת — זה הבאג; הרצועות נבדקות אחריו.
+    assert not lp.sent[sent:], f"טעינת הלוח שלחה טיוטות בלי החלטה: {lp.sent[sent:]}"
+    for nid, body in bodies.items():
+        assert lp.doc(nid)["content"] == body, f"פתק {nid[0]} נכתב: {lp.doc(nid)['content']!r}"
+    bars = {nid: _wait_draft_bar(lp, nid) for nid in bodies}
+    for nid, body in bodies.items():
+        assert lp.textarea(nid) == body, "התיבה אינה מציגה את מה שהשרת מחזיק"
+        assert lp.page.evaluate(STORED_DRAFTS_JS, nid) == stored[nid], "טיוטה שמחכה השתנתה או נמחקה בלי החלטה"
+    # כל טיוטה בפתק שלה — לפי המזהה, לא לפי המקום בעמוד: הפתקים שטיוטה מחכה בהם נשארים במקומם מהציור מהקאש.
+    assert bars[N2]["body"] == bodies[N1] and bars[N3]["body"] == bodies[N2], bars
+    assert bars[N1]["body"] == "הטיוטה ריקה" and "שמירת הטיוטה הריקה תמחק את תוכן הפתק." in bars[N1]["status"], bars[N1]
+    # ויתור על שתיים, ומחיקה מכוונת של תוכן באחת — רק מה שנבחר מגיע לשרת.
+    lp.page.click(lp.sel(N2, DRAFT_DISCARD))
+    lp.page.click(lp.sel(N3, DRAFT_DISCARD))
+    lp.page.click(lp.sel(N1, DRAFT_SAVE))
+    lp.wait_saved(N1, "")
+    for nid in bodies:
+        _wait_no_draft_bar(lp, nid)
+    lp.page.wait_for_timeout(1000)
+    after = lp.sent[sent:]
+    assert len(after) == 1 and list(after[0]) == [N1] and after[0][N1].get("content") == "", after
+    assert lp.doc(N2)["content"] == bodies[N2] and lp.doc(N3)["content"] == bodies[N3]
+    assert all(lp.page.evaluate(DRAFT_KEYS_JS, nid) == [] for nid in bodies)
+    assert not lp.errors, lp.errors
+    lp.close()
+
+
+def test_a_note_with_a_waiting_draft_sends_nothing_while_other_notes_are_saved_as_usual(browser, client):
+    """**העצירה נאכפת גם ברגע האחרון.** לפתק שטיוטה מחכה בו יש מטען בתור — הזזה אמיתית, וגם טקסט שהגיע לתור שלא דרך
+    הקלדה — וטיימר השמירה כבר רץ. הבקשה המרוכזת יוצאת בלי הפתק הזה, והפתק השני שבה נשמר כרגיל. גם הסתרת הלשונית,
+    ``pagehide`` ושליחה ישירה של הפתק אינם שולחים ממנו כלום, ואינם משחררים אותו. אחרי ההחלטה ההזזה יוצאת — והטקסט שהגיע
+    לתור לא."""
+    client.db.sticky_notes.docs.append(_doc(N1, "ראשון"))
+    client.db.sticky_notes.docs.append(_doc(N2, "שני", position_x=460))
+    lp = LivePage(browser, client, BOARD_MANAGER, viewport=(1280, 800))
+    lp.wait_note(N1)
+    lp.wait_note(N2)
+    _seed_draft(lp, N1, "טיוטה של הראשון")
+    lp.reopen()
+    lp.wait_note(N1)
+    lp.wait_note(N2)
+    _wait_draft_bar(lp, N1)
+    stored = lp.page.evaluate(STORED_DRAFTS_JS, N1)
+    sent = len(lp.sent)
+    pending = "(id) => window.__mgr._pending.get(id) || null"
+    _drag_note(lp, N1, 0, 90)
+    assert (lp.page.evaluate(pending, N1) or {}).get("position"), "בקרת שפיות: ההזזה בתור"
+    # טקסט שמגיע למשפך השמירה בפתק שממתין — אינו נכנס לתור.
+    lp.page.evaluate("(sel) => window.__mgr._queueSave(document.querySelector(sel), { content: 'טקסט זר' })", lp.sel(N1))
+    assert "content" not in lp.page.evaluate(pending, N1), "טקסט נכנס לתור של פתק שטיוטה מחכה בו"
+    # וגם כשהוא כבר בתור, עם טיימר דרוך — כמו מטען שנכנס לפני שהפתק נעצר — הוא אינו יוצא.
+    lp.page.evaluate("""(id) => { const m = window.__mgr;
+        m._pending.set(id, Object.assign({}, m._pending.get(id) || {}, { content: 'טקסט זר' })); m._saveDebounced(); }""", N1)
+    assert lp.page.evaluate(pending, N1).get("content") == "טקסט זר", "בקרת שפיות: הטקסט הזר בתור"
+    lp.page.click(lp.sel(N2, ".sticky-note-content"))
+    lp.page.wait_for_timeout(300)
+    lp.page.keyboard.press("End")
+    lp.page.keyboard.type(" — שלי")
+    lp.wait_saved(N2, "שני — שלי")
+    lp.page.wait_for_timeout(4500)  # גם סבב של השמירה הכפויה ברקע
+    assert _sent_texts(lp, N2, sent) and not _sent_to(lp, N1, sent), f"פתק שטיוטה מחכה בו נשלח: {lp.sent[sent:]}"
+    _set_visibility(lp, "hidden")
+    lp.page.evaluate("() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }))")
+    lp.page.evaluate("(id) => { window.__mgr._sendUpdate(id, { content: 'טקסט זר' }, 0); }", N1)
+    lp.page.wait_for_timeout(800)
+    _set_visibility(lp, "visible")
+    assert not _sent_to(lp, N1, sent), f"פתק שטיוטה מחכה בו נשלח: {_sent_to(lp, N1, sent)}"
+    assert lp.doc(N1)["content"] == "ראשון" and lp.doc(N1)["position_y"] == 40
+    assert lp.page.evaluate(STORED_DRAFTS_JS, N1) == stored, "ההסתרה כתבה מעל הטיוטה שמחכה"
+    bar = _draft_bar(lp, N1)
+    assert bar and bar["saveOff"] is False and bar["body"] == "טיוטה של הראשון", f"העצירה שוחררה בלי החלטה: {bar}"
+    # ההחלטה משחררת את הפתק: ההזזה שחיכתה יוצאת, והטקסט שהגיע לתור לא.
+    lp.page.click(lp.sel(N1, DRAFT_DISCARD))
+    _wait_until(lp, lambda: lp.doc(N1)["position_y"] != 40, what="ההזזה נשמרה אחרי ההחלטה")
+    lp.page.wait_for_timeout(1500)
+    assert not _sent_texts(lp, N1, sent), f"טקסט שלא הוקלד נשלח אחרי ההחלטה: {_sent_to(lp, N1, sent)}"
+    assert lp.doc(N1)["content"] == "ראשון"
+    assert not lp.errors, lp.errors
+    lp.close()
+
+
+def test_hiding_closing_and_switching_away_keep_the_waiting_draft_as_it_is(board):
+    """**הסתרה, סגירה וניווט אינם מחליפים את הטיוטה שמחכה במה שבתיבה.** טקסט זר מגיע לתיבה בלי ``input`` בזמן שהטיוטה
+    מחכה; הלשונית מוסתרת, המנהל מתפרק (מעבר קובץ), והלשונית נסגרת ונפתחת. אחרי כל אחד מהם הטיוטה שבאחסון היא אותה
+    מחרוזת, אין טיוטה חדשה, דבר לא נשלח, והרצועה עדיין מציעה את אותה טיוטה."""
+    _seed_draft(board, N1, "הטיוטה שמחכה")
+    board.reopen()
+    board.wait_note(N1)
+    _wait_draft_bar(board, N1)
+    stored = board.page.evaluate(STORED_DRAFTS_JS, N1)
+    sent = len(board.sent)
+
+    def foreign_text_reaches_the_textarea():
+        board.page.eval_on_selector(board.sel(N1, ".sticky-note-content"), "t => { t.value = 'טקסט זר'; }")
+
+    def nothing_changed(after):
+        assert board.page.evaluate(STORED_DRAFTS_JS, N1) == stored, f"{after}: הטיוטה שמחכה הוחלפה, או נכתבה טיוטה חדשה"
+        assert not board.sent[sent:], f"{after}: נשלחה שמירה — {board.sent[sent:]}"
+        assert board.doc(N1)["content"] == "גרסה ישנה"
+
+    foreign_text_reaches_the_textarea()
+    _set_visibility(board, "hidden")
+    board.page.wait_for_timeout(700)
+    nothing_changed("הסתרה")
+    _set_visibility(board, "visible")
+    foreign_text_reaches_the_textarea()
+    board.page.evaluate("async () => { await window.__mgr.destroy(); %s }" % BOARD_MANAGER)
+    board.wait_note(N1)
+    assert _wait_draft_bar(board, N1)["body"] == "הטיוטה שמחכה"
+    nothing_changed("פירוק המנהל")
+    foreign_text_reaches_the_textarea()
+    _set_visibility(board, "hidden")
+    board.reopen()
+    board.wait_note(N1)
+    assert _wait_draft_bar(board, N1)["body"] == "הטיוטה שמחכה"
+    board.page.wait_for_timeout(4500)
+    nothing_changed("סגירה ופתיחה")
+    assert board.textarea(N1) == "גרסה ישנה"
+
+
+def test_giving_up_a_draft_deletes_only_it_writes_nothing_and_returns_the_textarea_to_the_server_version(board):
+    """**"ותר על הטיוטה".** נמחקת רק הטיוטה שהוצגה; דבר אינו נכתב לשרת; **והתיבה חוזרת למה שהשרת מחזיק** — גם כשטקסט זר
+    הגיע אליה בלי ``input`` בזמן ההמתנה. בלי ההחזרה, ההסתרה הבאה הייתה כותבת טיוטה חדשה מהטקסט הזר, והרצועה הייתה חוזרת.
+    טיוטה אחרת של אותו פתק נשארת באחסון, ומוצגת עכשיו."""
+    older = _seed_draft(board, N1, "טיוטה ישנה יותר", key="older-tab", over={"ts": 1, "at": 1})
+    newer = _seed_draft(board, N1, "הטיוטה שמוצגת", key="newer-tab")
+    # ``ts`` קובע תוקף (שבוע), ולכן נשאר של עכשיו; הסדר לפי ``at``.
+    board.page.evaluate("""(key) => { const d = JSON.parse(localStorage.getItem(key)); d.ts = Date.now(); d.at = d.ts - 5000;
+        localStorage.setItem(key, JSON.stringify(d)); }""", older)
+    board.reopen()
+    board.wait_note(N1)
+    assert _wait_draft_bar(board, N1)["body"] == "הטיוטה שמוצגת"
+    board.page.eval_on_selector(board.sel(N1, ".sticky-note-content"), "t => { t.value = 'טקסט זר'; }")
+    sent = len(board.sent)
+    board.page.click(board.sel(N1, DRAFT_DISCARD))
+    board.page.wait_for_function("(sel) => (document.querySelector(sel) || {}).textContent === 'טיוטה ישנה יותר'",
+                                 arg=board.sel(N1, ".sticky-note-draft-body"), timeout=8000)
+    assert board.page.evaluate(DRAFT_KEYS_JS, N1) == [older], "הוויתור מחק יותר מהטיוטה שהוצגה, או לא מחק אותה"
+    assert newer not in board.page.evaluate(DRAFT_KEYS_JS, N1)
+    board.page.eval_on_selector(board.sel(N1, ".sticky-note-content"), "t => { t.value = 'טקסט זר'; }")
+    board.page.click(board.sel(N1, DRAFT_DISCARD))
+    _wait_no_draft_bar(board, N1)
+    assert board.textarea(N1) == "גרסה ישנה", "התיבה לא חזרה למה שהשרת מחזיק"
+    assert board.page.eval_on_selector(board.sel(N1, ".sticky-note-content"), "t => t.readOnly") is False, "הפתק נשאר נעול"
+    # ההסתרה הבאה: אין בתיבה שום דבר שהשרת אינו מחזיק, ולכן לא נכתבת טיוטה ולא נשלח כלום.
+    _set_visibility(board, "hidden")
+    board.page.wait_for_timeout(4500)
+    assert board.page.evaluate(DRAFT_KEYS_JS, N1) == [], "אחרי הוויתור נכתבה טיוטה חדשה ממה שהיה בתיבה"
+    assert not board.sent[sent:], f"ויתור על טיוטה כתב לשרת: {board.sent[sent:]}"
+    assert board.doc(N1)["content"] == "גרסה ישנה"
+
+
+def test_a_note_that_changed_on_the_server_after_the_draft_was_shown_is_not_overwritten_by_the_click(board):
+    """**הפתק השתנה בשרת בין ההצגה ללחיצה.** "שמור טיוטה" נושא את האסימון של הגרסה שהוצגה, והשרת דוחה אותו (409).
+    הלקוח אינו שולח שוב עם אסימון חדש: הגרסה החדשה מוצגת בפתק, הרצועה אומרת שהפתק השתנה, והטיוטה נשארת. רק לחיצה
+    נוספת — אחרי שהמשתמש ראה את שתיהן — שומרת."""
+    _seed_draft(board, N1, "הטיוטה שלי")
+    board.reopen()
+    board.wait_note(N1)
+    bar = _wait_draft_bar(board, N1)
+    assert "השתנה בשרת" not in bar["status"], bar
+    stored = board.page.evaluate(STORED_DRAFTS_JS, N1)
+    board.agent_writes(N1, "גרסה חדשה מהסוכן")
+    sent, since = len(board.sent), len(board.answers)
+    board.page.click(board.sel(N1, DRAFT_SAVE))
+    bar = _wait_draft_status(board, N1, "ולכן הטיוטה לא נשמרה")
+    assert bar["saveOff"] is False and bar["body"] == "הטיוטה שלי", bar
+    board.page.wait_for_timeout(4500)  # שליחה חוזרת, אילו הייתה, הייתה יוצאת עד כאן
+    assert [a[2] for a in board.answers[since:] if a[0] == "PUT"] == [409], board.answers[since:]
+    assert _sent_texts(board, N1, sent) == ["הטיוטה שלי"], "הטיוטה נשלחה שוב בלי לחיצה"
+    assert board.doc(N1)["content"] == "גרסה חדשה מהסוכן", "הטיוטה נכתבה מעל גרסה שהמשתמש לא ראה"
+    assert board.textarea(N1) == "גרסה חדשה מהסוכן", "הגרסה החדשה אינה מוצגת בפתק"
+    assert board.page.evaluate(STORED_DRAFTS_JS, N1) == stored, "הטיוטה לא נשארה"
+    board.page.click(board.sel(N1, DRAFT_SAVE))
+    board.wait_saved(N1, "הטיוטה שלי")
+    _wait_no_draft_bar(board, N1)
+    assert board.page.evaluate(DRAFT_KEYS_JS, N1) == []
+
+
+@pytest.mark.parametrize("failure, line", [("fail_saves", "השמירה נכשלה, והטיוטה נשארה"),
+                                           ("reject_saves", "השרת דחה את הטיוטה, והיא נשארה")])
+def test_a_save_that_failed_keeps_the_draft(board, failure, line):
+    """שמירה שנכשלה (503) או נדחתה (400) אינה מוחקת את הטיוטה: הרצועה אומרת מה קרה, והטיוטה נשארת באחסון כמו שהיא."""
+    _seed_draft(board, N1, "הטיוטה שלי")
+    board.reopen()
+    board.wait_note(N1)
+    _wait_draft_bar(board, N1)
+    stored = board.page.evaluate(STORED_DRAFTS_JS, N1)
+    setattr(board, failure, 1)
+    board.page.click(board.sel(N1, DRAFT_SAVE))
+    bar = _wait_draft_status(board, N1, line)
+    assert bar["saveOff"] is False and bar["discardOff"] is False, bar
+    assert board.doc(N1)["content"] == "גרסה ישנה"
+    assert board.page.evaluate(STORED_DRAFTS_JS, N1) == stored, "שמירה שנכשלה מחקה או שינתה את הטיוטה"
+    assert board.textarea(N1) == "גרסה ישנה"
+    board.reopen()
+    board.wait_note(N1)
+    assert _wait_draft_bar(board, N1)["body"] == "הטיוטה שלי", "הטיוטה אינה מוצעת שוב אחרי שמירה שנכשלה"
+    board.page.click(board.sel(N1, DRAFT_SAVE))
+    board.wait_saved(N1, "הטיוטה שלי")
+
+
+def test_a_save_whose_answer_was_lost_is_settled_by_reading_the_note(board):
+    """השרת כתב את הטיוטה, והתשובה אבדה בדרך. ההכרעה היא לפי קריאה של הפתק ולא לפי התשובה: הקריאה מראה שהשרת מחזיק
+    את הטיוטה, והיא יוצאת מהאחסון."""
+    _seed_draft(board, N1, "הטיוטה שלי")
+    board.reopen()
+    board.wait_note(N1)
+    _wait_draft_bar(board, N1)
+    board.drop_save_responses = 1
+    board.page.click(board.sel(N1, DRAFT_SAVE))
+    _wait_no_draft_bar(board, N1)
+    assert board.doc(N1)["content"] == "הטיוטה שלי"
+    assert board.textarea(N1) == "הטיוטה שלי"
+    assert board.page.evaluate(DRAFT_KEYS_JS, N1) == []
+    # הכשל שהדף ראה נרשם בקונסול, ואינו שגיאת עמוד.
+    assert any("saving the kept draft failed" in text for kind, text in board.console if kind == "warning"), board.console
+
+
+def test_a_draft_that_was_saved_but_could_not_be_read_back_stays_and_says_so(board):
+    """השמירה התקבלה, והקריאה שאחריה נכשלה: אין ראיה למה שהפתק מחזיק, ולכן הטיוטה נשארת והרצועה אומרת שעוד אין אישור.
+    הדגימה הבאה היא הקריאה שמכריעה."""
+    _seed_draft(board, N1, "הטיוטה שלי")
+    board.reopen()
+    board.wait_note(N1)
+    _wait_draft_bar(board, N1)
+    board.fail_note_get = 1
+    board.page.click(board.sel(N1, DRAFT_SAVE))
+    bar = _wait_draft_status(board, N1, "עוד לא התקבל אישור")
+    assert board.doc(N1)["content"] == "הטיוטה שלי", "בקרת שפיות: השרת כתב"
+    assert len(board.page.evaluate(DRAFT_KEYS_JS, N1)) == 1, "הטיוטה נמחקה בלי ראיה מקריאה של השרת"
+    assert bar["discardOff"] is False, bar
+    board.poll_now()
+    _wait_no_draft_bar(board, N1)
+    assert board.textarea(N1) == "הטיוטה שלי"
+    assert board.page.evaluate(DRAFT_KEYS_JS, N1) == []
+
+
+def test_two_tabs_showing_the_same_draft_save_it_once(board):
+    """שתי לשוניות פתוחות מציגות את אותה טיוטה. ההחלטה נעשית באחת; בשנייה הטיוטה שהוצגה כבר אינה באחסון, ולכן הלחיצה
+    שם אינה שולחת כלום — והפתק משתחרר."""
+    _seed_draft(board, N1, "הטיוטה שלי")
+    board.reopen()
+    board.wait_note(N1)
+    _wait_draft_bar(board, N1)
+    tab_b = board.new_tab()
+    tab_b.wait_for_selector(board.sel(N1))
+    _wait_draft_bar(board, N1, page=tab_b)
+    sent = len(board.sent)
+    board.page.click(board.sel(N1, DRAFT_SAVE))
+    board.wait_saved(N1, "הטיוטה שלי")
+    _wait_no_draft_bar(board, N1)
+    tab_b.click(board.sel(N1, DRAFT_SAVE))
+    _wait_no_draft_bar(board, N1, page=tab_b)
+    tab_b.wait_for_timeout(1200)
+    assert _sent_texts(board, N1, sent) == ["הטיוטה שלי"], f"הטיוטה נשמרה יותר מפעם אחת: {board.sent[sent:]}"
+    # הלשונית השנייה מציגה את מה שהשרת מחזיק אחרי הדגימה, ולא טקסט משלה.
+    board.poll_now(tab_b)
+    tab_b.wait_for_function("(sel) => document.querySelector(sel).value === 'הטיוטה שלי'",
+                            arg=board.sel(N1, ".sticky-note-content"))
+    tab_b.close()
+
+
+def test_a_note_with_a_waiting_draft_cannot_be_edited_until_the_decision(browser, client):
+    """**הפתק נעול כל עוד הטיוטה מחכה** — התוכן, השם, סימון משימה, כלי ה-MD וביטול. כל אחד מהם היה כותב לשרת, או לתיבה,
+    דבר שההחלטה על הטיוטה הייתה מוחקת."""
+    client.db.sticky_notes.docs.append(_doc(N1, "- [ ] משימה\nטקסט", title="שם"))
+    lp = LivePage(browser, client, BOARD_MANAGER)
+    lp.wait_note(N1)
+    _seed_draft(lp, N1, "- [ ] משימה\nטקסט מהטיוטה")
+    lp.reopen()
+    lp.wait_note(N1)
+    _wait_draft_bar(lp, N1)
+    sent, since = len(lp.sent), len(lp.requests)
+    assert lp.page.eval_on_selector(lp.sel(N1, ".sticky-note-content"), "t => t.readOnly") is True
+    # סימון משימה: התיבה חוזרת, ושום בקשה אינה יוצאת.
+    lp.page.click(lp.sel(N1, 'input[type="checkbox"][data-task-index="0"]'))
+    lp.page.wait_for_timeout(600)
+    assert not [r for r in lp.requests[since:] if r[1].endswith("/task")], "סימון משימה נשלח מפתק שטיוטה מחכה בו"
+    assert lp.page.eval_on_selector(lp.sel(N1, 'input[type="checkbox"][data-task-index="0"]'), "b => b.checked") is False
+    # עריכת השם אינה נפתחת.
+    lp.page.evaluate("(sel) => window.__mgr._setTitleEditing(document.querySelector(sel), true)", lp.sel(N1))
+    assert lp.page.eval_on_selector(lp.sel(N1, ".sticky-note-title"), "t => t.hasAttribute('readonly')") is True
+    # כלי MD וביטול אינם כותבים לתיבה.
+    assert lp.page.evaluate("""(sel) => { const m = window.__mgr; const el = document.querySelector(sel);
+        const tool = m._mdTools().find((t) => t.id === 'link'); return m._applyMdTool(el, tool); }""", lp.sel(N1)) is False
+    lp.page.evaluate("(sel) => window.__mgr._undoLastChange(document.querySelector(sel))", lp.sel(N1))
+    lp.page.wait_for_timeout(1200)
+    assert lp.textarea(N1) == "- [ ] משימה\nטקסט"
+    assert not lp.sent[sent:], lp.sent[sent:]
+    assert lp.doc(N1)["content"] == "- [ ] משימה\nטקסט" and lp.doc(N1)["title"] == "שם"
+    # ואחרי ההחלטה — הפתק נערך כרגיל.
+    lp.page.click(lp.sel(N1, DRAFT_DISCARD))
+    _wait_no_draft_bar(lp, N1)
+    lp.page.click(lp.sel(N1, 'input[type="checkbox"][data-task-index="0"]'))
+    _wait_until(lp, lambda: lp.doc(N1)["content"].startswith("- [x]"), what="הסימון נשמר אחרי ההחלטה")
+    assert not lp.errors, lp.errors
+    lp.close()
+
+
+def test_a_draft_the_server_already_holds_is_dropped_without_asking(board):
+    """טיוטה שהשרת כבר מחזיק את מה שבה — אין על מה להחליט: שמירה שלה לא הייתה משנה כלום. היא יוצאת מהאחסון בלי רצועה,
+    ובלי בקשה לשרת."""
+    _seed_draft(board, N1, "גרסה ישנה")
+    sent = len(board.sent)
+    board.reopen()
+    board.wait_note(N1)
+    _wait_until(board, lambda: board.page.evaluate(DRAFT_KEYS_JS, N1) == [], what="הטיוטה יצאה מהאחסון")
+    board.page.wait_for_timeout(600)
+    assert board.page.query_selector(board.sel(N1, ".sticky-note-draft")) is None
+    assert board.page.eval_on_selector(board.sel(N1, ".sticky-note-content"), "t => t.readOnly") is False
+    assert not board.sent[sent:], board.sent[sent:]
+
+
+def test_deleting_a_note_takes_the_draft_that_was_waiting_in_it(board):
+    """מחיקת הפתק היא ויתור על הפתק כולו: אף טעינה לא תגיע עוד לטיוטה שלו, ולכן הטיוטה שהוצגה יוצאת איתו."""
+    _seed_draft(board, N1, "הטיוטה שלי")
+    board.reopen()
+    board.wait_note(N1)
+    _wait_draft_bar(board, N1)
+    board.page.evaluate("(sel) => window.__mgr._deleteNoteEl(document.querySelector(sel))", board.sel(N1))
+    board.page.wait_for_selector(board.sel(N1), state="detached", timeout=8000)
+    assert not board.db.sticky_notes.docs, "בקרת שפיות: הפתק נמחק בשרת"
+    assert board.page.evaluate(DRAFT_KEYS_JS, N1) == [], "טיוטה של פתק שנמחק נשארה באחסון"
+
+
+def test_an_open_note_with_a_waiting_draft_stays_open_and_says_why(browser, client):
+    """**פתק שנפתח מעל עמוד** (הארכיון, עמוד הקבצים) — אותה משפחה, אותו מנהל. טיוטה שנמצאה מוצגת ברצועה ואינה נשמרת;
+    סגירה של הפתק נעצרת ואומרת למה; ואחרי ההחלטה הוא נסגר."""
+    client.db.sticky_notes.docs.append(_doc(N1, "בארכיון", board_id=None, title="שם", archived_at=T0))
+    lp = _overlay_page(browser, client, "archive")
+    _seed_draft(lp, N1, "טיוטה לפתק שבארכיון")
+    sent = len(lp.sent)
+    lp.reopen()
+    lp.page.evaluate(OPEN_JS, f"/api/sticky-notes/archive/{N1}")
+    lp.wait_note(N1)
+    bar = _wait_draft_bar(lp, N1)
+    assert bar["body"] == "טיוטה לפתק שבארכיון" and lp.textarea(N1) == "בארכיון", bar
+    lp.page.evaluate("() => window.__mgr.closeOverlayNote()")
+    lp.page.wait_for_timeout(600)
+    assert lp.page.query_selector(lp.sel(N1)) is not None, "הפתק נסגר עם טיוטה שמחכה להחלטה"
+    assert lp.page.evaluate("window.__closed") == []
+    assert any("טיוטה מקומית שמחכה להחלטה" in t for t in lp.page.evaluate("window.__toasts")), lp.page.evaluate("window.__toasts")
+    lp.page.wait_for_timeout(4500)
+    assert not lp.sent[sent:], f"טיוטה נשלחה בלי החלטה: {lp.sent[sent:]}"
+    lp.page.click(lp.sel(N1, DRAFT_SAVE))
+    lp.wait_saved(N1, "טיוטה לפתק שבארכיון")
+    _wait_no_draft_bar(lp, N1)
+    lp.page.evaluate("() => window.__mgr.closeOverlayNote()")
+    lp.page.wait_for_selector(lp.sel(N1), state="detached", timeout=8000)
+    assert lp.page.evaluate("window.__closed") == [N1]
+    assert not lp.errors, lp.errors
+    lp.close()
+
+
+@pytest.mark.parametrize("paper", PAPERS)
+@pytest.mark.parametrize("theme", [None, "high-contrast"])
+def test_the_draft_bar_is_readable_and_its_buttons_stay_reachable_on_every_paper(browser, client, paper, theme):
+    """הרצועה בפתק קטן, עם טיוטה ארוכה: ההודעה קריאה (ניגודיות 7:1 לפחות, בדגימת פיקסלים), שום דבר אינו גולש מרוחב
+    הפתק, ושני הכפתורים — הדרך היחידה לצאת מהמצב — נמצאים בתוך הפתק ומקבלים לחיצה. הפתק חותך את מה שגולש ממנו
+    (``overflow: hidden``), ולכן רצועה גבוהה ממנו הייתה מעלימה אותם."""
+    client.db.sticky_notes.docs.append(_doc(N1, "גוף", color=paper, width=260, height=220))
+    manager = BOARD_MANAGER.replace("window.__mgr", (
+        f"document.documentElement.setAttribute('data-theme', '{theme}'); window.__mgr") if theme else "window.__mgr")
+    lp = LivePage(browser, client, manager, viewport=(700, 600), context_opts={"device_scale_factor": 2})
+    lp.wait_note(N1)
+    _seed_draft(lp, N1, "\n".join(f"שורה {i} של טיוטה ארוכה מספיק כדי לגלול" for i in range(1, 31)))
+    lp.reopen()
+    lp.wait_note(N1)
+    _wait_draft_bar(lp, N1)
+    box_js = "e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }"
+    note = lp.page.eval_on_selector(lp.sel(N1), box_js)
+    bar = lp.page.eval_on_selector(lp.sel(N1, ".sticky-note-draft"), box_js)
+    text = lp.page.eval_on_selector(lp.sel(N1, ".sticky-note-draft-text"), box_js)
+    btns = lp.page.eval_on_selector_all(lp.sel(N1, ".sticky-note-draft-btn"), f"bs => bs.map({box_js})")
+    on_top = lp.page.eval_on_selector_all(lp.sel(N1, ".sticky-note-draft-btn"), """bs => bs.map((b) => {
+        const r = b.getBoundingClientRect();
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b; })""")
+    content = lp.page.eval_on_selector(lp.sel(N1, ".sticky-note-content"), box_js)
+    im = _pixels(lp.page)
+    bg = _mode(im, (bar[0] + 2, bar[1] + 1, bar[0] + 5, bar[1] + 3), 2)
+    # טקסט כהה על רקע בהיר — הפיקסל הכהה ביותר; בניגודיות הגבוהה (לבן על שחור) — הבהיר ביותר.
+    span = [(x, y) for y in range(int(text[1] * 2), int(text[3] * 2)) for x in range(int(text[0] * 2), int(text[2] * 2))]
+    ink = _darkest(im, text, 2) if sum(bg) > 380 else max((im.getpixel(pt) for pt in span), key=sum)
+    lp.close()
+    assert len(btns) == 2 and all(on_top), f"כפתור של הרצועה מכוסה או חתוך: {on_top}"
+    for box in [bar] + btns:
+        assert note[0] - 0.5 <= box[0] and box[2] <= note[2] + 0.5, (box, note)
+        assert note[1] - 0.5 <= box[1] and box[3] <= note[3] + 0.5, (box, note)
+    # הרצועה משאירה מקום לגוף הפתק, שמציג את מה שהשרת מחזיק: כדי להחליט צריך לראות את שניהם. בתקרה של 70% נשארו כאן 16px.
+    assert content[3] - content[1] >= 24, f"לא נשאר מקום לגוף הפתק: {content}"
+    assert _contrast(ink, bg) >= 7, (paper, theme, ink, bg)
+
+
+@pytest.mark.parametrize("theme", [None, "high-contrast"])
+def test_in_a_phone_sized_note_the_draft_bar_scrolls_inside_itself_and_is_not_cut_by_the_note(browser, client, theme):
+    """פתק בגודל שנוצר בטלפון (200×160), עם טיוטה ארוכה. אין בו מקום לכול: הרצועה מקבלת את מה שנשאר אחרי הכותרת, ומה
+    שאינו נכנס נגלל **בתוכה** — היא אינה נחתכת בקצה הפתק, ואחרי גלילה לסופה שני הכפתורים מקבלים לחיצה."""
+    client.db.sticky_notes.docs.append(_doc(N1, "גוף", width=200, height=160))
+    manager = BOARD_MANAGER.replace("window.__mgr", (
+        f"document.documentElement.setAttribute('data-theme', '{theme}'); window.__mgr") if theme else "window.__mgr")
+    lp = LivePage(browser, client, manager, viewport=(700, 600))
+    lp.wait_note(N1)
+    _seed_draft(lp, N1, "\n".join(f"שורה {i} של טיוטה ארוכה מספיק כדי לגלול" for i in range(1, 31)))
+    lp.reopen()
+    lp.wait_note(N1)
+    _wait_draft_bar(lp, N1)
+    box_js = "e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }"
+    note = lp.page.eval_on_selector(lp.sel(N1), box_js)
+    bar = lp.page.eval_on_selector(lp.sel(N1, ".sticky-note-draft"), box_js)
+    assert note[1] <= bar[1] and bar[3] <= note[3] + 0.5, f"הרצועה נחתכת בקצה הפתק: {bar} מול {note}"
+    on_top = lp.page.eval_on_selector(lp.sel(N1, ".sticky-note-draft"), """bar => { bar.scrollTop = bar.scrollHeight;
+        return Array.from(bar.querySelectorAll('.sticky-note-draft-btn')).map((b) => { const r = b.getBoundingClientRect();
+          return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b; }); }""")
+    assert on_top == [True, True], f"אחרי גלילה לסוף הרצועה כפתור עדיין אינו מקבל לחיצה: {on_top}"
+    assert not lp.errors, lp.errors
+    lp.close()
