@@ -1005,6 +1005,31 @@ def test_a_code_block_in_the_loaded_part_is_framed_whole_without_navigating(site
     assert encloses(frame, pre), (frame, pre)
 
 
+def test_the_frame_waits_for_an_animation_on_a_block_inside_the_top_level_block(site):
+    """מה שנמדד הוא לרוב צאצא של הבלוק העליון — פריט בתוך רשימה, שורה בתוך טבלה, ``<pre>`` בתוך העטיפה של בלוק קוד —
+    ולכן ההמתנה כוללת אנימציות על כל מה שבתוך הבלוקים העליונים (``getAnimations({subtree: true})`` של ``Element``).
+    כאן רק תת-הפריט ברשימה זז (``scale``), ולא הרשימה: בלי ``subtree`` המסגרת נמדדת מיד, על המלבן המוקטן, ונשארת
+    כזו — ``transform`` אינו שינוי גודל שמודד שוב."""
+    page = site.open()
+    site.hold = True
+    ask(page)
+    poll(page, "() => document.getElementById('mdAskBtn').getAttribute('aria-disabled') === 'true'", "השאלה רצה")
+    page.evaluate("""() => {
+      const li = [...document.querySelectorAll('#md-content li')].find((e) => e.textContent.includes('MARK-SUB'));
+      li.animate([{transform: 'scale(0.5)'}, {transform: 'none'}], {duration: 1200});
+    }""")
+    line = site.svc.source_lines(DOCUMENT).index(next(
+        text for text in site.svc.source_lines(DOCUMENT) if "MARK-SUB" in text)) + 1
+    site.hold = False
+    site.held.pop().fulfill(status=200, content_type="application/json",
+                            body=json.dumps({"ok": True, "found": True, "locations": [{"start": line, "end": line}]}))
+    answered(page)
+    poll(page, STILL_JS, "האנימציה של תת-הפריט נגמרה")
+
+    [frame] = state(page)["frames"]
+    assert encloses(frame, target(page, "MARK-SUB")), (frame, target(page, "MARK-SUB"))
+
+
 def test_an_animation_paused_while_the_frame_waits_for_it_does_not_hold_the_frame_forever(site):
     """המדידה מחכה ל-``finished`` של אנימציה שמזיזה את הבלוק — אבל אנימציה שנעצרה באמצע (``pause()``, או
     ``animation-play-state: paused``) לא מקיימת את ``finished`` לעולם. בלי דדליין על ההמתנה כולה, המסגרת נשארה מוסתרת

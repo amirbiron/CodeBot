@@ -333,6 +333,21 @@ def test_a_not_found_answer_is_logged_too(world, caplog):
         f"file ask: the model answered not found in a document of {len(svc.source_lines(DOCUMENT))} lines"]
 
 
+@pytest.mark.parametrize("answer", [{"found": True}, {"found": True, "locations": {"start": 1}},
+                                    {"found": True, "locations": None}], ids=["missing", "object", "null"])
+def test_an_answer_without_a_list_of_locations_is_logged_too(world, caplog, answer):
+    """``found`` אמת בלי רשימת מקומות — גם זו תשובה, ויש לה שורה משלה עם מספר השורות במסמך, לפני הכשל
+    (``no_locations``)."""
+    world.llm.content = json.dumps(answer)
+
+    with caplog.at_level(logging.INFO, logger=svc.__name__):
+        error = _failed(world)
+
+    assert error.code == "ask_bad_answer"
+    assert _range_lines(caplog) == [
+        f"file ask: the model returned no list of locations in a document of {len(svc.source_lines(DOCUMENT))} lines"]
+
+
 def test_a_long_list_of_locations_is_logged_up_to_the_ceiling(world, caplog):
     world.text = "\n".join(f"שורה {n}" for n in range(1, 31))
     world.llm.content = json.dumps({"found": True, "locations": [{"start": n, "end": n} for n in range(1, 26)]})

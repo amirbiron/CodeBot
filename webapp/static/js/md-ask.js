@@ -334,7 +334,10 @@
 
   /**
    * האנימציות שעוד רצות ומזיזות את ``blocks`` כמו שהם מצוירים (:func:`movesBoxes`): על הבלוקים ועל כל מה שבתוכם, ועל
-   * ``root`` ועל כל ההורים שלו — ``getBoundingClientRect`` כולל ``transform`` של כל אחד מהם. רק כאלה שנגמרות בתוך
+   * ``root`` ועל כל ההורים שלו — ``getBoundingClientRect`` כולל ``transform`` של כל אחד מהם. "כל מה שבתוכם" הוא
+   * ``subtree`` של ``Element.getAnimations`` (MDN: *"causes animations that target descendants of Element to be returned
+   * as well"*; ל-``Document.getAnimations`` אין אפשרויות), והוא הכרחי: מה שנמדד הוא לרוב צאצא של הבלוק העליון — פריט
+   * ברשימה, שורה בטבלה, ``<pre>`` בתוך העטיפה של בלוק קוד. בלעדיו הטסט של תת-פריט שזז נופל. רק כאלה שנגמרות בתוך
    * :data:`SETTLE_MAX_MS`. אנימציה של גודל (גובה, ריפוד) לא צריכה המתנה: היא משנה את הבלוק בכל פריים, וכל שינוי כזה
    * מודד שוב (``ResizeObserver``), גם האחרון. ואנימציה של צבע לא מזיזה כלום.
    */

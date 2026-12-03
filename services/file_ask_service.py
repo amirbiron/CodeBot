@@ -259,8 +259,13 @@ def _log_returned_ranges(raw: object, lines: List[str]) -> None:
     """שורת לוג אחת בכל תשובה של המודל: הטווחים שהוא החזיר, **מספרים בלבד** — לפני הבדיקה של ``parse_answer``, כמו
     שהגיעו — ומספר השורות במסמך. בלי השאלה, בלי המסמך ובלי הציטוט. כך אפשר להשוות בין מה שהמודל החזיר למה שסומן
     בתצוגה, גם בשאלות אמיתיות: מקום שסומן במקום לא נכון הוא טעות של המודל במספרים, או של המיפוי לבלוקים — והשורה הזו
-    מכריעה ביניהן. ``logging`` ולא אירוע של structlog, כדי שהשורה לא תידגם (``docs/logging_schema.rst``)."""
+    מכריעה ביניהן. ``logging`` ולא אירוע של structlog, כדי שהשורה לא תידגם (``docs/logging_schema.rst``).
+
+    ``locations`` חסר או שאינו רשימה — שורה שאומרת את זה, עם מספר השורות במסמך: גם תשובה כזו היא תשובה עם ``found``
+    אמת, והיא נכשלת אחר כך ב-``no_locations``. כך לכל תשובה שה-``found`` בה בוליאני יש בלוג שורה משלה (``"לא נמצא"``
+    נרשם ב-``parse_answer``)."""
     if not isinstance(raw, list):
+        logger.info("file ask: the model returned no list of locations in a document of %d lines", len(lines))
         return
     shown = []
     for item in raw[:LOGGED_LOCATIONS_MAX]:
