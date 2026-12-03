@@ -250,9 +250,11 @@
    * השורה בקובץ (מ-0) של נקודה בתצוגה — ``node`` ו-``offset`` כמו בתחילת ``Range`` — או ``null`` כשאי אפשר לדעת.
    *
    * הבלוק המסומן הקרוב שמכיל את הנקודה נותן את השורה הראשונה שלו, ומעברי השורה בבלוק לפני הנקודה נותנים כמה שורות
-   * אחריה. **בבלוק קוד** — מספר ה-``\n`` בטקסט: התוכן הוא שורות המקור כמו שהן. הסימון יושב שם על ה-``<code>``, והשורה
-   * הראשונה שלו היא שורת הגדר הפותחת, ולכן התוכן מתחיל שורה אחריה; הכותרת והכפתור שמעל הבלוק (``md-code-blocks.js``)
-   * יושבים מחוץ ל-``<code>``. **בכל בלוק אחר** — מספר ה-``<br>``: התצוגה מרנדרת עם ``breaks: true``, ולכן כל מעבר שורה
+   * אחריה. **בבלוק קוד** — מספר ה-``\n`` בטקסט: התוכן הוא שורות המקור כמו שהן. בבלוק עם גדרות (``fence``) הסימון יושב
+   * על ה-``<code>``, והשורה הראשונה שלו היא שורת הגדר הפותחת, ולכן התוכן מתחיל שורה אחריה. בבלוק מוזח (``code_block``,
+   * ארבעה רווחים) הסימון יושב על ה-``<pre>``, ואין שורת גדר: התוכן מתחיל בשורה הראשונה שלו (נבדק ב-14.1.0 עם
+   * ``md-source-lines-plugin.js``). הכותרת והכפתור שמעל הבלוק (``md-code-blocks.js``) יושבים מחוץ ל-``<pre>``.
+   * **בכל בלוק אחר** — מספר ה-``<br>``: התצוגה מרנדרת עם ``breaks: true``, ולכן כל מעבר שורה
    * בתוך טקסט הוא ``<br>``. לא ה-``\n`` שבטקסט — markdown-it כותב ``\n`` גם בין תאים בשורת טבלה ולפני תת-רשימה, בלי
    * מעבר שורה במקור (נבדק ב-14.1.0). השורה מתורגמת לשורות של הקובץ דרך ``lineMap``, כמו ב-:func:`rawRange`.
    */
@@ -265,9 +267,10 @@
     var before = el.ownerDocument.createRange();
     before.setStart(el, 0);
     before.setEnd(node, offset);
+    var fence = el.tagName === 'CODE' && el.parentElement && el.parentElement.tagName === 'PRE';
     var line;
-    if (el.tagName === 'CODE' && el.parentElement && el.parentElement.tagName === 'PRE') {
-      line = first + 1 + (before.toString().match(/\n/g) || []).length;
+    if (fence || el.tagName === 'PRE') {
+      line = first + (fence ? 1 : 0) + (before.toString().match(/\n/g) || []).length;
     } else {
       line = first + before.cloneContents().querySelectorAll('br').length;
     }

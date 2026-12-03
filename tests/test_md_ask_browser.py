@@ -637,6 +637,7 @@ def test_a_quote_with_a_different_character_falls_back_to_the_frame(site):
 
 #: אותה מחרוזת בכמה שורות של בלוק אחד: בלוק קוד (כמו ``npm ci`` בהערה ובפקודה של ``render.yaml``) — הבלוק כולו הוא
 #: ``<code>`` אחד — ופסקה של שתי שורות. ושורת טבלה שהציטוט בתא השני שלה: markdown-it כותב ``\n`` בין התאים.
+#: ובלוק קוד מוזח (ארבעה רווחים): הסימון שלו על ה-``<pre>`` ולא על ה-``<code>``, ואין לו שורת גדר.
 REPEATED_IN_BLOCKS_DOCUMENT = (
     "# אותה מחרוזת בכמה שורות\n"
     "\n"
@@ -652,6 +653,9 @@ REPEATED_IN_BLOCKS_DOCUMENT = (
     "| שלב | פקודה |\n"
     "|---|---|\n"
     "| בנייה | npm ci MARK-CELL |\n"
+    "\n"
+    "    # npm ci in an indented block\n"
+    "    npm ci  # MARK-INDENTED\n"
 )
 
 #: איפה מתחילה ההדגשה הפעילה: הטקסט של הצומת שבו היא מתחילה, השורה בתוך ה-``<code>`` (מספר ה-``\n`` לפניה) כשהיא
@@ -679,7 +683,8 @@ ACTIVE_QUOTE_JS = """() => {
     ("MARK-COMMAND", lambda found: found["codeLine"] == 1),
     ("MARK-SOFT", lambda found: "MARK-SOFT" in found["node"]),
     ("MARK-CELL", lambda found: found["row"] is not None and "MARK-CELL" in found["row"]),
-], ids=["code-block", "second-line-of-paragraph", "second-table-cell"])
+    ("MARK-INDENTED", lambda found: found["codeLine"] == 1),
+], ids=["code-block", "second-line-of-paragraph", "second-table-cell", "indented-code-block"])
 def test_a_quote_is_highlighted_only_on_the_lines_of_its_location(site, marker, check):
     """הציטוט מחופש בבלוק שלם, אבל מקום הוא טווח שורות. ``npm ci`` מופיע במסמך בכמה שורות של אותו בלוק, והמקום הוא
     שורה אחת: ההדגשה עליה, ולא על ההופעה הראשונה בבלוק. בשורת טבלה — גם כשהציטוט בתא השני, אחרי ``\n`` שאינו מעבר
