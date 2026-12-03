@@ -635,6 +635,76 @@ def test_a_quote_with_a_different_character_falls_back_to_the_frame(site):
     assert len(now["frames"]) == 1 and encloses(now["frames"][0], target(page, "MARK-INLINE"))
 
 
+#: אותה מחרוזת בכמה שורות של בלוק אחד: בלוק קוד (כמו ``npm ci`` בהערה ובפקודה של ``render.yaml``) — הבלוק כולו הוא
+#: ``<code>`` אחד — ופסקה של שתי שורות. ושורת טבלה שהציטוט בתא השני שלה: markdown-it כותב ``\n`` בין התאים.
+REPEATED_IN_BLOCKS_DOCUMENT = (
+    "# אותה מחרוזת בכמה שורות\n"
+    "\n"
+    "```yaml\n"
+    "# npm ci installs from the lockfile MARK-COMMENT\n"
+    "buildCommand: npm ci  # MARK-COMMAND\n"
+    "startCommand: npm start\n"
+    "```\n"
+    "\n"
+    "שורה ראשונה עם npm ci\n"
+    "שורה שנייה עם npm ci MARK-SOFT\n"
+    "\n"
+    "| שלב | פקודה |\n"
+    "|---|---|\n"
+    "| בנייה | npm ci MARK-CELL |\n"
+)
+
+#: איפה מתחילה ההדגשה הפעילה: הטקסט של הצומת שבו היא מתחילה, השורה בתוך ה-``<code>`` (מספר ה-``\n`` לפניה) כשהיא
+#: בבלוק קוד, והטקסט של שורת הטבלה כשהיא בטבלה.
+ACTIVE_QUOTE_JS = """() => {
+  const ranges = CSS.highlights.get('md-ask-quote-active');
+  if (!ranges) return null;
+  const [range] = [...ranges];
+  const parent = range.startContainer.parentElement;
+  const code = parent.closest('code');
+  let codeLine = null;
+  if (code) {
+    const before = document.createRange();
+    before.setStart(code, 0);
+    before.setEnd(range.startContainer, range.startOffset);
+    codeLine = (before.toString().match(/\\n/g) || []).length;
+  }
+  const row = parent.closest('tr');
+  return {text: range.toString(), node: range.startContainer.textContent, codeLine,
+          row: row ? row.textContent : null};
+}"""
+
+
+@pytest.mark.parametrize("marker, check", [
+    ("MARK-COMMAND", lambda found: found["codeLine"] == 1),
+    ("MARK-SOFT", lambda found: "MARK-SOFT" in found["node"]),
+    ("MARK-CELL", lambda found: found["row"] is not None and "MARK-CELL" in found["row"]),
+], ids=["code-block", "second-line-of-paragraph", "second-table-cell"])
+def test_a_quote_is_highlighted_only_on_the_lines_of_its_location(site, marker, check):
+    """הציטוט מחופש בבלוק שלם, אבל מקום הוא טווח שורות. ``npm ci`` מופיע במסמך בכמה שורות של אותו בלוק, והמקום הוא
+    שורה אחת: ההדגשה עליה, ולא על ההופעה הראשונה בבלוק. בשורת טבלה — גם כשהציטוט בתא השני, אחרי ``\n`` שאינו מעבר
+    שורה במקור."""
+    page = site.open(REPEATED_IN_BLOCKS_DOCUMENT)
+    site.answer = locations((marker, "npm ci"))
+    ask(page)
+    answered(page)
+
+    found = page.evaluate(ACTIVE_QUOTE_JS)
+    assert found and found["text"] == "npm ci" and check(found), found
+    assert state(page)["frames"] == []
+
+
+def test_a_quote_that_appears_only_outside_the_lines_of_its_location_falls_back_to_the_frame(site):
+    """הציטוט מופיע בבלוק הקוד, אבל רק בשורה אחרת משורת המקום: זה לא הציטוט, והמקום מסומן במסגרת."""
+    page = site.open(REPEATED_IN_BLOCKS_DOCUMENT)
+    site.answer = locations(("MARK-COMMAND", "installs from the lockfile"))
+    ask(page)
+    answered(page)
+
+    now = state(page)
+    assert now["active"] == [] and len(now["frames"]) == 1, now
+
+
 def test_a_browser_without_css_highlights_gets_the_frame_without_an_error(site):
     page = site.open(init_script="delete window.Highlight; if (window.CSS) { try { delete CSS.highlights; } catch (e) {} "
                                  "Object.defineProperty(CSS, 'highlights', {value: undefined}); }")

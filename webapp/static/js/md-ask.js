@@ -247,17 +247,55 @@
   }
 
   /**
-   * ה-``Range`` של הציטוט בתוך הבלוקים של המקום, או ``null``. קודם הטקסט המרונדר, ואחריו הציטוט כמו שהוא — בבלוק קוד
-   * סימני המארקדאון הם טקסט, והרינדור היה הופך אותם לעיצוב. ההתאמה היא של ``TextHighlight.rangesWithin``: אותם רצפים
-   * ואותם כללים כמו החיפוש המילולי, כולל ציטוט שחוצה ``<code>``, ``<strong>`` או ``<bdi>``. כשיש כמה מופעים — הראשון.
+   * השורה בקובץ (מ-0) של נקודה בתצוגה — ``node`` ו-``offset`` כמו בתחילת ``Range`` — או ``null`` כשאי אפשר לדעת.
+   *
+   * הבלוק המסומן הקרוב שמכיל את הנקודה נותן את השורה הראשונה שלו, ומעברי השורה בבלוק לפני הנקודה נותנים כמה שורות
+   * אחריה. **בבלוק קוד** — מספר ה-``\n`` בטקסט: התוכן הוא שורות המקור כמו שהן. הסימון יושב שם על ה-``<code>``, והשורה
+   * הראשונה שלו היא שורת הגדר הפותחת, ולכן התוכן מתחיל שורה אחריה; הכותרת והכפתור שמעל הבלוק (``md-code-blocks.js``)
+   * יושבים מחוץ ל-``<code>``. **בכל בלוק אחר** — מספר ה-``<br>``: התצוגה מרנדרת עם ``breaks: true``, ולכן כל מעבר שורה
+   * בתוך טקסט הוא ``<br>``. לא ה-``\n`` שבטקסט — markdown-it כותב ``\n`` גם בין תאים בשורת טבלה ולפני תת-רשימה, בלי
+   * מעבר שורה במקור (נבדק ב-14.1.0). השורה מתורגמת לשורות של הקובץ דרך ``lineMap``, כמו ב-:func:`rawRange`.
    */
-  function findQuote(quote, roots, highlighter, md, doc) {
+  function sourceLineAt(node, offset, container, lineMap) {
+    var start = node.nodeType === 1 ? node : node.parentElement;
+    var el = start && start.closest('[data-source-line]');
+    if (!el || !container.contains(el)) return null;
+    var first = parseInt(el.getAttribute('data-source-line'), 10);
+    if (!isFinite(first) || first < 0) return null;
+    var before = el.ownerDocument.createRange();
+    before.setStart(el, 0);
+    before.setEnd(node, offset);
+    var line;
+    if (el.tagName === 'CODE' && el.parentElement && el.parentElement.tagName === 'PRE') {
+      line = first + 1 + (before.toString().match(/\n/g) || []).length;
+    } else {
+      line = first + before.cloneContents().querySelectorAll('br').length;
+    }
+    if (!lineMap) return line;
+    return typeof lineMap[line] === 'number' ? lineMap[line] : null;
+  }
+
+  /**
+   * ה-``Range`` של הציטוט בשורות של המקום, או ``null``. קודם הטקסט המרונדר, ואחריו הציטוט כמו שהוא — בבלוק קוד סימני
+   * המארקדאון הם טקסט, והרינדור היה הופך אותם לעיצוב. ההתאמה היא של ``TextHighlight.rangesWithin``: אותם רצפים ואותם
+   * כללים כמו החיפוש המילולי, כולל ציטוט שחוצה ``<code>``, ``<strong>`` או ``<bdi>``.
+   *
+   * **רק הופעה שמתחילה בשורות של המקום** (:func:`sourceLineAt`): בלוק אחד יכול לכסות הרבה שורות — בלוק קוד שלם הוא
+   * ``<code>`` אחד — ואותה מחרוזת יכולה להופיע בו גם בשורה אחרת, כמו ``npm ci`` בהערה ובפקודה. הופעה מחוץ לשורות
+   * אינה הציטוט, ובלי הופעה בתוכן המקום מסומן במסגרת. כשיש כמה הופעות בשורות — הראשונה.
+   */
+  function findQuote(quote, roots, highlighter, md, doc, location, container, lineMap) {
+    var from = location.start - 1;
+    var to = location.end - 1;
     var candidates = [renderedText(quote, md, doc), quote];
     for (var c = 0; c < candidates.length; c += 1) {
       if (!candidates[c] || (c > 0 && candidates[c] === candidates[0])) continue;
       for (var r = 0; r < roots.length; r += 1) {
         var ranges = highlighter.rangesWithin(roots[r], candidates[c]);
-        if (ranges.length) return ranges[0];
+        for (var k = 0; k < ranges.length; k += 1) {
+          var line = sourceLineAt(ranges[k].startContainer, ranges[k].startOffset, container, lineMap);
+          if (line !== null && line >= from && line <= to) return ranges[k];
+        }
       }
     }
     return null;
@@ -470,7 +508,8 @@
       for (var k = 0; k < items.length; k += 1) {
         var item = items[k];
         if (canHighlight && typeof item.loc.quote === 'string' && item.loc.quote) {
-          item.range = findQuote(item.loc.quote, topmost(item.picked, container), highlighter, opts.md, doc);
+          item.range = findQuote(item.loc.quote, topmost(item.picked, container), highlighter, opts.md, doc,
+            item.loc, container, lineMap);
         }
         if (!item.range) {
           item.frame = doc.createElement('div');
