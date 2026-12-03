@@ -100,22 +100,34 @@ def call_model(
     deadline_seconds: float,
     logger: logging.Logger,
     label: str,
+    reasoning_effort: Optional[str] = None,
 ) -> object:
     """תוכן התשובה של המודל (``None`` כשאין בה בחירה), או :class:`ModelCallFailed`. חריגה שאינה של ה-SDK — באג — עולה
     כמו שהיא.
 
-    הפרמטרים הם ``model`` ו-``messages`` בלבד: רק הם מופיעים בכל הדוגמאות של ``chat.completions.create`` בעמוד התאימות
-    ל-OpenAI של Gemini (https://aistudio.google.com/docs/openai, נקרא 28.11.2026). ``max_completion_tokens`` ו-
-    ``response_format`` לא מופיעים שם, ואורך התשובה מוגבל ממילא על ידי התקרה. ``logger`` ו-``label`` הם של הצרכן,
-    כדי שהלוג יגיד איזה פיצ'ר נכשל (``docs extract: ...``).
+    הפרמטרים הם ``model`` ו-``messages``: הם מופיעים בכל הדוגמאות של ``chat.completions.create`` בעמוד התאימות ל-OpenAI
+    של Gemini (https://aistudio.google.com/docs/openai, נקרא 28.11.2026). ``max_completion_tokens`` ו-``response_format``
+    לא מופיעים שם, ואורך התשובה מוגבל ממילא על ידי התקרה. ``logger`` ו-``label`` הם של הצרכן, כדי שהלוג יגיד איזה פיצ'ר
+    נכשל (``docs extract: ...``).
+
+    **``reasoning_effort``** — רמת החשיבה, ונשלח רק כשהצרכן מעביר אותו (``FILE_ASK_REASONING_EFFORT`` של "שאל את
+    המסמך"); בלעדיו הבקשה בלי הפרמטר, והמודל עובד בברירת המחדל שלו. עובר כמו שהוא, בלי רשימה של ערכים: הרמות הנתמכות
+    שונות בין מודלים, וערך שהמודל אינו תומך בו חוזר כשגיאה של הספק — כמו כל כשל אחר כאן. מקורות: הפרמטר ב-
+    ``Completions.create`` של openai 3.36.1 (``openai/resources/chat/completions/completions.py``, נכנס לגוף הבקשה בשם
+    ``reasoning_effort``; הטיפוס ``Literal`` הוא רמז לבודק טיפוסים, ולא נבדק בזמן ריצה); ובעמוד התאימות של Gemini
+    (נקרא 3.12.2026) — הוא ממופה ל-``thinking_level`` / ``thinking_budget``, *"so they can't be used at the same time"*,
+    ולכן ``thinking_level`` עצמו לא נשלח מכאן.
     """
     import openai
 
+    params: Dict[str, Any] = {"model": endpoint.model, "messages": messages}
+    if reasoning_effort is not None:
+        params["reasoning_effort"] = reasoning_effort
     timer = gevent.Timeout(deadline_seconds)
     timer.start()
     try:
         with client_factory(endpoint) as client:
-            response = client.chat.completions.create(model=endpoint.model, messages=messages)
+            response = client.chat.completions.create(**params)
     except gevent.Timeout as fired:
         # ``Timeout`` הוא ``BaseException``, ולכן ה-SDK לא תופס אותו בדרך (``request`` ב-``openai/_base_client.py``
         # תופס רק את החריגות של הרשת ושל ה-SDK). ייתכן שזו תקרה של מי שקרא לנו, ואז היא לא שלנו להשתיק.
