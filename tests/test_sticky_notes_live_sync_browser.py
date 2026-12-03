@@ -2680,7 +2680,7 @@ def test_in_a_phone_sized_note_the_draft_bar_scrolls_inside_itself_and_is_not_cu
 # ---------- הדפדפן מחזיר ערכים לשדות — והם אינם הופכים לעריכה ----------
 #
 # **מה קרה.** ב-3.12.2026 פתקים בלוח קיבלו גוף של פתקים אחרים. כרומיום, בחזרה לעמוד דרך ההיסטוריה ובשחזור לשוניות, מחזיר
-# לתיבות טקסט בלי ``name`` את הערכים שהיו בהן לפי הסדר שלהן במסמך, בלי אירוע ``input`` (``tests/test_browser_form_restore.py``
+# לתיבות טקסט בלי ``name`` את הערכים שהיו בהן לפי הסדר שלהן במסמך, בלי אירוע ``input`` (``tests/test_form_restore_browser.py``
 # מודד את זה בלי הקוד של הפתקים). סדר הפתקים בעמוד תלוי במצב: ``loadNotes`` משאיר במקומו פתק שנגעו בו; חלונית שרשור פתוחה
 # מוסיפה תיבה ריקה; והקאש, שממנו העמוד מצויר לפני שהרשימה מגיעה, משותף ללשוניות ויכול להיכתב בסדר של לשונית אחרת. הקוד
 # ראה בתיבה ששונה מהבסיס עריכה של המשתמש: הפתק לא נבנה מחדש מהשרת, בהסתרת הלשונית נכתבה ממנו טיוטה, והטעינה הבאה שמרה
@@ -2700,9 +2700,13 @@ NOTE_BODIES_JS = f"""() => Object.fromEntries(Array.from(document.querySelectorA
     [n.dataset.noteId, ({SHOWN_JS})(n.querySelector('.sticky-note-content'))]))"""
 CACHE_ORDER_JS = """(board) => { const raw = localStorage.getItem('sticky-notes:board:' + board);
     return raw ? JSON.parse(raw).notes.map((n) => String(n.id)[0]).join('') : null; }"""
+#: כל הטיוטות שבאחסון, לפי מזהה הפתק — **רשימה** לכל פתק. לפתק יכולה להיות יותר מטיוטה אחת (המפתח נושא גם מזהה של
+#: הטיוטה, וכל לשונית שכתבה מוסיפה משלה), ומיפוי של גוף אחד לכל פתק היה מסתיר את כל השאר.
 ALL_DRAFTS_JS = """() => { const out = {};
     for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i);
-      if (k.startsWith('sticky-notes:held-draft:')) out[k.split(':')[2]] = JSON.parse(localStorage.getItem(k)).local.content; }
+      if (!k.startsWith('sticky-notes:held-draft:')) continue;
+      const id = k.split(':')[2];
+      (out[id] = out[id] || []).push(JSON.parse(localStorage.getItem(k)).local.content); }
     return out; }"""
 #: השדות של הפתק נבנים **בלי** ``name`` — כמו עד דצמבר 2026. כך כרומיום מחזיר להם ערכים לפי המיקום בעמוד, והבדיקה רואה
 #: מה הקוד עושה כשפתק מקבל ערך של פתק אחר.
@@ -2797,6 +2801,11 @@ def _foreign(texts, expected):
     return {nid: body for nid, body in texts.items() if body != expected[nid]}
 
 
+def _foreign_drafts(drafts, expected):
+    """מתוך ``{מזהה פתק: [הגוף של כל טיוטה שלו]}`` (``ALL_DRAFTS_JS``) — רק הטיוטות שהגוף שלהן אינו הגוף של אותו פתק."""
+    return {nid: bad for nid, bodies in drafts.items() if (bad := [body for body in bodies if body != expected[nid]])}
+
+
 @pytest.mark.parametrize("with_draft", [False, True], ids=["בלי טיוטה", "עם טיוטה לפתק 6"])
 @pytest.mark.parametrize("restorable", [False, True], ids=["השדות כמו שהקוד בונה אותם", "שדות בלי name"])
 def test_coming_back_to_the_board_moves_no_text_between_notes(browser, client, restorable, with_draft):
@@ -2841,7 +2850,8 @@ def test_coming_back_to_the_board_moves_no_text_between_notes(browser, client, r
     wrong = [bad for bad in (_foreign(req, expected) for req in sent) if bad]
     assert not wrong, f"שמירה נשאה גוף שאינו של הפתק: {wrong}"
     assert server == expected
-    assert not _foreign(drafts, expected), f"טיוטה באחסון מחזיקה גוף שאינו של הפתק: {_foreign(drafts, expected)}"
+    assert not _foreign_drafts(drafts, expected), \
+        f"טיוטה באחסון מחזיקה גוף שאינו של הפתק: {_foreign_drafts(drafts, expected)}"
     assert bars == 0, "הטעינה הבאה מציעה טיוטה"
     assert before_list == expected, "אחרי החזרה לעמוד, לפני שהרשימה הגיעה"
     assert after_list == expected, "אחרי שהרשימה הגיעה"
@@ -2927,5 +2937,56 @@ def test_text_that_reaches_a_field_in_edit_without_input_is_not_saved_with_the_n
     assert sent == [own[field] + "!"], f"נשלח ערך שאינו ההקלדה על הפתק: {sent}"
     assert lp.doc(N1)[field] == own[field] + "!"
     assert _set_back_warnings(lp), "בקרה: הערך הזר לא הוחזר — הבדיקה לא בדקה את מה שהתכוונה"
+    assert not lp.errors, lp.errors
+    lp.close()
+
+
+# --- הקלדה במקלדת שמרכיבה טקסט (IME) ---------------------------------------------------------------------------------
+#
+# מקלדת וירטואלית, כמו כל מקלדת של טאבלט, אינה שולחת תו אחרי תו: היא מחזיקה בשדה "טקסט בהרכבה" ומחליפה אותו עד שהוא
+# מאושר. השמה של קוד העמוד לשדה באמצע הייתה שוברת את ההרכבה. ``_localFields`` קורא ל-``_healFields`` בכל קריאה, ולכן
+# מה שנבדק כאן הוא ש-``heal`` אינו כותב לשדה כשאין מה להחזיר — גם באמצע הרכבה, כשהערך בשדה משתנה בלי שהוא "סופי".
+# ``Input.imeSetComposition`` של CDP מגיע ב-Blink לאותו מקום שאליו מגיעה מקלדת של אנדרואיד
+# (``InputMethodController::SetComposition``). **מה שלא נבדק:** מקלדת אמיתית במכשיר.
+
+#: סופר כל השמה לערך של תיבת תוכן של פתק דרך התכונה של הדפדפן — מה ש-``heal`` עושה כשהוא מחזיר ערך. נרשם לפני הסקריפטים
+#: של העמוד, ולכן העוקב (``trackFieldValue``) עוטף את התכונה הסופרת.
+COUNT_FIELD_WRITES_JS = """(() => { const d = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+    window.__fieldWrites = 0;
+    Object.defineProperty(HTMLTextAreaElement.prototype, 'value', { configurable: true, enumerable: d.enumerable,
+      get() { return d.get.call(this); },
+      set(v) { if (this.classList.contains('sticky-note-content')) window.__fieldWrites += 1; d.set.call(this, v); } }); })()"""
+
+
+def test_reading_the_note_during_an_ime_composition_writes_nothing_to_the_field(browser, client):
+    """באמצע הרכבה, כל מי ששואל "מה במסך" — ההכרעות של המנהל, ההחזרה של ``pageshow``, וסבב דגימה שלם — אינו כותב לתיבה,
+    וההרכבה נמשכת: העדכון הבא של המקלדת מחליף את הטקסט שבהרכבה ולא נוסף אחריו, ומה שאושר נשמר."""
+    own = "גוף סינתטי"
+    client.db.sticky_notes.docs.append(_doc(N1, own))
+    lp = LivePage(browser, client, BOARD_MANAGER, before_goto=lambda page: page.add_init_script(COUNT_FIELD_WRITES_JS))
+    lp.wait_note(N1)
+    box = lp.sel(N1, ".sticky-note-content")
+    lp.page.click(box)
+    lp.page.wait_for_function("(id) => window.__mgr.notes.get(id).editing === true", arg=N1)
+    lp.page.keyboard.press("Control+End")
+    lp.page.evaluate("""(sel) => { window.__composing = [];
+        document.querySelector(sel).addEventListener('input', (ev) => window.__composing.push(ev.isComposing)); }""", box)
+    cdp = lp.page.context.new_cdp_session(lp.page)
+    try:
+        cdp.send("Input.imeSetComposition", {"text": "של", "selectionStart": 2, "selectionEnd": 2})
+        assert lp.page.eval_on_selector(box, SHOWN_JS) == own + "של", "בקרה: הטקסט שבהרכבה נמצא בתיבה"
+        writes = lp.page.evaluate("() => window.__fieldWrites")
+        lp.page.evaluate("""(id) => { const m = window.__mgr, e = m.notes.get(id);
+            m._localFields(e); m._dirtyFields(e); m._isTouched(e); m._healAllFields(); }""", N1)
+        lp.poll_now()
+        assert lp.page.evaluate("() => window.__fieldWrites") == writes, "הקוד כתב לתיבה באמצע הרכבה"
+        cdp.send("Input.imeSetComposition", {"text": "שלום", "selectionStart": 4, "selectionEnd": 4})
+        assert lp.page.eval_on_selector(box, SHOWN_JS) == own + "שלום", "ההרכבה נשברה: הטקסט החדש נוסף במקום להחליף"
+        cdp.send("Input.insertText", {"text": "שלום"})
+    finally:
+        cdp.detach()
+    lp.wait_saved(N1, own + "שלום")
+    assert lp.page.evaluate("() => window.__composing").count(True) >= 2, "בקרה: המקלדת ירתה input של הרכבה בכל עדכון"
+    assert not _set_back_warnings(lp), _set_back_warnings(lp)
     assert not lp.errors, lp.errors
     lp.close()

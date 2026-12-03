@@ -704,7 +704,7 @@
   // **למה זה קיים.** ב-3.12.2026 פתקים קיבלו גוף של פתקים אחרים. כרומיום, בחזרה לעמוד דרך ההיסטוריה ובשחזור לשוניות,
   // מחזיר לשדות טופס את מה שהיה בהם — ולתיבות בלי ``name`` הוא מחזיר **לפי הסדר שלהן במסמך**, בלי אירוע ``input``
   // (``FormController::RestoreAllControlsInDocumentOrder`` ב-``form_controller.cc`` של Blink, ``chromium/chromium@d110e6c0``;
-  // נמדד ב-``tests/test_browser_form_restore.py``). הסדר של הפתקים בעמוד תלוי במצב: ``loadNotes`` משאיר במקומו פתק
+  // נמדד ב-``tests/test_form_restore_browser.py``). הסדר של הפתקים בעמוד תלוי במצב: ``loadNotes`` משאיר במקומו פתק
   // שנגעו בו, חלונית שרשור פתוחה מוסיפה תיבה ריקה, והקאש שממנו העמוד מצויר יכול להיכתב בסדר של לשונית אחרת
   // (``_afterRemoteApplied``) — ולכן הערכים נחתו בפתקים אחרים. הקוד ראה "התיבה שונה מהבסיס" והתייחס לזה כעריכה של
   // המשתמש: הפתק לא נבנה מחדש מהשרת, בהסתרה נכתבה ממנו טיוטה, והטעינה הבאה שמרה אותה. השחזור, בכרומיום ומול השרת —
@@ -759,14 +759,16 @@
    * כתיבה של הדפדפן עצמו לערך הפנימי (החזרת טופס) אינה עוברת בתכונה שעל האלמנט ואינה יורה ``input`` — ולכן אחריה
    * ``drifted()`` אמת, קוד של העמוד ממשיך לקרוא את הערך המוכר, ו-``heal()`` מחזיר אותו גם לשדה.
    *
-   * **אלמנט בלי תכונת ``value`` של אב-טיפוס אינו נעטף.** זה אובייקט דמה של בדיקה ישנה: אין בו ערוץ שעוקף את העמוד,
-   * ולכן אין מה לזהות — והוא נשאר בדיוק כמו שהוא. בדפדפן התכונה קיימת תמיד (``HTMLTextAreaElement``, ``HTMLInputElement``).
+   * **אלמנט בלי תכונת ``value`` של אב-טיפוס, עם קריאה והשמה, אינו נעטף — וזה נרשם ב-console.** בדפדפן התכונה קיימת
+   * על ``HTMLTextAreaElement`` ועל ``HTMLInputElement``, ולכן מי שמגיע לכאן הוא אובייקט דמה של בדיקה (אין בו ערוץ שעוקף את
+   * העמוד, ואין מה לזהות), או סביבה שבה השכבה הזו אינה פועלת לשדה. האזהרה היא כדי שהמקרה השני לא יעבור בשקט.
    */
   function trackFieldValue(el){
     const existing = FIELD_VALUES.get(el);
     if (existing) return existing;
     const native = nativeValueAccessor(el);
     if (!native) {
+      console.warn('sticky note: this field has no value accessor to wrap, so a value that reaches it without input is not detected');
       const untouched = { known: () => el.value, drifted: () => false, heal: () => false };
       FIELD_VALUES.set(el, untouched);
       return untouched;

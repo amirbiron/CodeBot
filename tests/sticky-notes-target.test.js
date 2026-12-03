@@ -9347,7 +9347,7 @@ function boardLoadedFromCache(cached, server, target = { board: 'rf' }) {
 
 check('שדה של פתק: נושא name ייחודי לפי מזהה הפתק, ובלי autocomplete="off" — התוכן, השם, ותיבת התגובה בשרשור', async () => {
   // עם ``name`` ייחודי הדפדפן מחזיר ערך רק לשדה של אותו פתק, ולא לפי המיקום בעמוד — נמדד בכרומיום ב-
-  // ``tests/test_browser_form_restore.py``. כאן נעול שהשדות באמת נושאים אותו.
+  // ``tests/test_form_restore_browser.py``. כאן נעול שהשדות באמת נושאים אותו.
   // **ושאינם נושאים ``autocomplete="off"``:** בכרום לאנדרואיד הוא מסמן למקלדת לא להציע מילים. ההסבר והמקורות — בהערה
   // שמעל ``FIELD_VALUES`` ב-``webapp/static/js/sticky-notes.js``. מי שרוצה להוסיף אותו כהגנה נוספת — זה המחיר.
   const page = boardLoadedFromCache([rfNote(RF.a), rfNote(RF.b)]);
@@ -9478,6 +9478,55 @@ check('שדה של פתק: קוד שקורא את השדה ישירות מקבל
     page.m._undoLastChange(entry.el);
     eq(onScreen(box), '- [ ] משימה', 'הביטול מחזיר לתיבה את הגוף של הפתק');
   } finally { stopSaveTimers(page.m); await page.m.destroy(); }
+});
+
+check('שדה של פתק: כשאין מה להחזיר, שום קריאה של "מה במסך" אינה כותבת לשדה — גם לא באמצע הקלדה', async () => {
+  // ``_localFields`` קורא ל-``_healFields`` בכל קריאה. השמה לשדה באמצע הקלדה במקלדת שמרכיבה טקסט (כל מקלדת של טאבלט)
+  // שוברת את ההרכבה, ולכן ``heal`` כותב רק כשהשדה מחזיק ערך אחר מהמוכר. הסופר כאן הוא על הערך הפנימי של השדה עצמו.
+  // אותו דבר בכרומיום, עם הרכבה אמיתית — ``test_reading_the_note_during_an_ime_composition_writes_nothing_to_the_field``.
+  const page = boardLoadedFromCache([rfNote(RF.a)]);
+  try {
+    await page.release();
+    const entry = page.m.notes.get(RF.a);
+    const box = page.content(RF.a);
+    let writes = 0;
+    let inner = box._value;
+    Object.defineProperty(box, '_value', { configurable: true, get: () => inner, set: (v) => { writes += 1; inner = v; } });
+    const readEverything = () => {
+      page.m._localFields(entry); page.m._dirtyFields(entry); page.m._isTouched(entry);
+      page.m._healAllFields(); page.m._syncTaskView(entry.el, { editing: true });
+    };
+    readEverything();
+    eq(writes, 0, 'בלי שינוי בשדה, שום קריאה אינה כותבת אליו');
+    userAppends(box, 'ש');
+    const typed = writes;
+    readEverything();
+    eq(writes, typed, 'וגם לא אחרי הקלדה: מה שהוקלד הוא הערך המוכר');
+    browserWrites(box, 'גוף של פתק אחר');
+    const foreign = writes;
+    page.m._localFields(entry);
+    eq(writes, foreign + 1, 'בקרה: כשהשדה מחזיק ערך אחר, ההחזרה כן כותבת — פעם אחת');
+    eq(onScreen(box), 'גוף אש', 'ומחזירה את מה שהוקלד');
+  } finally { stopSaveTimers(page.m); await page.m.destroy(); }
+});
+
+check('שדה בלי תכונת value לעטוף: המעקב אינו פועל עליו, והמקרה נרשם ב-console ואינו עובר בשקט', async () => {
+  // בדפדפן לכל תיבה ולכל שדה קלט יש תכונת ``value`` על אב-הטיפוס. אובייקט בלי תכונה כזו (דמה של בדיקה, או סביבה פגומה)
+  // נשאר כמו שהוא — ומי שמסתכל ב-console רואה שהשכבה כבויה לשדה הזה.
+  const env = archiveSandbox();
+  const warns = [];
+  env.sb.console = Object.assign(Object.create(console), { warn: (...a) => warns.push(a.join(' ')) });
+  const { m, el } = await openArchive(env, { id: RF.a, content: 'גוף א', updated_at: 'T0', archived_at: '2026-11-28T10:00:00+00:00' });
+  try {
+    const plain = { value: 'ערך', addEventListener() {} };
+    m._trackNoteField(el, plain);
+    eq(warns.filter((w) => w.includes('no value accessor to wrap')).length, 1, 'נרשמה אזהרה אחת');
+    plain.value = 'ערך אחר';
+    eq(plain.value, 'ערך אחר', 'והאובייקט ממשיך לעבוד כמו קודם');
+    const before = warns.length;
+    m._healFields(el);
+    eq(warns.length, before, 'ושדות אמיתיים של הפתק אינם מושפעים');
+  } finally { stopSaveTimers(m); await m.destroy(); }
 });
 
 for (const [name, cls, enter, pendingKey, own, foreign] of [
