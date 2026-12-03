@@ -201,6 +201,15 @@ def test_the_instructions_say_what_the_plan_asks_of_them():
     assert "JSON בלבד" in prompt
 
 
+def test_the_instructions_ask_for_every_answering_location_and_for_the_table_row():
+    """שני העדכונים אחרי הבדיקה על מסמך אמיתי (3.12.2026): שאלה ביחיד עדיין מקבלת את כל המקומות שעונים — בלי להוריד
+    את הרף, ומקום אחד רק כשמבקשים במפורש; ובטבלה — השורה שעונה, לא שורת הכותרת ולא הטבלה כולה."""
+    prompt = svc.SYSTEM_PROMPT
+    assert "גם כשהשאלה מנוסחת ביחיד" in prompt and f"עד {svc.MAX_LOCATIONS}, ולא רק את הראשון" in prompt
+    assert "הרף לא יורד" in prompt and "ממקור אחר" in prompt and '("המקום הכי מתאים") — החזר אחד' in prompt
+    assert "החזר את השורה בטבלה שעונה על השאלה — לא את שורת הכותרת של הטבלה, ולא את הטבלה כולה" in prompt
+
+
 def test_the_numbers_the_model_sees_are_the_numbers_it_returns(world):
     """מודל שמעתיק את המספר שליד השורה מקבל בדיוק את השורה בקובץ: ``source_lines(text)[n - 1]``."""
     world.text = "שורה\r\nעוד\rשלישית\nיעד כאן\n"
@@ -289,6 +298,52 @@ def test_more_than_five_locations_keep_the_first_five_and_say_so_in_the_log(worl
 
     assert result["locations"] == [{"start": n, "end": n} for n in range(1, svc.MAX_LOCATIONS + 1)]
     assert f"the model returned 7 locations; the first {svc.MAX_LOCATIONS} are kept" in caplog.text
+
+
+def _range_lines(caplog):
+    return [r.getMessage() for r in caplog.records
+            if r.name == svc.__name__ and r.levelno == logging.INFO and "the model " in r.getMessage()]
+
+
+def test_every_answer_logs_the_ranges_the_model_returned_as_numbers_only(world, caplog):
+    """בכל תשובה — שורה אחת בלוג עם הטווחים כמו שהמודל החזיר אותם, לפני הבדיקה: מקום שנזרק אחר כך (מחוץ לקובץ, ``true``
+    במקום מספר, לא אובייקט) מופיע גם הוא, וכל מה שאינו מספר שלם הוא ``?``. בלי הציטוט ובלי השאלה. ובשורה ``INFO`` של
+    ``logging`` — לא אירוע של structlog, שנדגם (``docs/logging_schema.rst``)."""
+    quote = "ציטוט-שלא-נרשם-321"
+    world.text = "\n".join(f"שורה {n} {quote}" for n in range(1, 11))
+    world.llm.content = json.dumps({"found": True, "locations": [
+        {"start": 3, "end": 4, "quote": quote}, {"start": 9, "end": 99}, {"start": True, "end": "5"}, "שורה 7",
+        {"start": 10 ** 40, "end": 2}]})
+
+    with caplog.at_level(logging.INFO, logger=svc.__name__):
+        world.ask(question="שאלה-שלא-נרשמת-654")
+
+    assert _range_lines(caplog) == [
+        "file ask: the model returned 5 locations in a document of 10 lines: 3-4, 9-99, ?-?, ?, ?-2"]
+    assert quote not in caplog.text and "שאלה-שלא-נרשמת-654" not in caplog.text and "שורה 7" not in caplog.text
+
+
+def test_a_not_found_answer_is_logged_too(world, caplog):
+    world.llm.content = '{"found": false}'
+
+    with caplog.at_level(logging.INFO, logger=svc.__name__):
+        world.ask()
+
+    assert _range_lines(caplog) == [
+        f"file ask: the model answered not found in a document of {len(svc.source_lines(DOCUMENT))} lines"]
+
+
+def test_a_long_list_of_locations_is_logged_up_to_the_ceiling(world, caplog):
+    world.text = "\n".join(f"שורה {n}" for n in range(1, 31))
+    world.llm.content = json.dumps({"found": True, "locations": [{"start": n, "end": n} for n in range(1, 26)]})
+
+    with caplog.at_level(logging.INFO, logger=svc.__name__):
+        world.ask()
+
+    [line] = _range_lines(caplog)
+    shown = line.split(": ", 2)[2]
+    assert line.startswith("file ask: the model returned 25 locations in a document of 30 lines: ")
+    assert shown.endswith(" …") and shown.count("-") == svc.LOGGED_LOCATIONS_MAX
 
 
 def test_a_location_returned_twice_is_kept_once(world):

@@ -22,7 +22,10 @@
  * לשורות של הקובץ דרך אותה מפה שהתצוגה החיה מעבירה לתוסף (``lineMap`` של ``extractExplicitAnchors``, :func:`lineMapFor`).
  *
  * **הסימון.** מסגרת מקווקוות אחת סביב כל מקום — אלמנט אחד שממוקם מעל הבלוקים, והמדידה המשותפת לתצוגת הפתק בתוך
- * Claude (``utils/mark-frame.js``). כל המקומות מסומנים, והפעיל בולט: אותו קו, עבה יותר ובשקיפות מלאה. ציטוט בתוך שורה
+ * Claude (``utils/mark-frame.js``). **המסגרת קשורה למקום שהיא מסמנת:** היא יושבת בעוגן משלה, מיד אחרי הבלוק העליון
+ * הראשון של המקום, ולכן זזה איתו, ותוכן שמעל המקום או מתחתיו לא משנה את המיקום שלה. היא נמדדת מחדש רק כשהבלוקים
+ * העליונים של המקום משנים גודל, ונמדדת רק כשהם עומדים — לא באמצע אנימציה (:func:`settled`). מקום שהוא חלק מבלוק
+ * קוד מקבל מסגרת סביב השורות שלו בלבד (:func:`codeLines`). כל המקומות מסומנים, והפעיל בולט: אותו קו, עבה יותר ובשקיפות מלאה. ציטוט בתוך שורה
  * מסומן ב-CSS Custom Highlight API (``CSS.highlights``) — מילוי מלא בפעיל וקו תחתון בשאר — והמסגרת מוצגת רק כשהציטוט לא
  * נמצא. דפדפן בלי ``CSS.highlights`` מקבל מסגרת, בלי שגיאה. הגוון הוא הזוג של המארקר בפתקים (``--sticky-mark-*``,
  * ``sticky-md-render.css``), והעיצוב ב-``css/md-ask.css``.
@@ -49,6 +52,17 @@
 
   /** כמה פיקסלים מתחת לסרגל הצמוד נוחת ראש המקום — כמו ``scroll-margin-top`` של הכותרות בתצוגה. */
   var REVEAL_GAP_PX = 8;
+
+  /**
+   * אנימציה שנשאר לה יותר מזה (באלפיות שנייה) אינה כניסה של בלוק אלא קישוט, והמדידה לא מחכה לה (:func:`settled`).
+   * הכניסות בעמוד קצרות ממנה בהרבה: ``fadeIn`` על ``#md-content > *`` ועל ``#md-content pre`` (``md_preview.html`` —
+   * ובפועל זו של ``bookmarks.css``, שנטענת אחריה באותו שם), ו-``slideDown`` על ``.details-content``
+   * (``markdown-enhanced.css``).
+   */
+  var SETTLE_MAX_MS = 2000;
+
+  /** כמה סבבים של המתנה לכל היותר: אנימציה שמתחילה כשהקודמת נגמרה לא מחזיקה את המדידה בלי סוף. */
+  var SETTLE_ROUNDS = 4;
 
   var NOT_FOUND_TEXT = 'לא נמצא';
   var NOT_FOUND_DETAIL = 'לא נמצא במסמך מקום שעונה על השאלה.';
@@ -141,8 +155,45 @@
     return segments;
   }
 
+  /** האם ``el`` הוא הבלוק המסומן של בלוק קוד: ``<code>`` בתוך ``<pre>`` (גדרות), או ``<pre>`` (בלוק מוזח). */
+  function isFenceCode(el) {
+    return el.tagName === 'CODE' && !!el.parentElement && el.parentElement.tagName === 'PRE';
+  }
+
+  /** האלמנט שמחזיק את הטקסט של בלוק קוד — ה-``<code>``, גם כשהסימון יושב על ה-``<pre>`` (בלוק מוזח). */
+  function codeTextHost(el) {
+    if (isFenceCode(el)) return el;
+    return el.querySelector('code') || el;
+  }
+
   /**
-   * הבלוקים של מקום — ``location`` הוא ``{start, end}`` מהשרת, מ-1 וכולל — כ-``[{el, own}]`` בסדר המסמך.
+   * לבלוק קוד: השורות בתוכן שלו שהמקום מכסה, ``{first, last}`` — מ-0, ספירה של שורות בטקסט של ה-``<code>`` — או
+   * ``null``, ואז הבלוק כולו הוא המקום: כשהמקום מכסה את כל התוכן, כשהוא מכסה רק שורת גדר, או כש-``el`` אינו בלוק קוד.
+   *
+   * התוכן מתחיל כמו ב-:func:`sourceLineAt`: בבלוק עם גדרות שורה אחרי הגדר הפותחת, ובבלוק מוזח בשורה הראשונה שלו.
+   * מספר השורות נספר בטקסט עצמו — ה-``\n`` האחרון סוגר את השורה האחרונה ואינו פותח שורה. כל שורה מתורגמת לשורות של
+   * הקובץ דרך ``lineMap``, כמו ב-:func:`rawRange`.
+   */
+  function codeLines(el, lineMap, from, to) {
+    var fence = isFenceCode(el);
+    if (!fence && el.tagName !== 'PRE') return null;
+    var text = codeTextHost(el).textContent || '';
+    var count = text.split('\n').length - (text.charAt(text.length - 1) === '\n' ? 1 : 0);
+    var first = parseInt(el.getAttribute('data-source-line'), 10) + (fence ? 1 : 0);
+    var lo = -1;
+    var hi = -1;
+    for (var i = 0; i < count; i += 1) {
+      var line = lineMap ? lineMap[first + i] : first + i;
+      if (typeof line !== 'number' || line < from || line >= to) continue;
+      if (lo === -1) lo = i;
+      hi = i;
+    }
+    if (lo === -1 || (lo === 0 && hi === count - 1)) return null;
+    return { first: lo, last: hi };
+  }
+
+  /**
+   * הבלוקים של מקום — ``location`` הוא ``{start, end}`` מהשרת, מ-1 וכולל — כ-``[{el, own, lines}]`` בסדר המסמך.
    *
    * - **מכל לא נכנס** (``CONTAINER_TAGS``): רשימה, טבלה, ``thead`` / ``tbody`` וציטוט — רק מה שבתוכם.
    * - **בלוק שיש בתוכו בלוקים מסומנים** — פריט ברשימה עם תת-רשימה, או עם פסקאות — נכנס רק כשהטווח נחתך עם השורות שלו
@@ -150,6 +201,8 @@
    *   נכנסים בעצמם, כל אחד לפי השורות שלו. כך פריט שהטווח הוא רק שורת הטקסט שלו מקבל מסגרת סביב השורה הזו, ולא סביב
    *   תת-הרשימה שלו; ופריט שהטווח הוא רק תת-פריט שלו — לא נכנס. כלל פשוט של "לזרוק כל אלמנט שיש לו צאצא תואם" היה
    *   זורק את הפריט ומשאיר רק את תת-הרשימה — כלומר מאבד את שורת הטקסט שלו.
+   * - **בלוק קוד שהמקום מכסה רק חלק מהתוכן שלו** — ``lines`` הן השורות האלה (:func:`codeLines`), והמסגרת סביבן בלבד.
+   *   בכל בלוק אחר ``lines`` הוא ``null``.
    * - **מקום שאף בלוק לא נחתך איתו** (שורה ריקה, שורה שכולה עוגן) — רשימה ריקה.
    */
   function blocksFor(container, location, lineMap) {
@@ -163,13 +216,13 @@
       var range = rawRange(el, lineMap);
       if (!range || !overlaps(range, from, to)) continue;
       if (!el.querySelector('[data-source-line]')) {
-        picked.push({ el: el, own: false });
+        picked.push({ el: el, own: false, lines: codeLines(el, lineMap, from, to) });
         continue;
       }
       var segments = ownSegments(el, range, lineMap);
       for (var s = 0; s < segments.length; s += 1) {
         if (overlaps(segments[s], from, to)) {
-          picked.push({ el: el, own: true });
+          picked.push({ el: el, own: true, lines: null });
           break;
         }
       }
@@ -178,15 +231,53 @@
   }
 
   /**
+   * ה-``Range`` של השורות ``lines`` (``{first, last}``, מ-0) בטקסט של ``host``: מתחילת השורה הראשונה ועד אחרי ה-``\n``
+   * שסוגר את האחרונה — או עד סוף הטקסט, בשורה האחרונה של הבלוק. ה-``\n`` נכלל בכוונה: לשורה ריקה אין תו אחר, והמלבן
+   * של ה-``\n`` יושב על השורה שהוא סוגר (נבדק בכרומיום, ``white-space: pre``), כך ששורה ריקה בתוך הטווח נמדדת גם היא.
+   */
+  function lineRange(host, lines, doc) {
+    var range = doc.createRange();
+    range.setStart(host, 0);
+    range.setEnd(host, host.childNodes.length);
+    var walker = doc.createTreeWalker(host, 4); // ``NodeFilter.SHOW_TEXT``
+    var line = 0;
+    for (var node = walker.nextNode(); node; node = walker.nextNode()) {
+      var data = node.data;
+      for (var k = data.indexOf('\n'); k !== -1; k = data.indexOf('\n', k + 1)) {
+        line += 1;
+        if (line === lines.first) range.setStart(node, k + 1);
+        if (line === lines.last + 1) {
+          range.setEnd(node, k + 1);
+          return range;
+        }
+      }
+    }
+    return range;
+  }
+
+  /**
    * המלבן של בלוק, למדידה של המסגרת — או ``null`` כשהוא אינו מצויר (``isRendered``). בלוק קוד נמדד ב-``<pre>``: את
    * הסימון markdown-it כותב על ה-``<code>`` שבתוכו (``fence``), ומדידה שלו הייתה מכניסה את המסגרת לתוך הריפוד של
-   * הבלוק. פריט ``own`` נמדד מראשו ועד תחילת הבלוק המסומן הראשון שבתוכו.
+   * הבלוק. בלוק קוד עם ``lines`` נמדד רק בשורות האלה (:func:`lineRange`) — המלבנים של הטקסט שלהן, מהעליון עד התחתון.
+   * פריט ``own`` נמדד מראשו ועד תחילת הבלוק המסומן הראשון שבתוכו.
    */
   function boxOf(item, isRendered) {
     var el = item.el;
-    var target = (el.tagName === 'CODE' && el.parentElement && el.parentElement.tagName === 'PRE') ? el.parentElement : el;
+    var target = isFenceCode(el) ? el.parentElement : el;
     if (!isRendered(target)) return null;
     var box = target.getBoundingClientRect();
+    if (item.lines) {
+      var rects = lineRange(codeTextHost(el), item.lines, el.ownerDocument).getClientRects();
+      var top = Infinity;
+      var bottom = -Infinity;
+      for (var i = 0; i < rects.length; i += 1) {
+        if (!(rects[i].bottom > rects[i].top)) continue;
+        if (rects[i].top < top) top = rects[i].top;
+        if (rects[i].bottom > bottom) bottom = rects[i].bottom;
+      }
+      // בלי אף מלבן של טקסט — שורות שאינן מצוירות בתוך בלוק שכן מצויר; לא קורה בטקסט רגיל — הבלוק כולו.
+      return bottom > top ? { top: top, bottom: bottom } : box;
+    }
     if (!item.own) return box;
     var first = el.querySelector('[data-source-line]');
     if (!first || !isRendered(first)) return box;
@@ -210,6 +301,86 @@
       if (!inside) out.push(picked[k].el);
     }
     return out;
+  }
+
+  /**
+   * הבלוקים העליונים של מקום — הילדים הישירים של ``root`` שמכילים את הבלוקים שלו — בלי כפילויות, בסדר המסמך. הם
+   * ה"מקום עצמו" מבחינת המדידה: המסגרת יושבת בעוגן אחרי הראשון שבהם, ונמדדת מחדש כשאחד מהם משנה גודל.
+   */
+  function topLevelBlocks(picked, root) {
+    var out = [];
+    for (var i = 0; i < picked.length; i += 1) {
+      var el = picked[i].el;
+      while (el && el.parentElement !== root) el = el.parentElement;
+      if (el && out.indexOf(el) === -1) out.push(el);
+    }
+    return out;
+  }
+
+  /** התכונות שמזיזות או מקטינות מלבן מצויר בלי לשנות את הפריסה — ולכן בלי שום אירוע של שינוי גודל. */
+  var MOVING_PROPERTIES = ['transform', 'translate', 'scale', 'rotate'];
+
+  /** האם האנימציה ``a`` מנפישה אחת מ-:data:`MOVING_PROPERTIES` (גם ``CSSAnimation`` וגם ``CSSTransition``). */
+  function movesBoxes(a) {
+    if (typeof a.effect.getKeyframes !== 'function') return false;
+    var frames = a.effect.getKeyframes();
+    for (var i = 0; i < frames.length; i += 1) {
+      for (var p = 0; p < MOVING_PROPERTIES.length; p += 1) {
+        if (Object.prototype.hasOwnProperty.call(frames[i], MOVING_PROPERTIES[p])) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * האנימציות שעוד רצות ומזיזות את ``blocks`` כמו שהם מצוירים (:func:`movesBoxes`): על הבלוקים ועל כל מה שבתוכם, ועל
+   * ``root`` ועל כל ההורים שלו — ``getBoundingClientRect`` כולל ``transform`` של כל אחד מהם. רק כאלה שנגמרות בתוך
+   * :data:`SETTLE_MAX_MS`. אנימציה של גודל (גובה, ריפוד) לא צריכה המתנה: היא משנה את הבלוק בכל פריים, וכל שינוי כזה
+   * מודד שוב (``ResizeObserver``), גם האחרון. ואנימציה של צבע לא מזיזה כלום.
+   */
+  function runningAnimations(blocks, root) {
+    var out = [];
+    function take(animations) {
+      for (var i = 0; i < animations.length; i += 1) {
+        var a = animations[i];
+        if (a.playState !== 'running' || !a.effect || typeof a.effect.getComputedTiming !== 'function') continue;
+        if (!movesBoxes(a)) continue;
+        var timing = a.effect.getComputedTiming();
+        var left = timing.endTime - (timing.localTime || 0);
+        if (isFinite(left) && left > 0 && left <= SETTLE_MAX_MS) out.push(a);
+      }
+    }
+    for (var b = 0; b < blocks.length; b += 1) take(blocks[b].getAnimations({ subtree: true }));
+    for (var el = root; el; el = el.parentElement) take(el.getAnimations());
+    return out;
+  }
+
+  /**
+   * הבטחה שמתקיימת כש-``blocks`` עומדים: אין עליהם, בתוכם או מעליהם אנימציה שעוד רצה (:func:`runningAnimations`).
+   *
+   * **למה מחכים.** ``getBoundingClientRect`` מחזיר את המלבן כמו שהוא מצויר עכשיו, כולל ``transform``. בלוק שנכנס
+   * למסמך — החלק השני של מסמך ארוך ("טען עוד"), תוכן של בלוק מתקפל שנפתח — נכנס באנימציה (``fadeIn``, ``slideDown``),
+   * ומדידה באמצע שלה נותנת מלבן מוקטן או מוזז. ו-``transform`` אינו משנה גודל, ולכן כשהאנימציה נגמרת אין שום אירוע של
+   * שינוי גודל שיתקן את המסגרת: נמדד בתצוגה, על בלוק קוד בחלק שנטען, מסגרת נמוכה ב-11.5 פיקסלים וקצרה ב-33 — עד
+   * שעברו למקום אחר וחזרו. ההמתנה היא ל-``finished`` של כל אנימציה, ולא לטיימר: היא נגמרת בדיוק כשהתנועה נגמרת.
+   *
+   * **מה מגביל את ההמתנה:** אנימציה ארוכה מ-:data:`SETTLE_MAX_MS` (או אינסופית) לא נכנסת אליה, ואחרי
+   * :data:`SETTLE_ROUNDS` סבבים מודדים בכל מקרה. דפדפן בלי ``getAnimations`` — הכרעה סטטית על יכולת — מודד מיד.
+   */
+  function settled(blocks, root) {
+    if (typeof root.getAnimations !== 'function') return Promise.resolve();
+    var rounds = 0;
+    function next() {
+      var running = runningAnimations(blocks, root);
+      if (!running.length || rounds >= SETTLE_ROUNDS) return undefined;
+      rounds += 1;
+      return Promise.all(running.map(function (a) {
+        // ``finished`` נדחית כשהאנימציה בוטלה — אלמנט שיצא מהמסמך או שהאנימציה שלו הוחלפה. מבחינת המדידה זה בדיוק
+        // "נגמרה": אין יותר תנועה לחכות לה, ואין כאן כשל לדווח עליו.
+        return a.finished.catch(function () { return null; });
+      })).then(next);
+    }
+    return Promise.resolve().then(next);
   }
 
   /**
@@ -336,10 +507,8 @@
     var seq = 0;
     var pending = null;
     var shown = false; // יש על המסך משהו של השאלה: ריצה, תוצאה, או הודעה
-    var results = null; // {items: [{loc, picked, range, frame}], active}
-    var layer = null;
+    var results = null; // {items: [{loc, picked, blocks, range, anchor, frame}], active}
     var observer = null;
-    var scheduled = false;
     var lineMap;
     var lineMapReady = false;
 
@@ -387,36 +556,41 @@
       }
     }
 
-    /** המיקום והגובה של כל מסגרת, ומי מהן פעילה. נקרא בכל הצגה, בכל מעבר, ובכל שינוי גודל של המסמך. */
-    function place() {
-      if (!results) return;
-      for (var i = 0; i < results.items.length; i += 1) {
-        var item = results.items[i];
-        if (!item.frame) continue;
-        var box = markFrame.span(item.picked, layer, function (row) { return boxOf(row, isRendered); });
-        item.frame.hidden = !box;
-        item.frame.classList.toggle('is-active', i === results.active);
-        if (box) {
-          item.frame.style.setProperty('--md-ask-frame-top', box.top + 'px');
-          item.frame.style.setProperty('--md-ask-frame-height', box.height + 'px');
-        }
+    /**
+     * המיקום והגובה של המסגרת של ``item``, ביחס לעוגן שלה — עכשיו, בלי לחכות. מקום שאף בלוק שלו אינו מצויר (בתוך
+     * בלוק מתקפל סגור) — המסגרת מוסתרת, והיא חוזרת כשהבלוק נפתח: הבלוק העליון משנה גודל, והמסגרת נמדדת שוב.
+     */
+    function placeFrame(item) {
+      var box = markFrame.span(item.picked, item.anchor, function (row) { return boxOf(row, isRendered); });
+      item.frame.hidden = !box;
+      if (box) {
+        item.frame.style.setProperty('--md-ask-frame-top', box.top + 'px');
+        item.frame.style.setProperty('--md-ask-frame-height', box.height + 'px');
       }
     }
 
-    function schedulePlace() {
-      if (scheduled) return;
-      scheduled = true;
-      win.requestAnimationFrame(function () {
-        scheduled = false;
-        place();
+    /**
+     * מודד את המסגרת של ``item`` כשהבלוקים העליונים שלה עומדים (:func:`settled`). מחזיר הבטחה שמתקיימת ב-``true``
+     * כשהמדידה קרתה על התשובה שעוד מוצגת, וב-``false`` כשבינתיים התחילה פעולה אחרת — אז אין מה לגעת בו.
+     */
+    function measure(item) {
+      var mine = results;
+      return settled(item.blocks, container).then(function () {
+        if (results !== mine) return false;
+        if (item.frame) placeFrame(item);
+        return true;
       });
     }
 
     function clearMarks() {
       if (observer) observer.disconnect();
       observer = null;
-      if (layer && layer.parentNode) layer.parentNode.removeChild(layer);
-      layer = null;
+      if (results) {
+        for (var i = 0; i < results.items.length; i += 1) {
+          var anchor = results.items[i].anchor;
+          if (anchor && anchor.parentNode) anchor.parentNode.removeChild(anchor);
+        }
+      }
       results = null;
       paintQuotes();
     }
@@ -451,18 +625,27 @@
       return (sticky ? toolbar.offsetHeight : 0) + REVEAL_GAP_PX;
     }
 
+    /**
+     * המקום ה-``index`` נעשה הפעיל: הבלוקים המתקפלים שמסתירים אותו נפתחים, המונה והסימון מתעדכנים מיד, והמסגרת שלו
+     * נמדדת — ורק אחרי המדידה (שמחכה שהבלוקים יעמדו, :func:`settled`) הוא נגלל אל ראש השטח הגלוי.
+     */
     function activate(index, reveal) {
-      results.active = index;
-      var item = results.items[index];
+      var mine = results;
+      mine.active = index;
+      var item = mine.items[index];
       for (var i = 0; i < item.picked.length; i += 1) openDetailsAround(item.picked[i].el, container);
-      place();
+      for (var k = 0; k < mine.items.length; k += 1) {
+        if (mine.items[k].frame) mine.items[k].frame.classList.toggle('is-active', k === index);
+      }
       paintQuotes();
-      countEl.textContent = (index + 1) + '/' + results.items.length;
-      if (!reveal) return;
-      var target = item.range || (item.frame && !item.frame.hidden ? item.frame : null);
-      if (!target) return;
-      var reduce = win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      markFrame.revealTop(target, null, revealInset(), reduce ? 'auto' : 'smooth');
+      countEl.textContent = (index + 1) + '/' + mine.items.length;
+      measure(item).then(function (current) {
+        if (!current || !reveal || mine.active !== index) return;
+        var target = item.range || (item.frame && !item.frame.hidden ? item.frame : null);
+        if (!target) return;
+        var reduce = win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        markFrame.revealTop(target, null, revealInset(), reduce ? 'auto' : 'smooth');
+      });
     }
 
     function step(direction) {
@@ -497,38 +680,62 @@
         if (!loc || typeof loc.start !== 'number' || typeof loc.end !== 'number') continue;
         var picked = blocksFor(container, loc, lineMap);
         if (!picked.length) continue;
-        items.push({ loc: loc, picked: picked, range: null, frame: null });
+        items.push({ loc: loc, picked: picked, blocks: topLevelBlocks(picked, container), range: null,
+          anchor: null, frame: null });
       }
       if (!items.length) {
         showNotFound();
         return;
       }
-      layer = doc.createElement('div');
-      layer.className = 'md-ask-layer';
-      layer.setAttribute('aria-hidden', 'true');
-      container.appendChild(layer);
       var canHighlight = highlightsSupported(win);
+      var byBlock = new Map(); // בלוק עליון ← המקומות שהמסגרת שלהם נמדדת לפיו
       for (var k = 0; k < items.length; k += 1) {
         var item = items[k];
         if (canHighlight && typeof item.loc.quote === 'string' && item.loc.quote) {
           item.range = findQuote(item.loc.quote, topmost(item.picked, container), highlighter, opts.md, doc,
             item.loc, container, lineMap);
         }
-        if (!item.range) {
-          item.frame = doc.createElement('div');
-          item.frame.className = 'md-ask-frame';
-          layer.appendChild(item.frame);
+        if (item.range) continue;
+        // **העוגן של המסגרת יושב מיד אחרי הבלוק העליון הראשון של המקום** — ילד של ``#md-content`` בגובה אפס (``md-ask.css``).
+        // המסגרת ממוקמת ממנו, ולכן תוכן שמעל המקום מזיז את המקום ואת העוגן יחד, ותוכן שמתחתיו לא מזיז אף אחד מהם.
+        // אחרי הבלוק ולא לפניו: עוגן לפני הבלוק הראשון במסמך היה תופס את ``#md-content > :first-child``
+        // (``md-content-layout.css``), והכותרת הראשונה הייתה מקבלת שוב את המרווח העליון שלה.
+        item.anchor = doc.createElement('div');
+        item.anchor.className = 'md-ask-anchor';
+        item.anchor.setAttribute('aria-hidden', 'true');
+        container.insertBefore(item.anchor, item.blocks[0].nextSibling);
+        item.frame = doc.createElement('div');
+        item.frame.className = 'md-ask-frame';
+        // מוסתרת עד המדידה הראשונה (``placeFrame``): בלעדיה המסגרת הייתה מצוירת בגובה אפס על העוגן.
+        item.frame.hidden = true;
+        // המקום שהמסגרת מסמנת, כמו במונה (מ-0). הסדר של המסגרות במסמך הוא סדר העוגנים — סדר המסמך — ולא סדר המקומות.
+        item.frame.setAttribute('data-location', String(k));
+        item.anchor.appendChild(item.frame);
+        for (var b = 0; b < item.blocks.length; b += 1) {
+          var due = byBlock.get(item.blocks[b]) || [];
+          due.push(item);
+          byBlock.set(item.blocks[b], due);
         }
       }
       results = { items: items, active: 0 };
       showStatus('');
-      // **מודדים שוב בכל שינוי גודל של המסמך:** בלוק מתקפל שנפתח, רוחב אחר, וגם דיאגרמות Mermaid ותמונות שנטענות אחרי
-      // הרינדור ומשנות גבהים. המסגרות נמדדות ביחס לשכבה שבסוף המסמך: תוכן שגדל מעל מקום מזיז את המקום ואת השכבה יחד,
-      // אבל תוכן שגדל מתחתיו מזיז רק את השכבה, ובלי מדידה מחדש המסגרת הייתה יורדת איתה. הכרעה סטטית על היעדר יכולת:
-      // בלי ``ResizeObserver`` המסגרות נמדדות רק בהצגה ובמעבר.
+      // כל מסגרת נמדדת כאן פעם אחת, כשהבלוקים שלה עומדים. **ומודדים שוב רק כשאחד הבלוקים העליונים של המקום משנה
+      // גודל** — בלוק מתקפל שנפתח בתוכו, רוחב אחר, תמונה או דיאגרמה שנטענה בתוכו. ההודעה הראשונה של ``ResizeObserver``
+      // מגיעה רק בפריים הבא, ולכן היא לא המדידה הראשונה. הכרעה סטטית על היעדר יכולת: בלי ``ResizeObserver`` מסגרת נמדדת
+      // שוב רק כשהמקום שלה נעשה פעיל.
+      for (var f = 0; f < items.length; f += 1) measure(items[f]);
       if (typeof win.ResizeObserver === 'function') {
-        observer = new win.ResizeObserver(schedulePlace);
-        observer.observe(container);
+        observer = new win.ResizeObserver(function (entries) {
+          var seen = [];
+          for (var e = 0; e < entries.length; e += 1) {
+            var list = byBlock.get(entries[e].target) || [];
+            for (var n = 0; n < list.length; n += 1) {
+              if (seen.indexOf(list[n]) === -1) seen.push(list[n]);
+            }
+          }
+          for (var m = 0; m < seen.length; m += 1) measure(seen[m]);
+        });
+        byBlock.forEach(function (_items, block) { observer.observe(block); });
       }
       activate(0, true);
     }
@@ -630,7 +837,10 @@
     lineMapFor: lineMapFor,
     rawRange: rawRange,
     blocksFor: blocksFor,
+    codeLines: codeLines,
     boxOf: boxOf,
+    topLevelBlocks: topLevelBlocks,
+    settled: settled,
     findQuote: findQuote,
     create: create,
   });

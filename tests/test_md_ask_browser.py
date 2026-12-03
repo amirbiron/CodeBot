@@ -259,12 +259,14 @@ STABLE_JS = """async () => {
   return !moving && snap() === before;
 }"""
 
-#: המצב של השאלה: המונה, שורת ההודעה, הכפתור, המסגרות (מלבן, פעילה, מוסתרת, סגנון) וההדגשות.
+#: המצב של השאלה: המונה, שורת ההודעה, הכפתור, המסגרות (מלבן, פעילה, מוסתרת, סגנון) וההדגשות. המסגרות לפי סדר המקומות
+#: בתשובה (``data-location``) — כל מסגרת יושבת בעוגן אחרי הבלוק של המקום שלה, ולכן הסדר שלהן במסמך הוא סדר המסמך.
 STATE_JS = """() => {
   const count = document.getElementById('mdSearchCount');
   const status = document.getElementById('mdAskStatus');
   const button = document.getElementById('mdAskBtn');
-  const frames = [...document.querySelectorAll('.md-ask-frame')].map((f) => {
+  const frames = [...document.querySelectorAll('.md-ask-frame')].sort((a, b) =>
+    Number(a.getAttribute('data-location')) - Number(b.getAttribute('data-location'))).map((f) => {
     const r = f.getBoundingClientRect();
     const cs = getComputedStyle(f);
     return {top: r.top, bottom: r.bottom, left: r.left, right: r.right, active: f.classList.contains('is-active'),
@@ -295,6 +297,26 @@ TARGET_JS = """([marker, own]) => {
   if (own) { const inner = el.querySelector('[data-source-line]'); if (inner) bottom = inner.getBoundingClientRect().top; }
   const content = document.getElementById('md-content').getBoundingClientRect();
   return {tag: target.tagName, top: r.top, bottom, contentLeft: content.left, contentRight: content.right};
+}"""
+
+
+#: שורות בתוך בלוק קוד: מראש הטקסט של הסימן הראשון ועד תחתית הטקסט של האחרון — כל סימן הוא מילה בשורה אחרת של
+#: הבלוק — וגם ה-``<pre>`` כולו, להשוואה. נמדד מהטקסט של הסימנים עצמם, ולא באותה דרך ש-``md-ask.js`` מודד שורות.
+CODE_LINES_JS = """([first, last]) => {
+  const rectOf = (marker) => {
+    const walker = document.createTreeWalker(document.getElementById('md-content'), NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const at = node.data.indexOf(marker);
+      if (at === -1 || !node.parentElement.closest('pre')) continue;
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + marker.length);
+      return {rect: range.getBoundingClientRect(), pre: node.parentElement.closest('pre').getBoundingClientRect()};
+    }
+    return null;
+  };
+  const a = rectOf(first), b = rectOf(last);
+  return {top: a.rect.top, bottom: b.rect.bottom, preTop: a.pre.top, preBottom: a.pre.bottom};
 }"""
 
 
@@ -344,8 +366,8 @@ def encloses(frame, block, slack=8.0):
 
 
 def test_a_range_from_the_server_lands_on_its_block(site):
-    """``\\r\\n`` ושורה שכולה עוגן לפני הבלוקים, U+2028 בתוך שורה, שורה בטבלה ובלוק קוד: כל טווח שהשרת מחזיר נוחת על
-    הבלוק שלו."""
+    """``\\r\\n`` ושורה שכולה עוגן לפני הבלוקים, U+2028 בתוך שורה, שורה בטבלה ושורה בבלוק קוד: כל טווח שהשרת מחזיר
+    נוחת על הבלוק שלו — ובבלוק הקוד, על השורה שלו בתוכו."""
     page = site.open()
     site.answer = locations("MARK-PARA", "MARK-SEP", "MARK-ROW", "MARK-CODE", "MARK-AFTER")
     ask(page)
@@ -358,6 +380,8 @@ def test_a_range_from_the_server_lands_on_its_block(site):
                                              ("MARK-CODE", "PRE"), ("MARK-AFTER", "P")]):
         block = target(page, marker)
         assert block["tag"] == tag, (marker, block)
+        if tag == "PRE":  # שורה אחת מתוך שתיים בבלוק — המסגרת סביבה, בתוך הבלוק
+            block = page.evaluate(CODE_LINES_JS, [marker, marker])
         assert encloses(frame, block), (marker, frame, block)
     assert site.errors == []
 
@@ -403,9 +427,17 @@ def test_a_list_item_and_a_table_row_get_the_frame_and_not_the_whole_list(site):
     assert row["bottom"] - row["top"] < (table["bottom"] - table["top"]) / 2, "המסגרת של השורה נמתחה על הטבלה"
 
 
-def test_a_code_block_is_framed_around_its_pre_and_not_inside_its_padding(site):
+@pytest.mark.parametrize("span", ["fences", "content"])
+def test_a_whole_code_block_is_framed_around_its_pre_and_not_inside_its_padding(site, span):
+    """מקום שמכסה את כל הבלוק — מהגדר עד הגדר, או כל שורות התוכן — מקבל מסגרת סביב ה-``<pre>``, כמו קודם."""
     page = site.open()
-    site.answer = locations("MARK-CODE")
+
+    def answer(sent):
+        first = numbered_line(sent, "MARK-CODE")
+        start, end = (first - 1, first + 2) if span == "fences" else (first, first + 1)
+        return {"found": True, "locations": [{"start": start, "end": end}]}
+
+    site.answer = answer
     ask(page)
     answered(page)
 
@@ -413,6 +445,53 @@ def test_a_code_block_is_framed_around_its_pre_and_not_inside_its_padding(site):
     pre = target(page, "MARK-CODE")
     assert pre["tag"] == "PRE"
     assert frame["top"] <= pre["top"] and frame["bottom"] >= pre["bottom"], (frame, pre)
+
+
+#: בלוק קוד ארוך, אחרי שורה שכולה עוגן (שהתצוגה מסירה לפני הרינדור, ולכן השורות של הבלוק מתורגמות דרך ``lineMap``),
+#: עם שורה ריקה באמצע הטווח. כל סימן במילה משלו, בשורה משלו.
+LONG_CODE_DOCUMENT = (
+    "# בלוק קוד ארוך\n"
+    "\n"
+    '<a id="before-code"></a>\n'
+    "פסקה לפני הבלוק\n"
+    "\n"
+    "```yaml\n"
+    + "".join(f"line_{n}: value  # FILL{n}\n" for n in range(1, 31))
+    + "start_here: yes  # MARK-FROM\n"
+    "\n"
+    "end_here: yes  # MARK-TO\n"
+    + "".join(f"tail_{n}: value  # TAIL{n}\n" for n in range(1, 31))
+    + "```\n"
+    "\n"
+    "פסקה אחרי הבלוק MARK-BELOW-CODE\n"
+)
+
+
+def test_a_location_on_some_lines_of_a_long_code_block_is_framed_around_those_lines(site):
+    """מקום שמכסה רק חלק מבלוק קוד ארוך: המסגרת סביב השורות האלה בלבד — כולל שורה ריקה ביניהן — ולא סביב הבלוק כולו,
+    והגלילה מביאה אותן לראש השטח הגלוי. ההחלטה של המשתמש מ-3.12.2026."""
+    page = site.open(LONG_CODE_DOCUMENT)
+
+    def answer(sent):
+        return {"found": True, "locations": [{"start": numbered_line(sent, "MARK-FROM"),
+                                              "end": numbered_line(sent, "MARK-TO")}]}
+
+    site.answer = answer
+    ask(page)
+    answered(page)
+
+    seen = poll(page, f"""() => {{
+      const f = document.querySelector('.md-ask-frame.is-active');
+      if (!f) return null;
+      const r = f.getBoundingClientRect();
+      const t = ({CODE_LINES_JS})(['MARK-FROM', 'MARK-TO']);
+      const bar = document.getElementById('md-search').getBoundingClientRect();
+      return {{ok: !f.hidden && t.top - 8 <= r.top && r.top <= t.top && t.bottom <= r.bottom && r.bottom <= t.bottom + 8
+                   && r.top >= bar.bottom && r.bottom <= innerHeight,
+               frame: [r.top, r.bottom], lines: [t.top, t.bottom], pre: [t.preTop, t.preBottom], bar: bar.bottom}};
+    }}""", "המסגרת סביב השורות, וגלויה מתחת לסרגל")
+    pre_height = seen["pre"][1] - seen["pre"][0]
+    assert seen["frame"][1] - seen["frame"][0] < pre_height / 5, seen
 
 
 def test_a_closed_details_block_opens_for_the_active_location(site):
@@ -433,20 +512,26 @@ def test_a_closed_details_block_opens_for_the_active_location(site):
     }}""", "המסגרת סביב הבלוק שנפתח")
 
 
-def test_the_frames_follow_content_that_changes_height_after_rendering(site):
-    """דיאגרמות ותמונות נטענות אחרי הרינדור ומשנות גבהים, אחרי שהמסגרת כבר במקומה. כאן נוסף תוכן — כמו תמונה שנטענה —
-    פעם מעל המקום ופעם מתחתיו, והמסגרת נשארת סביבו.
+#: המיקום שנמדד ונשמר על המסגרת הראשונה (``--md-ask-frame-top``), ביחס לעוגן שלה.
+HELD_TOP_JS = "() => document.querySelector('.md-ask-frame').style.getPropertyValue('--md-ask-frame-top')"
 
-    **המקרה שדורש מדידה מחדש הוא תוכן שגדל מתחת למקום.** המסגרות יושבות במכל שבסוף המסמך (``.md-ask-layer``), והמיקום
-    שלהן נמדד ביחס אליו. תוכן שגדל מעל המקום מזיז את המקום ואת המכל באותה מידה, ולכן המסגרת נשארת סביבו גם בלי מדידה.
-    תוכן שגדל מתחתיו מזיז רק את המכל, ובלי מדידה מחדש (``ResizeObserver`` על המסמך) המסגרת הייתה יורדת יחד איתו.
-    מוטציה שמסירה את ה-``ResizeObserver`` עוברת את המקרה הראשון ונופלת בשני — הגרסה הראשונה של הבדיקה הזו בדקה רק את
-    הראשון, ולא תפסה את המוטציה."""
+
+def test_the_frame_does_not_depend_on_content_around_it_and_follows_its_own_block(site):
+    """דיאגרמות ותמונות נטענות אחרי הרינדור ומשנות גבהים, אחרי שהמסגרת כבר במקומה. כאן נוסף תוכן — כמו תמונה שנטענה —
+    מעל המקום, מתחתיו, ובתוך הבלוק של המקום עצמו.
+
+    **הכלל: המיקום של מסגרת לא תלוי במה שמחוץ למקום שהיא מסמנת.** המסגרת יושבת בעוגן מיד אחרי הבלוק העליון של המקום,
+    ונמדדת ביחס אליו: תוכן שנוסף מעל המקום מזיז את המקום ואת העוגן יחד, ותוכן שנוסף מתחתיו לא מזיז אף אחד מהם — ובשני
+    המקרים המיקום שנשמר על המסגרת לא משתנה בכלל, והיא נשארת סביב המקום. עד דצמבר 2026 המסגרות ישבו בשכבה בסוף המסמך,
+    ותוכן שנוסף מתחת למקום הזיז את השכבה ודרש מדידה מחדש — שם המיקום השמור השתנה, והבדיקה נופלת על הקוד ההוא.
+    **תוכן שגדל בתוך הבלוק של המקום** כן דורש מדידה מחדש (``ResizeObserver`` על הבלוק העליון): מוטציה שמסירה אותה עוברת
+    את שני המקרים הראשונים ונופלת בשלישי."""
     page = site.open()
     site.answer = locations("MARK-AFTER")
     ask(page)
     answered(page)
     poll(page, FRAME_ON_JS, "המסגרת סביב המקום", ["MARK-AFTER"])
+    held = page.evaluate(HELD_TOP_JS)
 
     for neighbour in ("MARK-PARA", "MARK-LTR"):  # פסקה מעל המקום, והפסקה האחרונה במסמך — מתחתיו
         page.evaluate("""([marker]) => {
@@ -456,6 +541,15 @@ def test_the_frames_follow_content_that_changes_height_after_rendering(site):
           blocks[0].after(spacer);
         }""", [neighbour])
         poll(page, FRAME_ON_JS, f"המסגרת סביב המקום אחרי תוכן שנוסף אחרי {neighbour}", ["MARK-AFTER"])
+        page.wait_for_timeout(200)  # זמן למדידה מחדש, אילו הייתה קורית
+        assert page.evaluate(HELD_TOP_JS) == held, f"המסגרת נמדדה מחדש בגלל תוכן שנוסף אחרי {neighbour}"
+
+    page.evaluate("""() => {
+      const p = [...document.querySelectorAll('#md-content p')].find((e) => e.textContent.includes('MARK-AFTER'));
+      p.appendChild(document.createElement('br'));
+      p.appendChild(document.createTextNode('שורה שנוספה לפסקה של המקום'));
+    }""")
+    poll(page, FRAME_ON_JS, "המסגרת גדלה עם הבלוק של המקום", ["MARK-AFTER"])
 
 
 #: עוצר את הרינדור של Mermaid עד ש-``window.__releaseMermaid()`` נקרא. הבאנדל חושף את הספרייה ב-``window.mermaid = ...``
@@ -563,14 +657,27 @@ def test_a_location_on_an_empty_line_is_dropped_and_alone_it_is_not_found(site):
 
 
 def test_the_text_does_not_move_when_the_frames_appear(site):
+    """העוגנים של המסגרות נכנסים בין הבלוקים של המסמך, והטקסט לא זז — לא לרוחב, לא בגובה, וגם לא למטה: בגובה אפס, בלי
+    ריפוד ומרווח, המרווחים של הבלוקים מתמזגים דרכם. כולל מקום על הכותרת הראשונה במסמך — עוגן לפניה היה מחזיר לה את
+    המרווח העליון ש-``#md-content > :first-child`` מבטל — ושני מקומות באותו בלוק עליון (פריט ותת-פריט ברשימה אחת)."""
     page = site.open()
-    blocks_js = ("() => [...document.querySelectorAll('#md-content [data-source-line]')].map((e) => "
-                 "{ const r = e.getBoundingClientRect(); return [r.left, r.width, r.height]; })")
+    blocks_js = ("() => { const top = document.getElementById('md-content').getBoundingClientRect().top; "
+                 "return [...document.querySelectorAll('#md-content [data-source-line]')].map((e) => "
+                 "{ const r = e.getBoundingClientRect(); return [r.left, r.width, r.height, r.top - top]; }); }")
     before = page.evaluate(blocks_js)
-    site.answer = locations("MARK-PARA", "MARK-ITEM", "MARK-ROW")
+
+    def answer(sent):
+        spots = [{"start": 1, "end": 1}]  # "# מסמך בדיקה" — הבלוק הראשון במסמך
+        for marker in ("MARK-PARA", "MARK-ITEM", "MARK-SUB", "MARK-ROW"):
+            line = numbered_line(sent, marker)
+            spots.append({"start": line, "end": line})
+        return {"found": True, "locations": spots}
+
+    site.answer = answer
     ask(page)
     answered(page)
 
+    assert len(state(page)["frames"]) == 5
     assert page.evaluate(blocks_js) == before
 
 
@@ -766,7 +873,7 @@ def test_the_clear_button_removes_the_answer(site):
 
     now = state(page)
     assert now["frames"] == [] and now["active"] == [] and now["others"] == [] and now["count"] == ""
-    assert page.evaluate("() => document.querySelectorAll('.md-ask-layer').length") == 0
+    assert page.evaluate("() => document.querySelectorAll('.md-ask-anchor').length") == 0
 
 
 def test_while_asking_the_counter_says_searching_and_the_button_waits(site):
@@ -861,6 +968,37 @@ def test_a_location_in_the_part_of_a_long_document_that_is_not_loaded_yet_loads_
       return {{ok: f.top <= t.top && f.top >= t.top - 8 && f.bottom >= t.bottom && f.bottom <= t.bottom + 8,
                frame: [f.top, f.bottom], target: [t.top, t.bottom]}};
     }}""", "המסגרת סביב הבלוק שנטען")
+
+
+#: אף אנימציה לא רצה בתוך המסמך — כמו ``STABLE_JS``, בלי לדרוש שהבלוקים לא זזו (הגלילה של התשובה מזיזה אותם).
+STILL_JS = """() => !document.getAnimations().some((a) => a.playState === 'running' && a.effect && a.effect.target
+  && document.getElementById('md-content').contains(a.effect.target))"""
+
+
+def test_a_code_block_in_the_loaded_part_is_framed_whole_without_navigating(site):
+    """**מסגרת שתפסה רק את רוב הבלוק, עד שעברו למקום אחר וחזרו.** הבלוקים של החלק שנטען ("טען עוד") נכנסים לעמוד
+    באנימציה (``fadeIn`` של ``#md-content > *`` ושל ``#md-content pre``) שמקטינה אותם בהתחלה, ו-``getBoundingClientRect``
+    מחזיר את המלבן המוקטן. עד דצמבר 2026 המסגרת נמדדה באמצע האנימציה, ומאחר ש-``transform`` אינו משנה גודל, שום
+    ``ResizeObserver`` לא מדד אותה שוב כשהאנימציה נגמרה: נמדד על בלוק קוד כזה — מסגרת נמוכה ב-11.5 פיקסלים וקצרה ב-33,
+    לתמיד. כאן מחכים רק שהאנימציות ייגמרו, בלי ▲▼, והמסגרת צריכה להיות סביב הבלוק כולו."""
+    text = ("\n\n".join(f"פסקה מספר {n}" for n in range(1, 1200))
+            + "\n\n```python\nfirst = 1  # MARK-LOADED\nsecond = 2\nthird = 3\nfourth = 4\n```\n")
+    page = site.open(text)
+    assert page.evaluate("() => !document.getElementById('md-content').textContent.includes('MARK-LOADED')")
+
+    def answer(sent):
+        first = numbered_line(sent, "MARK-LOADED")
+        return {"found": True, "locations": [{"start": first - 1, "end": first + 4}]}  # מהגדר עד הגדר
+
+    site.answer = answer
+    ask(page)
+    answered(page)
+    poll(page, STILL_JS, "האנימציות של החלק שנטען נגמרו")
+
+    [frame] = state(page)["frames"]
+    pre = target(page, "MARK-LOADED")
+    assert pre["tag"] == "PRE"
+    assert encloses(frame, pre), (frame, pre)
 
 
 def test_the_active_location_is_brought_into_view_below_the_sticky_toolbar(site):
