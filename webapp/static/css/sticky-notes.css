@@ -265,8 +265,10 @@
    ב-``sticky-notes.js``). **פריט flex בגובה טבעי**, כמו הכותרת: הגוף (``flex: 1``) מתכווץ בגובה שלה,
    ושום דבר לא נחתך. **הצבעים מהדיו של הפתק** (``--note-ink``) — משטח קשיח שאינו משתנה עם הערכה
    (ראו בראש הקובץ), ולכן אין כאן טוקן של ערכה. ותכונות לוגיות בלבד (``border-block-end``), כי הפתק
-   מימין לשמאל (H7). */
-.sticky-note-remote {
+   מימין לשמאל (H7). **אותו עיצוב גם לרצועת הטיוטה** (``.sticky-note-draft``, למטה) — במחלקה משלה ולא באותה מחלקה,
+   כי הקוד מוצא ומסיר את ההתראה הזו לפי ``.sticky-note-remote``. */
+.sticky-note-remote,
+.sticky-note-draft {
   flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
@@ -282,7 +284,8 @@
   border-block-end: 1px solid color-mix(in srgb, var(--note-ink) 25%, transparent);
 }
 .sticky-note-remote-text { flex: 1 1 12em; min-width: 0; }
-.sticky-note-remote-btn {
+.sticky-note-remote-btn,
+.sticky-note-draft-btn {
   flex: 0 0 auto;
   font: inherit;
   font-size: 12px;
@@ -296,10 +299,75 @@
 /* "עדכן" הוא הצעד הבטוח — מלא, ולכן הבולט. */
 .sticky-note-remote-update { background: var(--note-ink); border-color: var(--note-ink); color: #fff; }
 /* ערכת הניגודיות הגבוהה כופה על כל ``button`` רקע שחור וגבול לבן; הרצועה מצטרפת אליה, כמו תפריט ⋮. */
-[data-theme="high-contrast"] .sticky-note .sticky-note-remote {
+[data-theme="high-contrast"] .sticky-note .sticky-note-remote,
+[data-theme="high-contrast"] .sticky-note .sticky-note-draft {
   background: #000;
   color: #fff;
   border-block-end: 2px solid #fff;
+}
+
+/* ---------- "נמצאה טיוטה מקומית לפתק הזה" ----------
+
+   טיוטה של הפתק שנשארה בדפדפן אינה חוזרת לתיבה ואינה נשמרת לבד: היא מוצגת כאן, מתחת לכותרת, עם "שמור טיוטה"
+   ו"ותר על הטיוטה" (``_renderHeldDraftNotice`` ב-``sticky-notes.js``). הדיו, הרקע והכפתורים הם של ההתראה "יש עדכון חדש"
+   (הכללים המשותפים למעלה), ומה שנוסף כאן הוא רק מה שמיוחד לה: היא עמודה, ויש בה תצוגה נגללת של הטיוטה.
+
+   **הגובה: עד 60% מהפתק, והתצוגה של הטיוטה היא מה שמתכווץ.** הפתק הוא עמודת flex בגובה שנקבע (``style.height``) עם
+   ``overflow: hidden``, ולכן רצועה גבוהה ממנו הייתה נחתכת — ואיתה שני הכפתורים, שהם הדרך היחידה לצאת מהמצב. התקרה
+   משאירה מקום לגוף הפתק, שמציג את מה שהשרת מחזיק: כדי להחליט צריך לראות את שניהם. נמדד בכרומיום (דצמבר 2026): בתקרה של
+   70% נשארו לגוף 24px בפתק של 360×260 — פחות משורה. בתוך הרצועה רק התצוגה מתכווצת (``flex: 1 1 auto``,
+   ``min-height: 0``), ולכן ההודעה והכפתורים נשארים גלויים גם כשאין לה מקום.
+
+   **ובפתק קטן — הרצועה קודמת לגוף.** התקרה אינה יורדת מתחת לשש שורות (``max(60%, 6lh)``): בפתק בגודל של טלפון (200×160)
+   60% אינם מספיקים להודעה ולכפתורים. שם הרצועה מקבלת את מה שנשאר אחרי הכותרת, והגוף מה שנשאר אחריה — ולכן בזמן
+   שטיוטה מחכה הבסיס שלו ``0`` (``flex-basis``), והוא אינו מתחרה ברצועה על הכיווץ. ובפתק נמוך מדי גם לזה הרצועה מתכווצת
+   ונגללת בתוך עצמה (``flex-shrink``, ``overflow-y: auto``) במקום להיחתך בקצה הפתק. הגובה נקבע כאן בלבד, בלי חישוב
+   ב-JS (H7). בפתק ממוזער ``height`` הוא ``auto``, האחוז אינו מוגדר, והרצועה בגובה הטבעי שלה. */
+.sticky-note-draft {
+  flex: 0 1 auto;
+  min-height: 0;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  max-height: max(60%, 6lh);
+  overflow-y: auto;
+}
+.sticky-note.has-held-draft .sticky-note-content,
+.sticky-note.has-held-draft .sticky-note-tasks { flex-basis: 0; }
+.sticky-note-draft-text,
+.sticky-note-draft-status,
+.sticky-note-draft-actions { flex: 0 0 auto; }
+.sticky-note-draft-status { font-weight: 600; }
+.sticky-note-draft-status:empty { display: none; }
+/* הטקסט כמו שנכתב: שורות ורווחים נשמרים, ומילה ארוכה נשברת במקום לגלוש לרוחב. הכיוון הוא של העמוד, כמו בתיבה
+   של הפתק — כך הטיוטה והגרסה שבשרת נראות אותו דבר, ואפשר להשוות ביניהן בעין. */
+.sticky-note-draft-preview {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 6lh;
+  overflow: auto;
+  padding: 4px 6px;
+  border: 1px solid color-mix(in srgb, var(--note-ink) 25%, transparent);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sticky-note-draft-preview:focus-visible { outline: 2px solid var(--note-ink); outline-offset: 1px; }
+.sticky-note-draft-title { font-weight: 600; }
+.sticky-note-draft-body.is-empty { font-style: italic; }
+.sticky-note-draft-actions { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+/* כפתור מושבת — בזמן שמירה, ולפני שהטיוטה נבדקה מול השרת. נראה, אבל חלש, כמו ``.sticky-note-btn[disabled]``. */
+.sticky-note-draft-btn[disabled] {
+  cursor: default;
+  color: var(--note-ink-muted);
+  border-color: color-mix(in srgb, var(--note-ink) 20%, transparent);
+}
+[data-theme="high-contrast"] .sticky-note .sticky-note-draft-preview { border-color: #fff; }
+/* ערכת הניגודיות הגבוהה כופה על כל ``button`` לבן על שחור עם גבול מלא (``high-contrast.css``), ולכן כפתור מושבת נראה שם
+   בדיוק כמו כפתור פעיל (נמדד בכרומיום, דצמבר 2026). גבול מקווקו ודיו אפור-בהיר — אותו אפור של ה-placeholder בערכה הזו. */
+[data-theme="high-contrast"] .sticky-note .sticky-note-draft-btn[disabled] {
+  border-style: dashed !important;
+  color: #d0d0d0 !important;
 }
 
 /* כשל שמירה — עד היום הוא היה ב-console בלבד */

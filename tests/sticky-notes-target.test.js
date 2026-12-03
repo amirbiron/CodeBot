@@ -6912,6 +6912,11 @@ function heldFetch() {
  */
 function keepaliveSandbox(name, opts = {}) {
   const sb = makeSandbox();
+  // **אלמנטים אמיתיים (``FakeEl``), כמו בסנדבוקס הראשי** — ולא הסטאב של ``makeSandbox``, ש-``appendChild`` שלו אינו שומר
+  // ילדים. מה שהקוד בונה בתוך הפתק (רצועת הטיוטה, סימון של כשל) נכנס לעץ של הפתק, והחיפוש הבא בעץ עובר דרכו.
+  sb.document.createElement = (tag) => new FakeEl(tag);
+  sb.document.createElementNS = (_ns, tag) => new FakeEl(tag);
+  sb.document.createTextNode = sandbox.document.createTextNode;
   const { calls, handler } = heldFetch();
   sb.fetch = handler;
   const map = opts.storage || new Map();
@@ -7034,6 +7039,8 @@ check('סגירת לשונית: שמירה באוויר שאינה keepalive —
 });
 
 const DRAFT_ID = 'abcdefabcdefabcdefabcdef';
+//: המפתח שתחתיו ``seedDraft`` כותב טיוטה — של לשונית קודמת.
+const EARLIER_TAB_KEY = `sticky-notes:held-draft:${DRAFT_ID}:earlier-tab`;
 const draftsOf = (map) => Array.from(map.entries()).filter(([k]) => k.startsWith('sticky-notes:held-draft:'))
   .map(([k, v]) => ({ key: k, draft: JSON.parse(v) }));
 
@@ -7214,8 +7221,11 @@ check('סגירת לשונית: טיוטת סגירה נכתבת מחדש כשה
 });
 
 /**
- * **הטעינה הבאה, באותו דפדפן:** מנהל חדש על אותו אחסון, והשרת מחזיק ``serverContent`` באסימון ``token``. השחזור
- * רץ כמו ב-``_renderNote``, וההתראה נרשמת במקום להיבנות (ה-DOM המדומה אינו בונה אותה).
+ * **הטעינה הבאה, באותו דפדפן:** מנהל חדש על אותו אחסון, והשרת מחזיק ``serverContent`` באסימון ``token``. הטיוטה נבדקת
+ * כמו ב-``_renderNote`` אחרי קריאה טרייה. מחזיר מה שהמשתמש רואה ומה שיוצא לשרת: ``screen`` — מה שבתיבה; ``offered`` — מה
+ * ש"שמור טיוטה" ישלח (``null`` כשאין רצועה); ``conflict`` — האם הרצועה אומרת שהפתק השתנה ממקום אחר; ``queued`` — הגוף
+ * שנכנס לתור השמירה (``null`` כשלא נכנס), ו-``sent`` — כמה בקשות שמירה יצאו. **טיוטה שנמצאה אינה נכנסת לתיבה ואינה נשלחת
+ * לבד** (דצמבר 2026).
  */
 function restoreOnNextLoad(name, storage, serverContent, token) {
   const next = keepaliveSandbox(name, { storage });
@@ -7224,9 +7234,23 @@ function restoreOnNextLoad(name, storage, serverContent, token) {
   next.mgr._showRemoteNotice = (el, server) => { notices.push(server && server.content); };
   try {
     next.mgr._restoreHeldDraft(n2.entry, { id: DRAFT_ID, content: serverContent, title: '', updated_at: token });
+    const held = n2.entry.heldDraft || null;
     const queued = next.mgr._pending.get(DRAFT_ID);
-    return { screen: n2.ta.value, notices, queued: queued ? queued.content : null };
+    return { screen: n2.ta.value, notices, queued: queued ? queued.content : null, sent: next.calls.length,
+             offered: held ? JSON.parse(JSON.stringify(held.fields)) : null, conflict: !!(held && held.conflict) };
   } finally { cleanupMgr(next.mgr); }
+}
+
+/**
+ * מה שהטעינה הבאה עושה עם טיוטה שיש בה מה לשמור: התיבה מציגה את מה שהשרת מחזיק, הרצועה מציעה לשמור את ``offered``,
+ * ושום דבר אינו נכנס לתור ואינו נשלח בלי החלטה.
+ */
+function expectOffer(next, serverContent, offered, what) {
+  eq(next.screen, serverContent, `${what}: התיבה מציגה את מה שהשרת מחזיק`);
+  eq(JSON.stringify(next.offered), JSON.stringify(offered), `${what}: הרצועה מציעה לשמור את הטיוטה`);
+  eq(next.queued, null, `${what}: שום דבר לא נכנס לתור לבד`);
+  eq(next.sent, 0, `${what}: ושום בקשה לא יצאה`);
+  eq(JSON.stringify(next.notices), '[]', `${what}: בלי "יש עדכון חדש"`);
 }
 
 check('סגירת לשונית: טקסט שחזר לבסיס אחרי שמירה שנכשלה נשמר כטיוטה — השמירה שנכשלה אולי נחתה בשרת', async () => {
@@ -7249,9 +7273,8 @@ check('סגירת לשונית: טקסט שחזר לבסיס אחרי שמירה
     eq(drafts[0].draft.local.content, 'בסיס', 'עם מה שבמסך');
     eq(drafts[0].draft.unconfirmed.some((s) => s.content === 'בסיס A'), true, 'והיא מכירה את השמירה שאולי נחתה');
     const next = restoreOnNextLoad('ka15-file', storage, 'בסיס A', 'T1');
-    eq(next.screen, 'בסיס', 'הטעינה הבאה, כשהשמירה שנכשלה נחתה: המחיקה במסך');
-    eq(next.queued, 'בסיס', 'ונשלחת לשמירה מעליה');
-    eq(JSON.stringify(next.notices), '[]', 'בלי "יש עדכון חדש"');
+    expectOffer(next, 'בסיס A', { content: 'בסיס' }, 'הטעינה הבאה, כשהשמירה שנכשלה נחתה');
+    eq(next.conflict, false, 'השמירה שנחתה מזוהה כשלנו — הרצועה אינה אומרת שהפתק השתנה ממקום אחר');
   } finally { cleanupMgr(mgr); }
 });
 
@@ -7337,18 +7360,17 @@ check('סגירת לשונית: טיוטת סגירה שאי אפשר לכתוב
     eq(drafts.length, 1, 'הטיוטה נשארה');
     eq(drafts[0].draft.local.content, 'בסיס AB', 'עם הטקסט שעוד לא בשרת');
     const next = restoreOnNextLoad('ka17-file', storage, 'בסיס A', 'T1');
-    eq(next.screen, 'בסיס AB', 'הטעינה הבאה: הטקסט חוזר');
-    eq(next.queued, 'בסיס AB', 'ונשלח לשמירה מעל השמירה שאושרה');
-    eq(JSON.stringify(next.notices), '[]', 'בלי "יש עדכון חדש"');
+    expectOffer(next, 'בסיס A', { content: 'בסיס AB' }, 'הטעינה הבאה');
+    eq(next.conflict, false, 'השמירה שאושרה מזוהה כשלנו — הרצועה אינה אומרת שהפתק השתנה ממקום אחר');
   } finally { cleanupMgr(mgr); }
 });
 
 check('סגירת לשונית: טיוטה עם טקסט שלא נשמר נשארת, כשאושרה רק שמירה של השם והכתיבה מחדש נכשלה', async () => {
   // אחסון מלא. בטיוטה גוף שעוד לא בשרת, והשם בה הוא השם של הבסיס. המשתמש שינה רק את השם, והשמירה שלו אושרה. הטיוטה
-  // לא מכירה את השם החדש — אבל היא גם לא שינתה את השם, ולכן בשחזור השם מהשרת פשוט מוחל, בלי התראה. עד התיקון היא
-  // נמחקה, ועם האחסון המלא הגוף שבה אבד בסגירה.
+  // לא מכירה את השם החדש — אבל היא גם לא שינתה את השם, ולכן בטעינה הבאה השם הולך אחרי השרת, והרצועה מציעה את הגוף
+  // בלבד. עד נובמבר 2026 היא נמחקה, ועם האחסון המלא הגוף שבה אבד בסגירה.
   let refuse = false;
-  const { mgr, calls, storage } = keepaliveSandbox('ka35-file', { refuseWrites: () => refuse });
+  const { mgr, storage } = keepaliveSandbox('ka35-file', { refuseWrites: () => refuse });
   const n = liveNoteOn(mgr, DRAFT_ID, 'בסיס', 'T0');
   try {
     n.ta.value = 'בסיס + גוף שלא נשמר';
@@ -7369,9 +7391,14 @@ check('סגירת לשונית: טיוטה עם טקסט שלא נשמר נשא�
   next.mgr._showRemoteNotice = (el, server) => { notices.push(server && server.content); };
   try {
     next.mgr._restoreHeldDraft(n2.entry, { id: DRAFT_ID, content: 'בסיס', title: 'שם חדש', updated_at: 'T1' });
-    eq(n2.ta.value, 'בסיס + גוף שלא נשמר', 'הטעינה הבאה: הגוף חוזר');
+    const held = n2.entry.heldDraft;
+    eq(n2.ta.value, 'בסיס', 'הטעינה הבאה: התיבה מציגה את מה שהשרת מחזיק');
     eq(n2.titleInput.value, 'שם חדש', 'והשם מהשרת');
-    eq(next.mgr._pending.get(DRAFT_ID) && next.mgr._pending.get(DRAFT_ID).content, 'בסיס + גוף שלא נשמר', 'והגוף נשלח לשמירה');
+    eq(JSON.stringify(held && held.fields), JSON.stringify({ content: 'בסיס + גוף שלא נשמר' }),
+       'הרצועה מציעה את הגוף בלבד — את השם הטיוטה לא שינתה');
+    eq(held.conflict, false, 'והיא אינה אומרת שהפתק השתנה ממקום אחר');
+    eq(next.mgr._pending.has(DRAFT_ID), false, 'שום דבר לא נכנס לתור לבד');
+    eq(next.calls.length, 0, 'ושום בקשה לא יצאה');
     eq(JSON.stringify(notices), '[]', 'בלי "יש עדכון חדש"');
   } finally { cleanupMgr(next.mgr); }
 });
@@ -7399,32 +7426,45 @@ check('סגירת לשונית: טיוטה עם שם שלא נשמר נשארת,
 /** טיוטה שכתבה לשונית קודמת: הבסיס הוא מה שהשרת החזיק אז, ו-``local`` הוא מה שהיה במסך. */
 function seedDraft(storage, local, unconfirmed) {
   const ts = Date.now();
-  storage.set(`sticky-notes:held-draft:${DRAFT_ID}:earlier-tab`, JSON.stringify({
+  storage.set(EARLIER_TAB_KEY, JSON.stringify({
     v: 1, ts, at: ts, base: { content: 'בסיס', title: '', updated_at: 'T0' }, local: { content: local, title: '' }, unconfirmed,
   }));
 }
 
-check('שחזור טיוטה: הטיוטה נשארת עד שהשמירה של הטקסט ששוחזר מאושרת — גם אם הבקשה תיכשל אחרי סגירה', async () => {
-  // השרת לא השתנה מאז הטיוטה, ולכן אין על מה להחליט: הטקסט ששוחזר נשלח לשמירה. עד שהיא מאושרת הטיוטה היא העותק
-  // היחיד שלו מחוץ לזיכרון — ובהסתרה הוא יוצא ב-keepalive, שעלולה להיכשל אחרי שהעמוד נסגר.
-  const storage = new Map();
-  seedDraft(storage, 'בסיס + טיוטה', []);
-  const { mgr, calls } = keepaliveSandbox('ka14-file', { storage });
-  const n = liveNoteOn(mgr, DRAFT_ID, 'בסיס', 'T0');
+check('טיוטה שמחכה להחלטה: הסתרה אינה שולחת אותה ואינה כותבת מעליה, ו"שמור טיוטה" שולח בדיוק אותה', async () => {
+  // הכרעת המשתמש, דצמבר 2026: טיוטה שנמצאה באחסון אינה נשמרת לבד. עד אז, כשהשרת לא השתנה מאז הטיוטה, הטקסט שלה הוצב
+  // בתיבה ונשלח לשמירה בלי לשאול — ובהסתרה הוא יצא ב-keepalive. כך טקסט זר שהגיע לתיבות נשמר לפתקים.
+  const { mgr, calls, storage, server, n, held } = showSeededDraft('ka14-file', 'בסיס + טיוטה');
+  const seeded = storage.get(EARLIER_TAB_KEY);
   try {
-    mgr._restoreHeldDraft(n.entry, { id: DRAFT_ID, content: 'בסיס', title: '', updated_at: 'T0' });
-    eq(n.ta.value, 'בסיס + טיוטה', 'בקרת שפיות: הטקסט ששוחזר במסך');
-    eq(draftsOf(storage).length, 1, 'הטיוטה נשארת — השמירה של הטקסט עוד לא אושרה');
-    mgr._flushPendingKeepalive();
-    eq(calls[calls.length - 1].opts.keepalive, true, 'בקרת שפיות: ההסתרה שלחה את הטקסט ב-keepalive');
-    mgr._persistDraftsThatWontSurviveClose();
-    const drafts = draftsOf(storage);
-    eq(drafts.length, 1, 'גם אחרי ההסתרה');
-    eq(drafts[0].draft.local.content, 'בסיס + טיוטה', 'עם הטקסט ששוחזר');
-    const saving = mgr._inFlight.get(DRAFT_ID).promise;
-    calls[calls.length - 1].release(200, { ok: true, updated_at: 'T1' });
-    await saving;
-    eq(draftsOf(storage).length, 0, 'השמירה אושרה — הטיוטה יצאה');
+    eq(n.ta.value, 'בסיס', 'התיבה מציגה את מה שהשרת מחזיק — הטיוטה אינה נכנסת אליה');
+    eq(n.ta.readOnly, true, 'והיא נעולה');
+    eq(JSON.stringify(held.fields), JSON.stringify({ content: 'בסיס + טיוטה' }), 'הרצועה מציעה את הטיוטה');
+    eq(mgr._pending.has(DRAFT_ID), false, 'שום דבר לא נכנס לתור');
+    hideTab(mgr);
+    eq(calls.length, 0, 'ההסתרה לא שלחה כלום');
+    eq(storage.get(EARLIER_TAB_KEY), seeded, 'ולא כתבה מעל הטיוטה שמחכה');
+    eq(draftsOf(storage).length, 1, 'ולא כתבה טיוטה נוספת');
+    // טקסט זר מגיע לתיבה בלי input — מה שנשלח הוא עדיין הטיוטה שהוצגה.
+    n.ta.value = 'טקסט זר';
+    eq(clickDraftButton(n, 'save'), true, 'בקרה: "שמור טיוטה" פעיל');
+    eq(calls.length, 1, 'בקשה אחת');
+    eq(calls[0].url, `/api/sticky-notes/note/${DRAFT_ID}`, 'לפתק שהטיוטה שלו');
+    eq(calls[0].opts.method, 'PUT', 'בקרה: שמירה של פתק בודד');
+    eq(sentContent(calls[0]), 'בסיס + טיוטה', 'עם הטיוטה שהוצגה, ולא עם מה שבתיבה');
+    eq(JSON.parse(calls[0].opts.body).prev_updated_at, 'T0', 'ועם האסימון של הגרסה שמוצגת');
+    eq(storage.get(EARLIER_TAB_KEY), seeded, 'בזמן שהשמירה באוויר הטיוטה עדיין באחסון');
+    eq(clickDraftButton(n, 'save') || clickDraftButton(n, 'discard'), false, 'ושני הכפתורים מושבתים עד שהיא נגמרת');
+    server.note = SRV(DRAFT_ID, 'בסיס + טיוטה', 'T1');
+    calls[0].release(200, { ok: true, updated_at: 'T1' });
+    await draftSaveSettled(held);
+    eq(server.reads, 1, 'אחרי השמירה הפתק נקרא מהשרת');
+    eq(draftsOf(storage).length, 0, 'הקריאה מראה שהשרת מחזיק את הטיוטה — היא יצאה');
+    eq(n.entry.heldDraft, null, 'והפתק השתחרר');
+    eq(n.ta.value, 'בסיס + טיוטה', 'התיבה מציגה את מה שהשרת מחזיק עכשיו');
+    eq(n.ta.readOnly, false, 'ונפתחה לעריכה');
+    eq(n.entry.base.updated_at, 'T1', 'עם האסימון החדש');
+    eq(calls.length, 1, 'ושום בקשה נוספת לא יצאה');
   } finally { cleanupMgr(mgr); }
 });
 
@@ -7525,8 +7565,7 @@ check('שמירה שאושרה בלי שהאסימון זז אינה מוחקת 
 check('שמירה ישנה שלנו שנחתה מזוהה בעמוד שנשאר פתוח — ומה שבמסך נשלח מעליה מיד', async () => {
   // "בסיס B" נכשלה ברשת, המשתמש החזיר את הטקסט, וההחזרה אושרה בלי שהאסימון זז. אחר כך "בסיס B" נחתה: הפיוס מזהה
   // אותה כשלנו, והבסיס מתיישר אליה — אבל בשרת עכשיו "בסיס B", ובמסך מה שהמשתמש החזיר. עד התיקון שום דבר לא שלח
-  // אותו, עד העריכה הבאה או הטעינה הבאה, ובינתיים מכשירים אחרים ראו את "בסיס B". זה הענף של "יש מה לשמור" בשחזור
-  // (``_afterDraftRestored``), בעמוד שאין בו שחזור.
+  // אותו, עד העריכה הבאה או הטעינה הבאה, ובינתיים מכשירים אחרים ראו את "בסיס B" (``_sendScreenOverOwnSave``).
   const { mgr, n, notices } = await revertConfirmedAfterAFailedSave('ka44-file', 'T0');
   try {
     eq(mgr._pending.has(DRAFT_ID), false, 'בקרה: אין מה לשלוח');
@@ -7747,73 +7786,244 @@ check('שמירה שיצאה בלי אסימון עוד יכולה לנחות ג
     eq(drafts[0].draft.local.content, 'בסיס C', 'עם מה שבמסך');
   } finally { cleanupMgr(mgr); }
   const next = restoreOnNextLoad('ka34-file', storage, 'בסיס B', 'T2');
-  eq(next.screen, 'בסיס C', 'הטעינה הבאה, אחרי ש"בסיס B" נחתה: מה שהמשתמש כתב במסך');
-  eq(next.queued, 'בסיס C', 'ונשלח לשמירה מעליה');
-  eq(JSON.stringify(next.notices), '[]', 'בלי "יש עדכון חדש"');
+  expectOffer(next, 'בסיס B', { content: 'בסיס C' }, 'הטעינה הבאה, אחרי ש"בסיס B" נחתה');
+  eq(next.conflict, false, '"בסיס B" מזוהה כשלנו — הרצועה אינה אומרת שהפתק השתנה ממקום אחר');
 });
 
-const EARLIER_TAB_KEY = `sticky-notes:held-draft:${DRAFT_ID}:earlier-tab`;
+/**
+ * ``keepaliveSandbox`` שבו **גם קריאה של פתק נענית** — מ-``server.note`` (מה שהשרת מחזיק עכשיו; ``null`` — 404), או נכשלת
+ * ברשת כש-``server.readFails``. "שמור טיוטה" קורא את הפתק אחרי השליחה, ורק לפי הקריאה מחליט אם הטיוטה יוצאת
+ * (``_saveHeldDraft``). שמירות (``PUT``/``POST``) נשארות מוחזקות ב-``calls``, כמו ב-``heldFetch``; ``server.reads`` סופר קריאות.
+ */
+function draftSandbox(name, opts = {}) {
+  const box = keepaliveSandbox(name, opts);
+  const server = { note: null, readFails: false, reads: 0 };
+  const saves = box.sb.fetch;
+  box.sb.fetch = (url, init) => {
+    const method = (init && init.method) || 'GET';
+    if (method !== 'GET' || !String(url).startsWith('/api/sticky-notes/note/')) return saves(url, init);
+    server.reads += 1;
+    if (server.readFails) return Promise.reject(new TypeError('Failed to fetch'));
+    const note = server.note;
+    return Promise.resolve({ ok: !!note, status: note ? 200 : 404, headers: null,
+      json: async () => (note ? { ok: true, note } : { ok: false, error: 'not_found' }) });
+  };
+  return { ...box, server };
+}
+
+/** לחיצה על כפתור של רצועת הטיוטה, דרך המאזין שהכפתור רשם. כפתור מושבת אינו מקבל לחיצה, כמו בדפדפן — ואז ``false``. */
+function clickDraftButton(n, which) {
+  const btn = n.el.querySelector(`.sticky-note-draft-${which}`);
+  if (!btn) throw new Error(`אין ברצועת הטיוטה כפתור ${which}`);
+  if (btn.disabled) return false;
+  btn._fire('click', { preventDefault() {}, stopPropagation() {} });
+  return true;
+}
+
+/** ממתין ש"שמור טיוטה" ייגמר — עד שהדגל ``saving`` של הטיוטה כבוי. חסום במספר סבבים, כדי שבדיקה תיכשל ולא תיתקע. */
+async function draftSaveSettled(held) {
+  for (let i = 0; i < 200 && held.saving; i++) await tick();
+  if (held.saving) throw new Error('"שמור טיוטה" לא הסתיים');
+  await tick();
+}
+
+/** הגוף שבקשת שמירה נושאת לפתק — מפוענח מ-``content_b64``, כמו שהשרת מפענח. ``undefined`` כשהיא אינה נושאת גוף. */
+function sentContent(call, id) {
+  const body = JSON.parse(call.opts.body);
+  const item = Array.isArray(body.updates) ? body.updates.find((u) => u.id === id) || {} : body;
+  return typeof item.content_b64 === 'string' ? Buffer.from(item.content_b64, 'base64').toString('utf8') : item.content;
+}
 
 /**
- * שחזור שבו **ההעברה של הטיוטה למפתח של הלשונית נכשלת** (אחסון מלא): הטיוטה המקורית נשארת תחת המפתח של הלשונית
- * שכתבה אותה, והטקסט שלה במסך ובתור לשמירה. מחזיר את מה שהבדיקה צריכה כדי לאשר את השמירה.
+ * טיוטה שלשונית קודמת השאירה (``seedDraft``, או ``opts.storage`` שכבר מחזיק אותה), **מוצגת ברצועה** בפתק שהשרת מחזיק בו
+ * ``opts.serverContent`` (ברירת המחדל — הבסיס של הטיוטה) באסימון ``opts.token`` — כמו ב-``_renderNote`` אחרי קריאה
+ * טרייה. מחזיר את הסנדבוקס, את הפתק ואת ``held`` — הטיוטה שמחכה (``entry.heldDraft``).
  */
-function restoreWithAFailedTakeover(name, local) {
-  let refuse = true;
-  const storage = new Map();
-  seedDraft(storage, local, []);
-  const box = keepaliveSandbox(name, { storage, refuseWrites: () => refuse });
-  const n = liveNoteOn(box.mgr, DRAFT_ID, 'בסיס', 'T0');
-  box.mgr._restoreHeldDraft(n.entry, { id: DRAFT_ID, content: 'בסיס', title: '', updated_at: 'T0' });
-  eq(n.ta.value, local, 'בקרת שפיות: הטקסט ששוחזר במסך');
-  eq(JSON.stringify(draftsOf(storage).map((d) => d.key)), JSON.stringify([EARLIER_TAB_KEY]),
-     'בקרת שפיות: ההעברה נכשלה — באחסון רק הטיוטה המקורית');
-  return { ...box, n, allowWrites: () => { refuse = false; } };
+function showSeededDraft(name, local, opts = {}) {
+  const storage = opts.storage || new Map();
+  if (!opts.storage) seedDraft(storage, local, opts.unconfirmed || []);
+  const box = draftSandbox(name, { storage });
+  const serverContent = opts.serverContent === undefined ? 'בסיס' : opts.serverContent;
+  const token = opts.token === undefined ? 'T0' : opts.token;
+  const n = liveNoteOn(box.mgr, DRAFT_ID, serverContent, token);
+  box.server.note = SRV(DRAFT_ID, serverContent, token);
+  box.mgr._restoreHeldDraft(n.entry, { id: DRAFT_ID, content: serverContent, title: '', updated_at: token });
+  return { ...box, n, held: n.entry.heldDraft };
 }
 
-/** השמירה של מה שבתור יוצאת (כמו בהסתרה), והשרת מאשר אותה. */
-async function confirmQueuedSave(mgr, calls, token) {
-  mgr._flushPendingKeepalive();
-  const saving = mgr._inFlight.get(DRAFT_ID).promise;
-  calls[calls.length - 1].release(200, { ok: true, updated_at: token });
-  await saving;
-}
-
-check('שחזור טיוטה: כשההעברה למפתח חדש נכשלה, הטיוטה המקורית יוצאת כשהטקסט שלה נשמר', async () => {
-  // בלי מעקב אחרי המפתח המקורי, ``_removeHeldDraft`` מחק רק מפתח שלא נכתב מעולם. הטיוטה המקורית נשארה, והוצגה
-  // בטעינה הבאה מול הטקסט שכבר נשמר — ואם הוא השתנה מאז, "יש עדכון חדש" על הטקסט של המשתמש עצמו.
-  const { mgr, calls, storage } = restoreWithAFailedTakeover('ka20-file', 'בסיס + טיוטה');
+check('שמור טיוטה: הטיוטה יוצאת רק על ראיה מקריאה של השרת — תשובת ok לבדה אינה מוחקת אותה', async () => {
+  // K11: התשובה אומרת שהבקשה התקבלה, לא מה הפתק מחזיק. כאן השמירה "הצליחה" והקריאה שאחריה נכשלת — אין ראיה, והטיוטה נשארת.
+  const { mgr, calls, storage, server, n, held } = showSeededDraft('ka20-file', 'בסיס + טיוטה');
   try {
-    await confirmQueuedSave(mgr, calls, 'T1');
-    eq(draftsOf(storage).length, 0, 'הטקסט נשמר — גם הטיוטה המקורית יצאה');
+    server.readFails = true;
+    clickDraftButton(n, 'save');
+    calls[0].release(200, { ok: true, updated_at: 'T1' });
+    await draftSaveSettled(held);
+    eq(draftsOf(storage).length, 1, 'הקריאה נכשלה — הטיוטה נשארת');
+    eq(n.entry.heldDraft, held, 'והיא עדיין מחכה');
+    eq(held.status, 'unverified', 'הרצועה אומרת שעוד אין אישור');
+    eq(n.ta.readOnly, true, 'והפתק עדיין נעול');
+    // הדגימה הבאה היא הקריאה שמכריעה.
+    mgr._reconcileServerNote(SRV(DRAFT_ID, 'בסיס + טיוטה', 'T1'), 'poll');
+    eq(draftsOf(storage).length, 0, 'קריאה שמראה שהשרת מחזיק את הטיוטה — היא יצאה');
+    eq(n.entry.heldDraft, null, 'והפתק השתחרר');
+    eq(calls.length, 1, 'הטיוטה נשלחה פעם אחת');
   } finally { cleanupMgr(mgr); }
 });
 
-check('שחזור טיוטה: גרסה חדשה שהלשונית המקורית כתבה בינתיים נשארת, גם כשהטקסט ששוחזר נשמר', async () => {
-  // הלשונית שכתבה את הטיוטה עדיין פתוחה, וכותבת תחת המפתח שלה טקסט חדש יותר. זה כבר לא העותק ששוחזר כאן — הוא שלה.
-  const { mgr, calls, storage } = restoreWithAFailedTakeover('ka21-file', 'בסיס + טיוטה');
+check('שמור טיוטה: שמירה שנכשלה, נדחתה או נענתה 409 משאירה את הטיוטה — ו-409 אינו נשלח שוב עם אסימון חדש', async () => {
+  // [מה השרת ענה, מה הרצועה אומרת אחר כך, מה השרת מחזיק בקריאה שאחרי]
+  const answers = [
+    [503, { ok: false }, 'failed', SRV(DRAFT_ID, 'בסיס', 'T0')],
+    [400, { ok: false, error: 'invalid' }, 'rejected', SRV(DRAFT_ID, 'בסיס', 'T0')],
+    [409, { ok: false, error: 'Conflict', updated_at: 'T7' }, 'refused', SRV(DRAFT_ID, 'בסיס + ממקום אחר', 'T7')],
+    [409, { ok: false, error: 'duplicate_title' }, 'rejected', SRV(DRAFT_ID, 'בסיס', 'T0')],
+  ];
+  for (const [status, body, expected, after] of answers) {
+    const { mgr, calls, storage, server, n, held } = showSeededDraft(`ka20b-${status}-${body.error || 'x'}`, 'בסיס + טיוטה');
+    const seeded = storage.get(EARLIER_TAB_KEY);
+    try {
+      clickDraftButton(n, 'save');
+      server.note = after;
+      calls[0].release(status, body);
+      await draftSaveSettled(held);
+      const what = `${status}${body.error ? ' ' + body.error : ''}`;
+      eq(storage.get(EARLIER_TAB_KEY), seeded, `${what}: הטיוטה נשארה באחסון כמו שהיא`);
+      eq(n.entry.heldDraft, held, `${what}: והיא עדיין מחכה`);
+      eq(held.status, expected, `${what}: הרצועה אומרת מה קרה`);
+      eq(calls.length, 1, `${what}: שום שליחה חוזרת`);
+      eq(n.ta.value, after.content, `${what}: התיבה מציגה את מה שהשרת מחזיק`);
+      eq(mgr._pending.has(DRAFT_ID), false, `${what}: ושום דבר לא נכנס לתור`);
+      if (expected === 'refused') {
+        eq(held.conflict, true, '409: הרצועה אומרת שהפתק השתנה בשרת');
+        eq(n.entry.base.updated_at, 'T7', '409: והלחיצה הבאה תישא את האסימון של הגרסה שמוצגת עכשיו');
+      }
+    } finally { cleanupMgr(mgr); }
+  }
+});
+
+check('שמור טיוטה: 404 אומר שלשמירה אין לאן להגיע — "שמור טיוטה" מושבת, והטיוטה נשארת עד "ותר על הטיוטה"', async () => {
+  const { mgr, calls, storage, server, n, held } = showSeededDraft('ka20c-file', 'בסיס + טיוטה');
   try {
+    clickDraftButton(n, 'save');
+    server.note = null;
+    calls[0].release(404, { ok: false, error: 'Note not found' });
+    await draftSaveSettled(held);
+    eq(held.status, 'gone', 'הרצועה אומרת שהפתק נמחק');
+    eq(draftsOf(storage).length, 1, 'הטיוטה נשארת — הטקסט שלה מוצג, ואפשר להעתיק אותו');
+    eq(clickDraftButton(n, 'save'), false, '"שמור טיוטה" מושבת');
+    eq(clickDraftButton(n, 'discard'), true, '"ותר על הטיוטה" פעיל');
+    eq(draftsOf(storage).length, 0, 'והוויתור מוציא אותה');
+    eq(n.entry.heldDraft, null, 'הפתק השתחרר');
+    eq(calls.length, 1, 'בלי בקשה נוספת');
+  } finally { cleanupMgr(mgr); }
+});
+
+check('שמור טיוטה: גרסה חדשה שנכתבה תחת אותו מפתח בזמן שהשמירה באוויר נשארת, ומוצגת — נמחק רק מה שהוצג', async () => {
+  // הלשונית שכתבה את הטיוטה עדיין פתוחה, וכותבת תחת המפתח שלה טקסט חדש יותר בזמן שהשמירה כאן באוויר. מה שנשמר הוא מה
+  // שהוצג; הגרסה החדשה היא טקסט שעוד לא בשרת, והיא מחכה להחלטה משלה.
+  const { mgr, calls, storage, server, n, held } = showSeededDraft('ka21-file', 'בסיס + טיוטה');
+  try {
+    clickDraftButton(n, 'save');
     const newer = JSON.parse(storage.get(EARLIER_TAB_KEY));
     newer.local.content = 'בסיס + טיוטה + עוד מהלשונית ההיא';
     newer.at += 1;
     storage.set(EARLIER_TAB_KEY, JSON.stringify(newer));
-    await confirmQueuedSave(mgr, calls, 'T1');
+    server.note = SRV(DRAFT_ID, 'בסיס + טיוטה', 'T1');
+    calls[0].release(200, { ok: true, updated_at: 'T1' });
+    await draftSaveSettled(held);
     eq(JSON.stringify(draftsOf(storage).map((d) => d.draft.local.content)),
-       JSON.stringify(['בסיס + טיוטה + עוד מהלשונית ההיא']), 'הגרסה החדשה של הלשונית המקורית נשארה');
+       JSON.stringify(['בסיס + טיוטה + עוד מהלשונית ההיא']), 'הגרסה החדשה נשארה באחסון');
+    const now = n.entry.heldDraft;
+    eq(!!now && now !== held, true, 'והיא הטיוטה שמחכה עכשיו');
+    eq(JSON.stringify(now.fields), JSON.stringify({ content: 'בסיס + טיוטה + עוד מהלשונית ההיא' }), 'הרצועה מציעה אותה');
+    eq(now.saving, false, 'ואפשר להחליט עליה');
+    eq(n.ta.value, 'בסיס + טיוטה', 'התיבה מציגה את מה שנשמר');
+    eq(calls.length, 1, 'נשלחה רק הטיוטה שהוצגה');
   } finally { cleanupMgr(mgr); }
 });
 
-check('שחזור טיוטה: כשההעברה נכשלה וכתיבה מאוחרת יותר מצליחה, נשאר עותק אחד — תחת המפתח של הלשונית', async () => {
-  const { mgr, storage, allowWrites } = restoreWithAFailedTakeover('ka22-file', 'בסיס + טיוטה');
+check('שמור טיוטה של שם: נשלח השם שבטיוטה שהוצגה, ולא מה שבשדה השם ברגע הלחיצה', () => {
+  const storage = new Map();
+  seedDraftOf(storage, { content: 'גוף', title: 'שם' }, { content: 'גוף', title: 'שם מהטיוטה' });
+  const { mgr, calls } = draftSandbox('ka21c-file', { storage });
+  const n = liveNoteOn(mgr, DRAFT_ID, 'גוף', 'T0');
   try {
-    allowWrites();
-    // ההסתרה: הטקסט יוצא ב-keepalive, ולפתק יש טיוטת סגירה — היא נכתבת מחדש, והפעם הכתיבה מצליחה.
-    mgr._flushPendingKeepalive();
-    mgr._persistDraftsThatWontSurviveClose();
-    const drafts = draftsOf(storage);
-    eq(drafts.length, 1, 'עותק אחד, ולא שניים שהטעינה הבאה תציג בזה אחר זה');
-    eq(drafts[0].key === EARLIER_TAB_KEY, false, 'תחת המפתח של הלשונית הזו');
-    eq(drafts[0].draft.local.content, 'בסיס + טיוטה', 'עם הטקסט ששוחזר');
+    mgr._restoreHeldDraft(n.entry, { id: DRAFT_ID, content: 'גוף', title: 'שם', updated_at: 'T0' });
+    eq(JSON.stringify(n.entry.heldDraft.fields), JSON.stringify({ title: 'שם מהטיוטה' }), 'בקרה: הרצועה מציעה את השם בלבד');
+    eq(n.titleInput.value, 'שם', 'שדה השם מציג את מה שהשרת מחזיק');
+    n.titleInput.value = 'שם זר';
+    n.ta.value = 'גוף זר';
+    clickDraftButton(n, 'save');
+    eq(calls.length, 1, 'בקשה אחת');
+    eq(JSON.stringify(JSON.parse(calls[0].opts.body)), JSON.stringify({ title: 'שם מהטיוטה', prev_updated_at: 'T0' }),
+       'עם השם שבטיוטה שהוצגה — בלי מה שבשדה השם, ובלי גוף');
+  } finally { cleanupMgr(mgr); }
+});
+
+check('שמור טיוטה: טיוטה שהשתנתה באחסון מאז שהוצגה מוצגת מחדש, והלחיצה אינה שולחת כלום', () => {
+  const { mgr, calls, storage, n } = showSeededDraft('ka21b-file', 'בסיס + טיוטה');
+  try {
+    const newer = JSON.parse(storage.get(EARLIER_TAB_KEY));
+    newer.local.content = 'בסיס + גרסה שהמשתמש לא ראה';
+    storage.set(EARLIER_TAB_KEY, JSON.stringify(newer));
+    clickDraftButton(n, 'save');
+    eq(calls.length, 0, 'הלחיצה לא שלחה — לא את מה שהוצג, ולא את מה שהמשתמש לא ראה');
+    eq(n.entry.heldDraft.status, 'changed', 'הרצועה אומרת שהטיוטה השתנתה');
+    eq(n.entry.heldDraft.fields.content, 'בסיס + גרסה שהמשתמש לא ראה', 'ומציגה את מה שבאחסון עכשיו');
+    eq(draftsOf(storage).length, 1, 'והטיוטה נשארה');
+    clickDraftButton(n, 'save');
+    eq(calls.length, 1, 'ועל מה שמוצג — הלחיצה שולחת');
+    eq(sentContent(calls[0]), 'בסיס + גרסה שהמשתמש לא ראה', 'את מה שמוצג');
+  } finally { cleanupMgr(mgr); }
+});
+
+check('ותר על הטיוטה: נמחק רק המפתח שהוצג, רק כשהוא עדיין מחזיק את מה שהוצג — ודבר אינו נשלח', () => {
+  const storage = new Map();
+  seedDraft(storage, 'הטיוטה שמוצגת', []);
+  const olderKey = `sticky-notes:held-draft:${DRAFT_ID}:older-tab`;
+  const older = JSON.parse(storage.get(EARLIER_TAB_KEY));
+  older.local.content = 'טיוטה ישנה יותר';
+  older.at -= 5000;
+  storage.set(olderKey, JSON.stringify(older));
+  const { mgr, calls, n } = showSeededDraft('ka22-file', null, { storage });
+  try {
+    eq(n.entry.heldDraft.key, EARLIER_TAB_KEY, 'בקרה: החדשה היא שמוצגת');
+    n.ta.value = 'טקסט זר';
+    clickDraftButton(n, 'discard');
+    eq(JSON.stringify(draftsOf(storage).map((d) => d.key)), JSON.stringify([olderKey]), 'נמחקה רק הטיוטה שהוצגה');
+    eq(n.ta.value, 'בסיס', 'התיבה חזרה למה שהשרת מחזיק');
+    eq(n.entry.heldDraft && n.entry.heldDraft.key, olderKey, 'והטיוטה שנשארה מוצגת עכשיו');
+    // הלשונית שכתבה אותה כותבת מעליה — הלחיצה הבאה אינה מוחקת את מה שהמשתמש לא ראה.
+    const changed = JSON.parse(storage.get(olderKey));
+    changed.local.content = 'טיוטה ישנה יותר, ועוד';
+    storage.set(olderKey, JSON.stringify(changed));
+    clickDraftButton(n, 'discard');
+    eq(draftsOf(storage).length, 1, 'הטיוטה שהשתנתה לא נמחקה');
+    eq(n.entry.heldDraft.status, 'changed', 'והיא מוצגת מחדש');
+    eq(n.entry.heldDraft.fields.content, 'טיוטה ישנה יותר, ועוד', 'עם מה שבאחסון עכשיו');
+    clickDraftButton(n, 'discard');
+    eq(draftsOf(storage).length, 0, 'ועל מה שמוצג — הוויתור עובד');
+    eq(n.entry.heldDraft, null, 'הפתק השתחרר');
+    eq(n.ta.readOnly, false, 'והתיבה נפתחה לעריכה');
+    eq(calls.length, 0, 'ושום דבר לא נשלח לשרת');
+    eq(mgr._pending.has(DRAFT_ID), false, 'ושום דבר לא נכנס לתור');
+  } finally { cleanupMgr(mgr); }
+});
+
+check('ותר על הטיוטה: התיבה חוזרת למה שהשרת מחזיק, וההסתרה הבאה אינה כותבת טיוטה מהטקסט שהיה בה', () => {
+  // טקסט זר הגיע לתיבה בלי input בזמן שהטיוטה חיכתה. בלי ההחזרה, התיבה הייתה נשארת "שונה מהבסיס", ההסתרה הבאה הייתה
+  // כותבת ממנה טיוטה חדשה, והרצועה הייתה חוזרת בטעינה הבאה — עם הטקסט הזר.
+  const { mgr, calls, storage, n } = showSeededDraft('ka22b-file', 'בסיס + טיוטה');
+  try {
+    n.ta.value = 'טקסט זר';
+    n.titleInput.value = 'שם זר';
+    clickDraftButton(n, 'discard');
+    eq(n.ta.value, 'בסיס', 'הגוף חזר למה שהשרת מחזיק');
+    eq(n.titleInput.value, '', 'וגם השם');
+    hideTab(mgr);
+    eq(draftsOf(storage).length, 0, 'ההסתרה לא כתבה טיוטה');
+    eq(calls.length, 0, 'ולא שלחה כלום');
   } finally { cleanupMgr(mgr); }
 });
 
@@ -7832,60 +8042,62 @@ function restoreAfterARevert(name, serverContent, token) {
   return { ...box, n, notices };
 }
 
-check('שחזור טיוטה: שמירה שהטיוטה זכרה ונוחתת אחרי הקריאה אינה דורסת את מה שהמשתמש החזיר', async () => {
-  // הקריאה מחזירה את "בסיס" באסימון של הבסיס — אף כתיבה לא נחתה מאז הטיוטה, ולכן "בסיס B" עוד יכולה לנחות (היא
-  // נושאת אותו אסימון, והשרת אינו מזיז אותו על שמירה שלא משנה כלום). עד התיקון השמירות שהטיוטה זכרה נמחקו כאן, וכש-
-  // "בסיס B" נחתה היא נראתה כעדכון ממקום אחר והוחלה על המסך בלי שאלה: מה שהמשתמש החזיר אבד.
+check('טיוטה שנמצאה, והשרת מחזיק את מה שבה: אין רצועה, דבר אינו נשלח, והעמוד אינו מאמץ את השמירות שהיא זכרה', () => {
+  // "בסיס B" (שמירה שנכשלה ברשת בלשונית הקודמת) עוד יכולה לנחות, ולכן הטיוטה נשארת באחסון. **העמוד אינו לוקח ממנה את
+  // הזיכרון של השמירה ההיא**: עד דצמבר 2026 הוא לקח, וכש"בסיס B" נחתה הפיוס זיהה אותה כשלנו ושלח מעליה את מה שהיה בתיבה
+  // (``_sendScreenOverOwnSave``) — בלי לשאול, וגם כשמה שבתיבה הגיע אליה בלי ``input``.
   const { mgr, calls, storage, n, notices } = restoreAfterARevert('ka23-file', 'בסיס', 'T0');
   try {
-    eq(n.ta.value, 'בסיס', 'בקרת שפיות: מה שהמשתמש החזיר במסך');
-    eq(mgr._pending.has(DRAFT_ID), false, 'בקרת שפיות: השרת מחזיק את מה שבמסך — אין מה לשלוח');
-    eq(draftsOf(storage).length, 1, 'הטיוטה נשארת — השמירה שהיא זכרה עוד עשויה לנחות');
+    eq(n.ta.value, 'בסיס', 'בקרת שפיות: התיבה מציגה את מה שהשרת מחזיק');
+    eq(!!n.entry.heldDraft, false, 'אין רצועה — שמירה של הטיוטה לא הייתה משנה כלום');
+    eq(!!n.ta.readOnly, false, 'והפתק אינו נעול');
+    eq(mgr._pending.has(DRAFT_ID), false, 'שום דבר לא נכנס לתור');
+    eq(draftsOf(storage).length, 1, 'הטיוטה נשארת באחסון — השמירה שהיא זכרה עוד עשויה לנחות');
+    eq(JSON.stringify(n.entry.unconfirmed), '[]', 'והעמוד אינו מאמץ את השמירות שהטיוטה זכרה');
+    // טקסט זר מגיע לתיבה בלי input, ואז "בסיס B" נוחתת: שום דבר אינו נשלח מעליה לבד.
+    n.ta.value = 'טקסט זר';
     mgr._reconcileServerNote({ id: DRAFT_ID, content: 'בסיס B', title: '', updated_at: 'T1' }, 'poll');
-    eq(n.ta.value, 'בסיס', '"בסיס B" נחתה — מה שהמשתמש החזיר נשאר במסך');
-    eq(mgr._pending.get(DRAFT_ID) && mgr._pending.get(DRAFT_ID).content, 'בסיס', 'ונשלח לשמירה מעליה');
-    eq(JSON.stringify(notices), '[]', 'בלי "יש עדכון חדש" על שמירה של המשתמש עצמו');
-    await confirmQueuedSave(mgr, calls, 'T2');
-    eq(draftsOf(storage).length, 0, 'השמירה אושרה — הטיוטה יצאה');
+    eq(mgr._pending.has(DRAFT_ID), false, 'מה שבתיבה לא נשלח מעל השמירה שנחתה');
+    eq(calls.length, 0, 'ושום בקשה לא יצאה');
+    eq(JSON.stringify(notices), JSON.stringify(['בסיס B']), 'העדכון מחכה להחלטה — מה שבתיבה שונה ממה שהשרת החזיק');
   } finally { cleanupMgr(mgr); }
 });
 
-check('שחזור טיוטה: אין על מה לחכות כשכל שמירה שהטיוטה זכרה זהה למה שבמסך — הטיוטה יוצאת מיד', () => {
-  // הטיוטה זוכרת רק את הטקסט שבמסך, והשרת מחזיק אותו באסימון של הבסיס. גם אם שמירה כזו תנחת, היא לא תשנה כלום.
+check('טיוטה שנמצאה: השרת מחזיק את מה שבה, ואף שמירה שהיא זכרה אינה שונה ממנו — היא יוצאת בלי רצועה', () => {
+  // הטיוטה זוכרת רק את הטקסט שהשרת מחזיק, באסימון של הבסיס. גם אם שמירה כזו תנחת, היא לא תשנה כלום — אין על מה להחליט.
   const storage = new Map();
   seedDraft(storage, 'בסיס', [{ content: 'בסיס' }]);
-  const { mgr } = keepaliveSandbox('ka27-file', { storage });
+  const { mgr, calls } = keepaliveSandbox('ka27-file', { storage });
   const n = liveNoteOn(mgr, DRAFT_ID, 'בסיס', 'T0');
   try {
     mgr._restoreHeldDraft(n.entry, { id: DRAFT_ID, content: 'בסיס', title: '', updated_at: 'T0' });
     eq(draftsOf(storage).length, 0, 'הטיוטה יצאה');
-    eq(n.entry.closeDraft, false, 'ולא נשארה כטיוטת סגירה');
+    eq(!!n.entry.heldDraft, false, 'בלי רצועה');
+    eq(!!n.ta.readOnly, false, 'והפתק אינו נעול');
+    eq(calls.length, 0, 'ובלי בקשה לשרת');
   } finally { cleanupMgr(mgr); }
 });
 
-check('שחזור טיוטה: ההמתנה לשמירה שהטיוטה זכרה נמשכת גם אחרי הסגירה — הטיוטה נשארת בהסתרה, עם השמירה ההיא', () => {
+check('טיוטה שנשארת באחסון בלי רצועה: הסתרה אינה נוגעת בה, והטעינה שאחרי הנחיתה מציעה את מה שהמשתמש החזיר', () => {
   // "בסיס B" עוד יכולה לנחות גם אחרי שהעמוד הזה נסגר. טיוטה שהייתה נמחקת בהסתרה הייתה משאירה את הטעינה הבאה בלי
   // דרך לזהות אותה כשלנו: היא הייתה מוצגת כעדכון ממקום אחר, ומה שהמשתמש החזיר היה אובד.
-  const { mgr, storage } = restoreAfterARevert('ka28-file', 'בסיס', 'T0');
+  const { mgr, calls, storage } = restoreAfterARevert('ka28-file', 'בסיס', 'T0');
+  const seeded = storage.get(EARLIER_TAB_KEY);
   try {
-    eq(draftsOf(storage).length, 1, 'בקרת שפיות: ממתינים לשמירה שהטיוטה זכרה');
-    mgr._flushPendingKeepalive();
-    mgr._persistDraftsThatWontSurviveClose();
-    const drafts = draftsOf(storage);
-    eq(drafts.length, 1, 'בהסתרה הטיוטה נשארה');
-    eq(drafts[0].draft.local.content, 'בסיס', 'עם מה שהמשתמש החזיר');
-    const b = drafts[0].draft.unconfirmed.find((s) => s.content === 'בסיס B');
-    eq(!!b && b.sentToken, 'T0', 'והיא זוכרת את "בסיס B", עם האסימון שהיא נשאה');
+    eq(draftsOf(storage).length, 1, 'בקרת שפיות: הטיוטה נשארה באחסון');
+    hideTab(mgr);
+    eq(storage.get(EARLIER_TAB_KEY), seeded, 'ההסתרה לא כתבה מעליה ולא מחקה אותה');
+    eq(draftsOf(storage).length, 1, 'ולא כתבה טיוטה נוספת');
+    eq(calls.length, 0, 'ולא שלחה כלום');
   } finally { cleanupMgr(mgr); }
   const next = restoreOnNextLoad('ka28-file', storage, 'בסיס B', 'T1');
-  eq(next.screen, 'בסיס', 'הטעינה הבאה, אחרי ש"בסיס B" נחתה: מה שהמשתמש החזיר במסך');
-  eq(next.queued, 'בסיס', 'ונשלח לשמירה מעליה');
-  eq(JSON.stringify(next.notices), '[]', 'בלי "יש עדכון חדש"');
+  expectOffer(next, 'בסיס B', { content: 'בסיס' }, 'הטעינה הבאה, אחרי ש"בסיס B" נחתה');
+  eq(next.conflict, false, '"בסיס B" מזוהה כשלנו — הטיוטה זוכרת אותה, עם האסימון של הבסיס שלה');
 });
 
-check('שחזור טיוטה: שמירה שהטיוטה זכרה, ישנה מתוחלת החיים של טיוטה, כבר אינה סיבה לחכות — הטיוטה יוצאת', () => {
-  // בלי גבול, שמירה שלא נחתה לעולם הייתה משאירה טיוטה לתמיד בפתק שאיש לא עורך: כל טעינה משחזרת אותה וממתינה שוב,
-  // וכל הסתרה כותבת אותה מחדש. הגבול הוא ``HELD_DRAFT_MAX_AGE_MS`` — שבוע — מרגע שהשמירה נשלחה.
+check('טיוטה שנמצאה: שמירה שהיא זכרה, ישנה מתוחלת החיים של טיוטה, כבר אינה סיבה להשאיר אותה — היא יוצאת', () => {
+  // בלי גבול, שמירה שלא נחתה לעולם הייתה משאירה טיוטה לתמיד בפתק שאיש לא עורך: כל טעינה בודקת אותה ומשאירה אותה שוב.
+  // הגבול הוא ``HELD_DRAFT_MAX_AGE_MS`` — שבוע — מרגע שהשמירה נשלחה.
   const storage = new Map();
   const ts = Date.now();
   storage.set(`sticky-notes:held-draft:${DRAFT_ID}:earlier-tab`, JSON.stringify({
@@ -7897,27 +8109,26 @@ check('שחזור טיוטה: שמירה שהטיוטה זכרה, ישנה מת�
   try {
     mgr._restoreHeldDraft(n.entry, { id: DRAFT_ID, content: 'בסיס', title: '', updated_at: 'T0' });
     eq(draftsOf(storage).length, 0, 'השמירה ההיא נשלחה לפני יותר משבוע — הטיוטה יצאה');
-    eq(n.entry.closeDraft, false, 'ולא נשארה כטיוטת סגירה');
+    eq(!!n.entry.heldDraft, false, 'בלי רצועה');
   } finally { cleanupMgr(mgr); }
 });
 
-check('שחזור טיוטה שממתינה לשמירה שהיא זכרה: בכל טעינה הטקסט שלה נרשם פעם אחת, והשמירה ההיא לא נדחקת החוצה', () => {
-  // כל שחזור רושם את הטקסט שבטיוטה כשמירה שלנו שעוד לא אושרה, והטיוטה נכתבת מחדש איתו. עד התיקון הוא נוסף שוב בכל
-  // טעינה, והרשימה שומרת רק את האחרונות (``UNCONFIRMED_SENDS_MAX``): אחרי כמה טעינות "בסיס B" נדחקה החוצה, ההמתנה
-  // נגמרה והטיוטה נמחקה — וכש"בסיס B" נחתה, היא הוחלה על המסך כעדכון ממקום אחר, ומה שהמשתמש החזיר אבד.
+check('טיוטה שנשארת באחסון בלי רצועה: טעינות חוזרות אינן כותבות מעליה, והשמירה שהיא זכרה מזוהה כשתנחת', () => {
+  // עד דצמבר 2026 כל טעינה כתבה את הטיוטה מחדש, עם הטקסט שבה כשמירה נוספת — ורשימת השמירות שומרת רק את האחרונות
+  // (``UNCONFIRMED_SENDS_MAX``): אחרי כמה טעינות "בסיס B" הייתה נדחקת החוצה. היום הטעינה קוראת את הטיוטה ואינה כותבת.
   const storage = new Map();
   seedDraft(storage, 'בסיס', [{ content: 'בסיס B' }]);
+  const seeded = storage.get(EARLIER_TAB_KEY);
   for (let load = 1; load <= 10; load++) {
     const r = restoreOnNextLoad('ka37-file', storage, 'בסיס', 'T0');
-    eq(r.screen, 'בסיס', `בקרה: טעינה ${load} — מה שהמשתמש החזיר במסך`);
+    eq(r.screen, 'בסיס', `בקרה: טעינה ${load} — התיבה מציגה את מה שהשרת מחזיק`);
+    eq(r.offered, null, `טעינה ${load}: בלי רצועה`);
   }
-  const drafts = draftsOf(storage);
-  eq(drafts.length, 1, 'הטיוטה עדיין שמורה');
-  eq(JSON.stringify(drafts[0].draft.unconfirmed.map((s) => s.content)), JSON.stringify(['בסיס B', 'בסיס']),
-     '"בסיס B" והטקסט שבטיוטה — פעם אחת כל אחד');
+  eq(storage.get(EARLIER_TAB_KEY), seeded, 'אחרי עשר טעינות הטיוטה באחסון היא אותה מחרוזת');
+  eq(draftsOf(storage).length, 1, 'ואין טיוטה נוספת');
   const next = restoreOnNextLoad('ka37-file', storage, 'בסיס B', 'T1');
-  eq(next.screen, 'בסיס', '"בסיס B" נחתה — מה שהמשתמש החזיר נשאר במסך');
-  eq(JSON.stringify(next.notices), '[]', 'בלי "יש עדכון חדש"');
+  expectOffer(next, 'בסיס B', { content: 'בסיס' }, '"בסיס B" נחתה');
+  eq(next.conflict, false, 'והיא מזוהה כשלנו');
 });
 
 check('שחזור טיוטה: שתי שמירות של אותו טקסט עם אסימון שונה אינן נספרות כאחת — זו שיצאה בלי אסימון עוד יכולה לנחות', () => {
@@ -7973,54 +8184,91 @@ check('קריאה שמראה שהפתק עזב נחשבת כנקלטת גם כש
 });
 
 /**
- * הסתרת הלשונית — אותו סדר של ``flush`` ב-``_setupLifecycleGuards`` (ה-``window`` המדומה אינו שומר מאזינים): טיוטות
- * שמחכות להחלטה או לשרת, השליחה, והטיוטות שלא ישרדו את הסגירה.
+ * הסתרת הלשונית — אותו סדר של ``flush`` ב-``_setupLifecycleGuards`` (ה-``window`` המדומה אינו שומר מאזינים): הטיוטות של
+ * פתקים שעדכון מהשרת מחכה בהם להחלטה, השליחה, והטיוטות שלא ישרדו את הסגירה.
  */
 function hideTab(mgr) {
   for (const entry of mgr.notes.values()) {
-    if (entry && (entry.remote || entry.draftAwaitingServer)) mgr._syncHeldDraft(entry);
+    if (entry && entry.remote) mgr._syncHeldDraft(entry);
   }
   mgr._flushPendingKeepalive();
   mgr._persistDraftsThatWontSurviveClose();
 }
 
-/** שחזור מהקאש — הטיוטה מוצגת, והשחזור ממתין לקריאה הטרייה הראשונה מהשרת (``draftAwaitingServer``). */
-function restoreFromCache(name, storage) {
-  const box = keepaliveSandbox(name, { storage });
-  const n = liveNoteOn(box.mgr, DRAFT_ID, 'בסיס', 'T0');
+/**
+ * ציור מהקאש — הטיוטה מוצגת ברצועה, ומחכה לקריאה הטרייה הראשונה מהשרת (``heldDraft.fresh`` כבוי, ו"שמור טיוטה" מושבת).
+ * ``cached`` — הגוף שהקאש זוכר; ברירת המחדל היא הבסיס של הטיוטה. הסנדבוקס עונה גם על קריאה של פתק (``draftSandbox``).
+ */
+function restoreFromCache(name, storage, cached = 'בסיס') {
+  const box = draftSandbox(name, { storage });
+  const n = liveNoteOn(box.mgr, DRAFT_ID, cached, 'T0');
   box.mgr._renderingFromCache = true;
   try {
-    box.mgr._restoreHeldDraft(n.entry, { id: DRAFT_ID, content: 'בסיס', title: '', updated_at: 'T0' });
+    box.mgr._restoreHeldDraft(n.entry, { id: DRAFT_ID, content: cached, title: '', updated_at: 'T0' });
   } finally { box.mgr._renderingFromCache = false; }
-  eq(n.entry.draftAwaitingServer, true, 'בקרה: השחזור ממתין לשרת');
+  eq(!!n.entry.heldDraft && n.entry.heldDraft.fresh === false, true, 'בקרה: הטיוטה מוצגת, ומחכה לקריאה מהשרת');
+  eq(clickDraftButton(n, 'save'), false, 'בקרה: "שמור טיוטה" מושבת עד שהשרת נקרא');
   return { ...box, n };
 }
 
-check('שחזור מהקאש של טיוטה שממתינה לשמירה שהיא זכרה: הסתרה לפני הקריאה מהשרת אינה מוחקת אותה', () => {
-  // מה שבמסך שווה לבסיס (המשתמש החזיר את הטקסט), ולכן אין בו "שינוי מקומי" — אבל "בסיס B" עוד יכולה לנחות. עד התיקון
-  // ההסתרה מחקה כאן את הטיוטה, וכש"בסיס B" נחתה, הטעינה הבאה הציגה אותה במקום מה שהמשתמש החזיר.
+check('טיוטה שמוצגת מהקאש: הסתרה לפני הקריאה מהשרת אינה מוחקת אותה ואינה כותבת מעליה', () => {
+  // מה שבתיבה שווה לבסיס (המשתמש החזיר את הטקסט), ולכן אין בו "שינוי מקומי" — אבל "בסיס B" עוד יכולה לנחות. עד נובמבר
+  // 2026 ההסתרה מחקה כאן את הטיוטה, וכש"בסיס B" נחתה, הטעינה הבאה הציגה אותה במקום מה שהמשתמש החזיר.
   const storage = new Map();
   seedDraft(storage, 'בסיס', [{ content: 'בסיס B' }]);
-  const { mgr } = restoreFromCache('ka38-file', storage);
+  const seeded = storage.get(EARLIER_TAB_KEY);
+  const { mgr, calls } = restoreFromCache('ka38-file', storage);
   try {
     hideTab(mgr);
-    const drafts = draftsOf(storage);
-    eq(drafts.length, 1, 'הטיוטה נשארה');
-    eq(drafts[0].draft.unconfirmed.some((s) => s.content === 'בסיס B'), true, 'והיא זוכרת את "בסיס B"');
+    eq(storage.get(EARLIER_TAB_KEY), seeded, 'הטיוטה נשארה כמו שהיא');
+    eq(draftsOf(storage).length, 1, 'ואין טיוטה נוספת');
+    eq(calls.length, 0, 'ושום דבר לא נשלח');
   } finally { cleanupMgr(mgr); }
   const next = restoreOnNextLoad('ka38-file', storage, 'בסיס B', 'T1');
-  eq(next.screen, 'בסיס', 'הטעינה הבאה, אחרי ש"בסיס B" נחתה: מה שהמשתמש החזיר במסך');
-  eq(JSON.stringify(next.notices), '[]', 'בלי "יש עדכון חדש"');
+  expectOffer(next, 'בסיס B', { content: 'בסיס' }, 'הטעינה הבאה, אחרי ש"בסיס B" נחתה');
 });
 
-check('שחזור מהקאש של טיוטה שאין שמירה שהיא זכרה שעוד יכולה לנחות: הסתרה בלי שינוי מקומי מוחקת אותה (בקרה)', () => {
-  // כל שמירה שהטיוטה זכרה זהה למה שבמסך — גם אם תנחת, היא לא תשנה כלום. אין מה לשמור.
+check('טיוטה שמוצגת מהקאש אינה נמחקת לפי הקאש — גם כשהיא שווה למה שהוא זוכר; הקריאה מהשרת היא שמוציאה אותה', () => {
+  // הקאש ישן מהשרת בהגדרה, ולכן "הטיוטה שווה למה שבקאש" אינו ראיה שהשרת מחזיק אותה. עד דצמבר 2026 הסתרה מחקה כאן את
+  // הטיוטה לפי השוואה למה שבמסך.
   const storage = new Map();
   seedDraft(storage, 'בסיס', [{ content: 'בסיס' }]);
-  const { mgr } = restoreFromCache('ka39-file', storage);
+  const { mgr, n } = restoreFromCache('ka39-file', storage);
   try {
     hideTab(mgr);
-    eq(draftsOf(storage).length, 0, 'הטיוטה יצאה');
+    eq(draftsOf(storage).length, 1, 'ההסתרה לא מחקה אותה');
+    eq(mgr._reconcileServerNote(SRV(DRAFT_ID, 'בסיס', 'T0'), 'poll'), 'applied', 'בקרה: הקריאה הטרייה עברה במסלול של טיוטה שמחכה');
+    eq(draftsOf(storage).length, 0, 'השרת מחזיק את מה שבטיוטה — היא יצאה');
+    eq(n.entry.heldDraft, null, 'והפתק השתחרר');
+    eq(n.ta.readOnly, false, 'והתיבה נפתחה לעריכה');
+  } finally { cleanupMgr(mgr); }
+});
+
+check('טיוטה שמוצגת מהקאש: הקריאה הטרייה מכריעה מה היא משנה, ורק אז אפשר לשמור אותה', () => {
+  const storage = new Map();
+  seedDraft(storage, 'בסיס + טיוטה', []);
+  // הקאש זוכר גרסה ישנה מהבסיס של הטיוטה — מולו הטיוטה "השתנתה ממקום אחר", אבל הקאש אינו ראיה לזה.
+  const { mgr, calls, n } = restoreFromCache('ka39b-file', storage, 'בסיס ישן מהקאש');
+  try {
+    const held = n.entry.heldDraft;
+    const status = () => n.el.querySelector('.sticky-note-draft-status').textContent;
+    eq(held.conflict, true, 'בקרה: מול הקאש הטיוטה נראית כמו התנגשות');
+    eq(status().includes('השתנה בשרת'), false, 'לפני שהשרת נקרא הרצועה אינה אומרת שהפתק השתנה בשרת');
+    eq(status().includes('בודק מה שמור בשרת'), true, 'אלא שהיא בודקת');
+    // גם בלי הכפתור (שמושבת) — שמירה של טיוטה שלא נבדקה מול השרת אינה יוצאת.
+    mgr._saveHeldDraft(n.el);
+    eq(calls.length, 0, 'שמירה של טיוטה שנבדקה רק מול הקאש לא יצאה');
+    // השרת מחזיק גרסה אחרת ממה שהקאש זכר — עריכה ממקום אחר, בשדה שהטיוטה משנה.
+    mgr._reconcileServerNote(SRV(DRAFT_ID, 'בסיס + ממקום אחר', 'T3'), 'poll');
+    eq(n.entry.heldDraft, held, 'אותה טיוטה עדיין מחכה');
+    eq(held.fresh, true, 'ועכשיו היא נבדקה מול השרת');
+    eq(held.conflict, true, 'הרצועה אומרת שהפתק השתנה ממקום אחר');
+    eq(n.ta.value, 'בסיס + ממקום אחר', 'התיבה מציגה את מה שהשרת מחזיק');
+    eq(n.entry.base.updated_at, 'T3', 'עם האסימון שלו');
+    eq(calls.length, 0, 'ושום דבר לא נשלח בלי לחיצה');
+    eq(clickDraftButton(n, 'save'), true, '"שמור טיוטה" פעיל');
+    eq(sentContent(calls[0]), 'בסיס + טיוטה', 'והוא שולח את הטיוטה');
+    eq(JSON.parse(calls[0].opts.body).prev_updated_at, 'T3', 'עם האסימון של הגרסה שהמשתמש ראה');
   } finally { cleanupMgr(mgr); }
 });
 
@@ -8093,18 +8341,21 @@ check('🗃️: העברה לארכיון בזמן ששמירה קודמת עו�
   } finally { stopSaveTimers(m); }
 });
 
-/** הפתק נפתח שוב מעל העמוד — ו"גוף B" נחתה בינתיים. */
+/** הפתק נפתח שוב מעל העמוד — ו"גוף B" נחתה בינתיים. ``offered`` — מה שרצועת הטיוטה מציעה לשמור (``null`` בלי רצועה). */
 function reopenAfterTheSaveLanded(m, note) {
   const el = m.openOverlayNote(Object.assign({ title: 'שם', color: 'yellow', size: { width: 300, height: 240 } },
     note, { content: 'גוף B', updated_at: 'T1' }));
   const entry = m.notes.get(note.id);
+  const held = entry.heldDraft || null;
   return { screen: el.querySelector('.sticky-note-content').value, notice: !!entry.remote,
-           queued: (m._pending.get(note.id) || {}).content };
+           queued: (m._pending.get(note.id) || {}).content,
+           offered: held ? JSON.parse(JSON.stringify(held.fields)) : null, conflict: !!(held && held.conflict) };
 }
 
 check('פתק מעל עמוד: סגירה בזמן ששמירה קודמת עוד יכולה לנחות משאירה טיוטה, והפתיחה הבאה מזהה את השמירה ההיא כשלנו', async () => {
-  // הפתק יורד מהמנהל, ואיתו הזיכרון של "גוף B". עד התיקון לא נשאר שום דבר: כש"גוף B" נחתה, הפתיחה הבאה הציגה אותה,
-  // ומה שהמשתמש החזיר אבד. זה אותו כלל של ההסתרה (``_persistDraftsThatWontSurviveClose``).
+  // הפתק יורד מהמנהל, ואיתו הזיכרון של "גוף B". עד נובמבר 2026 לא נשאר שום דבר: כש"גוף B" נחתה, הפתיחה הבאה הציגה אותה,
+  // ומה שהמשתמש החזיר אבד. זה אותו כלל של ההסתרה (``_persistDraftsThatWontSurviveClose``). בפתיחה הבאה הרצועה מציעה את מה
+  // שהמשתמש החזיר — בלי להציב אותו בתיבה ובלי לשלוח אותו.
   const { m, storage, note } = await archivedNoteAfterARevert('a1a1a1a1a1a1a1a1a1a1a1c1');
   try {
     await m.closeOverlayNote();
@@ -8114,9 +8365,11 @@ check('פתק מעל עמוד: סגירה בזמן ששמירה קודמת עו�
     eq(drafts[0].draft.local.content, 'גוף', 'עם מה שהמשתמש החזיר');
     eq(drafts[0].draft.unconfirmed.some((s) => s.content === 'גוף B'), true, 'והיא זוכרת את "גוף B"');
     const next = reopenAfterTheSaveLanded(m, note);
-    eq(next.screen, 'גוף', 'הפתיחה הבאה, אחרי ש"גוף B" נחתה: מה שהמשתמש החזיר');
+    eq(next.screen, 'גוף B', 'הפתיחה הבאה, אחרי ש"גוף B" נחתה: התיבה מציגה את מה שהשרת מחזיק');
+    eq(JSON.stringify(next.offered), JSON.stringify({ content: 'גוף' }), 'והרצועה מציעה את מה שהמשתמש החזיר');
+    eq(next.conflict, false, '"גוף B" מזוהה כשלנו — הרצועה אינה אומרת שהפתק השתנה ממקום אחר');
     eq(next.notice, false, 'בלי "יש עדכון חדש"');
-    eq(next.queued, 'גוף', 'ונשלח לשמירה מעליה');
+    eq(next.queued, undefined, 'ושום דבר לא נכנס לתור לבד');
   } finally { stopSaveTimers(m); }
 });
 
@@ -8235,9 +8488,8 @@ check('סגירת לשונית: טיוטה עם טקסט שהמשתמש החזי
     eq(drafts[0].draft.local.content, 'בסיס', 'עם מה שהמשתמש החזיר');
   } finally { cleanupMgr(mgr); }
   const next = restoreOnNextLoad('ka32-file', storage, 'בסיס B', 'T1');
-  eq(next.screen, 'בסיס', 'הטעינה הבאה, אחרי ש"בסיס B" נחתה: מה שהמשתמש החזיר במסך');
-  eq(next.queued, 'בסיס', 'ונשלח לשמירה מעליה');
-  eq(JSON.stringify(next.notices), '[]', 'בלי "יש עדכון חדש"');
+  expectOffer(next, 'בסיס B', { content: 'בסיס' }, 'הטעינה הבאה, אחרי ש"בסיס B" נחתה');
+  eq(next.conflict, false, '"בסיס B" מזוהה כשלנו — הרצועה אינה אומרת שהפתק השתנה ממקום אחר');
 });
 
 check('סגירת לשונית: טקסט שיוצא ב-keepalive נשמר כטיוטה כששמירה קודמת עוד יכולה לנחות — היא יכולה לחסום אותו', async () => {
@@ -8256,9 +8508,8 @@ check('סגירת לשונית: טקסט שיוצא ב-keepalive נשמר כטי
     eq(drafts[0].draft.local.content, 'בסיס C', 'עם מה שבמסך');
   } finally { cleanupMgr(mgr); }
   const next = restoreOnNextLoad('ka42-file', storage, 'בסיס B', 'T1');
-  eq(next.screen, 'בסיס C', 'הטעינה הבאה, אחרי ש"בסיס B" נחתה ו"בסיס C" נדחתה: מה שהוקלד');
-  eq(next.queued, 'בסיס C', 'ונשלח לשמירה מעליה');
-  eq(JSON.stringify(next.notices), '[]', 'בלי "יש עדכון חדש"');
+  expectOffer(next, 'בסיס B', { content: 'בסיס C' }, 'הטעינה הבאה, אחרי ש"בסיס B" נחתה ו"בסיס C" נדחתה');
+  eq(next.conflict, false, '"בסיס B" מזוהה כשלנו — הרצועה אינה אומרת שהפתק השתנה ממקום אחר');
 });
 
 check('אישור שלא הזיז את האסימון כותב מחדש את טיוטת הסגירה כששמירה קודמת עוד יכולה לנחות — ולא משאיר בה טקסט ישן', async () => {
@@ -8296,40 +8547,272 @@ check('אישור שלא הזיז את האסימון כותב מחדש את ט�
   eq(next.queued, null, 'ושום דבר לא נשלח');
 });
 
-check('שחזור טיוטה: שמירה שלא שינתה טקסט אינה מסיימת את ההמתנה לשמירה שהטיוטה זכרה', () => {
-  // הזזה של הפתק אושרה — האסימון לא זז, ו"בסיס B" עוד יכולה לנחות. הטיוטה נשארת, והשמירה ההיא עדיין מזוהה כשלנו.
-  const { mgr, storage, n, notices } = restoreAfterARevert('ka26-file', 'בסיס', 'T0');
+check('טיוטה שנשארת באחסון בלי רצועה: שמירה שהיא זכרה ונוחתת בעמוד פתוח מוצגת כעדכון, והטעינה הבאה מציעה את ההחזרה', () => {
+  // **מגבלה ידועה של התיקון מדצמבר 2026.** העמוד אינו מאמץ את השמירות שהטיוטה זכרה (שמירה כזו שנוחתת הייתה שולחת מעליה
+  // את מה שבתיבה, בלי לשאול), ולכן "בסיס B" שנוחתת בעמוד פתוח נראית לו כעדכון ממקום אחר, ומוצגת. הטיוטה נשארת באחסון,
+  // והטעינה הבאה מזהה את "בסיס B" כשלנו ומציעה לשמור את מה שהמשתמש החזיר.
+  const { mgr, calls, storage, n, notices } = restoreAfterARevert('ka26-file', 'בסיס', 'T0');
   try {
     mgr._onSaveConfirmed(DRAFT_ID, { position: { x: 10, y: 20 } }, 'T0', null);
-    eq(draftsOf(storage).length, 1, 'הטיוטה נשארה אחרי אישור ההזזה');
+    eq(draftsOf(storage).length, 1, 'הטיוטה נשארה אחרי אישור של הזזה');
     mgr._reconcileServerNote({ id: DRAFT_ID, content: 'בסיס B', title: '', updated_at: 'T1' }, 'poll');
-    eq(n.ta.value, 'בסיס', '"בסיס B" נחתה — מה שהמשתמש החזיר נשאר במסך');
-    eq(mgr._pending.get(DRAFT_ID) && mgr._pending.get(DRAFT_ID).content, 'בסיס', 'ונשלח לשמירה מעליה');
-    eq(JSON.stringify(notices), '[]', 'בלי "יש עדכון חדש"');
+    eq(n.ta.value, 'בסיס B', 'בעמוד הפתוח "בסיס B" מוצגת');
+    eq(mgr._pending.has(DRAFT_ID), false, 'ושום דבר לא נשלח מעליה לבד');
+    eq(calls.length, 0, 'בלי בקשה');
+    eq(JSON.stringify(notices), '[]', 'ובלי התראה — בתיבה לא היה שינוי מקומי');
+    eq(draftsOf(storage).length, 1, 'הטיוטה עדיין באחסון');
   } finally { cleanupMgr(mgr); }
+  const next = restoreOnNextLoad('ka26-file', storage, 'בסיס B', 'T1');
+  expectOffer(next, 'בסיס B', { content: 'בסיס' }, 'הטעינה הבאה');
+  eq(next.conflict, false, '"בסיס B" מזוהה כשלנו');
 });
 
-check('שחזור טיוטה: שמירה שהטיוטה זכרה ונחתה לפני הקריאה — מה שהמשתמש החזיר נשלח מעליה (בקרה)', () => {
-  const { mgr, n, notices } = restoreAfterARevert('ka24-file', 'בסיס B', 'T1');
+check('טיוטה שנמצאה: שמירה שהיא זכרה נחתה לפני הקריאה — הרצועה מציעה את מה שהמשתמש החזיר, ואינה קוראת לזה שינוי ממקום אחר', () => {
+  const { mgr, calls, n, notices } = restoreAfterARevert('ka24-file', 'בסיס B', 'T1');
   try {
-    eq(n.ta.value, 'בסיס', 'מה שהמשתמש החזיר במסך');
-    eq(mgr._pending.get(DRAFT_ID) && mgr._pending.get(DRAFT_ID).content, 'בסיס', 'ונשלח לשמירה מעל "בסיס B"');
+    const held = n.entry.heldDraft;
+    eq(n.ta.value, 'בסיס B', 'התיבה מציגה את מה שהשרת מחזיק');
+    eq(JSON.stringify(held && held.fields), JSON.stringify({ content: 'בסיס' }), 'הרצועה מציעה את מה שהמשתמש החזיר');
+    eq(held.conflict, false, '"בסיס B" היא שמירה שלנו — לא שינוי ממקום אחר');
+    eq(mgr._pending.has(DRAFT_ID), false, 'שום דבר לא נכנס לתור לבד');
+    eq(calls.length, 0, 'ושום בקשה לא יצאה');
     eq(JSON.stringify(notices), '[]', 'בלי "יש עדכון חדש"');
   } finally { cleanupMgr(mgr); }
 });
 
-check('שחזור טיוטה: עריכה אחרת שנוחתת אחרי הקריאה מסיימת את ההמתנה — השמירה שהטיוטה זכרה כבר לא תנחת', () => {
-  // העריכה הזיזה את האסימון בשרת, ולכן "בסיס B" (עם האסימון הישן) תידחה ב-409. אין עוד על מה לחכות: הטיוטה יוצאת,
-  // ושום דבר לא נשלח מעל העריכה.
+check('טיוטה שנשארת באחסון בלי רצועה: אחרי עריכה ממקום אחר השמירה שהיא זכרה כבר לא תנחת — והטעינה הבאה מוציאה אותה', () => {
+  // העריכה הזיזה את האסימון בשרת, ולכן "בסיס B" (עם האסימון הישן) תידחה ב-409. בעמוד הפתוח העריכה מוצגת ושום דבר לא
+  // נשלח מעליה; הטיוטה יוצאת בטעינה הבאה, שבודקת אותה מול האסימון שבשרת — בלי רצועה, כי אין בה מה לשמור.
   const { mgr, storage, n, notices } = restoreAfterARevert('ka25-file', 'בסיס', 'T0');
   try {
-    eq(draftsOf(storage).length, 1, 'בקרת שפיות: ממתינים לשמירה שהטיוטה זכרה');
+    eq(draftsOf(storage).length, 1, 'בקרת שפיות: הטיוטה נשארה באחסון');
     mgr._reconcileServerNote({ id: DRAFT_ID, content: 'בסיס + ממכשיר אחר', title: '', updated_at: 'T5' }, 'poll');
     eq(n.ta.value, 'בסיס + ממכשיר אחר', 'העריכה מהמכשיר האחר במסך — לא נגעו בו מקומית');
     eq(mgr._pending.has(DRAFT_ID), false, 'שום דבר לא נשלח מעליה');
-    eq(draftsOf(storage).length, 0, 'והטיוטה יצאה');
     eq(JSON.stringify(notices), '[]', 'בלי התראה');
   } finally { cleanupMgr(mgr); }
+  const next = restoreOnNextLoad('ka25-file', storage, 'בסיס + ממכשיר אחר', 'T5');
+  eq(next.offered, null, 'הטעינה הבאה: אין על מה להחליט');
+  eq(next.screen, 'בסיס + ממכשיר אחר', 'התיבה מציגה את מה שהשרת מחזיק');
+  eq(next.sent, 0, 'ושום בקשה לא יצאה');
+  eq(draftsOf(storage).length, 0, 'והטיוטה יצאה — השמירה שהיא זכרה נשאה אסימון שכבר זז');
+});
+
+/** טיוטה עם בסיס ותוכן משלה (גוף ושם) — לבדיקות שבודקות את ההכרעה שדה-שדה. */
+function seedDraftOf(storage, base, local) {
+  const ts = Date.now();
+  storage.set(EARLIER_TAB_KEY, JSON.stringify({
+    v: 1, ts, at: ts, base: { content: base.content, title: base.title, updated_at: 'T0' }, local, unconfirmed: [],
+  }));
+}
+
+check('טיוטה שנמצאה: הרצועה מציעה בדיוק את מה ששמירה שלה הייתה משנה — שדה-שדה, מול מה שהשרת מחזיק', () => {
+  const base = { content: 'גוף', title: 'שם' };
+  // [תיאור, מה שבטיוטה, מה שהשרת מחזיק, מה מוצע (null — בלי רצועה), האם הפתק השתנה ממקום אחר]
+  const cases = [
+    ['הטיוטה שינתה גוף, השרת לא השתנה', { content: 'גוף חדש', title: 'שם' }, base, { content: 'גוף חדש' }, false],
+    ['הטיוטה שינתה שם בלבד', { content: 'גוף', title: 'שם חדש' }, base, { title: 'שם חדש' }, false],
+    ['הטיוטה שינתה גוף ושם, והגוף השתנה גם בשרת', { content: 'גוף חדש', title: 'שם חדש' },
+      { content: 'גוף ממקום אחר', title: 'שם' }, { content: 'גוף חדש', title: 'שם חדש' }, true],
+    ['הטיוטה שינתה גוף, ובשרת השתנה רק השם — השם הולך אחרי השרת', { content: 'גוף חדש', title: 'שם' },
+      { content: 'גוף', title: 'שם ממקום אחר' }, { content: 'גוף חדש' }, false],
+    ['הטיוטה ריקה, ובשרת יש תוכן', { content: '', title: 'שם' }, base, { content: '' }, false],
+    ['השרת כבר מחזיק את מה שבטיוטה', { content: 'גוף חדש', title: 'שם חדש' }, { content: 'גוף חדש', title: 'שם חדש' }, null, false],
+    ['ההבדל היחיד הוא סוג ירידת השורה', { content: 'א\nב', title: 'שם' }, { content: 'א\r\nב', title: 'שם' }, null, false],
+  ];
+  cases.forEach(([what, local, server, offered, conflict], i) => {
+    const storage = new Map();
+    seedDraftOf(storage, i === 6 ? { content: 'א\r\nב', title: 'שם' } : base, local);
+    const { mgr, calls } = keepaliveSandbox(`ev-${i}-file`, { storage });
+    const n = liveNoteOn(mgr, DRAFT_ID, server.content, 'T1');
+    try {
+      mgr._restoreHeldDraft(n.entry, { id: DRAFT_ID, content: server.content, title: server.title, updated_at: 'T1' });
+      const held = n.entry.heldDraft || null;
+      eq(JSON.stringify(held ? held.fields : null), JSON.stringify(offered), `${what}: מה שמוצע`);
+      eq(!!(held && held.conflict), conflict, `${what}: האם הפתק השתנה ממקום אחר`);
+      eq(n.ta.value, server.content, `${what}: התיבה מציגה את מה שהשרת מחזיק`);
+      eq(calls.length, 0, `${what}: שום דבר לא נשלח`);
+      eq(draftsOf(storage).length, offered ? 1 : 0, `${what}: הטיוטה באחסון רק כשיש על מה להחליט`);
+    } finally { cleanupMgr(mgr); }
+  });
+});
+
+check('פתק שטיוטה מחכה בו אינו שולח כלום — המשפך, השליחה הבודדת, ההסתרה והשמירה המרוכזת — ושאר הפתקים יוצאים כרגיל', async () => {
+  // הכרעת המשתמש: העצירה נאכפת גם ברגע האחרון לפני שליחה. טיימר שכבר רץ ו-batch שכבר נבנה אינם שולחים את הפתק שממתין.
+  const { mgr, calls, storage, n } = showSeededDraft('gate1-file', 'בסיס + טיוטה');
+  liveNoteOn(mgr, 'gate-other', 'אחר', 'T0');
+  const seeded = storage.get(EARLIER_TAB_KEY);
+  try {
+    // המשפך: טקסט אינו נכנס לתור של פתק שממתין; הזזה כן.
+    mgr._queueSave(n.el, { content: 'טקסט זר' });
+    eq(mgr._pending.has(DRAFT_ID), false, 'טקסט לא נכנס לתור');
+    mgr._queueSave(n.el, { title: 'שם זר', position: { x: 5, y: 6 } });
+    eq(JSON.stringify(mgr._pending.get(DRAFT_ID)), JSON.stringify({ position: { x: 5, y: 6 } }), 'ההזזה נכנסה, בלי השם');
+    mgr._saveDebounced.cancel();
+    // מטען עם טקסט שכבר בתור — כמו מטען שנכנס לפני שהפתק נעצר, עם טיימר שכבר רץ.
+    mgr._pending.set(DRAFT_ID, { content: 'טקסט זר', position: { x: 5, y: 6 } });
+    // בלי ``await`` על השליחה עצמה: אם היא יוצאת, התשובה שלה מוחזקת — והבדיקה הייתה נתקעת במקום להיכשל.
+    let stopped = null;
+    mgr._sendUpdate(DRAFT_ID, { content: 'טקסט זר' }, 0).then((sent) => { stopped = sent; });
+    await tick();
+    eq(stopped, false, 'השליחה הבודדת נעצרה ברגע האחרון');
+    mgr._saveDebounced.cancel();
+    eq(calls.length, 0, 'בלי בקשה');
+    eq(JSON.stringify(n.entry.unconfirmed), '[]', 'ובלי לרשום שמירה שלא יצאה');
+    // ההסתרה: רק הפתק האחר יוצא.
+    mgr._pending.set('gate-other', { content: 'אחר + שלי' });
+    n.ta.value = 'טקסט זר';
+    hideTab(mgr);
+    eq(calls.length, 1, 'ההסתרה שלחה בקשה אחת');
+    eq(calls[0].url, '/api/sticky-notes/note/gate-other', 'של הפתק האחר');
+    eq(storage.get(EARLIER_TAB_KEY), seeded, 'ולא כתבה מעל הטיוטה שמחכה');
+    eq(draftsOf(storage).filter((d) => d.key.includes(DRAFT_ID)).length, 1, 'ולא כתבה לו טיוטה נוספת ממה שבתיבה');
+    const hidden = mgr._inFlight.get('gate-other').promise;
+    calls[0].release(200, { ok: true, updated_at: 'T1' });
+    await hidden;
+    mgr._saveDebounced.cancel();
+    // גם הפירוק של המנהל (מעבר קובץ) אינו כותב טיוטה מהתיבה של פתק שממתין.
+    mgr._persistHeldDrafts();
+    eq(storage.get(EARLIER_TAB_KEY), seeded, 'גם הפירוק לא כתב מעליה');
+    eq(draftsOf(storage).filter((d) => d.key.includes(DRAFT_ID)).length, 1, 'ולא כתב טיוטה נוספת');
+    // השמירה המרוכזת: הפתק שממתין נשאר בתור, והאחר יוצא.
+    mgr._pending.set('gate-other', { content: 'אחר + עוד' });
+    const run = mgr._performSaveBatch();
+    eq(calls.length, 2, 'בקשה מרוכזת אחת');
+    eq(calls[1].url, '/api/sticky-notes/batch', 'בקרה: המסלול המרוכז');
+    eq(JSON.stringify(JSON.parse(calls[1].opts.body).updates.map((u) => u.id)), JSON.stringify(['gate-other']), 'רק הפתק האחר בה');
+    calls[1].release(200, { ok: true, results: [{ id: 'gate-other', ok: true, updated_at: 'T2' }] });
+    await run;
+    mgr._saveDebounced.cancel();
+    eq(mgr._pending.has(DRAFT_ID), true, 'והמטען של הפתק שממתין עדיין בתור');
+    eq(mgr._hasHeldLocalEdits(), true, 'סגירה עכשיו הייתה מאבדת את ההזזה — הדפדפן שואל');
+    eq(n.entry.heldDraft !== null && n.ta.readOnly === true, true, 'והעצירה לא שוחררה');
+  } finally { cleanupMgr(mgr); }
+});
+
+check('שמירה מרוכזת שכבר נבנתה אינה שולחת פתק שנעצר בינתיים — הוא יוצא מהבקשה, והשאר יוצאים', async () => {
+  // הבנייה והשליחה רצות היום ברצף אחד, ולכן אין בעמוד אמיתי רגע שבו פתק נעצר ביניהן. הבדיקה יוצרת אותו: הפתק נעצר
+  // בזמן שהמטענים נבנים (``_withToken``), כלומר אחרי הסינון הראשון. השער שלפני הבקשה מוציא אותו ממנה.
+  const { mgr, calls } = keepaliveSandbox('gate2-file');
+  const late = liveNoteOn(mgr, 'gate-late', 'מאוחר', 'T0');
+  liveNoteOn(mgr, 'gate-other', 'אחר', 'T0');
+  try {
+    mgr._pending.set('gate-late', { content: 'מאוחר + טקסט' });
+    mgr._pending.set('gate-other', { content: 'אחר + שלי' });
+    const withToken = mgr._withToken.bind(mgr);
+    mgr._withToken = (id, data) => {
+      if (id === 'gate-late') late.entry.heldDraft = { key: 'k', raw: 'r', draft: null, fields: {}, fresh: true, conflict: false, saving: false, status: null };
+      return withToken(id, data);
+    };
+    const run = mgr._performSaveBatch();
+    eq(calls.length, 1, 'בקשה אחת');
+    eq(JSON.stringify(JSON.parse(calls[0].opts.body).updates.map((u) => u.id)), JSON.stringify(['gate-other']),
+       'הפתק שנעצר אחרי שהמטען שלו נבנה אינו בבקשה');
+    eq(JSON.stringify(late.entry.unconfirmed), '[]', 'והשמירה שלו, שלא יצאה, אינה רשומה כ"עוד לא אושרה"');
+    eq(JSON.stringify(mgr._pending.get('gate-late')), JSON.stringify({ content: 'מאוחר + טקסט' }), 'המטען שלו נשאר בתור');
+    eq(mgr._inFlight.has('gate-late'), false, 'והוא אינו רשום כשמירה באוויר');
+    calls[0].release(200, { ok: true, results: [{ id: 'gate-other', ok: true, updated_at: 'T1' }] });
+    await run;
+  } finally { cleanupMgr(mgr); }
+});
+
+check('אחרי ההחלטה על הטיוטה: הזזה שחיכתה בתור יוצאת, וטקסט שהגיע לתור בזמן ההמתנה אינו יוצא', async () => {
+  for (const decision of ['discard', 'save']) {
+    const { mgr, calls, server, n, held } = showSeededDraft(`gate3-${decision}-file`, 'בסיס + טיוטה');
+    try {
+      mgr._pending.set(DRAFT_ID, { content: 'טקסט זר', title: 'שם זר', position: { x: 5, y: 6 } });
+      clickDraftButton(n, decision);
+      if (decision === 'save') {
+        eq(sentContent(calls[0]), 'בסיס + טיוטה', 'שמירה: נשלחה הטיוטה שהוצגה');
+        eq(JSON.parse(calls[0].opts.body).position, undefined, 'שמירה: בלי המטען שחיכה בתור — רק מה שהוצג');
+        server.note = SRV(DRAFT_ID, 'בסיס + טיוטה', 'T1');
+        calls[0].release(200, { ok: true, updated_at: 'T1' });
+        await draftSaveSettled(held);
+      }
+      mgr._saveDebounced.cancel();
+      eq(n.entry.heldDraft, null, `${decision}: בקרה — הפתק השתחרר`);
+      eq(JSON.stringify(mgr._pending.get(DRAFT_ID)), JSON.stringify({ position: { x: 5, y: 6 } }),
+         `${decision}: בתור נשארה רק ההזזה — הטקסט שהגיע בזמן ההמתנה יצא ממנו`);
+      const before = calls.length;
+      const run = mgr._performSaveBatch();
+      eq(calls.length, before + 1, `${decision}: ההזזה יוצאת`);
+      const sent = JSON.parse(calls[before].opts.body).updates[0];
+      eq(JSON.stringify(sent.position), JSON.stringify({ x: 5, y: 6 }), `${decision}: עם המיקום`);
+      eq('content' in sent || 'content_b64' in sent || 'title' in sent, false, `${decision}: ובלי טקסט`);
+      calls[before].release(200, { ok: true, results: [{ id: DRAFT_ID, ok: true, updated_at: 'T2' }] });
+      await run;
+    } finally { cleanupMgr(mgr); }
+  }
+});
+
+check('פתק שטיוטה מחכה בו נעול: התיבה, שדה השם, כלי MD, ביטול וסימון משימה אינם משנים אותו', async () => {
+  const { mgr, calls, n } = showSeededDraft('lock1-file', 'בסיס + טיוטה');
+  try {
+    eq(n.ta.readOnly, true, 'התיבה נעולה');
+    mgr._setTitleEditing(n.el, true);
+    eq(!!n.entry.titleEditing, false, 'עריכת השם אינה נפתחת');
+    eq(mgr._applyMdTool(n.el, mgr._mdTools().find((t) => t.id === 'link')), false, 'כלי MD אינו כותב לתיבה');
+    mgr._pushUndo(n.el, 'משהו לביטול');
+    mgr._undoLastChange(n.el);
+    eq(n.ta.value, 'בסיס', 'ביטול אינו כותב לתיבה');
+    const box = new FakeEl('input');
+    box.type = 'checkbox'; box.checked = true; box.dataset.taskIndex = '0';
+    // בלי ``await``: סימון שיוצא לשרת מחכה לתשובה מוחזקת, והבדיקה הייתה נתקעת במקום להיכשל.
+    mgr._onTaskToggle(n.el, box);
+    await tick();
+    eq(box.checked, false, 'סימון משימה חוזר');
+    eq(calls.length, 0, 'ושום בקשה לא יצאה');
+    eq(mgr._isSaveHeld(DRAFT_ID), true, 'בקרה: הפתק מוחזק');
+    eq(mgr._heldReason(DRAFT_ID), 'draft', 'והסיבה שנאמרת למשתמש היא הטיוטה');
+  } finally { cleanupMgr(mgr); }
+});
+
+check('הדגימה מושכת פתק שהטיוטה שלו הוצגה מהקאש, גם כשהאסימון שלו לא זז — הקריאה שלה היא שמכריעה', async () => {
+  // כשהרשימה מהשרת נכשלה בטעינה, הדגימה היא הקריאה הטרייה הראשונה. האסימון שבדגימה שווה למה שהקאש זכר, ולכן לפי
+  // האסימון לבדו "אין מה למשוך" — והטיוטה הייתה נשארת בלי "שמור טיוטה" עד שמשהו ישתנה בשרת.
+  const storage = new Map();
+  seedDraft(storage, 'בסיס + טיוטה', []);
+  const { mgr, server, n } = restoreFromCache('poll-draft-file', storage);
+  try {
+    const held = n.entry.heldDraft;
+    server.note = SRV(DRAFT_ID, 'בסיס', 'T0');
+    await mgr._applyVersions([{ id: DRAFT_ID, updated_at: 'T0', color: '#ffffcc' }], { isCurrent: () => true });
+    eq(server.reads, 1, 'הדגימה קראה את הפתק');
+    eq(n.entry.heldDraft, held, 'אותה טיוטה עדיין מחכה');
+    eq(held.fresh, true, 'ועכשיו היא נבדקה מול השרת');
+    eq(clickDraftButton(n, 'save'), true, 'ו"שמור טיוטה" פעיל');
+    // ואחרי שנבדקה — דגימה עם אותו אסימון כבר אינה מושכת אותו שוב.
+    await mgr._applyVersions([{ id: DRAFT_ID, updated_at: 'T0', color: '#ffffcc' }], { isCurrent: () => true });
+    eq(server.reads, 1, 'דגימה נוספת, בלי שינוי בשרת, לא קראה שוב');
+  } finally { cleanupMgr(mgr); }
+});
+
+check('מחיקת פתק שהטיוטה שלו השתנתה באחסון מאז שהוצגה משאירה את מה שהמשתמש לא ראה', () => {
+  // לשונית אחרת, שעדיין פתוחה, כתבה תחת אותו מפתח גרסה חדשה. המחיקה כאן מוציאה רק את מה שהוצג כאן.
+  const { mgr, storage, n } = showSeededDraft('rm-draft-changed-file', 'בסיס + טיוטה');
+  try {
+    const newer = JSON.parse(storage.get(EARLIER_TAB_KEY));
+    newer.local.content = 'בסיס + גרסה שהמשתמש לא ראה';
+    storage.set(EARLIER_TAB_KEY, JSON.stringify(newer));
+    mgr._removeNoteLocally(n.el);
+    eq(JSON.stringify(draftsOf(storage).map((d) => d.draft.local.content)), JSON.stringify(['בסיס + גרסה שהמשתמש לא ראה']),
+       'הגרסה שנכתבה בינתיים נשארה');
+  } finally { cleanupMgr(mgr); }
+});
+
+check('מחיקת פתק מוציאה את הטיוטה שחיכתה בו; פתק שרק ירד מהמסך ועדיין קיים בשרת משאיר אותה', () => {
+  for (const stillOnServer of [false, true]) {
+    const { mgr, storage, n } = showSeededDraft(`rm-draft-${stillOnServer}-file`, 'בסיס + טיוטה');
+    try {
+      n.ta.value = 'טקסט זר';
+      mgr._removeNoteLocally(n.el, stillOnServer ? { stillOnServer: true } : undefined);
+      eq(mgr.notes.has(DRAFT_ID), false, 'בקרה: הפתק ירד מהמנהל');
+      const drafts = draftsOf(storage);
+      eq(drafts.length, stillOnServer ? 1 : 0, stillOnServer ? 'הפתק עדיין קיים — הטיוטה נשארת, ותוצג כשהוא יוצג'
+        : 'הפתק נמחק — הטיוטה שהוצגה יוצאת איתו');
+      if (stillOnServer) eq(drafts[0].draft.local.content, 'בסיס + טיוטה', 'כמו שהייתה — לא נכתבה מחדש ממה שבתיבה');
+    } finally { cleanupMgr(mgr); }
+  }
 });
 
 check('סגירת לשונית: פתק שהשמירה האחרונה שלו נכשלה נשמר כטיוטה, גם כשהטקסט יוצא ב-keepalive', async () => {

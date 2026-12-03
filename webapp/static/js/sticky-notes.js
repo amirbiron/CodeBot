@@ -702,16 +702,16 @@
   /**
    * **השמירות שלנו שעוד לא אושרו, בצורה שנשמרת עם טיוטה** (``entry.unconfirmed`` — ``{content?, title?}`` של כל שמירה
    * שיצאה ולא נענתה, ואיתם ``sentToken`` ו-``sentAt``: האסימון שהיא נשאה ומתי יצאה — ראו ``_unconfirmedMayLand``), עד
-   * ``UNCONFIRMED_SENDS_MAX`` האחרונות. ``_writeHeldDraft`` כותב אותן עם הטיוטה, ו-``_restoreHeldDraft`` מחזיר אותן: שמירה
-   * שהייתה באוויר כשהעמוד נסגר עוד יכלה לנחות, ואז השרת מחזיק אותה ולא את הטיוטה — והפיוס צריך לדעת שהיא שלנו. בקריאה
+   * ``UNCONFIRMED_SENDS_MAX`` האחרונות. ``_writeHeldDraft`` כותב אותן עם הטיוטה, והטעינה שמוצאת אותה קוראת אותן
+   * (``evaluateHeldDraft``): שמירה שהייתה באוויר כשהעמוד נסגר עוד יכלה לנחות, ואז השרת מחזיק אותה ולא את הטיוטה —
+   * וההכרעה על הטיוטה צריכה לדעת שהיא שלנו. בקריאה
    * מהאחסון זה קלט חיצוני (U3): רשומה שאינה אובייקט, שדה טקסט שאינו מחרוזת, אסימון שאינו מחרוזת או ``null``, וזמן שאינו
    * מספר סופי — נזרקים, וטיוטה שנכתבה לפני השדות האלה נקראת כרגיל. הטיוטה עצמה נשארת, כי היא הטקסט של המשתמש.
    *
-   * **שמירה שחוזרת על עצמה נספרת פעם אחת** — אותו גוף, אותו שם ואותו אסימון. לזיהוי ולהכרעה (``_reconcileFields``,
-   * ``_unconfirmedMayLand``) שתיים כאלה הן שמירה אחת, ונשארת המאוחרת — במקום ובזמן: שמירות נרשמות לפי סדר היציאה
-   * (``_rememberUnconfirmed``), והשחזור מוסיף את הטקסט שבטיוטה אחרון, עם זמן הכתיבה שלה. בלי זה התקרה סופרת חזרות:
-   * כל שחזור רושם שוב את הטקסט שבטיוטה (``restoredUnconfirmed``) והטיוטה נכתבת איתו, וטיוטה שנטענה כמה פעמים דחקה
-   * החוצה את השמירה שהשחזור ממתין לה.
+   * **שמירה שחוזרת על עצמה נספרת פעם אחת** — אותו גוף, אותו שם ואותו אסימון. לזיהוי ולהכרעה (``fieldsOfLandedSend``,
+   * ``sendMayStillLand``) שתיים כאלה הן שמירה אחת, ונשארת המאוחרת — במקום ובזמן: שמירות נרשמות לפי סדר היציאה
+   * (``_rememberUnconfirmed``), ו-``restoredUnconfirmed`` מוסיף את הטקסט שבטיוטה אחרון, עם זמן הכתיבה שלה. בלי זה התקרה
+   * סופרת חזרות, וחזרות דוחקות החוצה שמירה שעוד יכולה לנחות.
    */
   function unconfirmedSnapshots(list){
     if (!Array.isArray(list)) return [];
@@ -735,11 +735,12 @@
   }
 
   /**
-   * **מה ששחזור של טיוטה רושם כשמירות שלנו שעוד לא אושרו** — השמירות שבאוויר שהיא זכרה (``unconfirmedSnapshots``), ועוד
-   * הטקסט שבה, כי ייתכן שהשמירה בפירוק כבר נחתה. לשמירה בלי אסימון או בלי זמן (הטקסט שבטיוטה, או טיוטה שנכתבה לפני
-   * השדות האלה) — האסימון של הבסיס שלה וזמן הכתיבה שלה: היא יצאה לכל המאוחר כשהטיוטה נכתבה. ראו ``_unconfirmedMayLand``.
-   * **מקום אחד לשני הקוראים:** ``_restoreHeldDraft`` רושם את הרשימה הזו, ו-``_writeHeldDraft`` שומר אותה כמה שהטיוטה
-   * מכירה (``entry.draftKnows``) — חישוב שונה בשניהם היה מכריע על שמירה מול רשימה שהשחזור לא ירשום.
+   * **השמירות שלנו שטיוטה מהאחסון מביאה איתה** — השמירות שבאוויר שהיא זכרה (``unconfirmedSnapshots``), ועוד
+   * הטקסט שבה, כי ייתכן שהשמירה שלו כבר נחתה. לשמירה בלי אסימון או בלי זמן (הטקסט שבטיוטה, או טיוטה שנכתבה לפני
+   * השדות האלה) — האסימון של הבסיס שלה וזמן הכתיבה שלה: היא יצאה לכל המאוחר כשהטיוטה נכתבה. ראו ``sendMayStillLand``.
+   * **מקום אחד לכל הקוראים:** הטעינה שמוצאת את הטיוטה מזהה לפיה שמירה שלנו שנחתה (``evaluateHeldDraft``,
+   * ``_restoreHeldDraft``), ו-``_writeHeldDraft`` שומר אותה כמה שהטיוטה מכירה (``entry.draftKnows``) — חישוב שונה
+   * ביניהם היה מכריע על שמירה מול רשימה שהטעינה הבאה לא תראה.
    */
   function restoredUnconfirmed(draft){
     const sent = { sentToken: draft.base.updated_at, sentAt: draft.ts };
@@ -757,6 +758,71 @@
    */
   function sendCouldLand(snap, baseToken){
     return snap.sentToken === null || (typeof snap.sentToken === 'string' && snap.sentToken === (baseToken || null));
+  }
+
+  //: שדות העריכה של פתק — הגוף והשם. מי שעובר "על כל שדה עריכה" עובר על הרשימה הזו.
+  const EDIT_FIELDS = Object.freeze(['content', 'title']);
+
+  /**
+   * **אילו שדות עריכה ש-``remote`` מחזיק הם שמירה שלנו שנחתה** — מתוך ``sends`` (צילומים כמו ב-``entry.unconfirmed``), מול
+   * ``base`` (גוף, שם קנוני ואסימון). הכלל של הפיוס, במקום אחד לשני הקוראים שלו (``_reconcileFields``, ``evaluateHeldDraft``):
+   * שמירה מסבירה ערך רק כשהיא יכלה לנחות (``sendCouldLand``, מול האסימון שב-``base``), **ושמירה אחת צריכה להסביר את כל השדות
+   * שמתאימים לשמירות שלנו** — מבין השמירות שנשאו את האסימון שבבסיס רק אחת יכלה לנחות, כי הראשונה שנוחתת מזיזה אותו. גוף
+   * שמתאים לשמירה אחת ושם שמתאים לאחרת הם צירוף שאף שמירה לא כתבה, ואז הרשימה ריקה. ``remote.title`` קנוני, כמו בצילומים.
+   */
+  function fieldsOfLandedSend(sends, base, remote){
+    const has = (s, field) => Object.prototype.hasOwnProperty.call(s, field);
+    const canLand = (sends || []).filter((s) => sendCouldLand(s, base.updated_at));
+    const explains = (s, field) => has(s, field) && s[field] === remote[field];
+    const matching = EDIT_FIELDS.filter((f) => remote[f] !== base[f] && canLand.some((s) => explains(s, f)));
+    const landed = matching.length ? canLand.find((s) => matching.every((f) => explains(s, f))) : null;
+    return landed ? matching : [];
+  }
+
+  /**
+   * **האם אחת מ-``sends`` — שמירה שלנו שעוד לא אושרה — שונה מ-``shown`` ועוד יכולה לנחות.** ``token`` הוא האסימון שהשרת
+   * מחזיק לפי מה שידוע עכשיו, ו-``shown`` — הגוף והשם (קנוני) שהיא נבדקת מולם. "יכולה לנחות" לפי ``sendCouldLand``, ובגבול
+   * זמן: שמירה שיצאה לפני יותר מ-``HELD_DRAFT_MAX_AGE_MS`` אינה נחשבת, אחרת שמירה שלא נחתה לעולם הייתה מחזיקה טיוטה לתמיד.
+   * מקום אחד לשני הקוראים: ``_unconfirmedMayLand`` (מה שבמסך) ו-``_restoreHeldDraft`` (מה שהשרת מחזיק, מול טיוטה שמצאנו).
+   */
+  function sendMayStillLand(sends, token, shown){
+    const now = Date.now();
+    const has = (s, field) => Object.prototype.hasOwnProperty.call(s, field);
+    const recent = (s) => Number.isFinite(s.sentAt) && now - s.sentAt <= HELD_DRAFT_MAX_AGE_MS;
+    const differs = (s) => (has(s, 'content') && asTextareaValue(String(s.content == null ? '' : s.content)) !== asTextareaValue(shown.content))
+      || (has(s, 'title') && canonicalTitleText(String(s.title == null ? '' : s.title)) !== shown.title);
+    return (sends || []).some((s) => sendCouldLand(s, token || null) && recent(s) && differs(s));
+  }
+
+  /**
+   * **מה שמירה של טיוטה שנמצאה באחסון הייתה משנה בפתק, כמו שהשרת מחזיק אותו** (``server`` — הפתק מקריאה של השרת, או
+   * מהקאש). מחזיר ``{fields, conflict}``: ``fields`` — שדות העריכה שהטיוטה משנה, עם הערך שבה, **בדיוק מה ש"שמור טיוטה" שולח
+   * ומה שהרצועה מציגה**; ריק כשהשרת כבר מחזיק את מה שבה. ``conflict`` — אחד מהם השתנה בשרת ממקום אחר מאז הבסיס של הטיוטה.
+   *
+   * זה אותו כלל שהפיוס מחיל על טקסט שבמסך (``_reconcileFields``), על טיוטה שאינה במסך: שמירה שלנו שנחתה מיישרת את הבסיס של
+   * הטיוטה (``fieldsOfLandedSend``, מול ``restoredUnconfirmed`` — השמירות שהיא זכרה ועוד הטקסט שבה); שדה שהטיוטה לא שינתה
+   * הולך אחרי השרת; ושדה שהיא שינתה, והשרת כבר מחזיק בו את אותו ערך, אינו נשלח. ההשוואות כמו ב-``_dirtyFields``: הגוף
+   * דרך ``asTextareaValue``, והשם קנוני. פונקציה טהורה — היא אינה קוראת את התיבה ואינה נוגעת באחסון.
+   */
+  function evaluateHeldDraft(draft, server){
+    const base = { content: draft.base.content, title: canonicalTitleText(draft.base.title), updated_at: draft.base.updated_at || null };
+    const remote = {
+      content: String(server.content == null ? '' : server.content),
+      title: canonicalTitleText(String(server.title == null ? '' : server.title)),
+    };
+    for (const f of fieldsOfLandedSend(restoredUnconfirmed(draft), base, remote)) base[f] = remote[f];
+    const same = {
+      content: (a, b) => asTextareaValue(a) === asTextareaValue(b),
+      title: (a, b) => canonicalTitleText(a) === canonicalTitleText(b),
+    };
+    const fields = {};
+    let conflict = false;
+    for (const f of EDIT_FIELDS) {
+      if (same[f](draft.local[f], base[f]) || same[f](draft.local[f], remote[f])) continue;
+      fields[f] = draft.local[f];
+      if (remote[f] !== base[f]) conflict = true;
+    }
+    return { fields, conflict };
   }
 
   let draftStorageWarned = false;
@@ -881,14 +947,15 @@
   // נפרדת אחרי ``pointerup``) תגיע לתצוגה שעליה היא חושבה. ראו ``_deferWhilePressed``.
   const PRESS_SETTLE_MS = 350;
   // **טיוטה שמחכה להחלטה** — הטקסט שהוקלד בפתק שעדכון מהשרת מחכה בו ל"עדכן" או "התעלם". היא נשמרת בדפדפן
-  // כל עוד הבחירה ממתינה (``_syncHeldDraft``), ומוצגת שוב עם ההתראה כשהפתק מוצג שוב — גם אחרי סגירת
-  // הלשונית, וגם אחרי פירוק המנהל (``_persistHeldDrafts``, החלפת קובץ בדפדפן הריפו). ראו ``_restoreHeldDraft``.
+  // כל עוד הבחירה ממתינה (``_syncHeldDraft``), וגם בפירוק המנהל (``_persistHeldDrafts``, החלפת קובץ בדפדפן הריפו)
+  // ובהסתרת הלשונית (``_persistDraftsThatWontSurviveClose``). כשהפתק מוצג שוב היא מוצגת ברצועה בתוך הפתק, ומחכה
+  // ל"שמור טיוטה" או "ותר על הטיוטה" — היא אינה נכנסת לתיבה ואינה נשמרת לבד. ראו ``_restoreHeldDraft``.
   // **לא בקאש של הפתקים:** הוא מחזיק בכוונה רק את מה שהשרת שמר (``_afterRemoteApplied``), נכתב מחדש בכל טעינה,
   // והמפתח שלו הוא של המשטח — בזמן שהמפתח כאן הוא של הפתק, כי אותו פתק יכול להיות מוצג במשטח אחר. שבוע —
   // מעבר לזה הבסיס שהטקסט נשען עליו ישן מכדי שהשוואה אליו תגיד משהו, והטיוטה נזרקת עם אזהרה בקונסול.
   // **לכל טיוטה מפתח משלה** — ``<קידומת><מזהה פתק>:<מזהה טיוטה>`` (``_writeHeldDraft``), ולא מפתח אחד לפתק: אותו
   // פתק יכול להיות פתוח בכמה לשוניות, ולשונית שבה הוא נקי הייתה מוחקת את הטיוטה של הלשונית שבה הוקלד. המפתח בלי
-  // מזהה טיוטה הוא הצורה הקודמת, ונקרא עדיין (``_findHeldDraft``).
+  // מזהה טיוטה הוא הצורה הקודמת, ונקרא עדיין (``_listHeldDrafts``).
   const HELD_DRAFT_KEY_PREFIX = 'sticky-notes:held-draft:';
   const HELD_DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
   // כמה פעמים ``_flushFor`` ממתין לשמירה שבאוויר לפני שהוא שולח את מה שבתור. בכל פעם הוא ממתין לבקשה
@@ -1402,7 +1469,7 @@
         // המסך למקרה שעריכה הגיעה ממסלול אחר. בטאבלט סגירת לשונית אינה מציגה את שאלת ``beforeunload``, ולכן
         // זו ההגנה היחידה שם.
         for (const entry of this.notes.values()) {
-          if (entry && (entry.remote || entry.draftAwaitingServer)) this._syncHeldDraft(entry);
+          if (entry && entry.remote) this._syncHeldDraft(entry);
         }
         try {
           this._flushPendingKeepalive();
@@ -1885,6 +1952,9 @@
       });
       textarea.addEventListener('keydown', (ev) => {
         try {
+          // תיבה נעולה (טיוטה מחכה להחלטה — ``_restoreHeldDraft``) אינה נערכת גם מהקוד: המשך הרשימה כותב ל-``value`` ישירות,
+          // ו-``readonly`` חוסם רק את ההקלדה של הדפדפן.
+          if (textarea.readOnly) return;
           // תמיכה במקלדות מובייל/טלגרם שמשדרות key=Unidentified במקום Enter
           if ((ev.key === 'Enter' || ev.keyCode === 13) && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey) {
             // צילום **לפני** השינוי. המשך הרשימה כותב ל-``textarea.value``
@@ -2008,7 +2078,7 @@
         }
       } catch(_) {}
 
-      // טיוטה שחיכתה להחלטה כשהמנהל הקודם התפרק — הטקסט שהוקלד חוזר למסך, עם ההתראה.
+      // טיוטה של הפתק שנשארה באחסון — מוצגת ברצועה בתוך הפתק, ומחכה להחלטה. התיבה נשארת עם מה שהשרת מחזיק.
       this._restoreHeldDraft(this.notes.get(note.id), note);
 
       return el;
@@ -2024,11 +2094,17 @@
     // ושמירה שנכשלה או נדחתה בפירוק משאירה את הטקסט רק במסך באותה מידה. לכן הכלל הוא "כל טקסט שהשרת לא
     // אישר" (``_hasUnsavedLocalEdits``), וכשהפתק יוצג שוב הפיוס יכריע אם יש על מה להחליט.
     // הטיוטה היא שלושה דברים: מה שהוקלד, הבסיס שהוא נשען עליו (גוף, שם ואסימון), ומתי.
+    //
+    // **מדצמבר 2026 טיוטה שנמצאה באחסון אינה חוזרת לתיבה ואינה נשמרת לבד** (הכרעת המשתמש, אחרי שפתקים קיבלו גוף של
+    // פתקים אחרים): היא מוצגת ברצועה בתוך הפתק ומחכה ל"שמור טיוטה" או "ותר על הטיוטה". ראו ``_restoreHeldDraft``.
 
-    /** כותב לדפדפן כל פתק שבמסך שלו טקסט שהשרת לא אישר — לפני ``_clearAllNotes`` של ``destroy``. */
+    /**
+     * כותב לדפדפן כל פתק שבמסך שלו טקסט שהשרת לא אישר — לפני ``_clearAllNotes`` של ``destroy``. **לא פתק שטיוטה מחכה בו
+     * להחלטה** (``entry.heldDraft``): התיבה שלו מציגה את מה שהשרת מחזיק ואינה מקור לטיוטה, והטיוטה שמחכה נשארת כמו שהיא.
+     */
     _persistHeldDrafts(){
       for (const [id, entry] of this.notes.entries()) {
-        if (!entry || !entry.el || entry.serverGone || !isSavedNoteId(id)) continue;
+        if (!entry || !entry.el || entry.serverGone || entry.heldDraft || !isSavedNoteId(id)) continue;
         const dirty = this._dirtyFields(entry);
         if (!dirty.content && !dirty.title) continue;
         this._writeHeldDraft(entry);
@@ -2046,19 +2122,15 @@
      * השאלה של ``beforeunload``, שדפדפן בטאבלט אינו מציג בסגירת לשונית — והטקסט שהוקלד נעלם, והגרסה מהשרת
      * נטענה בלי בחירה (דווח בשימוש).
      *
-     * **ושחזור שממתין לקריאה הטרייה הראשונה** (``draftAwaitingServer``) — בלי שינוי מקומי, הטיוטה נשארת כל עוד שמירה
-     * שהיא זכרה עוד יכולה לנחות (``_unconfirmedMayLand``), ונכתבת עם מה שבמסך: אותו חריג של
-     * ``_persistDraftsThatWontSurviveClose``, שמדלג על פתק כזה. למשל טיוטה שבה המשתמש החזיר את הטקסט בזמן שמירה שנכשלה
-     * ברשת — עד נובמבר 2026 הסתרה לפני שהרשימה הגיעה מחקה אותה, וכשהשמירה ההיא נחתה, הטעינה הבאה הציגה אותה במקום
-     * מה שהמשתמש החזיר. בהתראה פתוחה זה לא חל: היא נפתחת רק בפיוס, שמסיים קודם את ההמתנה (``_reconcileServerNote``),
-     * כי האסימון בשרת כבר זז — ושמירה עם האסימון של הבסיס תידחה.
+     * **רק פתק שההתראה "יש עדכון חדש" פתוחה בו** (``entry.remote``). פתק שטיוטה מהאחסון מחכה בו להחלטה
+     * (``entry.heldDraft``) אינו כאן: שם התיבה נעולה ומציגה את מה שהשרת מחזיק, ושום דבר ממנה אינו נכתב לטיוטה.
      */
     _syncHeldDraft(entry){
       if (!entry || !entry.el) return;
       const id = String(entry.el.dataset.noteId || '');
-      if (!isSavedNoteId(id) || !(entry.remote || entry.draftAwaitingServer)) return;
+      if (!isSavedNoteId(id) || !entry.remote) return;
       const dirty = this._dirtyFields(entry);
-      if ((dirty.content || dirty.title || (entry.draftAwaitingServer && this._unconfirmedMayLand(entry))) && !entry.serverGone) {
+      if ((dirty.content || dirty.title) && !entry.serverGone) {
         this._writeHeldDraft(entry);
       } else {
         this._removeHeldDraft(entry);
@@ -2066,11 +2138,12 @@
     }
 
     /**
-     * הטיוטה של הפתק: מה שבמסך, הבסיס שהוא נשען עליו (גוף, שם ואסימון), ומתי. ראו ``_findHeldDraft`` למבנה.
+     * הטיוטה של הפתק: מה שבמסך, הבסיס שהוא נשען עליו (גוף, שם ואסימון), ומתי. ראו ``_listHeldDrafts`` למבנה.
      *
-     * **תחת המפתח של הרשומה הזו** (``entry.draftKey``) — נוצר בכתיבה הראשונה, גם כששחזור מעביר אליו טיוטה קיימת. כל לשונית
+     * **תחת המפתח של הרשומה הזו** (``entry.draftKey``) — נוצר בכתיבה הראשונה. כל לשונית
      * כותבת ומוחקת רק את המפתח שלה: בלעדי זה לשונית שבה הפתק נקי (התראה בלי שינוי מקומי, או טקסט שחזר לבסיס) מחקה
-     * את הטיוטה של לשונית אחרת שבה הוקלד — וטיוטה שנמחקה בזמן שהלשונית ההיא נהרגה ברקע אבדה.
+     * את הטיוטה של לשונית אחרת שבה הוקלד — וטיוטה שנמחקה בזמן שהלשונית ההיא נהרגה ברקע אבדה. **טיוטה שנמצאה באחסון
+     * ומחכה להחלטה אינה המפתח הזה** (``entry.heldDraft``): הרשומה אינה לוקחת אותה ואינה כותבת מעליה.
      */
     _writeHeldDraft(entry){
       const storage = draftStorage();
@@ -2083,7 +2156,7 @@
       const draft = {
         v: 1,
         ts: Date.now(),
-        // הסדר בין טיוטות של לשוניות שונות (``_findHeldDraft``): זמן ברזולוציה של תת-אלפית, מאותו ציר בכל לשונית
+        // הסדר בין טיוטות של לשוניות שונות (``_listHeldDrafts``): זמן ברזולוציה של תת-אלפית, מאותו ציר בכל לשונית
         // (``performance.timeOrigin`` + ``performance.now()``). ``ts`` נשאר לתוקף — באלפיות, וכמה טיוטות יכולות
         // להיכתב באותה אלפית.
         at: draftClock(),
@@ -2094,17 +2167,15 @@
       };
       try {
         storage.setItem(entry.draftKey, JSON.stringify(draft));
-        // **מה שהשחזור של הטיוטה הזו ירשום כשמירות שלנו** — אותו חישוב של ``_restoreHeldDraft``: השמירות שבאוויר ועוד
-        // הטקסט שבה. ממנו ``_draftKnowsSave`` יודע אם הטיוטה, כפי שהיא שמורה, תזהה שמירה שאושרה אחר כך.
+        // **מה שהטעינה הבאה תזהה כשמירות שלנו כשהיא תמצא את הטיוטה הזו** — אותו חישוב של ``evaluateHeldDraft``: השמירות
+        // שבאוויר ועוד הטקסט שבה. ממנו ``_draftKnowsSave`` יודע אם הטיוטה, כפי שהיא שמורה, תזהה שמירה שאושרה אחר כך.
         entry.draftKnows = restoredUnconfirmed(draft);
-        // **ואילו שדות הטיוטה עצמה משנה** — מה שבה מול הבסיס שלה. שדה שהיא לא שינתה מתיישר בשחזור עם מה שבשרת בלי
-        // שאלה, ולכן רק בשדה שהיא כן שינתה שמירה שהיא לא מכירה היא בעיה (``_draftKnowsSave``).
+        // **ואילו שדות הטיוטה עצמה משנה** — מה שבה מול הבסיס שלה. שדה שהיא לא שינתה הולך בטעינה הבאה אחרי מה שבשרת,
+        // ולכן רק בשדה שהיא כן שינתה שמירה שהיא לא מכירה היא בעיה (``_draftKnowsSave``).
         entry.draftDirty = {
           content: asTextareaValue(draft.local.content) !== asTextareaValue(draft.base.content),
           title: canonicalTitleText(draft.local.title) !== canonicalTitleText(draft.base.title),
         };
-        // הטיוטה ששוחזרה ועוד לא הועברה — העותק החדש מחליף אותה עכשיו (``_dropDraftSource``).
-        this._dropDraftSource(entry, storage);
         return true;
       } catch(err) {
         // אחסון מלא — הטיוטה לא נשמרה, ומה שהוקלד אובד אם העמוד ייסגר. נרשם, כי זה בדיוק מה שהמנגנון נועד למנוע.
@@ -2124,46 +2195,25 @@
       entry.draftDirty = null;
       const storage = draftStorage();
       if (!storage) return;
-      // וגם הטיוטה ששוחזרה ולא הועברה למפתח של הרשומה — היא העותק השמור של אותה טיוטה (``_dropDraftSource``). מעקב
-      // כזה קיים רק כשיש ``draftKey``: השחזור מגדיר אותו ואז קורא ל-``_writeHeldDraft``, שנותן מפתח לפני שהוא כותב.
-      this._dropDraftSource(entry, storage);
       try {
         storage.removeItem(key);
       } catch(err) {
-        // בלי מחיקה הטיוטה תוצג שוב בטעינה הבאה, ותעבור את הפיוס — לא אובדן, אבל שאלה מיותרת. נרשם.
+        // בלי מחיקה הטיוטה תוצג שוב בטעינה הבאה, עם הרצועה — לא אובדן, אבל שאלה מיותרת. נרשם.
         console.warn('sticky note: removing a draft after the decision failed — it may be shown again', key, err);
       }
     }
 
     /**
-     * **הטיוטה ששחזור לקח, כשההעברה שלה למפתח של הרשומה עוד לא הצליחה** (``entry.draftSource`` — המפתח שלה, והמחרוזת
-     * כפי שנקראה ב-``_findHeldDraft``). היא יוצאת יחד עם הטיוטה של הרשומה: כשזו נכתבת בהצלחה (``_writeHeldDraft`` —
-     * העותק החדש מחליף אותה) או נמחקת (``_removeHeldDraft``). **ורק אם המפתח עדיין מחזיק את מה שנקרא:** הלשונית
-     * שכתבה אותה יכולה להיות עדיין פתוחה, ולכתוב תחת המפתח שלה גרסה חדשה יותר — והיא שלה, ונשארת. המעקב נגמר בכל
-     * מקרה, כמו ב-``_removeHeldDraft``: מחיקה שנכשלת נרשמת, והטיוטה תוצג שוב בטעינה הבאה ותעבור את הפיוס.
-     */
-    _dropDraftSource(entry, storage){
-      const source = entry && entry.draftSource;
-      if (!source || !storage) return;
-      entry.draftSource = null;
-      try {
-        if (source.key !== entry.draftKey && storage.getItem(source.key) === source.raw) storage.removeItem(source.key);
-      } catch(err) {
-        // בלי מחיקה הטיוטה תוצג שוב בטעינה הבאה, ותעבור את הפיוס — לא אובדן, אבל שאלה מיותרת. נרשם.
-        console.warn('sticky note: removing a draft after taking it over failed — it may be shown again', source.key, err);
-      }
-    }
-
-    /**
-     * **הטיוטה האחרונה של הפתק**, אם יש — ``{key, draft, raw}`` (``raw`` — המחרוזת כפי שנקראה מהאחסון), או ``null``.
-     * נקראת ולא נמחקת: הרשומה ששחזרה אותה מעבירה אותה למפתח משלה ומוחקת את זה שנמצא (``_restoreHeldDraft``,
-     * ``_dropDraftSource``). כמה לשוניות יכולות להשאיר כמה טיוטות לאותו פתק:
-     * החדשה ביותר מוצגת, והאחרות מחכות לטעינה הבאה — כל אחת היא טקסט שהמשתמש כתב ושאינו בשרת. טיוטה שהמבנה שלה
+     * **הטיוטות של הפתק שבאחסון, מהחדשה לישנה** — כל אחת ``{key, draft, raw}`` (``raw`` — המחרוזת כפי שנקראה). נקראות
+     * ולא נמחקות. כמה לשוניות יכולות להשאיר כמה טיוטות לאותו פתק, וכל אחת היא טקסט שאולי אינו בשרת. טיוטה שהמבנה שלה
      * אינו מה שנכתב (אחסון של הדפדפן הוא קלט חיצוני — U3), או שישנה מ-``HELD_DRAFT_MAX_AGE_MS``, נמחקת.
+     *
+     * **הסדר מפורש, ולא סדר המנייה של הדפדפן:** לפי ``at`` (ובטיוטה ישנה בלעדיו — ``ts``), ובשוויון — לפי המפתח, כדי
+     * שהבחירה תהיה זהה בכל טעינה ובכל לשונית.
      */
-    _findHeldDraft(id){
+    _listHeldDrafts(id){
       const storage = draftStorage();
-      if (!storage) return null;
+      if (!storage) return [];
       const exact = HELD_DRAFT_KEY_PREFIX + id;
       const keys = [];
       try {
@@ -2173,10 +2223,10 @@
         }
       } catch(err) {
         console.warn('sticky note: listing kept drafts failed', id, err);
-        return null;
+        return [];
       }
       const isText = (v) => typeof v === 'string';
-      let best = null;
+      const found = [];
       for (const key of keys) {
         let raw = null;
         try { raw = storage.getItem(key); } catch(err) {
@@ -2198,138 +2248,391 @@
           try { storage.removeItem(key); } catch(_) { /* תידחה שוב בטעינה הבאה — לא נשמרת ולא מוצגת */ }
           continue;
         }
-        // החדשה ביותר לפי ``at`` (ובטיוטה ישנה בלעדיו — ``ts``); ובשוויון — לפי המפתח, כדי שהבחירה תהיה זהה בכל
-        // טעינה ובכל לשונית ולא תלויה בסדר שבו הדפדפן מונה את המפתחות. השנייה אינה הולכת לאיבוד: היא מוצגת בטעינה
-        // שאחרי הבחירה.
-        const order = Number.isFinite(draft.at) ? draft.at : draft.ts;
-        if (!best || order > best.order || (order === best.order && key > best.key)) best = { key, draft, order, raw };
+        found.push({ key, draft, raw, order: Number.isFinite(draft.at) ? draft.at : draft.ts });
       }
-      return best ? { key: best.key, draft: best.draft, raw: best.raw } : null;
+      found.sort((a, b) => (b.order - a.order) || (a.key < b.key ? 1 : (a.key > b.key ? -1 : 0)));
+      return found.map((f) => ({ key: f.key, draft: f.draft, raw: f.raw }));
     }
 
     /**
-     * מחזיר למסך טיוטה שחיכתה להחלטה: הטקסט שהוקלד בתיבה ובשם, והבסיס שהוא נשען עליו. ואז הפתק כמו
-     * שהשרת מחזיק אותו עכשיו עובר את הפיוס מול הבסיס הזה — כמו בכל מקור אחר (``_reconcileServerNote``):
-     * השתנה מאז — ההתראה חוזרת; לא השתנה — אין על מה להחליט, והטיוטה נשמרת כרגיל, עם האסימון של הבסיס.
+     * **טיוטה של הפתק שנמצאה באחסון מוצגת ברצועה בתוך הפתק, ומחכה להחלטה** (``entry.heldDraft``; הרצועה —
+     * ``_renderHeldDraftNotice``). ``note`` הוא הפתק כמו שהשרת מחזיק אותו — או, בציור מהקאש, כמו שהקאש זוכר אותו.
      *
-     * **בשני שלבים, וההחלטה רק מול מה שהשרת מחזיק עכשיו — לא מול הקאש.** הקאש ישן מהשרת בהגדרה (העדכון שהעלה את
-     * ההתראה לא נכנס אליו), ופיוס מולו היה מציג בחירה על גרסה ישנה, או שולח את הטיוטה רק כדי שתידחה ב-409. לכן
-     * בטעינה מהקאש הטיוטה **מוצגת** מיד — הטקסט שלך, ולא הגרסה מהקאש — אבל ההחלטה ממתינה (``draftAwaitingServer``):
-     * השמירות של הפתק מוחזקות (``_isSaveHeld``), והקריאה הטרייה הראשונה מהשרת — הרשימה, או הדגימה — עוברת את הפיוס
-     * ומסיימת את השחזור (``_reconcileServerNote``). עד נובמבר 2026 הטיוטה לא שוחזרה בכלל בטעינה מהקאש, ופתק שנגעו
-     * בו לפני שהרשימה הגיעה נערך על הגרסה מהקאש — והכתיבה הבאה של הטיוטה דרסה את הטקסט שחיכה.
+     * **הטיוטה אינה נכנסת לתיבה, ואינה נשמרת לבד** (הכרעת המשתמש, דצמבר 2026). עד אז השחזור הציב אותה בתיבה, וכשהשרת
+     * לא השתנה מאז הבסיס שלה — שלח לשמירה את מה שהיה בתיבה באותו רגע, בלי לשאול. ב-3.12.2026 פתקים בלוח קיבלו גוף של
+     * פתקים אחרים כחצי שנייה אחרי טעינה, בלי פעולה של המשתמש — ובעמוד שרק נטען ושלא הוקלד בו דבר, המסלול הזה היה
+     * היחיד ששלח טקסט לשמירה. איך הגיע טקסט זר לטיוטות עוד לא הוכח; מה שידוע — ב-``docs/dev/sticky_notes_extending_backend.rst``.
+     * היום התיבה ממשיכה להציג את מה שהשרת מחזיק, נעולה לעריכה, והפתק אינו שולח כלום (``_isSaveHeld``) עד "שמור טיוטה"
+     * או "ותר על הטיוטה" (``_saveHeldDraft``, ``_discardHeldDraft``).
+     *
+     * **ההכרעה רק מול מה שהשרת מחזיק עכשיו — לא מול הקאש.** הקאש ישן מהשרת בהגדרה, ולכן בציור מהקאש הטיוטה החדשה ביותר
+     * מוצגת ומחכה (``fresh: false``; "שמור טיוטה" מושבת), והקריאה הטרייה הראשונה — הרשימה, הרענון בכניסה לעריכה או
+     * הדגימה — מכריעה (``_reconcileUnderHeldDraft``, שקורא לכאן שוב). ``opts.fresh`` — למי שקורא שוב עם מה שכבר במסך.
+     *
+     * **מול קריאה טרייה, לכל טיוטה מהחדשה לישנה** (``evaluateHeldDraft``):
+     *
+     * - שמירה שלה הייתה משנה משהו בפתק — היא זו שמחכה. ``conflict`` אומר שהשדה הזה השתנה בשרת ממקום אחר מאז הבסיס שלה.
+     * - השרת כבר מחזיק את מה שבה (שמירה שלנו שנחתה אחרי שהעמוד נסגר, או טיוטה ששווה לבסיס שלה) — אין על מה להחליט, והיא
+     *   יוצאת מהאחסון. **חוץ מטיוטה ששמירה שהיא זכרה עוד יכולה לנחות** (``sendMayStillLand``, מול האסימון שבשרת): היא
+     *   נשארת באחסון בלי רצועה, וטעינה מאוחרת תציג אותה אם השמירה ההיא נחתה — למשל שמירה שנכשלה ברשת, ואחריה המשתמש
+     *   החזיר את הטקסט. טיוטה כזו אינה מסתירה טיוטה ישנה ממנה: הלולאה ממשיכה.
+     *
+     * הרשומה אינה לוקחת את הטיוטה למפתח משלה (``entry.draftKey`` נשאר של מה שהלשונית הזו כותבת): ההחלטה מוחקת את המפתח
+     * שהוצג, ורק אם הוא עדיין מחזיק את מה שהוצג (``_dropStoredDraft``).
      */
-    _restoreHeldDraft(entry, note){
+    _restoreHeldDraft(entry, note, opts){
       if (!entry || !entry.el || !note || !isSavedNoteId(String(note.id))) return;
-      const found = this._findHeldDraft(String(note.id));
-      if (!found) return;
-      const draft = found.draft;
-      // **עותק של מה שהשרת החזיר, לפני שהרשומה משתנה.** ``_renderNote`` שומר את ``note`` עצמו כ-``entry.data``,
-      // ולכן כתיבה של הטיוטה לרשומה הייתה כותבת גם לתוך התשובה של השרת — והפיוס היה רואה "שרת" שמחזיק את
-      // הטקסט המקומי ואת האסימון הישן. ההתראה הייתה נשמרת על הגרסה המזויפת, ו"התעלם" היה מיישר את הבסיס
-      // לאסימון הישן: השמירה נדחתה ב-409, והפיוס שאחריה החליף את הטקסט של המשתמש בגרסה מהשרת (נמדד).
-      const server = Object.assign({}, note);
-      const el = entry.el;
-      const textarea = el.querySelector('.sticky-note-content');
-      const titleInput = el.querySelector('.sticky-note-title');
-      entry.base = {
-        content: draft.base.content,
-        title: canonicalTitleText(draft.base.title),
-        updated_at: draft.base.updated_at,
+      const fresh = (opts && typeof opts.fresh === 'boolean') ? opts.fresh : !this._renderingFromCache;
+      const shown = {
+        content: String(note.content == null ? '' : note.content),
+        title: canonicalTitleText(String(note.title == null ? '' : note.title)),
       };
-      if (draft.base.updated_at) el.dataset.updatedAt = draft.base.updated_at;
-      if (textarea) textarea.value = draft.local.content;
-      if (titleInput) titleInput.value = draft.local.title;
-      // רשומה חדשה ולא כתיבה לתוך הקיימת — ראו ``server`` למעלה. גם הרשימה שנשמרת בקאש (``loadNotes``) מחזיקה
-      // את אותם אובייקטים, וטקסט מקומי שלא נשמר אינו נכנס לקאש.
-      entry.data = Object.assign({}, entry.data || {}, {
-        content: draft.local.content,
-        title: draft.local.title,
-        updated_at: draft.base.updated_at || (entry.data && entry.data.updated_at) || null,
-      });
-      this._resetUndoToServer(el, draft.local.content);
-      this._checkContentLength(el, draft.local.content);
-      this._syncTaskView(el);
-      // **הטקסט של הטיוטה אולי כבר בשרת** — שמירה שיצאה בפירוק, שהתשובה עליה לא הגיעה למנהל שמת. אז השרת מחזיק
-      // בדיוק את מה שבמסך, ואין על מה להחליט: הטיוטה נרשמת כשמירה שלנו שעוד לא אושרה (``_rememberUnconfirmed``),
-      // והפיוס מיישר אליה את הבסיס במקום להציג "יש עדכון חדש" על הטקסט של המשתמש עצמו.
-      // **וגם השמירות שהיו באוויר כשהטיוטה נכתבה** (``unconfirmedSnapshots``): שמירה כזו עוד יכלה לנחות אחרי שהעמוד
-      // נסגר, ואז השרת מחזיק אותה ולא את הטיוטה. בלעדיהן הפיוס היה רואה בה שינוי ממקום אחר — "יש עדכון חדש" על
-      // הטקסט של המשתמש עצמו, או, כשהטיוטה שווה לבסיס (המשתמש החזיר את הטקסט בזמן שהשמירה הייתה באוויר), החלה
-      // שלה מעל מה שבמסך. איתן הבסיס מתיישר אליה, ומה שבטיוטה נשמר מעליה.
-      // הטקסט שבטיוטה נרשם פעם אחת גם כשהיא כבר זוכרת אותו משחזור קודם — ראו ``restoredUnconfirmed``.
-      entry.unconfirmed = restoredUnconfirmed(draft);
-      // **הטיוטה עוברת למפתח של הלשונית הזו**, והמפתח שנמצא נמחק — רק אחרי שכתיבה למפתח החדש הצליחה, ורק אם הוא
-      // עדיין מחזיק את מה שנקרא (``entry.draftSource``, ``_dropDraftSource``). לקיחה של המפתח עצמו הייתה משתפת אותו
-      // עם הלשונית שכתבה אותו, אם היא עדיין פתוחה: הקלדה באחת הייתה דורסת את הטקסט של השנייה, ובחירה באחת הייתה
-      // מוחקת את הטיוטה של השנייה. לשונית כזו כותבת את המפתח שלה שוב בעריכה הבאה או בהסתרה — גרסה חדשה יותר, שהיא
-      // שלה ונשארת — והטקסט שלה עד כאן כבר שמור כאן, תחת המפתח החדש.
-      //
-      // **כתיבה שנכשלת כאן (אחסון מלא) משאירה את המפתח שנמצא במעקב**, ולא רק את המפתח החדש שלא נכתב: הוא יוצא בכתיבה
-      // הבאה שמצליחה, או כשהטיוטה של הרשומה נמחקת (``_removeHeldDraft``) — למשל כשהטקסט ששוחזר נשמר. עד נובמבר 2026
-      // המחיקה ראתה רק את המפתח החדש, והטיוטה המקורית נשארה באחסון: בטעינה הבאה היא הוצגה מול טקסט שכבר נשמר.
-      entry.draftKey = null;
-      entry.draftSource = { key: found.key, raw: found.raw };
-      this._writeHeldDraft(entry);
-      entry.draftAwaitingServer = true;
-      if (this._renderingFromCache) return;
-      this._reconcileServerNote(server, 'poll');
+      const token = (typeof note.updated_at === 'string' && note.updated_at) || null;
+      let chosen = null;
+      for (const found of this._listHeldDrafts(String(note.id))) {
+        const verdict = evaluateHeldDraft(found.draft, note);
+        if (!fresh || Object.keys(verdict.fields).length) { chosen = { found, verdict }; break; }
+        if (!sendMayStillLand(restoredUnconfirmed(found.draft), token, shown)) this._dropStoredDraft(found);
+      }
+      if (!chosen) { this._releaseHeldDraft(entry); return; }
+      const prev = entry.heldDraft;
+      if (prev && prev.key === chosen.found.key && prev.raw === chosen.found.raw) {
+        // אותה טיוטה שכבר מחכה — אותו אובייקט, כי שמירה שלה שבאוויר מחזיקה אותו (``_saveHeldDraft``).
+        prev.fresh = prev.fresh || fresh;
+        prev.fields = chosen.verdict.fields;
+        prev.conflict = chosen.verdict.conflict;
+      } else {
+        entry.heldDraft = {
+          key: chosen.found.key, raw: chosen.found.raw, draft: chosen.found.draft,
+          fresh, fields: chosen.verdict.fields, conflict: chosen.verdict.conflict,
+          saving: false, status: null,
+        };
+      }
+      // **התיבה נעולה כל עוד הטיוטה מחכה**: מה שהיה מוקלד בה לא היה נשמר עד ההחלטה, וההחלטה הייתה מוחקת אותו —
+      // "שמור טיוטה" מחליף את הגוף בטיוטה, ו"ותר על הטיוטה" מחזיר את התיבה לגרסה שבשרת. ``readOnly`` משקף את התכונה
+      // ``readonly`` (``[Reflect] attribute boolean readOnly`` ב-``html_text_area_element.idl`` של Blink,
+      // ``chromium/chromium@d110e6c0``). **הנעילה אינה ההגנה על מה שנשמר**: היא חוסמת הקלדה, לא קוד שכותב ל-``value``.
+      // ההגנה היא ש"שמור טיוטה" אינו קורא את התיבה (``_saveHeldDraft``), ושהתיבה מוצבת מחדש בכניסה למצב וביציאה ממנו.
+      const textarea = entry.el.querySelector('.sticky-note-content');
+      if (textarea) textarea.readOnly = true;
+      if (entry.titleEditing) this._setTitleEditing(entry.el, false);
+      // **ובכניסה למצב — התיבה מוצבת שוב ממה שהשרת מחזיק.** ``_renderNote`` כבר הציב אותו, אבל ערך שהגיע לתיבה בין
+      // ההצבה ההיא לנעילה, בלי ``input``, היה נשאר בה ומוצג כ"מה שבשרת". כשהטיוטה כבר חיכתה כאן, מי שקרא לכאן כבר
+      // הציב (``_reconcileUnderHeldDraft``, ``_releaseHeldDraft``).
+      if (!prev) this._applyRemoteFields(entry, note, { content: true, title: true }, {});
+      this._renderHeldDraftNotice(entry);
+    }
+
+    /** האם הטיוטה שמחכה בפתק עדיין באחסון **כמו שהוצגה** — לשונית אחרת אולי כתבה מעליה, או כבר הכריעה עליה. */
+    _heldDraftStillStored(held){
+      const storage = draftStorage();
+      if (!storage || !held) return false;
+      try {
+        return storage.getItem(held.key) === held.raw;
+      } catch(err) {
+        // קריאה שנכשלה אינה ראיה שהטיוטה לא השתנתה — הלחיצה אינה נשענת עליה (``_heldDraftChanged``).
+        console.warn('sticky note: reading the kept draft before acting on it failed', held.key, err);
+        return false;
+      }
     }
 
     /**
-     * **סוף השחזור** — הקריאה הטרייה הראשונה מהשרת עברה את הפיוס מול הבסיס של הטיוטה. נפתחה התראה — הטיוטה נשארת
-     * (``_showRemoteNotice`` כתב אותה שוב); לא נפתחה — אין על מה להחליט: מה שבמסך, כולל מה שהוקלד בזמן ההמתנה,
-     * נשלח כרגיל עם האסימון של הבסיס.
-     *
-     * **והטיוטה נשארת עד שהשמירה הזו מאושרת** — היא נכתבת מחדש על הבסיס שהפיוס יישר, ומסומנת כטיוטת סגירה
-     * (``entry.closeDraft``), ולכן ``_onSaveConfirmed`` מוחק אותה כשהטקסט נשמר, והסתרה כותבת אותה שוב. עד נובמבר 2026
-     * היא נמחקה כאן, לפני השליחה: בהסתרה מיד אחרי השחזור הטקסט יצא ב-``keepalive``, נחשב "בדרך" ולא נכתב שוב — ואם
-     * הבקשה נכשלה אחרי שהעמוד נסגר, הטקסט ששוחזר אבד. כתיבה שנכשלת כאן משאירה את הטיוטה כמו שנמצאה, תחת אותו מפתח:
-     * היא עדיין מכירה את הטקסט שבמסך כשמירה שלנו.
-     *
-     * **אין מה לשמור, אבל שמירה שהטיוטה זכרה עוד יכולה לנחות** (``_unconfirmedMayLand``: שונה ממה שבמסך, נשאה את
-     * האסימון של הבסיס, והאסימון לא זז — ``'same'`` מ-``_reconcileFields``) — למשל שמירה שנכשלה ברשת בלשונית הקודמת,
-     * ואחריה המשתמש החזיר את הטקסט. השרת אינו מזיז את האסימון על שמירה שלא משנה כלום (``drop_unchanged_edits``
-     * ב-``update_note``), ולכן גם שמירה של מה שבמסך לא הייתה חוסמת אותה. השמירות שהטיוטה זכרה נשארות, והטיוטה נשארת
-     * כטיוטת סגירה, והשחזור **ממתין** (``entry.draftSettling``): הפיוס הבא עובר כאן שוב. נחתה השמירה ההיא — הפיוס מזהה
-     * אותה כשלנו ומיישר אליה את הבסיס, ומה שבמסך נשלח מעליה (הענף של "יש מה לשמור"). נחתה עריכה אחרת, או שמירה של
-     * המשתמש עצמו שמשנה טקסט — האסימון זז, והיא כבר תידחה ב-409. **ההמתנה נמשכת גם אחרי שהעמוד נסגר:** בהסתרה הטיוטה
-     * נשארת, כל עוד השמירה ההיא עוד יכולה לנחות (``_persistDraftsThatWontSurviveClose``), והטעינה הבאה ממשיכה מכאן.
-     * הגבול הוא זמן השליחה של השמירה (``sentAt``), ולא שום סימן מהשרת — אין סימן כזה כששמירה לא נוחתת לעולם. עד נובמבר
-     * 2026 השמירות נמחקו כאן, והשמירה שנחתה אחרי הקריאה נראתה כעדכון ממקום אחר: היא הוחלה על המסך בלי שאלה, ומה
-     * שהמשתמש החזיר אבד.
-     *
-     * **אין מה לשמור, ואין שמירה שעוד יכולה לנחות** — הטיוטה יוצאת, וגם השמירות שהיא זכרה (``entry.unconfirmed``).
+     * מוחק טיוטה מהאחסון — **רק אם המפתח עדיין מחזיק את מה שנקרא** (``found.raw``): הלשונית שכתבה אותה יכולה להיות
+     * פתוחה, ולכתוב תחת המפתח שלה גרסה חדשה יותר, והיא שלה ונשארת. מחזיר אם הטיוטה יצאה — לפי קריאה חוזרת של המפתח,
+     * ולא לפי זה ש-``removeItem`` לא זרק (K11).
      */
-    _afterDraftRestored(entry, outcome){
-      entry.draftSettling = false;
-      if (outcome === 'notified') return;
+    _dropStoredDraft(found){
+      const storage = draftStorage();
+      if (!storage || !found) return false;
+      try {
+        if (storage.getItem(found.key) !== found.raw) return false;
+        storage.removeItem(found.key);
+        return storage.getItem(found.key) === null;
+      } catch(err) {
+        // בלי מחיקה הטיוטה תוצג שוב, עם הרצועה — לא אובדן, אבל שאלה חוזרת. נרשם.
+        console.warn('sticky note: removing a kept draft failed — it may be shown again', found.key, err);
+        return false;
+      }
+    }
+
+    /** הפתק כמו שהשרת מחזיק אותו לפי מה שידוע עכשיו — הבסיס והרשומה, בצורה של פתק מהשרת. */
+    _serverSnapshot(entry){
+      const base = this._noteBase(entry);
+      const data = entry.data || {};
+      return {
+        id: String(entry.el.dataset.noteId),
+        content: base.content,
+        title: String(data.title == null ? '' : data.title),
+        updated_at: base.updated_at || null,
+        color: data.color,
+      };
+    }
+
+    /**
+     * **ההחלטה נעשתה, או שאין עוד טיוטה שמחכה** — הרצועה יורדת, התיבה נפתחת לעריכה, ומה שחיכה בתור (הזזה, גודל, צבע)
+     * יוצא. **התיבה חוזרת קודם למה שהשרת מחזיק** (``_serverSnapshot``): בדרך כלל היא כבר שם, אבל טקסט שהגיע אליה בלי
+     * ``input`` בזמן ההמתנה היה נשאר בה "שונה מהבסיס" — וההסתרה הבאה הייתה כותבת ממנו טיוטה חדשה, והרצועה הייתה חוזרת.
+     */
+    _releaseHeldDraft(entry){
+      if (!entry || !entry.heldDraft) return;
+      entry.heldDraft = null;
       const el = entry.el;
-      const fragment = this._unsavedFragment(entry);
-      if (Object.keys(fragment).length) {
-        this._writeHeldDraft(entry);
-        entry.closeDraft = true;
-        this._queueSave(el, fragment);
-        return;
-      }
-      if (this._unconfirmedMayLand(entry)) {
-        // אין מה לכתוב: הטיוטה שמורה כמו שהשחזור כתב אותה (או תחת המפתח המקורי — ``entry.draftSource``), והבסיס לא זז.
-        // היא רק עוברת לכללים של טיוטת סגירה.
-        entry.draftSettling = true;
-        entry.closeDraft = true;
-      } else {
-        entry.unconfirmed = [];
-        this._removeHeldDraft(entry);
-      }
-      if (this._pending.has(String(el.dataset.noteId))) {
+      this._applyRemoteFields(entry, this._serverSnapshot(entry), { content: true, title: true }, {});
+      const textarea = el.querySelector('.sticky-note-content');
+      if (textarea) textarea.readOnly = false;
+      this._renderHeldDraftNotice(entry);
+      const id = String(el.dataset.noteId);
+      if (this._pending.has(id)) {
         this._saveDebounced();
         this._ensureBackgroundAutoFlush();
       }
     }
 
     /**
+     * **קריאה מהשרת של פתק שטיוטה מחכה בו** (מ-``_reconcileServerNote`` — הרשימה, הדגימה, הרענון בכניסה לעריכה, והקריאה
+     * שאחרי "שמור טיוטה"). התיבה היא של השרת ולא של המשתמש, ולכן הגרסה שהגיעה מוצגת בה תמיד, בלי התראה — גם מעל טקסט
+     * שהגיע לתיבה בלי ``input``. ואז הטיוטה נבדקת מולה מחדש (``_restoreHeldDraft``): השרת מחזיק אותה — היא יוצאת והפתק
+     * משתחרר; השתנה שם שדה שהיא משנה — הרצועה אומרת את זה.
+     */
+    _reconcileUnderHeldDraft(entry, server){
+      this._applyRemoteColor(entry, server.color);
+      this._applyRemoteFields(entry, server, { content: true, title: true }, {});
+      const token = typeof server.updated_at === 'string' && server.updated_at ? server.updated_at : null;
+      if (token) this._setNoteUpdatedAt(server.id, token);
+      this._afterRemoteApplied();
+      this._restoreHeldDraft(entry, server, { fresh: true });
+      return 'applied';
+    }
+
+    /**
+     * הטיוטה שהוצגה כבר אינה מה שבאחסון — לשונית אחרת כתבה מעליה, או הכריעה עליה. **הלחיצה אינה משמשת**: מה שבאחסון
+     * עכשיו מוצג מחדש (או שאין עוד מה להציג), והמשתמש מחליט שוב על מה שהוא רואה.
+     */
+    _heldDraftChanged(entry){
+      const wasFresh = entry.heldDraft.fresh;
+      this._restoreHeldDraft(entry, this._serverSnapshot(entry), { fresh: wasFresh });
+      if (!entry.heldDraft) return;
+      entry.heldDraft.status = 'changed';
+      this._renderHeldDraftNotice(entry);
+    }
+
+    /**
+     * השרת ענה שהפתק אינו קיים (404 — מהדגימה, מהרענון בכניסה לעריכה או מהשמירה של הטיוטה): לשמירה אין לאן להגיע
+     * (``_markServerGone``), ו"שמור טיוטה" מושבת. **הטיוטה נשארת עד שהמשתמש מוותר עליה** — הטקסט שבה מוצג ברצועה, ואפשר
+     * להעתיק אותו. עד דצמבר 2026 היא נמחקה כאן לבד, כשהטקסט שלה עוד היה בתיבה.
+     */
+    _markHeldDraftGone(entry){
+      if (!entry || !entry.el || !entry.heldDraft) return;
+      entry.heldDraft.status = 'gone';
+      entry.heldDraft.fresh = true;
+      this._markServerGone(String(entry.el.dataset.noteId));
+      this._renderHeldDraftNotice(entry);
+    }
+
+    // ── הרצועה "נמצאה טיוטה מקומית" ──────────────────────────────────
+    //
+    // יושבת בתוך הפתק, מתחת לכותרת, כמו "יש עדכון חדש לפתק", ובאותו עיצוב — **אבל במחלקות משלה** (``sticky-note-draft``,
+    // ``sticky-note-draft-btn``): ההתראה ההיא נמצאת ומוסרת לפי ``.sticky-note-remote`` (``_showRemoteNotice``,
+    // ``_clearRemoteNotice``), ומחלקה משותפת הייתה נותנת לה למצוא את הרצועה הזו ולהסיר אותה. בתוכה ההודעה,
+    // **תצוגה של הטיוטה** (טקסט בלבד, ``textContent``), ושתי בחירות: "שמור טיוטה" ו"ותר על הטיוטה" (הנוסח — הכרעת המשתמש).
+    // התצוגה היא ``div`` ולא שדה טופס: הדפדפן משחזר ערכים של שדות טופס, ולא של טקסט.
+
+    /**
+     * השורות שמתחת להודעה הקבועה — מה שמיוחד למצב של הטיוטה עכשיו. **מה שהשרת מחזיק נאמר רק אחרי שהוא נקרא**
+     * (``held.fresh``): לפני כן הטיוטה נבדקה מול הקאש, שישן מהשרת בהגדרה, ו"הפתק השתנה בשרת" על סמך הקאש היה אומר למשתמש
+     * דבר שאיש לא בדק.
+     */
+    _heldDraftStatusLines(held){
+      const lines = [];
+      if (held.status === 'gone') {
+        lines.push('הפתק נמחק בשרת, ולכן אי אפשר לשמור בו את הטיוטה.');
+        return lines;
+      }
+      if (held.status === 'changed') lines.push('הטיוטה שהוצגה השתנתה בינתיים. בדקו את הטיוטה שמוצגת עכשיו.');
+      if (held.status === 'failed') lines.push('השמירה נכשלה, והטיוטה נשארה. אפשר לנסות שוב.');
+      if (held.status === 'rejected') lines.push('השרת דחה את הטיוטה, והיא נשארה. אפשר לסמן ולהעתיק ממנה טקסט.');
+      if (held.status === 'unverified') lines.push('הטיוטה נשלחה לשרת, ועוד לא התקבל אישור שהיא נשמרה.');
+      if (held.status === 'kept') lines.push('מחיקת הטיוטה מהדפדפן נכשלה, והיא נשארה.');
+      if (!held.fresh) {
+        lines.push('בודק מה שמור בשרת…');
+        return lines;
+      }
+      if (held.conflict) {
+        lines.push((held.status === 'refused' ? 'הפתק השתנה בשרת, ולכן הטיוטה לא נשמרה.' : 'הפתק השתנה בשרת מאז שהטיוטה נכתבה.')
+          + ' שמירת הטיוטה תחליף את הגרסה שמוצגת בפתק.');
+      } else if (held.status === 'refused') {
+        lines.push('הפתק השתנה בשרת, ולכן הטיוטה לא נשמרה. בדקו את הגרסה שמוצגת בפתק, ואז שמרו שוב.');
+      }
+      const has = (field) => Object.prototype.hasOwnProperty.call(held.fields, field);
+      if (has('content') && !String(held.fields.content).trim()) lines.push('שמירת הטיוטה הריקה תמחק את תוכן הפתק.');
+      if (held.saving) lines.push('שומר…');
+      return lines;
+    }
+
+    /** בונה או מעדכן את הרצועה לפי ``entry.heldDraft`` — ומוריד אותה כשאין טיוטה שמחכה. */
+    _renderHeldDraftNotice(entry){
+      const el = entry.el;
+      const held = entry.heldDraft;
+      let bar = el.querySelector('.sticky-note-draft');
+      if (!held) {
+        if (bar && bar.remove) bar.remove();
+        el.classList.remove('has-held-draft');
+        return;
+      }
+      if (!bar) {
+        bar = createEl('div', 'sticky-note-draft', { role: 'group', 'aria-label': 'טיוטה מקומית לפתק' });
+        const text = createEl('div', 'sticky-note-draft-text');
+        text.textContent = 'נמצאה טיוטה מקומית לפתק הזה. היא עדיין לא נשמרה בשרת.';
+        const status = createEl('div', 'sticky-note-draft-status', { role: 'status', 'aria-live': 'polite' });
+        // ``tabindex`` — אזור נגלל שאין בו פקד צריך להיות נגיש למקלדת.
+        const preview = createEl('div', 'sticky-note-draft-preview', { tabindex: '0', role: 'region', 'aria-label': 'תוכן הטיוטה' });
+        const actions = createEl('div', 'sticky-note-draft-actions');
+        const save = createEl('button', 'sticky-note-draft-btn sticky-note-draft-save', { type: 'button' });
+        save.textContent = 'שמור טיוטה';
+        const discard = createEl('button', 'sticky-note-draft-btn sticky-note-draft-discard', { type: 'button' });
+        discard.textContent = 'ותר על הטיוטה';
+        // כמו בהתראה "יש עדכון חדש": הלחיצה אינה מעבירה פוקוס ואינה מתחילה גרירה.
+        [save, discard].forEach((btn) => {
+          btn.addEventListener('mousedown', (ev) => { ev.preventDefault(); ev.stopPropagation(); });
+          btn.addEventListener('touchstart', (ev) => { ev.stopPropagation(); }, { passive: true });
+        });
+        save.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); this._saveHeldDraft(el); });
+        discard.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); this._discardHeldDraft(el); });
+        actions.appendChild(save);
+        actions.appendChild(discard);
+        bar.appendChild(text);
+        bar.appendChild(status);
+        bar.appendChild(preview);
+        bar.appendChild(actions);
+        const header = el.querySelector('.sticky-note-header');
+        if (header && header.nextSibling) el.insertBefore(bar, header.nextSibling);
+        else el.appendChild(bar);
+        el.classList.add('has-held-draft');
+      }
+      const status = bar.querySelector('.sticky-note-draft-status');
+      if (status) status.textContent = this._heldDraftStatusLines(held).join(' ');
+      // **מה שמוצג הוא מה ש"שמור טיוטה" שולח** (``held.fields``). לפני הקריאה הטרייה עוד לא ידוע מה ישתנה, ואז מוצג הגוף.
+      const has = (field) => Object.prototype.hasOwnProperty.call(held.fields, field);
+      const preview = bar.querySelector('.sticky-note-draft-preview');
+      if (preview) {
+        preview.textContent = '';
+        if (has('title')) {
+          const titleLine = createEl('div', 'sticky-note-draft-title');
+          const title = String(held.fields.title);
+          titleLine.textContent = title.trim() ? `שם: ${title}` : 'שם: (ריק)';
+          preview.appendChild(titleLine);
+        }
+        if (has('content') || !has('title')) {
+          const content = has('content') ? String(held.fields.content) : String(held.draft.local.content);
+          const body = createEl('div', 'sticky-note-draft-body');
+          if (content.trim()) {
+            body.textContent = content;
+          } else {
+            body.textContent = 'הטיוטה ריקה';
+            body.classList.add('is-empty');
+          }
+          preview.appendChild(body);
+        }
+      }
+      const save = bar.querySelector('.sticky-note-draft-save');
+      const discard = bar.querySelector('.sticky-note-draft-discard');
+      if (save) save.disabled = !!(held.saving || !held.fresh || held.status === 'gone' || !Object.keys(held.fields).length);
+      if (discard) discard.disabled = !!held.saving;
+    }
+
+    /**
+     * **"שמור טיוטה": לשרת נשלח בדיוק מה שהוצג** — ``held.fields``, מהאובייקט של הטיוטה לפי המפתח שלה (מזהה הפתק ומזהה
+     * הטיוטה). **התיבה אינה נקראת**: עד דצמבר 2026 השחזור שלח את מה שהיה בתיבה ברגע השליחה, וטקסט שהגיע אליה בלי
+     * ``input`` נשמר במקום הטיוטה.
+     *
+     * - **הטיוטה באחסון כבר אינה מה שהוצג** — היא מוצגת מחדש, והלחיצה אינה משמשת (``_heldDraftChanged``).
+     * - **האסימון הוא של הגרסה שמוצגת בפתק** (הבסיס), והשרת דוחה ב-409 שמירה על גרסה שהשתנתה מאז. 409 אינו נשלח שוב
+     *   לבד: הגרסה החדשה נקראת ומוצגת, הרצועה אומרת שהפתק השתנה, והמשתמש מחליט שוב מול מה שהוא רואה.
+     * - **הטיוטה יוצאת מהאחסון רק על ראיה**: אחרי השליחה הפתק נקרא מהשרת (``_fetchServerNote``), ורק כשהקריאה מראה
+     *   שהוא מחזיק את מה שבטיוטה — היא נמחקת והפתק משתחרר (``_reconcileUnderHeldDraft``). תשובת ``ok`` לבדה אינה
+     *   הראיה (K11): היא אומרת שהבקשה התקבלה, לא מה הפתק מחזיק. שמירה שנכשלה, נדחתה, או שלא אומתה — משאירה את הטיוטה.
+     *
+     * הבקשה עוברת ב-``sendSaveRequest``, עם תקרת הזמן שלו ועם ההחלטה שלו על ``keepalive``; גם הקריאה שאחריה חסומה בזמן
+     * (``_apiFetch``), ולכן ``held.saving`` — שמשבית את שני הכפתורים — נכבה תמיד, ב-``finally``.
+     */
+    async _saveHeldDraft(el){
+      const entry = this._getEntry(el);
+      const held = entry && entry.heldDraft;
+      if (!held || held.saving || !held.fresh || held.status === 'gone') return;
+      const id = String(el.dataset.noteId);
+      if (!this._heldDraftStillStored(held)) { this._heldDraftChanged(entry); return; }
+      const names = Object.keys(held.fields);
+      if (!names.length) return;
+      const payload = {};
+      for (const field of names) payload[field] = held.fields[field];
+      const token = this._noteBase(entry).updated_at;
+      if (token) payload.prev_updated_at = token;
+      const current = () => !this._destroyed && this.notes.get(id) === entry && entry.heldDraft === held;
+      held.saving = true;
+      held.status = null;
+      this._renderHeldDraftNotice(entry);
+      try {
+        let outcome = 'failed';
+        try {
+          const { resp, json } = await sendSaveRequest(this._noteUrl(id), 'PUT', withContentB64(payload));
+          const answer = (json && typeof json === 'object' && !Array.isArray(json)) ? json : null;
+          if (resp.ok && answer && answer.ok === true) outcome = 'sent';
+          else if (resp.status === 404) outcome = 'gone';
+          else if (resp.status === 409 && !(answer && answer.error === 'duplicate_title')) outcome = 'refused';
+          else if (resp.status === 409 || this._isPermanentFailure(resp.status)) outcome = 'rejected';
+        } catch(err) {
+          // כשל רשת או חריגת זמן — "לא ידוע": אולי השרת כתב. הקריאה שמתחת מכריעה.
+          console.warn('sticky note: saving the kept draft failed', id, err);
+        }
+        if (!current()) return;
+        // השרת נצפה עכשיו מהצד שלנו — קריאה שיצאה לפני השמירה מתארת אותו לפניה (``_nextReadSeq``).
+        if (outcome === 'sent') this._markServerObserved(entry);
+        if (outcome === 'gone') { this._markHeldDraftGone(entry); return; }
+        if (outcome === 'rejected') { held.status = 'rejected'; return; }
+        const res = await this._fetchServerNote(id);
+        if (!current()) return;
+        if (res.ok) {
+          // נשלחה והקריאה הצליחה — מה שהשרת מחזיק מכריע, ואין מה להסביר. אחרת ההסבר נשאר ברצועה אם הטיוטה עדיין מחכה.
+          held.status = outcome === 'sent' ? null : outcome;
+          held.saving = false;
+          this._reconcileServerNote(res.note, 'poll', res.seq);
+          return;
+        }
+        if (res.status === 404) { this._markHeldDraftGone(entry); return; }
+        console.warn('sticky note: reading the note after saving the kept draft failed — the draft stays', id, res.status);
+        held.status = outcome === 'sent' ? 'unverified' : outcome;
+      } finally {
+        held.saving = false;
+        if (current()) this._renderHeldDraftNotice(entry);
+      }
+    }
+
+    /**
+     * **"ותר על הטיוטה": נמחקת רק הטיוטה שהוצגה, ושום דבר לא נכתב לשרת.** אם מה שבאחסון כבר אינו מה שהוצג — הוא מוצג
+     * מחדש, והלחיצה אינה משמשת. התיבה חוזרת למה שהשרת מחזיק (``_releaseHeldDraft``), ואם נשארה באחסון טיוטה אחרת של
+     * הפתק שמחכה להחלטה — היא מוצגת עכשיו.
+     */
+    _discardHeldDraft(el){
+      const entry = this._getEntry(el);
+      const held = entry && entry.heldDraft;
+      if (!held || held.saving) return;
+      if (!this._heldDraftStillStored(held)) { this._heldDraftChanged(entry); return; }
+      if (!this._dropStoredDraft(held)) {
+        held.status = 'kept';
+        this._renderHeldDraftNotice(entry);
+        return;
+      }
+      const wasFresh = held.fresh;
+      const gone = held.status === 'gone';
+      this._releaseHeldDraft(entry);
+      // פתק שהשרת ענה שאינו קיים — אין לטיוטה אחרת שלו לאן להישמר, והדגימה תוריד אותו מהמסך.
+      if (!gone) this._restoreHeldDraft(entry, this._serverSnapshot(entry), { fresh: wasFresh });
+    }
+
+    /**
      * **מה שבמסך ושונה מהבסיס, כמטען לשמירה** — שדות העריכה בלבד (``_dirtyFields``), והשם כמו שהוא בתיבה. ריק כשהמסך
-     * שווה לבסיס. משותף לסוף השחזור (``_afterDraftRestored``) ולשמירה שלנו שנחתה בעמוד פתוח (``_sendScreenOverOwnSave``).
+     * שווה לבסיס. הקורא היחיד: שמירה שלנו שנחתה בעמוד פתוח (``_sendScreenOverOwnSave``). **טיוטה מהאחסון אינה עוברת כאן**
+     * — "שמור טיוטה" שולח את מה שהוצג ולא את מה שבתיבה (``_saveHeldDraft``).
      */
     _unsavedFragment(entry){
       const dirty = this._dirtyFields(entry);
@@ -2342,11 +2645,11 @@
     }
 
     /**
-     * **שמירה ישנה שלנו נחתה, והפיוס יישר אליה את הבסיס — בעמוד שנשאר פתוח** (לא בשחזור: שם ``_afterDraftRestored``
-     * עושה את אותו דבר). במסך אולי טקסט אחר — למשל מה שהמשתמש החזיר אחרי שהשמירה ההיא נכשלה ברשת — ובשרת עכשיו
-     * השמירה ההיא. מה שבמסך נשלח מעליה, עם האסימון שהפיוס יישר. מסך ששווה לבסיס — אין מה לשלוח. **בלי תנאים נוספים,
-     * בכוונה:** בפיוס שהגיע לכאן (``'adopted'``/``'same'``) ההתראה כבר נוקתה וההמתנה של השחזור כבר נגמרה, ולכן השמירות
-     * אינן מוחזקות; ושמירה שכבר בתור או באוויר מתמזגת עם זו — התור שומר את החדש, ומטען שחוזר מכשל או מ-409 אינו דורס
+     * **שמירה ישנה שלנו נחתה, והפיוס יישר אליה את הבסיס — בעמוד שנשאר פתוח.** במסך אולי טקסט אחר — למשל מה שהמשתמש
+     * החזיר אחרי שהשמירה ההיא נכשלה ברשת — ובשרת עכשיו השמירה ההיא. מה שבמסך נשלח מעליה, עם האסימון שהפיוס יישר. מסך
+     * ששווה לבסיס — אין מה לשלוח. **בלי תנאים נוספים, בכוונה:** בפיוס שהגיע לכאן (``'adopted'``/``'same'``) ההתראה כבר
+     * נוקתה, ופתק שטיוטה מחכה בו להחלטה אינו מגיע לכאן בכלל (``_reconcileUnderHeldDraft``), ולכן השמירות אינן מוחזקות;
+     * ושמירה שכבר בתור או באוויר מתמזגת עם זו — התור שומר את החדש, ומטען שחוזר מכשל או מ-409 אינו דורס
      * אותו (``_restorePending``). עד נובמבר 2026 שום דבר לא שלח אותו עד העריכה הבאה או הטעינה הבאה, ובינתיים מכשירים
      * אחרים ראו את השמירה הישנה.
      */
@@ -2354,22 +2657,9 @@
       const fragment = this._unsavedFragment(entry);
       // **בלי גוף שהשרת ידחה בוודאות** — ארוך מהתקרה (``contentOverCap``, אותה מדידה של השרת ושל המסגרת האדומה,
       // ``_checkContentLength``). השמירה נדחית כולה ב-``content_too_long``, ואיתה גם השדה שהתיישר. השליחה אינה מוגבלת לשדה
-      // שהתיישר: כל מה שבמסך ושונה מהבסיס יוצא. **ולא ב-``_unsavedFragment``:** בסוף השחזור (``_afterDraftRestored``) מטען
-      // ריק פירושו "אין מה לשמור", והטיוטה — העותק היחיד של טקסט ארוך ששוחזר — הייתה נמחקת.
+      // שהתיישר: כל מה שבמסך ושונה מהבסיס יוצא.
       if (Object.prototype.hasOwnProperty.call(fragment, 'content') && contentOverCap(fragment.content)) delete fragment.content;
       if (Object.keys(fragment).length) this._queueSave(entry.el, fragment);
-    }
-
-    /**
-     * טיוטה שחיכתה לשרת, והשרת ענה שהפתק נמחק (404 — מהדגימה או מהרענון בכניסה לעריכה): השחזור נגמר, לשמירה אין
-     * לאן להגיע (``_markServerGone``), והטיוטה יוצאת מהמאגר. בלי זה הפתק היה נשאר מוחזק לתמיד. הטקסט נשאר במסך,
-     * כמו בכל פתק שנמחק בזמן שעובדים עליו (``_removeIfGone``).
-     */
-    _finishDraftGone(entry){
-      if (!entry || !entry.el) return;
-      entry.draftAwaitingServer = false;
-      this._markServerGone(String(entry.el.dataset.noteId));
-      this._removeHeldDraft(entry);
     }
 
     /**
@@ -3051,7 +3341,8 @@
      */
     _applyMdTool(el, tool){
       const textarea = el.querySelector('.sticky-note-content');
-      if (!textarea) return false;
+      // תיבה נעולה (טיוטה מחכה להחלטה — ``_restoreHeldDraft``) אינה נערכת גם מהקוד.
+      if (!textarea || textarea.readOnly) return false;
       const before = String(textarea.value == null ? '' : textarea.value);
       const result = this._mdToolInsertion(before, textarea.selectionStart, textarea.selectionEnd, tool);
       if (!result) return false;
@@ -3418,6 +3709,7 @@
     _explainLeftButKept(why, done){
       const messages = {
         held: `${done}, אבל יש בו עדכון שמחכה להחלטה שלך — בחרו "עדכן" או "התעלם", והוא יירד מכאן.`,
+        draft: `${done}, אבל יש לו טיוטה מקומית שמחכה להחלטה שלך — בחרו "שמור טיוטה" או "ותר על הטיוטה", והוא יירד מכאן.`,
         unsaved: `${done}, אבל השינויים האחרונים בו לא נשמרו — הוא נשאר כאן עד שיישמרו.`,
         returned: `${done}, אבל בינתיים הוא חזר לכאן ממקום אחר — ולכן הוא נשאר.`,
         pending: `${done}. השינויים בו נשמרו, והוא יירד מכאן אחרי בדיקה שלא חזר בינתיים.`,
@@ -3730,7 +4022,7 @@
       const entry = cur ? this.notes.get(cur.id) : null;
       if (!entry || !entry.el) { this._openOverlay = null; return true; }
       if (this._isSaveHeld(cur.id) || this._hasUnsavedLocalEdits(cur.id)) {
-        this._explainCannotLeave(this._isSaveHeld(cur.id) ? 'held' : 'unsaved', 'לפתוח פתק אחר');
+        this._explainCannotLeave(this._isSaveHeld(cur.id) ? this._heldReason(cur.id) : 'unsaved', 'לפתוח פתק אחר');
         return false;
       }
       this._openOverlay = null;
@@ -6334,10 +6626,11 @@
         try {
           const input = el.querySelector('.sticky-note-title');
           const btn = el.querySelector('.sticky-note-edit-title');
-          const editing = !!on;
+          const entry = this._getEntry(el);
+          // טיוטה מחכה בפתק להחלטה — גם השם נעול עד שהיא נעשית, כמו התיבה (``_restoreHeldDraft``).
+          const editing = !!on && !(entry && entry.heldDraft);
           el.classList.toggle('is-editing-title', editing);
           // אותו כלל כמו ``entry.editing`` של התוכן: המצב ברשומה, וזה המקום היחיד שמשנה אותו.
-          const entry = this._getEntry(el);
           if (entry) entry.titleEditing = editing;
           if (btn) {
             const label = editing ? 'סיום עריכת השם' : 'עריכת שם הפתק';
@@ -6528,7 +6821,8 @@
         try {
           const st = this._undoState(el);
           const textarea = el.querySelector('.sticky-note-content');
-          if (!st || !textarea) return;
+          // תיבה נעולה (טיוטה מחכה להחלטה — ``_restoreHeldDraft``) אינה נערכת גם מהקוד.
+          if (!st || !textarea || textarea.readOnly) return;
           // ההתפרצות הממתינה נסגרת **לפני** בדיקת המחסנית הריקה, לא אחריה:
           // מיד אחרי הדבקה היא כל מה שיש, והיציאה המוקדמת הייתה בולעת בדיוק
           // את התרחיש שהפיצ'ר נבנה בשבילו.
@@ -6944,19 +7238,18 @@
         // ``_syncHeldDraft``, ולא נוגעים בה כאן.
         //
         // **וכשהכתיבה מחדש נכשלת** (אחסון מלא — ``_writeHeldDraft`` מחזיר ``false`` ורושם שגיאה), ההכרעה היא לפי
-        // מה שהטיוטה הישנה מכירה (``_draftKnowsSave``), בשדות שהיא עצמה משנה. מכירה את השמירה שאושרה — היא נשארת: השחזור שלה יזהה את מה
-        // שבשרת כשמירה שלנו, והטקסט שבה, שנכתב אחרי שהשמירה יצאה, עוד לא בשרת — היא העותק היחיד שלו מחוץ לזיכרון.
-        // לא מכירה — היא יוצאת: בטעינה הבאה היא הייתה מציגה טקסט ישן מול השמירה הזו — "יש עדכון חדש" על הטקסט של
-        // המשתמש עצמו, ו"התעלם" היה שומר את הישן מעליו. מה שבמסך עוד לא אבד: הוא נשלח בשמירה הבאה, והסתרה נוספת
-        // תנסה לכתוב אותו שוב.
+        // מה שהטיוטה הישנה מכירה (``_draftKnowsSave``), בשדות שהיא עצמה משנה. מכירה את השמירה שאושרה — היא נשארת: הטעינה
+        // הבאה תזהה את מה שבשרת כשמירה שלנו (``evaluateHeldDraft``), והטקסט שבה, שנכתב אחרי שהשמירה יצאה, עוד לא בשרת
+        // — היא העותק היחיד שלו מחוץ לזיכרון. לא מכירה — היא יוצאת: בטעינה הבאה היא הייתה מוצגת, עם טקסט ישן, כטיוטה
+        // שהפתק "השתנה בשרת" מאז שנכתבה — כשמה שהשתנה הוא השמירה של המשתמש עצמו. מה שבמסך עוד לא אבד: הוא נשלח
+        // בשמירה הבאה, והסתרה נוספת תנסה לכתוב אותו שוב.
         //
         // **ואין מה לשמור, אבל שמירה קודמת ששונה ממה שבמסך עוד יכולה לנחות** (``_unconfirmedMayLand``) — הטיוטה נשארת,
-        // ונכתבת מחדש כמו כשיש מה לשמור: אם השמירה ההיא תנחת אחרי שהעמוד נסגר, רק הטיוטה תזהה אותה כשלנו ותחזיר את מה
-        // שבמסך מעליה. זה המצב אחרי אישור שלא הזיז את האסימון (שמירה קודמת עם אותו אסימון לא נמחקה מהזיכרון —
-        // ``_forgetUnconfirmed``), ובשחזור שממתין לשמירה שהטיוטה זכרה (``entry.draftSettling``). עד נובמבר 2026 היא נשארה
-        // כמו שהייתה, ויכלה להחזיק טקסט שהמשתמש כבר החזיר — והטעינה הבאה שחזרה אותו ושלחה אותו לשמירה, בלי שאלה.
-        // שמירה שלא שינתה טקסט (מיקום, גודל) אינה משנה את זה.
-        if (entry.closeDraft && !entry.remote && !entry.draftAwaitingServer) {
+        // ונכתבת מחדש כמו כשיש מה לשמור: אם השמירה ההיא תנחת אחרי שהעמוד נסגר, רק הטיוטה תזהה אותה כשלנו, והטעינה
+        // הבאה תציע לשמור מעליה את מה שבמסך. זה המצב אחרי אישור שלא הזיז את האסימון (שמירה קודמת עם אותו אסימון לא
+        // נמחקה מהזיכרון — ``_forgetUnconfirmed``). עד נובמבר 2026 היא נשארה כמו שהייתה, ויכלה להחזיק טקסט שהמשתמש כבר
+        // החזיר. שמירה שלא שינתה טקסט (מיקום, גודל) אינה משנה את זה.
+        if (entry.closeDraft && !entry.remote) {
           const dirty = this._dirtyFields(entry);
           if (!(dirty.content || dirty.title) && !this._unconfirmedMayLand(entry)) this._removeHeldDraft(entry);
           else if (!this._writeHeldDraft(entry) && !this._draftKnowsSave(entry, payload)) this._removeHeldDraft(entry);
@@ -6964,11 +7257,11 @@
       }
 
       /**
-       * **האם טיוטת הסגירה, כפי שהיא שמורה, מכירה את השמירה שאושרה — בכל שדה שהטיוטה עצמה משנה** — כלומר שהשחזור שלה
-       * בטעינה הבאה לא יציג "יש עדכון חדש" על מה שהשרת מחזיק עכשיו. אותה השוואה של ``_reconcileFields``: לכל שדה עריכה
-       * שבשמירה, הערך שווה לשדה הזה באחת השמירות שהשחזור ירשום (``entry.draftKnows``, מ-``_writeHeldDraft``). **שדה
-       * שהטיוטה לא משנה** (``entry.draftDirty`` — מה שבה שווה לבסיס שלה) אינו נבדק: בשחזור הערך מהשרת מוחל עליו בלי
-       * שאלה, כמו כל שינוי זר בשדה שהמשתמש לא נגע בו. בלי זה, אישור של שמירת שם בלבד מחק טיוטה שהחזיקה גוף שעוד לא
+       * **האם טיוטת הסגירה, כפי שהיא שמורה, מכירה את השמירה שאושרה — בכל שדה שהטיוטה עצמה משנה** — כלומר שהטעינה
+       * הבאה לא תציג אותה כטיוטה שהפתק "השתנה בשרת" מאז שנכתבה, על מה שהשרת מחזיק עכשיו. אותה השוואה של
+       * ``fieldsOfLandedSend``: לכל שדה עריכה שבשמירה, הערך שווה לשדה הזה באחת השמירות שהטיוטה מביאה איתה
+       * (``entry.draftKnows``, מ-``_writeHeldDraft``). **שדה שהטיוטה לא משנה** (``entry.draftDirty`` — מה שבה שווה לבסיס
+       * שלה) אינו נבדק: בטעינה הבאה הוא הולך אחרי השרת (``evaluateHeldDraft``). בלי זה, אישור של שמירת שם בלבד מחק טיוטה שהחזיקה גוף שעוד לא
        * בשרת — כשהכתיבה מחדש נכשלה (אחסון מלא), היא הייתה העותק היחיד שלו. כשלא ידוע אילו שדות היא משנה, כל שדה נבדק.
        * שמירה בלי שדה עריכה (מיקום, גודל) לא שינתה טקסט, והטיוטה נשארת נכונה מולה.
        */
@@ -6982,11 +7275,20 @@
         return true;
       }
 
-      /** האם השמירות של הפתק מוחזקות — עדכון מהשרת מחכה להחלטה, או שבודקים עכשיו 409. */
+      /**
+       * האם השמירות של הפתק מוחזקות — עדכון מהשרת מחכה להחלטה, בודקים עכשיו 409, **או שטיוטה מהאחסון מחכה בו להחלטה**
+       * (``entry.heldDraft``, ``_restoreHeldDraft``). פתק כזה אינו שולח כלום: כל מי שבוחר מה נשלח שואל כאן, והשאלה נשאלת
+       * שוב ברגע האחרון לפני הבקשה עצמה (``_sendUpdate``, ``_performSaveBatch``).
+       */
       _isSaveHeld(id){
         const entry = this.notes.get(String(id));
-        // ``draftAwaitingServer`` — טיוטה ששוחזרה מהקאש ועוד לא נבדקה מול השרת (``_restoreHeldDraft``).
-        return !!(entry && (entry.remote || entry.resolving || entry.draftAwaitingServer));
+        return !!(entry && (entry.remote || entry.resolving || entry.heldDraft));
+      }
+
+      /** למה הפתק מוחזק — ``'draft'`` כשטיוטה מהאחסון מחכה בו להחלטה, אחרת ``'held'`` (עדכון מהשרת). להודעות למשתמש. */
+      _heldReason(id){
+        const entry = this.notes.get(String(id));
+        return (entry && entry.heldDraft) ? 'draft' : 'held';
       }
 
       /** האם יש לפתק שמירה בתור או באוויר — כלומר המקומי חדש יותר ממה שהשרת יודע. */
@@ -7196,14 +7498,12 @@
         if (hasSeq) entry.readSeq = seq;
         // לחיצה באמצע — התצוגה שתחת האצבע היא זו שההיסט של הלחיצה מחושב מולה.
         if (this._deferWhilePressed(entry, server, source, seq)) return 'deferred';
-        // טיוטה ששוחזרה מהקאש וחיכתה לשרת — הקריאה הזו מסיימת את השחזור (``_restoreHeldDraft``). וגם שחזור שכבר
-        // נבדק, ועדיין ממתין לשמירה שהטיוטה זכרה ועשויה לנחות (``draftSettling``, ``_afterDraftRestored``).
-        const finishingDraft = !!(entry.draftAwaitingServer || entry.draftSettling);
-        entry.draftAwaitingServer = false;
+        // טיוטה מהאחסון מחכה בפתק להחלטה — התיבה מציגה את מה שהשרת מחזיק, והטיוטה נבדקת מולו מחדש. הפיוס שמתחת, שמשווה
+        // את התיבה לבסיס, אינו חל: מה שבתיבה אינו של המשתמש.
+        if (entry.heldDraft) return this._reconcileUnderHeldDraft(entry, server);
         const adopted = { content: false, title: false };
         const outcome = this._reconcileFields(entry, server, source, adopted);
-        if (finishingDraft) this._afterDraftRestored(entry, outcome);
-        else if (outcome !== 'notified' && (adopted.content || adopted.title)) {
+        if (outcome !== 'notified' && (adopted.content || adopted.title)) {
           // הבסיס התיישר לשמירה שלנו שנחתה, ואין החלטה פתוחה — גם כששדה אחר הוחל באותה קריאה ממקום אחר (``'applied'``).
           // מה שבמסך נשלח מעליה (``_sendScreenOverOwnSave``).
           this._sendScreenOverOwnSave(entry);
@@ -7223,22 +7523,15 @@
         const remoteContent = String(server.content == null ? '' : server.content);
         const remoteTitle = canonicalTitleText(String(server.title == null ? '' : server.title));
         const remote = { content: remoteContent, title: remoteTitle };
-        const has = (s, field) => Object.prototype.hasOwnProperty.call(s, field);
         // **שמירה שלנו שנחתה** (התשובה עליה הלכה לאיבוד, או שתיים היו באוויר): הבסיס מתיישר איתה — **אם שמירה אחת מסבירה
-        // את כל השדות שמתאימים לשמירות שלנו**, ורק כשהיא יכלה לנחות (``sendCouldLand``, מול האסימון שבבסיס לפני הפיוס).
+        // את כל השדות שמתאימים לשמירות שלנו**, ורק כשהיא יכלה לנחות (``fieldsOfLandedSend``, מול האסימון שבבסיס לפני הפיוס).
         // שמירה שהאסימון שלה כבר זז הייתה נדחית ב-409, ומבין השמירות שנשאו את האסימון שבבסיס רק אחת יכלה לנחות: הראשונה
         // שנוחתת מזיזה אותו, ושאר אלה שנשאו אותו נדחות. לכן גוף שמתאים לשמירה אחת ושם שמתאים לשמירה אחרת הם צירוף שאף
         // שמירה לא כתבה — שניהם נשארים שינוי ממקום אחר, והמשתמש מקבל התראה. עד נובמבר 2026 כל שדה הותאם בנפרד ולפי הטקסט
         // בלבד, והבסיס התיישר בשקט גם לכתיבה של מישהו אחר.
-        const canLand = (entry.unconfirmed || []).filter((s) => sendCouldLand(s, base.updated_at));
-        const explains = (s, field) => has(s, field) && s[field] === remote[field];
-        const matching = ['content', 'title'].filter((f) => remote[f] !== base[f] && canLand.some((s) => explains(s, f)));
-        const landed = matching.length ? canLand.find((s) => matching.every((f) => explains(s, f))) : null;
-        if (landed) {
-          for (const f of matching) {
-            base[f] = remote[f];
-            if (adopted) adopted[f] = true;
-          }
+        for (const f of fieldsOfLandedSend(entry.unconfirmed, base, remote)) {
+          base[f] = remote[f];
+          if (adopted) adopted[f] = true;
         }
         const foreign = { content: remoteContent !== base.content, title: remoteTitle !== base.title };
         if (!foreign.content && !foreign.title) {
@@ -7482,6 +7775,8 @@
           const key = String(id);
           if (this._isSaveHeld(key)) {
             if (this._pending.has(key)) return true;
+            // טיוטה מהאחסון שמחכה להחלטה נשארת באחסון, והתיבה אינה של המשתמש — סגירה אינה מאבדת ממנה כלום.
+            if (entry.heldDraft) continue;
             const dirty = this._dirtyFields(entry);
             if (dirty.content || dirty.title) return true;
           } else if (this._pending.has(key) && this._inFlight.has(key)) {
@@ -7531,14 +7826,7 @@
       _unconfirmedMayLand(entry){
         const own = (entry && entry.unconfirmed) || [];
         if (!own.length) return false;
-        const local = this._localFields(entry);
-        const token = this._noteBase(entry).updated_at || null;
-        const now = Date.now();
-        const has = (s, field) => Object.prototype.hasOwnProperty.call(s, field);
-        const recent = (s) => Number.isFinite(s.sentAt) && now - s.sentAt <= HELD_DRAFT_MAX_AGE_MS;
-        const differs = (s) => (has(s, 'content') && asTextareaValue(String(s.content == null ? '' : s.content)) !== asTextareaValue(local.content))
-          || (has(s, 'title') && canonicalTitleText(String(s.title == null ? '' : s.title)) !== local.title);
-        return own.some((s) => sendCouldLand(s, token) && recent(s) && differs(s));
+        return sendMayStillLand(own, this._noteBase(entry).updated_at, this._localFields(entry));
       }
 
       /**
@@ -7551,14 +7839,15 @@
        * שבאוויר בבקשה רגילה (גוף שלא נכנס במכסה), שמירה באוויר של משהו אחר (מיקום, טקסט קודם), ושמירה שנכשלה או
        * נדחתה. **ופתק שיש לו מטען בתור נכתב תמיד, גם כשמה שבמסך שווה לבסיס:** השמירה שבאוויר עוד עשויה לנחות,
        * ואז השרת יחזיק אותה ולא את מה שבמסך — למשל כשהמשתמש החזיר את הטקסט למה שהיה בזמן שהשמירה הייתה באוויר. זה
-       * עובד בשחזור כי הטיוטה זוכרת את השמירות שבאוויר (``unconfirmedSnapshots``). פתק מוחזק אינו כאן:
-       * ``_syncHeldDraft`` כבר כתב את הטיוטה שלו.
+       * עובד בטעינה הבאה כי הטיוטה זוכרת את השמירות שבאוויר (``unconfirmedSnapshots``). פתק שעדכון מהשרת מחכה בו
+       * להחלטה אינו כאן: ``_syncHeldDraft`` כבר כתב את הטיוטה שלו. **וגם לא פתק שטיוטה מהאחסון מחכה בו להחלטה**
+       * (``entry.heldDraft``): התיבה שלו מציגה את מה שהשרת מחזיק ואינה מקור לטיוטה, והטיוטה שמחכה נשארת כמו שהיא.
        *
        * **"בדרך" אינו חל בשלושה מצבים, והטיוטה נכתבת גם כשהטקסט יוצא ב-``keepalive``:**
        *
        * - **כבר יש לפתק טיוטת סגירה מהסתרה קודמת** (``entry.closeDraft``) — היא נכתבת מחדש. אחרת היא נשארת עם טקסט
        *   ישן, ובלי השמירה שיוצאת עכשיו ברשימת השמירות שבאוויר. אם השמירה נוחתת אחרי שהעמוד נסגר, הטעינה הבאה מציגה
-       *   את הטקסט הישן מולה: "יש עדכון חדש" על הטקסט החדש של המשתמש עצמו, ו"התעלם" שומר את הישן מעליו. זה קורה
+       *   את הטקסט הישן כטיוטה, מול הטקסט החדש של המשתמש עצמו — כאילו הפתק השתנה ממקום אחר. זה קורה
        *   כששום אישור (``_onSaveConfirmed``) לא עדכן את הטיוטה מאז שהטקסט שבמסך הוקלד: השמירות נכשלו בזמן שהלשונית
        *   חזרה, או שהמשתמש הקליד אחרי האישור האחרון והסתיר את הלשונית לפני שהשמירה הבאה יצאה.
        * - **השמירה האחרונה של הפתק נכשלה** (``_hasSaveFailed``, הסימון שהמשתמש רואה על הפתק). בלי רשת גם בקשת
@@ -7568,20 +7857,20 @@
        *   באישור שלא הזיז את האסימון. עד נובמבר 2026 לא נכתבה כאן טיוטה, והטעינה הבאה הציגה את השמירה הקודמת.
        *
        * **ופתק שאין במסך שלו כלום שהשרת לא אישר, ויש לו טיוטת סגירה מהסתרה קודמת — הטיוטה יוצאת.** היא מחזיקה טקסט
-       * שהמשתמש כבר שינה, למשל מחק, והשחזור בטעינה הבאה היה מחזיר אותו ושולח אותו לשמירה, בלי שאלה (נמדד). **החריג:**
+       * שהמשתמש כבר שינה, למשל מחק, והטעינה הבאה הייתה מציעה לשמור אותו שוב. **החריג:**
        * שמירה שלו שעוד לא אושרה, ששונה ממה שבמסך, עוד יכולה לנחות (``_unconfirmedMayLand`` — היא נשאה את האסימון
        * שבבסיס עכשיו, ויצאה בתוך תוחלת החיים של טיוטה) — למשל שמירה שנכשלה ברשת לפני שהמשתמש מחק, או כזו שנשארה בזיכרון
-       * אחרי אישור שלא הזיז את האסימון, או שחזור שממתין לה. אז נכתבת טיוטה עם מה שבמסך, גם בלי טיוטה קודמת: אם היא תנחת
-       * אחרי שהעמוד נסגר, השחזור יזהה אותה כשלנו ויחזיר את מה שבמסך מעליה. התנאי נשען על האסימון ולא על כך שהשמירה
+       * אחרי אישור שלא הזיז את האסימון. אז נכתבת טיוטה עם מה שבמסך, גם בלי טיוטה קודמת: אם היא תנחת
+       * אחרי שהעמוד נסגר, הטעינה הבאה תזהה אותה כשלנו, ותציע לשמור מעליה את מה שבטיוטה. התנאי נשען על האסימון ולא על כך שהשמירה
        * האחרונה נכשלה: אחרי אישור שלא הזיז את האסימון הסימון של הכשל כבר נוקה, והשמירה ההיא עדיין יכולה לנחות. ושמירות
-       * שאינן יכולות לנחות — למשל כאלה שטיוטה ששוחזרה זכרה, אחרי בחירה בהתראה שהזיזה את האסימון — אינן כותבות טיוטה:
+       * שאינן יכולות לנחות — למשל אחרי בחירה בהתראה שהזיזה את האסימון — אינן כותבות טיוטה:
        * טיוטה כזו הייתה מיותרת בכל סגירה, והייתה מסתירה בטעינה הבאה טיוטה אמיתית של לשונית אחרת (נמדד,
        * ``test_drafts_written_in_the_same_millisecond_are_ordered_reliably``).
        *
-       * **הטיוטה אולי כבר מיותרת בטעינה הבאה** — אם השמירה נחתה לפני שהעמוד נסגר. זה מטופל במקום שכבר מטפל
-       * בזה: השחזור רושם את הטיוטה כשמירה שלנו שעוד לא אושרה (``_restoreHeldDraft``), והפיוס מיישר אליה את הבסיס
-       * בלי שאלה. ובעמוד שנשאר חי, הטיוטה מתעדכנת או יוצאת כשהשמירה מאושרת (``_onSaveConfirmed``) — טיוטה שנשארת
-       * אחרי שהטקסט נשמר הייתה מוצגת בטעינה הבאה מול גרסה חדשה יותר, ומחזירה טקסט ישן.
+       * **הטיוטה אולי כבר מיותרת בטעינה הבאה** — אם השמירה נחתה לפני שהעמוד נסגר. זה מטופל בטעינה עצמה: טיוטה
+       * שהשרת כבר מחזיק את מה שבה יוצאת מהאחסון בלי רצועה (``_restoreHeldDraft``). ובעמוד שנשאר חי, הטיוטה מתעדכנת או
+       * יוצאת כשהשמירה מאושרת (``_onSaveConfirmed``) — טיוטה שנשארת אחרי שהטקסט נשמר הייתה מוצגת בטעינה הבאה מול
+       * גרסה חדשה יותר, עם טקסט ישן.
        *
        * כתיבה שנכשלת כאן (אחסון מלא) משאירה טיוטה קודמת, אם יש: השמירה שבאוויר אולי לא תנחת, ואז הטיוטה הקודמת
        * היא הטקסט היחיד שנשאר מהעבודה. אחרי אישור המצב שונה, והטיוטה יוצאת — ראו ``_onSaveConfirmed``.
@@ -7589,7 +7878,9 @@
       _persistDraftsThatWontSurviveClose(){
         for (const [id, entry] of this.notes.entries()) {
           if (!entry || !entry.el || entry.serverGone || !isSavedNoteId(id)) continue;
-          if (entry.remote || entry.draftAwaitingServer) continue;
+          // פתק שטיוטה מהאחסון מחכה בו להחלטה (``entry.heldDraft``): התיבה שלו אינה מקור לטיוטה, והטיוטה שמחכה נשארת
+          // כמו שהיא — הסתרה, סגירה וניווט אינם מחליפים אותה במה שבתיבה.
+          if (entry.remote || entry.heldDraft) continue;
           const key = String(id);
           if (!this._pending.has(key)) {
             const dirty = this._dirtyFields(entry);
@@ -7620,9 +7911,10 @@
         const id = el && el.dataset ? String(el.dataset.noteId || '') : '';
         const entry = this._getEntry(el);
         if (!entry || !isSavedNoteId(id) || entry.refreshing) return;
-        // טיוטה ששוחזרה מהקאש ומחכה לשרת — הרענון הוא קריאה טרייה, והוא מסיים את השחזור (כמו הדגימה). בלעדיה, מה
-        // שבתור או מוחזק חדש יותר ממה שהשרת יודע, ואין מה להחליף.
-        if (!entry.draftAwaitingServer && (this._hasUnsentEdits(id) || this._isSaveHeld(id))) return;
+        // טיוטה שהוצגה מול הקאש ועוד לא נבדקה מול השרת — הרענון הוא קריאה טרייה, והוא מה שמכריע עליה (כמו הדגימה).
+        // בלעדיה, מה שבתור או מוחזק חדש יותר ממה שהשרת יודע, ואין מה להחליף.
+        const draftUnchecked = !!(entry.heldDraft && !entry.heldDraft.fresh);
+        if (!draftUnchecked && (this._hasUnsentEdits(id) || this._isSaveHeld(id))) return;
         entry.refreshing = (async () => {
           try {
             const res = await this._fetchServerNote(id);
@@ -7631,9 +7923,9 @@
               this._reconcileServerNote(res.note, 'enter-edit', res.seq);
             } else if (res.status === 404 || res.status === 401) {
               // נמחק או שהסשן נגמר — הדגימה מטפלת בשניהם (הורדה מהמסך / עצירה); כאן אין מה להחליף. אבל 404 הוא
-              // ראיה ישירה שהפתק נמחק, ולכן טיוטה שחיכתה לשרת מסיימת כאן את השחזור (``_finishDraftGone``).
+              // ראיה ישירה שהפתק נמחק, ולכן טיוטה שמחכה בו להחלטה כבר אינה יכולה להישמר (``_markHeldDraftGone``).
               console.warn('sticky note: refresh before edit found no note', id, res.status);
-              if (res.status === 404 && entry.draftAwaitingServer) this._finishDraftGone(entry);
+              if (res.status === 404 && entry.heldDraft) this._markHeldDraftGone(entry);
             } else {
               console.warn('sticky note: refresh before edit failed — editing what is on screen', id, res.status);
             }
@@ -7716,16 +8008,20 @@
           if (!isSavedNoteId(id) || !entry || !entry.el) continue;
           localSaved += 1;
           const row = remote.get(id);
-          // טיוטה שמחכה לשרת ואינה ברשימה — נבדקת ישירות, גם כשהדגימה אינה מכירה אף פתק מהמסך: זו קריאה של פתק
+          // פתק שטיוטה מחכה בו להחלטה ואינו ברשימה — נבדק ישירות, גם כשהדגימה אינה מכירה אף פתק מהמסך: זו קריאה של פתק
           // אחד, והכרעה רק על ראיה ממנו (404, או השדות שלו — ``_applyFetchedNote``), ולא הורדה על סמך הרשימה.
-          // בלעדיה פתק כזה שנמחק, כשהיה היחיד במשטח, נשאר מוחזק לתמיד. **וכך גם פתק שהשרת כבר אישר שעזב**
-          // (``entry.leftOnServer`` — העברה לארכיון או הסרה מעמוד הקבצים, שהוא נשאר אחריהן בגלל עבודה שלא נשמרה): בלוח
-          // שבו הוא היה היחיד הדגימה חוזרת ריקה, ובלי הקריאה הזו הוא היה נשאר במסך עד רענון.
-          if (!row) { if (entry.draftAwaitingServer || entry.leftOnServer) toFetch.push(id); else missing.push(id); continue; }
+          // בלעדיה פתק כזה שנמחק, כשהיה היחיד במשטח, נשאר עם "שמור טיוטה" שאין לו לאן לשמור. **וכך גם פתק שהשרת כבר
+          // אישר שעזב** (``entry.leftOnServer`` — העברה לארכיון או הסרה מעמוד הקבצים, שהוא נשאר אחריהן בגלל עבודה שלא
+          // נשמרה): בלוח שבו הוא היה היחיד הדגימה חוזרת ריקה, ובלי הקריאה הזו הוא היה נשאר במסך עד רענון.
+          if (!row) { if (entry.heldDraft || entry.leftOnServer) toFetch.push(id); else missing.push(id); continue; }
           overlap += 1;
+          // **פתק שטיוטה מחכה בו להחלטה מתעדכן כמו פתק שלא נגעו בו** — התיבה שלו מציגה את מה שהשרת מחזיק, ואין בה טקסט
+          // מקומי שעדכון היה מחליף. וטיוטה שהוצגה מול הקאש ועוד לא נבדקה מול השרת נמשכת תמיד: הקריאה הטרייה מכריעה עליה.
+          if (entry.heldDraft) {
+            if (!entry.heldDraft.fresh || row.updated_at !== this._noteBase(entry).updated_at) toFetch.push(id);
+            continue;
+          }
           // שמירה בתור או באוויר, או הכרעה שבדרך: המקומי חדש יותר, וה-409 יכריע אם צריך.
-          // טיוטה שמחכה לשרת — נמשכת תמיד: הקריאה הטרייה היא מה שמסיים את השחזור, גם כשיש עריכה בתור.
-          if (entry.draftAwaitingServer) { toFetch.push(id); continue; }
           if (this._hasUnsentEdits(id) || this._isSaveHeld(id)) continue;
           const base = this._noteBase(entry);
           if (row.updated_at !== base.updated_at) { toFetch.push(id); continue; }
@@ -7760,12 +8056,12 @@
           // **התשובה נקלטה גם כשהפתק נשאר** (עבודה עליו — ``_removeIfGone``): קריאה ישנה ממנה, שנענתה אחריה, אינה ראיה
           // לכלום — למשל גרסה שבה הפתק עוד שייך, שהייתה מגיעה לפיוס ומעלה "יש עדכון חדש" על מה שכבר אינו בשרת.
           if (entry && typeof res.seq === 'number') entry.readSeq = res.seq;
-          // טיוטה שחיכתה לשרת (``_restoreHeldDraft``) — גם פתק שעזב מסיים את השחזור, אחרת השמירות שלו היו
-          // מוחזקות לתמיד והדגימה הייתה מושכת אותו בכל סבב. עזב למשטח אחר — הפיוס מול הנתונים שלו מכריע; נמחק
-          // — אין לשמירה לאן להגיע, והטיוטה יוצאת מהמאגר.
-          if (entry && entry.draftAwaitingServer) {
+          // טיוטה מחכה בפתק להחלטה (``_restoreHeldDraft``) — גם פתק שעזב נבדק מולה. עזב למשטח אחר — הוא עדיין קיים,
+          // והגרסה שלו מוצגת והטיוטה נבדקת מולה; נמחק — אין לשמירה לאן להגיע, והרצועה אומרת את זה
+          // (``_markHeldDraftGone``). בשני המקרים הפתק נשאר במסך עד ההחלטה (``_noteInWork``).
+          if (entry && entry.heldDraft) {
             if (res.ok) this._reconcileServerNote(res.note, 'poll', res.seq);
-            else this._finishDraftGone(entry);
+            else this._markHeldDraftGone(entry);
           }
           // ``res.ok`` — הפתק קיים, במקום אחר; ``404`` — נמחק.
           if (entry) this._removeIfGone(entry, res.ok);
@@ -7823,7 +8119,8 @@
       async _livePollOverlay(ctx){
         const cur = this._openOverlay;
         const entry = cur ? this.notes.get(cur.id) : null;
-        if (!entry || this._hasUnsentEdits(cur.id) || this._isSaveHeld(cur.id)) return LIVE_POLL_MS;
+        // פתק שטיוטה מחכה בו להחלטה נדגם כמו פתק שלא נגעו בו — ראו ``_applyVersions``.
+        if (!entry || this._hasUnsentEdits(cur.id) || (this._isSaveHeld(cur.id) && !entry.heldDraft)) return LIVE_POLL_MS;
         const res = await this._fetchServerNote(cur.id);
         if (!ctx.isCurrent()) return ctx.stale();
         if (res.status === 401) return ctx.sessionEnded();
@@ -8498,6 +8795,18 @@
         delete fragment.position;
         if (!Object.keys(fragment).length) return;
       }
+      // **פתק שטיוטה מהאחסון מחכה בו להחלטה אינו מכניס טקסט לתור** (``_restoreHeldDraft``). התיבה והשם נעולים שם, ולכן
+      // טקסט שמגיע לכאן אינו הקלדה של המשתמש — והוא היה יוצא לשרת ברגע שההחלטה משחררת את הפתק. זה המקום שכל עריכה
+      // עוברת בו, ולכן הכלל כתוב כאן. הזזה, גודל וצבע נכנסים לתור כרגיל, ויוצאים אחרי ההחלטה.
+      const waiting = this.notes.get(String(id));
+      if (waiting && waiting.heldDraft && fragment
+          && (Object.prototype.hasOwnProperty.call(fragment, 'content') || Object.prototype.hasOwnProperty.call(fragment, 'title'))) {
+        console.warn('sticky note: text reached the save queue while a kept draft is waiting for a decision — not queued', id);
+        fragment = Object.assign({}, fragment);
+        delete fragment.content;
+        delete fragment.title;
+        if (!Object.keys(fragment).length) return;
+      }
       // **בלי ``prev_updated_at`` בתור.** האסימון מצורף ברגע השליחה, מהבסיס של אותו רגע
       // (``_withToken``): הוא זז כשהבסיס מתיישר (שמירה שאושרה, עדכון שהוחל, "התעלם"), ואסימון
       // שנלכד בתור לפני כן היה ישן כבר כשהבקשה יוצאת.
@@ -8507,7 +8816,7 @@
       this._syncEntryFromFragment(id, pending);
       // עריכה בזמן שבחירה ממתינה — השמירה לשרת מוחזקת, והטיוטה בדפדפן מתעדכנת (``_syncHeldDraft``).
       const heldEntry = this.notes.get(String(id));
-      if (heldEntry && (heldEntry.remote || heldEntry.draftAwaitingServer)) this._syncHeldDraft(heldEntry);
+      if (heldEntry && heldEntry.remote) this._syncHeldDraft(heldEntry);
       // advance per-note pending version to avoid dropping newer edits after batch
       try {
         const nextSeq = (this._pendingSeq.get(id) || 0) + 1;
@@ -8528,8 +8837,9 @@
      * הטקסט שהשני כתב — טקסט שאינו "שמירה שלנו שעוד לא אושרה", כי השליחה מכאן לא נזכרה — והציג למשתמש
      * שחזר ללשונית "יש עדכון חדש" על הטקסט שלו עצמו. ושמירה שכבר באוויר נשלחה כאן שוב.
      *
-     * לא יוצאים כאן: פתק מוחזק (``_isSaveHeld``) — האזהרה בסגירה מגינה עליו, ושליחה הייתה נדחית ממילא
-     * ב-409; ופתק שיש לו שמירה באוויר — היא כבר יצאה, ומה שהוקלד אחריה יוצא כשהיא נגמרת. אם העמוד נסגר בתוך
+     * לא יוצאים כאן: פתק מוחזק (``_isSaveHeld``) — כשעדכון מהשרת מחכה בו להחלטה, האזהרה בסגירה מגינה עליו, ושליחה
+     * הייתה נדחית ממילא ב-409; וכשטיוטה מהאחסון מחכה בו להחלטה, הסתרה, סגירה וניווט אינם שולחים ממנו כלום ואינם
+     * משחררים אותו (``_restoreHeldDraft``); ופתק שיש לו שמירה באוויר — היא כבר יצאה, ומה שהוקלד אחריה יוצא כשהיא נגמרת. אם העמוד נסגר בתוך
      * זמן הסבב של השמירה ההיא, מה שהוקלד אחריה אינו נשלח — ונשאר כטיוטה בדפדפן (``_persistDraftsThatWontSurviveClose``).
      */
     _flushPendingKeepalive(){
@@ -8730,6 +9040,13 @@
       const send = (payloadObj) => sendSaveRequest(url, 'PUT', payloadObj, flight);
 
       const attempt = async () => {
+        // **העצירה נאכפת גם כאן, ברגע האחרון לפני הבקשה.** כל מי שקורא לכאן כבר שאל (``_isSaveHeld``), אבל פתק מוחזק —
+        // ובפרט פתק שטיוטה מחכה בו להחלטה — אינו שולח כלום גם כשמישהו לא שאל, או שהמצב השתנה אחרי שהוא שאל. המטען
+        // חוזר לתור, ויוצא כשהפתק משתחרר.
+        if (this._isSaveHeld(id)) {
+          this._restorePending(id, original);
+          return false;
+        }
         const withToken = this._withToken(id, original);
         if (!withToken) {
           this._dropOrphanSave(id);
@@ -8816,7 +9133,7 @@
       }
       if (!entries.length) return;
       // capture snapshot with versions to avoid dropping newer edits queued during flight
-      const snapshots = entries.map(([id, fragment]) => {
+      const built = entries.map(([id, fragment]) => {
         const payload = this._clonePayload(fragment) || {};
         delete payload.prev_updated_at;
         const withToken = this._withToken(id, payload);
@@ -8829,6 +9146,15 @@
           sent: this._rememberUnconfirmed(id, payload, withToken && withToken.prev_updated_at),
         };
       });
+      // **העצירה נאכפת שוב כאן, ברגע האחרון לפני הבקשה** — גם אחרי שהמטענים כבר נבנו. פתק שנעצר בינתיים (טיוטה מחכה
+      // בו להחלטה, או עדכון מהשרת) יוצא מהבקשה, והמטען שלו נשאר בתור; שאר הפתקים יוצאים כרגיל. השמירה שלו לא יצאה,
+      // ולכן היא גם אינה "שמירה שלנו שעוד לא אושרה".
+      const snapshots = [];
+      for (const s of built) {
+        if (this._isSaveHeld(s.id)) { this._forgetUnconfirmed(s.id, s.sent); continue; }
+        snapshots.push(s);
+      }
+      if (!snapshots.length) return;
       const batchPayload = snapshots.map(s => Object.assign({ id: s.id }, withContentB64(s.withToken)));
       const url = `/api/sticky-notes/batch`;
       // הבקשה המרוכזת **נרשמת כשמירה באוויר לכל פתק שבה**, בדיוק כמו ``_sendUpdate`` — אחרת ``_flushFor``
@@ -8950,7 +9276,8 @@
     /**
      * **לפני שפתק יורד מהמסך** — סגירה של פתק מעל עמוד, העברה לארכיון, הסרה מעמוד הקבצים. מה שבתור נשלח
      * (שני סבבים, כמו ``_flushAll``: 409 שהוכרע מחזיר את המטען לתור לשליחה נוספת), והתשובה אומרת אם
-     * מותר לצאת: ``'ok'``; ``'held'`` — עדכון מהשרת מחכה להחלטה בפתק; ``'unsaved'`` — שמירה נכשלה.
+     * מותר לצאת: ``'ok'``; ``'held'`` — עדכון מהשרת מחכה להחלטה בפתק; ``'draft'`` — טיוטה מהאחסון מחכה בו להחלטה
+     * (``_heldReason``); ``'unsaved'`` — שמירה נכשלה.
      *
      * **פתק לא יורד עם שינוי שהשרת לא קיבל, או עם החלטה פתוחה** (הכרעת המשתמש). האסימון של המטען חי
      * בבסיס של הפתק, ופתק שירד מהמנהל היה משאיר בתור מטען בלי אסימון — כלומר מטען שדורס בשרת את מה
@@ -8967,7 +9294,7 @@
           settled = false;
         }
       }
-      if (this._isSaveHeld(id)) return 'held';
+      if (this._isSaveHeld(id)) return this._heldReason(id);
       return this._hasUnsavedLocalEdits(id) ? 'unsaved' : 'ok';
     }
 
@@ -8975,9 +9302,10 @@
     _explainCannotLeave(why, action){
       const messages = {
         held: `יש עדכון חדש לפתק שמחכה להחלטה שלך — בחרו "עדכן" או "התעלם", ואז אפשר ${action}.`,
+        draft: `יש לפתק טיוטה מקומית שמחכה להחלטה שלך — בחרו "שמור טיוטה" או "ותר על הטיוטה", ואז אפשר ${action}.`,
         unsaved: `השינויים בפתק עוד לא נשמרו, ולכן עוד אי אפשר ${action}. נסו שוב בעוד רגע.`,
       };
-      this._notify(messages[why] || messages.unsaved, why === 'held' ? 'info' : 'error');
+      this._notify(messages[why] || messages.unsaved, (why === 'held' || why === 'draft') ? 'info' : 'error');
     }
 
     _ensureBackgroundAutoFlush(){
@@ -9104,16 +9432,25 @@
       if (removed && removed.pressTimer) { clearTimeout(removed.pressTimer); removed.pressTimer = null; }
       // **הטיוטה של הרשומה הזו** (``entry.draftKey``, למשל טיוטת סגירה) — לפני ``el.remove()``, כי הכתיבה קוראת את מה
       // שבתיבה. בדרך כלל היא יוצאת איתו: אף טעינה לא מגיעה לטיוטה של פתק שנמחק — היא נמצאת רק לפי מזהה של פתק שמוצג
-      // (``_findHeldDraft``) — ולכן היא הייתה נשארת באחסון לתמיד, ותופסת מקום שהטיוטות של פתקים אחרים צריכות. פתק
+      // (``_listHeldDrafts``) — ולכן היא הייתה נשארת באחסון לתמיד, ותופסת מקום שהטיוטות של פתקים אחרים צריכות. פתק
       // שהמשתמש עדיין עובד עליו לא מגיע לכאן (ראו למטה) — חוץ ממחיקה, שבה הוא בחר לוותר על הטקסט — וטיוטות של לשוניות
       // אחרות נשארות שלהן.
       //
       // **חוץ מפתק שעדיין קיים בשרת, ששמירה קודמת שלו עוד יכולה לנחות** (``_unconfirmedMayLand``) — למשל שמירה שנכשלה
       // ברשת, ואחריה המשתמש החזיר את הטקסט. אין במסך שום דבר שאין בשרת, אבל הזיכרון של השמירה ההיא יורד עם הרשומה: אם
       // היא תנחת, הפתיחה הבאה של הפתק — מעל העמוד, בארכיון או בלוח — תציג אותה, ומה שהמשתמש החזיר יאבד. לכן נכתבת
-      // טיוטה עם מה שבמסך, כמו בהסתרה (``_persistDraftsThatWontSurviveClose``), והפתיחה הבאה משחזרת אותה ומזהה את
-      // השמירה ההיא כשלנו. כתיבה שנכשלת (אחסון מלא) משאירה טיוטה קודמת, אם יש. עד נובמבר 2026 הטיוטה נמחקה כאן תמיד.
-      if (removed) {
+      // טיוטה עם מה שבמסך, כמו בהסתרה (``_persistDraftsThatWontSurviveClose``), והפתיחה הבאה מזהה לפיה את השמירה
+      // ההיא כשלנו, ומציעה לשמור מעליה את מה שבטיוטה. כתיבה שנכשלת (אחסון מלא) משאירה טיוטה קודמת, אם יש. עד נובמבר
+      // 2026 הטיוטה נמחקה כאן תמיד.
+      //
+      // **ופתק שטיוטה מהאחסון מחכה בו להחלטה** (``removed.heldDraft``) אינו כותב טיוטה מהתיבה — היא אינה של המשתמש.
+      // לכאן הוא מגיע רק במחיקה: שאר המסלולים עוצרים על פתק מוחזק (``_settleBeforeLeaving``, ``_noteInWork``). במחיקה
+      // המשתמש ויתר על הפתק כולו, ואף טעינה לא תגיע עוד לטיוטה שלו — ולכן הטיוטה שהוצגה יוצאת איתו, אם היא עדיין מה
+      // שהוצג (``_dropStoredDraft``). פתק שעדיין קיים בשרת משאיר אותה, והיא תוצג שוב כשהוא יוצג.
+      if (removed && removed.heldDraft) {
+        if (!(opts && opts.stillOnServer)) this._dropStoredDraft(removed.heldDraft);
+        removed.heldDraft = null;
+      } else if (removed) {
         const keep = !!(opts && opts.stillOnServer) && !removed.serverGone && isSavedNoteId(String(id))
           && this._unconfirmedMayLand(removed);
         if (keep) this._writeHeldDraft(removed);
@@ -9811,7 +10148,7 @@
         if (!parsed || !Array.isArray(parsed.notes)) return;
         const ts = Number(parsed.ts || 0);
         if (ts && (Date.now() - ts) > CACHE_TTL_MS) return;
-        // ``_renderingFromCache`` — טיוטה שמחכה להחלטה אינה משוחזרת מול הקאש (``_restoreHeldDraft``).
+        // ``_renderingFromCache`` — על טיוטה שנמצאה באחסון לא מכריעים מול הקאש (``_restoreHeldDraft``).
         this._renderingFromCache = true;
         try {
           (parsed.notes || []).forEach(n => this._renderNote(n));
