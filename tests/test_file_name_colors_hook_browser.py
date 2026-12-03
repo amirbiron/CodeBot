@@ -99,8 +99,9 @@ def _content_styles(template_name: str) -> str:
 
 def _page(name: str, attr: str, theme: dict | None) -> str:
     template = TEMPLATES_DIR / FRAGMENTS[name][0]
-    # העמוד של משתמש רגיל: ``user_is_admin`` הוא המשתנה היחיד שה-``extra_css`` של עמוד הקבצים קורא.
-    context = {"user_is_admin": False}
+    # העמוד של משתמש רגיל: ``user_is_admin`` הוא המשתנה היחיד שה-``extra_css`` של עמוד הקבצים קורא, ו-``file_ask_shown``
+    # ("שאל את המסמך") — היחיד שה-``extra_css`` של תצוגת המסמך דורש (``md_doc_theme`` נבדק שם ב-``is defined``).
+    context = {"user_is_admin": False, "file_ask_shown": False}
     if attr == "shared":
         head = build_head(shared=theme, template=template, **context)
     elif attr == "custom":

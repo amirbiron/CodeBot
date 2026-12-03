@@ -93,6 +93,12 @@
     return parts;
   }
 
+  /** הסלקטור של מה שלא נסרק: ``DEFAULT_SKIP``, ועוד ``opts.skip`` כשהצרכן מוסיף. */
+  function skipSelector(o) {
+    var extra = (typeof o.skip === 'string' && o.skip.trim()) ? o.skip.trim() : '';
+    return extra ? DEFAULT_SKIP + ', ' + extra : DEFAULT_SKIP;
+  }
+
   /** קורא את האפשרויות ומוודא שם מחלקה — עטיפה בלי מחלקה אי אפשר לנקות. */
   function readOptions(opts, defaultTag) {
     var o = opts || {};
@@ -101,11 +107,10 @@
       throw new TypeError('TextHighlight: className must be a plain CSS class name');
     }
     var tagName = (typeof o.tagName === 'string' && o.tagName) ? o.tagName : defaultTag;
-    var extra = (typeof o.skip === 'string' && o.skip.trim()) ? o.skip.trim() : '';
     return {
       className: className,
       tagName: tagName,
-      skip: extra ? DEFAULT_SKIP + ', ' + extra : DEFAULT_SKIP,
+      skip: skipSelector(o),
     };
   }
 
@@ -216,6 +221,53 @@
       if (ranges.length) wrapRanges(doc, runs[r], ranges, o, heads);
     }
     return heads;
+  }
+
+  /**
+   * **ההתאמות כטווחים, בלי לגעת בעץ** — ``Range`` אחד לכל מופע של ``term`` בטקסט שמתחת ל-``root``, בסדר המסמך. אותה
+   * לוגיקה בדיוק כמו ``highlightWithin``: אותם רצפים (התאמה עוברת בין צמתי טקסט בתוך אותה שורה — מילה שחציה מודגש, קוד
+   * בשורה, ``<bdi>``), אותם כללי התאמה (``splitMatches``), ואותו דילוג (``DEFAULT_SKIP``, ועוד ``opts.skip``). ההבדל רק
+   * בתוצאה: כאן ``Range`` שמתחיל ונגמר בתוך צמתי הטקסט של ההתאמה, ולא עטיפות.
+   *
+   * בשביל ה-CSS Custom Highlight API (``CSS.highlights``, ``::highlight()``), שמסמן טווח טקסט בלי לעטוף אותו באלמנטים,
+   * ומאפשר לשנות רק צבעים, רקע וקו תחתון — ולכן לא יכול לדרוס משקל, גופן או ריפוד של דגש וקוד. הצרכן: הציטוט של "שאל את
+   * המסמך" (``md-ask.js``). ``Range`` חי: שינוי בעץ אחר כך מזיז את הקצוות שלו (DOM, "Live ranges").
+   */
+  function rangesWithin(root, term, opts) {
+    var needle = asText(term);
+    if (!needle) return [];
+    var doc = docOf(root);
+    var runs = collectRuns(root, skipSelector(opts || {}));
+    var out = [];
+    var next = { id: 0 };
+    for (var r = 0; r < runs.length; r++) {
+      var spans = matchRanges(runs[r], needle, next);
+      for (var s = 0; s < spans.length; s++) out.push(rangeOver(doc, runs[r], spans[s].start, spans[s].end));
+    }
+    return out;
+  }
+
+  /**
+   * ``Range`` מ-``start`` עד ``end`` בטקסט המחובר של ``nodes``. ההתחלה בצומת שההתאמה מתחילה בתוכו — לא בסוף הצומת
+   * שלפניו — והסוף בצומת שההתאמה נגמרת בתוכו, כך שהטווח אינו נוגע בצמתים שאין בהם תו מההתאמה.
+   */
+  function rangeOver(doc, nodes, start, end) {
+    var range = doc.createRange();
+    var pos = 0;
+    var started = false;
+    for (var k = 0; k < nodes.length; k++) {
+      var length = nodes[k].nodeValue.length;
+      if (!started && start < pos + length) {
+        range.setStart(nodes[k], start - pos);
+        started = true;
+      }
+      if (started && end <= pos + length) {
+        range.setEnd(nodes[k], end - pos);
+        break;
+      }
+      pos += length;
+    }
+    return range;
   }
 
   /**
@@ -422,6 +474,7 @@
       splitMatches: splitMatches,
       appendHighlighted: appendHighlighted,
       highlightWithin: highlightWithin,
+      rangesWithin: rangesWithin,
       hitsWithin: hitsWithin,
       setActive: setActive,
       clearHighlights: clearHighlights,

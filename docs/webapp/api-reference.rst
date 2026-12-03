@@ -81,6 +81,12 @@ Endpoints
      - ✅
      - -
      - HTML (rendered)
+   * - ``/api/file/<id>/ask``
+     - POST
+     - "שאל את המסמך": שאלה למודל על הקובץ, פרימיום ואדמין (:ref:`md-ask`)
+     - ✅
+     - ``{"question": ...}``
+     - JSON (מקומות במסמך, או ``found: false``)
    * - ``/svg/<id>``
      - GET
      - תצוגת SVG מרונדרת, עם החלפת רקע

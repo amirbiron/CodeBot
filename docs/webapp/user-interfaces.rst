@@ -12,6 +12,7 @@
 -------------
 - **Code Execution Playground**: ``/tools/code`` (פתוח לכל משתמש מחובר; **הרצת קוד** Premium/Admin בלבד + ``FEATURE_CODE_EXECUTION=true``).
   לפרטים מלאים (אבטחה, API, מגבלות, ותפעול) ראו :doc:`/webapp/code-execution`.
+- **שאל את המסמך**: בתצוגת ה-Markdown (``/md/<id>``), כפתור בתיבת החיפוש ששולח את הטקסט שבתיבה כשאלה למודל, והמקומות במסמך שעונים עליה מסומנים (Premium/Admin, כשההגדרות ``FILE_ASK_*`` קיימות). ראו :ref:`md-ask`.
 
 .. _webapp-version-view:
 

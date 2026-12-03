@@ -696,23 +696,23 @@
     timeout: 'החילוץ לא הסתיים בזמן. נסו שוב.'
   };
 
-  // נצנוצים, האייקון של הכפתור. מצויר כאן ולא נלקח מספרייה: ב-Font Awesome 6.4.0 החינמי שהאתר טוען (``base.html``)
-  // יש נצנוצים רק עם שרביט, יד או ספריי, ו-``fa-sparkles`` הוא בחבילה בתשלום. שלושה כוכבים של ארבע קרניים, כל אחד
-  // מארבע קשתות סביב המרכז שלו. ה-``viewBox`` חתוך לציור, כדי שבגודל ``1em`` האייקון ימלא את מקומו כמו אייקון של
-  // Font Awesome. ``currentColor``: הצבע של הטקסט בכפתור, בכל ערכה.
-  const DOCS_EXTRACT_ICON =
-    '<svg viewBox="1.5 2 20.5 20.5" width="1em" height="1em" fill="currentColor" aria-hidden="true" focusable="false">' +
-      '<path d="M9.5 6Q11.3 11.7 17 13.5Q11.3 15.3 9.5 21Q7.7 15.3 2 13.5Q7.7 11.7 9.5 6Z"/>' +
-      '<path d="M18 2.5Q18.84 5.16 21.5 6Q18.84 6.84 18 9.5Q17.16 6.84 14.5 6Q17.16 5.16 18 2.5Z"/>' +
-      '<path d="M18.5 15.5Q19.1 17.4 21 18Q19.1 18.6 18.5 20.5Q17.9 18.6 16 18Q17.9 17.4 18.5 15.5Z"/>' +
-    '</svg>';
+  // האייקון של הנצנוצים ו"חושב" עם הנקודות — ``utils/agent-ui.js``, המשותף ל"שאל את המסמך" בתצוגת ה-Markdown. הוא נטען
+  // מ-``base.html`` בלי ``defer`` ולפני הקובץ הזה. **הכרעה סטטית על היעדר יכולת:** בלעדיו הכפתור מוצג בלי אייקון ו"מחלץ"
+  // בלי נקודות, ושאר החיפוש ממשיך לעבוד — ולא חריגה בטעינה שמפילה את כל החיפוש הגלובלי.
+  const AGENT_UI = window.AgentUi || null;
+  if (!AGENT_UI) console.warn('global_search: utils/agent-ui.js did not load; the extract button has no icon');
 
   // התוכן של הכפתור כשאינו רץ: האייקון ואחריו הטקסט. מקור אחד, לכפתור החדש ולחזרה אחרי חילוץ. הטקסט עטוף ב-``span``
   // כי התוכן מופיע בהדרגה (``setDocsExtractRunning``), ואת ה-``opacity`` אפשר להנפיש רק על אלמנט.
-  const DOCS_EXTRACT_IDLE_HTML = DOCS_EXTRACT_ICON + '<span>בקשו מהסוכן לחלץ</span>';
+  const DOCS_EXTRACT_IDLE_HTML = (AGENT_UI ? AGENT_UI.SPARKLES_ICON : '') + '<span>בקשו מהסוכן לחלץ</span>';
   // התוכן בזמן ריצה: "מחלץ" ושלוש נקודות, עם התנועה של ``thinking-text`` מ-finesse (``is-thinking`` ב-``global_search.css``).
-  const DOCS_EXTRACT_RUNNING_HTML = '<span class="docs-extract-label">מחלץ</span>' +
-    '<span class="docs-extract-dots" aria-hidden="true"><span></span><span></span><span></span></span>';
+  const DOCS_EXTRACT_RUNNING_HTML = AGENT_UI ? AGENT_UI.thinkingHtml('מחלץ') : '<span>מחלץ</span>';
+
+  // מדליק או מכבה את התנועה של "מחלץ" — המחלקה מאותו מודול שבונה את התוכן שלה (``AgentUi.THINKING_CLASS``). בלי המודול
+  // התוכן הוא טקסט בלבד, ואין מה להדליק.
+  function setDocsExtractThinking(button, on){
+    if (AGENT_UI) button.classList.toggle(AGENT_UI.THINKING_CLASS, on);
+  }
 
   // הכפתור נושא את שלוש המחלקות של "לוחות פתקים" בשורת הקטגוריות (``files.html``): ``btn btn-secondary btn-icon``,
   // ומשם הגודל, הצבעים והגבול שלו בכל ערכה. ``docs-extract-btn`` מוסיף רק את הנצנוץ ואת מצב הריצה.
@@ -757,12 +757,12 @@
     if (running) button.setAttribute('aria-disabled', 'true');
     else button.removeAttribute('aria-disabled');
     button.classList.toggle('is-running', running);
-    button.classList.remove('is-thinking');
+    setDocsExtractThinking(button, false);
     button.setAttribute('aria-busy', running ? 'true' : 'false');
     const swap = function(){ button.innerHTML = running ? DOCS_EXTRACT_RUNNING_HTML : DOCS_EXTRACT_IDLE_HTML; };
     if (!AU || !AU.animateWidth) {
       swap();
-      if (running) button.classList.add('is-thinking');
+      if (running) setDocsExtractThinking(button, true);
       return;
     }
     const morph = AU.animateWidth(button, swap, Object.assign({ clip: true }, AU.MOTION.extractMorph));
@@ -770,11 +770,11 @@
     if (!running) return;
     pressDocsExtract(AU, button);
     if (!morph) {
-      button.classList.add('is-thinking');
+      setDocsExtractThinking(button, true);
       return;
     }
     morph.finished.then(function(){
-      if (button.classList.contains('is-running')) button.classList.add('is-thinking');
+      if (button.classList.contains('is-running')) setDocsExtractThinking(button, true);
     }, function(){
       // ``finished`` נדחה ב-``AbortError`` רק כשהכיווץ מבוטל (MDN, ``Animation.cancel()``), כלומר כשהכפתור כבר חזר
       // למצבו. אין כשל לדווח ואין מה להדליק.

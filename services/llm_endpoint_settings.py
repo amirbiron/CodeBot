@@ -1,9 +1,10 @@
 """הגדרות של נקודת קצה למודל שפה תואם OpenAI — מפתח, כתובת ומודל — מתוך משתני סביבה עם קידומת.
 
-שני צרכנים, וכל אחד עם קידומת משלו: היועץ בבוט (``ADVISOR_``, ``services/advisor_service.py``) והחילוץ
-בחיפוש בתיעוד (``DOCS_EXTRACT_``, ``services/docs_extract_service.py``). ההגדרות נפרדות בכוונה, כדי שהחלפת
-מודל באחד לא תשנה את השני וכדי שהצריכה של כל אחד תיספר לחוד. הכללים על הערכים משותפים, ולכן הם כתובים כאן
-פעם אחת: שני עותקים שלהם היו מתרחקים זה מזה עם הזמן (R6).
+שלושה צרכנים, וכל אחד עם קידומת משלו: היועץ בבוט (``ADVISOR_``, ``services/advisor_service.py``), החילוץ
+בחיפוש בתיעוד (``DOCS_EXTRACT_``, ``services/docs_extract_service.py``), ו"שאל את המסמך" בתצוגת ה-Markdown
+(``FILE_ASK_``, ``services/file_ask_service.py``). ההגדרות נפרדות בכוונה, כדי שהחלפת מודל באחד לא תשנה את האחרים
+וכדי שהצריכה של כל אחד תיספר לחוד. הכללים על הערכים משותפים, ולכן הם כתובים כאן פעם אחת: כמה עותקים שלהם היו
+מתרחקים זה מזה עם הזמן (R6).
 """
 
 from __future__ import annotations
@@ -82,3 +83,10 @@ def load_endpoint(prefix: str, environ: Mapping[str, str]) -> Tuple[Optional[Llm
     if errors:
         return None, errors
     return LlmEndpoint(api_key=api_key, base_url=base_url, model=model), []
+
+
+def endpoint_offered(prefix: str, environ: Mapping[str, str]) -> bool:
+    """האם להציג את הכפתור של פיצ'ר בוובאפ שנשען על ההגדרות של ``prefix``: כן כשהן תקינות, וגם כשהן חלקיות או
+    פגומות — אז הלחיצה אומרת מה חסר. כשאף אחת מהן לא מוגדרת, לא. הכלל של "חלץ" ושל "שאל את המסמך"."""
+    endpoint, errors = load_endpoint(prefix, environ)
+    return endpoint is not None or bool(errors)

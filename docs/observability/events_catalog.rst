@@ -267,6 +267,19 @@ Google Drive
 
    {"event":"docs_index_pass","severity":"info","run_id":"5f0c1d2e","trigger":"deploy","status":"complete","code":null,"source_commit":"990a666a91fd2c821c6718f8f655e245eb80fc90","embedded":12,"deleted_chunks":1,"deleted_sections":1,"deleted_pages":0,"deletions_spared":0,"chunk_count":2310}
 
+.. _events-file-ask:
+
+שאל את המסמך
+------------
+
+השאלה למודל מתוך תצוגת ה-Markdown (``services/file_ask_service.py``, ראו :ref:`md-ask`).
+
+- ``file_ask`` — שאלה הסתיימה, בכל תוצאה. אותם שדות כמו ``docs_extract``, כי שניהם נבנים ב-``outcome_event_fields`` של ``services/llm_call.py``: ``outcome`` — ``found``, ``not_found`` או ``failed``; ``code`` — הקוד של הכשל (למשל ``file_too_large``, ``ask_timeout``, ``ask_bad_answer``), או ``null``; ``model`` — המודל מההגדרות, או ``null`` כשהן לא מוגדרות או חלקיות; ו-``duration_ms``. כשל נשלח ברמת ``warning``. השאלה, המסמך ותשובת המודל אינם נכנסים לאירוע, וגם לא המזהה של הקובץ.
+
+.. code-block:: json
+
+   {"event":"file_ask","severity":"info","outcome":"found","code":null,"model":"my-model-name","duration_ms":4210}
+
 .. _events-sticky-notes:
 
 פתקים דביקים

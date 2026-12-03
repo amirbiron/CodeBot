@@ -1,0 +1,179 @@
+"""קריאה אחת למודל שפה תואם OpenAI מתוך הוובאפ — החלקים שמשותפים לכל פיצ'ר שעושה אותה.
+
+שני צרכנים: "חלץ" בחיפוש בתיעוד (``services/docs_extract_service.py``) ו"שאל את המסמך" בתצוגת ה-Markdown
+(``services/file_ask_service.py``). שניהם שולחים בלחיצה אחת הנחיה וטקסט, ומקבלים JSON קטן. מה ששונה ביניהם —
+ההנחיה, מקור הטקסט, צורת התשובה, קודי השגיאה וההגדרות — נשאר אצל כל אחד. מה שזהה כתוב כאן פעם אחת, כדי ששני עותקים
+לא יתרחקו זה מזה (R6): הלקוח, תקרת הזמן, מיפוי השגיאות של ה-SDK, הלוג, קריאת ה-JSON מתוך התשובה, והשדות של האירוע
+שנשלח בסוף.
+
+**הלקוח סינכרוני** (``openai.OpenAI``), כי הוובאפ רץ ב-Flask עם worker של gevent ואין בו לולאת asyncio
+(``docs/observability/asyncio-loop-safety.rst``). לקוח חדש נבנה לכל לחיצה, בלי ניסיון חוזר: התקרה היא אחת ללחיצה,
+וניסיון שני היה מתחיל מאוחר ונקטע בה — המשתמש לוחץ שוב.
+
+**תקרת הזמן היא** ``gevent.Timeout`` **על הקריאה כולה.** התקרה של ה-SDK חלה על כל פעולה מול הרשת בנפרד (httpcore2
+קובע ``settimeout`` לכל ``recv``), ולכן תשובה שמגיעה טיפה אחרי טיפה עוברת אותה בלי סוף, וה-worker של gevent אינו מגביל
+את אורך הבקשה (``wait-without-own-deadline``). ``gevent.Timeout`` נקטע גם באמצע קריאה מהרשת — אבל רק בתהליך שעבר
+``monkey.patch_all()``, כמו ה-worker של gunicorn (``gunicorn/workers/ggevent.py``, ``GeventWorker.patch``); בתהליך אחר
+הוא חסר אונים (gevent 24.11.1, ``gevent/timeout.py``). לכן כל צרכן בודק את :func:`deadline_enforceable` לפני הקריאה,
+ומסרב במקום לרוץ בלי תקרה. ``tests/test_docs_extract_deadline_under_gevent.py`` מודד את זה מול שרת שמטפטף תשובה.
+
+**מה לא נרשם:** הלוג נושא רק את הסוג ואת הקודים של כשל, ולא את גוף השגיאה — הוא טקסט של הספק, ואין ערובה שהוא לא מצטט
+את מה שנשלח אליו. השאלה, הטקסט ותשובת המודל אינם נכנסים לא ללוג ולא לאירוע.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any, Callable, Dict, List, Optional
+
+import gevent
+
+from services.llm_endpoint_settings import LlmEndpoint
+
+#: סוגי הכשל של הקריאה למודל (:class:`ModelCallFailed`). כל צרכן ממפה אותם לקודים שלו, למשל ``extract_timeout``.
+KIND_TIMEOUT = "timeout"
+KIND_QUOTA = "quota"
+KIND_FAILED = "failed"
+
+#: התוצאות של האירוע שכל צרכן שולח בסוף (:func:`outcome_event_fields`).
+OUTCOME_FOUND = "found"
+OUTCOME_NOT_FOUND = "not_found"
+OUTCOME_FAILED = "failed"
+
+
+class ModelCallFailed(Exception):
+    """הקריאה למודל נכשלה בכשל צפוי: ``kind`` הוא אחד מ-``KIND_*``, ``http_status`` הסטטוס שמתאים לו, ו-``detail``
+    לאבחון בלבד (סטטוס של הספק, או שם המחלקה של החריגה) — בלי טקסט של הספק."""
+
+    def __init__(self, kind: str, http_status: int, detail: str = "") -> None:
+        super().__init__(kind)
+        self.kind = kind
+        self.http_status = http_status
+        self.detail = detail
+
+
+class AnswerFormError(Exception):
+    """תשובת המודל אינה JSON של אובייקט. ``reason`` — ``empty``, ``not_json`` או ``not_an_object``."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def deadline_enforceable() -> bool:
+    """האם ``gevent.Timeout`` יכול לקטוע קריאה מהרשת בתהליך הזה: רק כש-``socket`` ו-``ssl`` הוחלפו בגרסאות
+    השיתופיות של gevent (``gevent.monkey.is_module_patched``, ``gevent/monkey/_state.py``)."""
+    from gevent.monkey import is_module_patched
+
+    return is_module_patched("socket") and is_module_patched("ssl")
+
+
+def openai_client(endpoint: LlmEndpoint, timeout_seconds: float) -> Any:
+    """לקוח ל-``endpoint``. ``timeout`` הוא תקרה לכל פעולה מול הרשת, כדי שלא תהיה ארוכה מהקריאה כולה (ברירת המחדל
+    של ה-SDK היא 600 שניות, ``openai/_constants.py``, ``DEFAULT_TIMEOUT``). בלי ניסיון חוזר (``max_retries=0``)."""
+    import openai  # ייבוא של כ-0.4 שניות, ולכן רק כשבאמת קוראים למודל ולא ברינדור של עמוד
+
+    return openai.OpenAI(
+        api_key=endpoint.api_key, base_url=endpoint.base_url, timeout=timeout_seconds, max_retries=0
+    )
+
+
+def log_provider_failure(exc: Exception, logger: logging.Logger, label: str) -> None:
+    """בלוג רק הסוג והקודים: גוף השגיאה הוא טקסט של הספק, ואין ערובה שהוא לא מצטט את מה שנשלח אליו."""
+    import openai
+
+    status = exc.status_code if isinstance(exc, openai.APIStatusError) else None
+    request_id = exc.request_id if isinstance(exc, openai.APIStatusError) else None
+    code = exc.code if isinstance(exc, openai.APIError) else None
+    logger.warning(
+        "%s: the model call failed: %s status=%s code=%s request_id=%s",
+        label, type(exc).__name__, status, code, request_id,
+    )
+
+
+def call_model(
+    endpoint: LlmEndpoint,
+    messages: List[Dict[str, str]],
+    client_factory: Callable[[LlmEndpoint], Any],
+    *,
+    deadline_seconds: float,
+    logger: logging.Logger,
+    label: str,
+) -> object:
+    """תוכן התשובה של המודל (``None`` כשאין בה בחירה), או :class:`ModelCallFailed`. חריגה שאינה של ה-SDK — באג — עולה
+    כמו שהיא.
+
+    הפרמטרים הם ``model`` ו-``messages`` בלבד: רק הם מופיעים בכל הדוגמאות של ``chat.completions.create`` בעמוד התאימות
+    ל-OpenAI של Gemini (https://aistudio.google.com/docs/openai, נקרא 28.11.2026). ``max_completion_tokens`` ו-
+    ``response_format`` לא מופיעים שם, ואורך התשובה מוגבל ממילא על ידי התקרה. ``logger`` ו-``label`` הם של הצרכן,
+    כדי שהלוג יגיד איזה פיצ'ר נכשל (``docs extract: ...``).
+    """
+    import openai
+
+    timer = gevent.Timeout(deadline_seconds)
+    timer.start()
+    try:
+        with client_factory(endpoint) as client:
+            response = client.chat.completions.create(model=endpoint.model, messages=messages)
+    except gevent.Timeout as fired:
+        # ``Timeout`` הוא ``BaseException``, ולכן ה-SDK לא תופס אותו בדרך (``request`` ב-``openai/_base_client.py``
+        # תופס רק את החריגות של הרשת ושל ה-SDK). ייתכן שזו תקרה של מי שקרא לנו, ואז היא לא שלנו להשתיק.
+        if fired is not timer:
+            raise
+        logger.warning("%s: the model did not answer within %.0f seconds", label, deadline_seconds)
+        raise ModelCallFailed(KIND_TIMEOUT, 504) from None
+    # המחלקות הספציפיות לפני מחלקות הבסיס שלהן.
+    except openai.RateLimitError as exc:
+        log_provider_failure(exc, logger, label)
+        raise ModelCallFailed(KIND_QUOTA, 429) from exc
+    except openai.APITimeoutError as exc:
+        log_provider_failure(exc, logger, label)
+        raise ModelCallFailed(KIND_TIMEOUT, 504) from exc
+    except openai.APIStatusError as exc:
+        log_provider_failure(exc, logger, label)
+        raise ModelCallFailed(KIND_FAILED, 502, detail=f"status {exc.status_code}") from exc
+    except openai.OpenAIError as exc:
+        # מחלקת הבסיס של כל שגיאות ה-SDK (חיבור, תשובה שלא בצורה, אימות) — והמצב "הקריאה למודל נכשלה" הוצהר
+        # לכל אחת מהן.
+        log_provider_failure(exc, logger, label)
+        raise ModelCallFailed(KIND_FAILED, 502, detail=type(exc).__name__) from exc
+    finally:
+        timer.close()
+    choice = response.choices[0] if response.choices else None
+    if choice is None:
+        logger.warning("%s: the model returned no choices", label)
+        return None
+    if choice.finish_reason != "stop":
+        logger.warning("%s: the model stopped with finish_reason=%s", label, choice.finish_reason)
+    return choice.message.content
+
+
+def json_object(content: object) -> Dict[str, Any]:
+    """האובייקט שבתשובת המודל, או :class:`AnswerFormError`. ה-JSON נקרא מה-``{`` הראשון ב-``raw_decode``, כך שגדר קוד
+    או משפט לפניו לא מפריעים — ולא ברג'קס חמדן, שנשבר על ``}`` בטקסט שאחריו."""
+    if not isinstance(content, str) or not content.strip():
+        raise AnswerFormError("empty")
+    start = content.find("{")
+    if start < 0:
+        raise AnswerFormError("not_json")
+    try:
+        data, _end = json.JSONDecoder().raw_decode(content, start)
+    except json.JSONDecodeError:
+        raise AnswerFormError("not_json") from None
+    if not isinstance(data, dict):
+        raise AnswerFormError("not_an_object")
+    return data
+
+
+def outcome_event_fields(outcome: str, code: Optional[str], model: Optional[str], started: float,
+                         clock: Callable[[], float]) -> Dict[str, Any]:
+    """השדות של האירוע שצרכן שולח בסוף כל קריאה: ``outcome`` (``OUTCOME_*``), ``code`` של כשל או ``None``, ``model``
+    מההגדרות או ``None`` כשהן לא מוגדרות, ו-``duration_ms``. כשל נשלח ב-``warning``. בלי השאלה, הטקסט והתשובה."""
+    return {
+        "severity": "warning" if outcome == OUTCOME_FAILED else "info",
+        "outcome": outcome,
+        "code": code,
+        "model": model,
+        "duration_ms": int(round((clock() - started) * 1000)),
+    }

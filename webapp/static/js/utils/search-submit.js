@@ -26,6 +26,13 @@
  * **ו-``submitted`` נקבע רק אחרי ש-``search`` חזר בלי חריגה.** מנוע שזרק השאיר
  * חיפוש שלא קרה, ואנטר נוסף צריך לנסות לחפש שוב — לא לעבור "להתאמה הבאה".
  *
+ * **תוצאות שמנוע אחר מציג באותה תיבה** (``navigates``): בתצוגת ה-Markdown, הכפתור
+ * "שאל את המסמך" (``md-ask.js``) מחזיר מקומות, ו-▲▼ עוברים ביניהם. כש-``navigates()``
+ * אמת, ▲ ו-▼ קוראים ל-``prev`` / ``next`` בלי לבדוק אם הטקסט כבר חופש — הטקסט נשלח
+ * למנוע האחר, ולא לחיפוש. אנטר אינו משתנה: הוא תמיד החיפוש של הקובץ הזה.
+ * ``forget()`` של הבקר שוכח את החיפוש האחרון בלי לרוקן את התיבה ובלי לקרוא ל-``reset`` —
+ * כשהמנוע האחר מתחיל, ומנקה בעצמו את מה שהחיפוש הציג. כך אנטר על אותו טקסט מחפש מחדש.
+ *
  * הקובץ הזה אינו יודע דבר על הדגשה, ספירה או גלילה: אלה של המנוע שמועבר
  * אליו. ואין בו ``innerHTML``.
  */
@@ -34,13 +41,15 @@
 
   /**
    * מחבר תיבת חיפוש לכלל. מחזיר בקר עם ``submitted`` (מה שחיפשו בפועל, או
-   * ``''``) ו-``rerun()`` — חיפוש מחדש של אותו טקסט, למשל אחרי שהתוכן שמוצג
-   * הוחלף. ``rerun`` אינו קורא את התיבה, ולכן טקסט שהוקלד ועוד לא חיפשו לא
-   * יחופש דרכו.
+   * ``''``), ``rerun()`` — חיפוש מחדש של אותו טקסט, למשל אחרי שהתוכן שמוצג
+   * הוחלף — ו-``forget()``, ששוכח את החיפוש האחרון (``submitted``) בלי לגעת בתיבה
+   * ובלי ``reset``. ``rerun`` אינו קורא את התיבה, ולכן טקסט שהוקלד ועוד לא חיפשו
+   * לא יחופש דרכו.
    *
    * @param {{input: HTMLInputElement, search: function(string), next: function(),
    *          prev: function(), reset: function(), nextBtn?: Element,
-   *          prevBtn?: Element, clearBtn?: Element}} opts
+   *          prevBtn?: Element, clearBtn?: Element,
+   *          navigates?: function(): boolean}} opts
    */
   function bind(opts) {
     var o = opts || {};
@@ -49,6 +58,9 @@
         throw new TypeError('SubmitSearch.bind: ' + name + ' חייב להיות פונקציה');
       }
     });
+    if (o.navigates !== undefined && typeof o.navigates !== 'function') {
+      throw new TypeError('SubmitSearch.bind: navigates חייב להיות פונקציה');
+    }
     if (!o.input || typeof o.input.addEventListener !== 'function') {
       throw new TypeError('SubmitSearch.bind: input חסר');
     }
@@ -88,8 +100,17 @@
       }
     });
 
-    if (o.nextBtn) o.nextBtn.addEventListener('click', function () { step(1); });
-    if (o.prevBtn) o.prevBtn.addEventListener('click', function () { step(-1); });
+    // ▲▼: כשמנוע אחר מציג תוצאות (``navigates``), הם עוברים ביניהן; אחרת — הכלל של אנטר.
+    function press(direction) {
+      if (o.navigates && o.navigates()) {
+        if (direction > 0) o.next(); else o.prev();
+        return;
+      }
+      step(direction);
+    }
+
+    if (o.nextBtn) o.nextBtn.addEventListener('click', function () { press(1); });
+    if (o.prevBtn) o.prevBtn.addEventListener('click', function () { press(-1); });
     if (o.clearBtn) {
       o.clearBtn.addEventListener('click', function () {
         input.value = '';
@@ -102,6 +123,9 @@
       get submitted() { return submitted; },
       rerun: function () {
         if (submitted) o.search(submitted); else o.reset();
+      },
+      forget: function () {
+        submitted = '';
       },
     });
   }
