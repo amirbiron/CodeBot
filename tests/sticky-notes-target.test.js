@@ -9348,9 +9348,8 @@ function boardLoadedFromCache(cached, server, target = { board: 'rf' }) {
 check('שדה של פתק: נושא name ייחודי לפי מזהה הפתק, ובלי autocomplete="off" — התוכן, השם, ותיבת התגובה בשרשור', async () => {
   // עם ``name`` ייחודי הדפדפן מחזיר ערך רק לשדה של אותו פתק, ולא לפי המיקום בעמוד — נמדד בכרומיום ב-
   // ``tests/test_browser_form_restore.py``. כאן נעול שהשדות באמת נושאים אותו.
-  // **ושאינם נושאים ``autocomplete="off"``:** בכרום לאנדרואיד שדה כזה מסמן למקלדת שאין צורך בהצעות מילים
-  // (``TYPE_TEXT_FLAG_NO_SUGGESTIONS`` — ``ImeUtils.java``, ``chromium/chromium@d110e6c0``), ולפי התיעוד של הדגל באנדרואיד
-  // רוב המקלדות מפסיקות אז גם לתקן הקלדה. מי שרוצה להוסיף אותו כהגנה נוספת — זה המחיר.
+  // **ושאינם נושאים ``autocomplete="off"``:** בכרום לאנדרואיד הוא מסמן למקלדת לא להציע מילים. ההסבר והמקורות — בהערה
+  // שמעל ``FIELD_VALUES`` ב-``webapp/static/js/sticky-notes.js``. מי שרוצה להוסיף אותו כהגנה נוספת — זה המחיר.
   const page = boardLoadedFromCache([rfNote(RF.a), rfNote(RF.b)]);
   const noSuggestionsOff = (field, what) => eq(String(field.getAttribute('autocomplete')).toLowerCase() !== 'off', true,
                                                `${what}: autocomplete="off" מסמן למקלדת של אנדרואיד לא להציע מילים`);

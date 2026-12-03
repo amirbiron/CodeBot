@@ -716,8 +716,9 @@
   //
   // **בלי ``autocomplete="off"``, בכוונה.** הוא היה מונע מכרומיום להחזיר לשדה ערך כלשהו (נמדד), אבל בכרום לאנדרואיד
   // שדה כזה מסמן למקלדת שאין צורך בהצעות מילים (``TYPE_TEXT_FLAG_NO_SUGGESTIONS`` — ``ImeUtils.java`` תחת
-  // ``content/public/android``, ``chromium/chromium@d110e6c0``). לפי התיעוד של הדגל באנדרואיד (``InputType.java``) רוב
-  // המקלדות מפסיקות אז גם לתקן הקלדה, והקלדה בהחלקה נשענת על ההצעות. נקרא בקוד המקור, ולא נמדד במכשיר.
+  // ``content/public/android``, ``chromium/chromium@d110e6c0``). לפי התיעוד של הדגל באנדרואיד (``InputType.java``,
+  // ``aosp-mirror/platform_frameworks_base@1cdfff55``) רוב המקלדות מפסיקות אז גם לתקן הקלדה, והקלדה בהחלקה נשענת על
+  // ההצעות. נקרא בקוד המקור, ולא נמדד במכשיר.
   // ``tests/sticky-notes-target.test.js`` נועל שהשדות אינם נושאים אותו.
 
   /** העוקבים של שדות הפתק, לפי האלמנט (``trackFieldValue``). */
