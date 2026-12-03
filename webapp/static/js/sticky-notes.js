@@ -699,6 +699,104 @@
     return String(text == null ? '' : text).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   }
 
+  // ── שדה של פתק מחזיק רק מה שהעמוד הציב בו, או מה שהגיע באירוע קלט ───────────────
+  //
+  // **למה זה קיים.** ב-3.12.2026 פתקים קיבלו גוף של פתקים אחרים. כרומיום, בחזרה לעמוד דרך ההיסטוריה ובשחזור לשוניות,
+  // מחזיר לשדות טופס את מה שהיה בהם — ולתיבות בלי ``name`` הוא מחזיר **לפי הסדר שלהן במסמך**, בלי אירוע ``input``
+  // (``FormController::RestoreAllControlsInDocumentOrder`` ב-``form_controller.cc`` של Blink, ``chromium/chromium@d110e6c0``;
+  // נמדד ב-``tests/test_browser_form_restore.py``). הסדר של הפתקים בעמוד תלוי במצב: ``loadNotes`` משאיר במקומו פתק
+  // שנגעו בו, חלונית שרשור פתוחה מוסיפה תיבה ריקה, והקאש שממנו העמוד מצויר יכול להיכתב בסדר של לשונית אחרת
+  // (``_afterRemoteApplied``) — ולכן הערכים נחתו בפתקים אחרים. הקוד ראה "התיבה שונה מהבסיס" והתייחס לזה כעריכה של
+  // המשתמש: הפתק לא נבנה מחדש מהשרת, בהסתרה נכתבה ממנו טיוטה, והטעינה הבאה שמרה אותה. השחזור, בכרומיום ומול השרת —
+  // ``test_coming_back_to_the_board_moves_no_text_between_notes``.
+  //
+  // **שתי שכבות.** (א) כל שדה של פתק נושא ``name`` ייחודי לפי מזהה הפתק (``_renderNote``, ``_ensureThreadPanel``), ולכן
+  // הדפדפן מחזיר ערך רק לשדה של אותו פתק, ולא לפי המיקום בעמוד (אותו קובץ מדידה). (ב) כאן: ערך שהגיע לשדה בלי קלט אינו
+  // משמש לשום דבר — גם הערך הישן של אותו פתק, שהדפדפן ממשיך להחזיר, וגם מה שדפדפן אחר, תוסף או קוד עתידי יכתבו.
+  //
+  // **בלי ``autocomplete="off"``, בכוונה.** הוא היה מונע מכרומיום להחזיר לשדה ערך כלשהו (נמדד), אבל בכרום לאנדרואיד
+  // שדה כזה מסמן למקלדת שאין צורך בהצעות מילים (``TYPE_TEXT_FLAG_NO_SUGGESTIONS`` — ``ImeUtils.java`` תחת
+  // ``content/public/android``, ``chromium/chromium@d110e6c0``). לפי התיעוד של הדגל באנדרואיד (``InputType.java``) רוב
+  // המקלדות מפסיקות אז גם לתקן הקלדה, והקלדה בהחלקה נשענת על ההצעות. נקרא בקוד המקור, ולא נמדד במכשיר.
+  // ``tests/sticky-notes-target.test.js`` נועל שהשדות אינם נושאים אותו.
+
+  /** העוקבים של שדות הפתק, לפי האלמנט (``trackFieldValue``). */
+  const FIELD_VALUES = new WeakMap();
+
+  /** שדות העריכה של פתק — תיבת התוכן ושדה השם. אלה השדות ש-``_renderNote`` עוקב אחריהם, ו-``_healFields`` בודק. */
+  const NOTE_FIELD_SELECTORS = ['.sticky-note-content', '.sticky-note-title'];
+
+  /** מתאר התכונה ``value`` שהדפדפן מגדיר לאלמנט (על אב-הטיפוס שלו) — או ``null`` כשאין כזה (אובייקט דמה בבדיקות). */
+  function nativeValueAccessor(el){
+    for (let proto = Object.getPrototypeOf(el); proto; proto = Object.getPrototypeOf(proto)) {
+      const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+      if (desc) return (typeof desc.get === 'function' && typeof desc.set === 'function') ? desc : null;
+    }
+    return null;
+  }
+
+  /**
+   * **עוקב אחרי הערך של שדה בפתק** — תיבת התוכן או שדה השם — וזוכר את הערך האחרון שהגיע בדרך מוכרת:
+   *
+   * - **השמה מקוד העמוד** (``el.value = ...``). על האלמנט מוגדרת תכונת ``value`` משלו, שעוטפת את זו של הדפדפן, ולכן כל
+   *   השמה מהעמוד עוברת כאן — גם ממקום שייכתב בעתיד, בלי שיצטרך לזכור לדווח.
+   *
+   *   **וגם כל קריאה:** ``el.value`` מחזיר לקוד של העמוד את הערך המוכר, ולא את מה שהדפדפן מחזיק בשדה. הקוד קורא את השדה
+   *   ישירות במקומות רבים (מחסנית הביטול, המשך רשימה, ההעתקה, הפיוס), ורק חלקם עוברים ב-``_localFields`` — כך ערך
+   *   שהגיע בלי קלט אינו מגיע לאף אחד מהם, בלי שכל מקום יצטרך לזכור לבדוק. הקריאה אינה נוגעת בשדה עצמו: מה שהמשתמש
+   *   רואה חוזר לערך המוכר ב-``heal`` (``_healFields``).
+   * - **אירוע ``input``** — הקלדה, הדבקה, גרירה, ביטול, תיקון איות, הכתבה: הדפדפן יורה אותו בכל שינוי של המשתמש בערך
+   *   (HTML Standard, "The textarea element": "Any time the user causes the element's raw value to change"; UI Events,
+   *   "Input Event Order": ``beforeinput``, עדכון ה-DOM, ``input``). המאזין נרשם כאן, בבניית השדה, ולכן רץ לפני המאזינים
+   *   של המנהל.
+   *
+   * **על מה זה נשען: הדפדפן יורה ``input`` באותה פעולה שבה הוא משנה את הערך,** ולכן שום קוד של העמוד אינו רץ בין השינוי
+   * לאירוע, והקלדה אינה נראית לרגע כערך לא מוכר. נקרא בקוד המקור של שלושת המנועים: ``CompositeEditCommand::AppliedEditing``
+   * ב-Blink (``chromium/chromium@d110e6c0``), ``Editor::appliedEditing`` ב-WebKit (``webkit/webkit@33c73ae3``),
+   * ``EditorBase::DispatchInputEvent`` ב-Gecko (``mozilla-firefox/firefox@5704be96``). נמדד רק בכרומיום.
+   *
+   * כתיבה של הדפדפן עצמו לערך הפנימי (החזרת טופס) אינה עוברת בתכונה שעל האלמנט ואינה יורה ``input`` — ולכן אחריה
+   * ``drifted()`` אמת, קוד של העמוד ממשיך לקרוא את הערך המוכר, ו-``heal()`` מחזיר אותו גם לשדה.
+   *
+   * **אלמנט בלי תכונת ``value`` של אב-טיפוס אינו נעטף.** זה אובייקט דמה של בדיקה ישנה: אין בו ערוץ שעוקף את העמוד,
+   * ולכן אין מה לזהות — והוא נשאר בדיוק כמו שהוא. בדפדפן התכונה קיימת תמיד (``HTMLTextAreaElement``, ``HTMLInputElement``).
+   */
+  function trackFieldValue(el){
+    const existing = FIELD_VALUES.get(el);
+    if (existing) return existing;
+    const native = nativeValueAccessor(el);
+    if (!native) {
+      const untouched = { known: () => el.value, drifted: () => false, heal: () => false };
+      FIELD_VALUES.set(el, untouched);
+      return untouched;
+    }
+    const read = () => native.get.call(el);
+    const write = (v) => { native.set.call(el, v); };
+    let known = read();
+    Object.defineProperty(el, 'value', {
+      configurable: true,
+      enumerable: true,
+      get(){ return known; },
+      // מה שנזכר הוא מה שהשדה מחזיר אחרי ההשמה, ולא מה שהושם: הדפדפן מנרמל סופי שורות (``asTextareaValue``).
+      set(v){ write(v); known = read(); },
+    });
+    if (el.addEventListener) el.addEventListener('input', () => { known = read(); }, true);
+    const tracker = {
+      /** הערך האחרון שהעמוד הציב או שהגיע בקלט. */
+      known: () => known,
+      /** האם השדה מחזיק עכשיו ערך שלא הגיע בדרך מוכרת. */
+      drifted: () => read() !== known,
+      /** מחזיר לשדה את הערך המוכר; ``true`` כשהיה מה להחזיר. */
+      heal: () => {
+        if (read() === known) return false;
+        write(known);
+        return true;
+      },
+    };
+    FIELD_VALUES.set(el, tracker);
+    return tracker;
+  }
+
   /**
    * **השמירות שלנו שעוד לא אושרו, בצורה שנשמרת עם טיוטה** (``entry.unconfirmed`` — ``{content?, title?}`` של כל שמירה
    * שיצאה ולא נענתה, ואיתם ``sentToken`` ו-``sentAt``: האסימון שהיא נשאה ומתי יצאה — ראו ``_unconfirmedMayLand``), עד
@@ -1300,6 +1398,10 @@
         this._rebuildLineIndex();
         // **בפתק שנפתח מעל עמוד אין רשימה לטעון ואין FAB.** הכרטיסים הם של העמוד, ופתק נכנס
         // למנהל רק כשפותחים אותו (``openOverlayNote``); פתק חדש לא נוצר שם — הוא מגיע אליו.
+        // **העמוד מוצג — ואם הדפדפן החזיר ערכים לשדות, זה כבר קרה** (``_healFields``). שדה של פתק חוזר כאן למה שהעמוד
+        // הציב בו, כך שהמשתמש אינו רואה בפתק טקסט של פתק אחר עד שמשהו יקרא את השדה. **נרשם כאן, לפני הציור מהקאש
+        // ולפני ההמתנה לרשימה:** ``pageshow`` יכול להגיע לפני שהרשימה חוזרת מהשרת, ומאזין שנרשם אחריה היה מפספס אותו.
+        this._on(window, 'pageshow', () => this._healAllFields());
         if (!this.overlayMode) {
           this._loadCacheAndRender();
           await this.loadNotes();
@@ -1681,11 +1783,15 @@
       // כלום והמצב ההתחלתי נשאר פתוח. נתפס באימות: ``readonly=false``
       // בטעינה, כלומר נגיעה בשם עדיין פתחה מקלדת. המצב נקבע כאן, בבנייה,
       // ולא תלוי בסדר צירוף.
+      // ``name`` לפי מזהה הפתק: ערך שהדפדפן מחזיר מעמוד קודם מגיע רק לשדה של אותו פתק, ולא לפי המיקום בעמוד — ובלי
+      // ``autocomplete="off"``, שבאנדרואיד מסמן למקלדת לא להציע מילים (``trackFieldValue``). והעוקב
+      // (``_trackNoteField``) נרשם כאן, לפני כל מאזין אחר של השדה.
       const titleInput = createEl('input', 'sticky-note-title', {
         type: 'text', placeholder: 'שם', 'aria-label': 'שם הפתק', maxlength: String(MAX_NOTE_TITLE_CHARS),
-        readonly: 'readonly', tabindex: '-1'
+        readonly: 'readonly', tabindex: '-1', name: `sticky-note-title-${note.id}`
       });
       titleInput.value = String(note.title || '');
+      this._trackNoteField(el, titleInput);
       const drag = createEl('div', 'sticky-note-drag');
       const actions = createEl('div', 'sticky-note-actions');
       const isPinnedInitial = note.anchor_id === PIN_SENTINEL;
@@ -1856,14 +1962,18 @@
         this._onThreadsButton(el);
       });
 
-      const textarea = createEl('textarea', 'sticky-note-content');
+      // כמו בשדה השם: ``name`` לפי מזהה הפתק, והעוקב לפני כל מאזין אחר (``_trackNoteField``).
+      const textarea = createEl('textarea', 'sticky-note-content', { name: `sticky-note-content-${note.id}` });
       textarea.value = note.content || '';
+      this._trackNoteField(el, textarea);
       // **מצב העריכה נרשם ברשומה של הפתק** (``entry.editing``), כאן — המקום היחיד שבו עריכת התוכן
       // מתחילה ונגמרת. מי ששואל "האם הפתק בעריכה" קורא משם, ולא מנחש מה-DOM (מה בפוקוס, האם התצוגה
       // מוסתרת): נגיעה ברקע של פתק פתוח קוראת אותו ברגע הנגיעה, לפני שהדפדפן מעביר את הפוקוס.
       textarea.addEventListener('focus', () => {
         const entry = this._getEntry(el);
         if (entry) entry.editing = true;
+        // ``_syncTaskView`` גם מחזיר לתיבה את הערך המוכר (``_healFields``) — כאן, בכניסה לעריכה, כך שלא מקלידים מעל ערך
+        // שהגיע לתיבה בלי קלט **לפני** הכניסה. ערך שמגיע כשהתיבה כבר בעריכה מוחזר לפני הקלט הבא (``_trackNoteField``).
         this._syncTaskView(el, { editing: true });
         // **כל כניסה לעריכת התוכן עוברת כאן** — לחיצה על התצוגה, Enter, לחיצה ממושכת, כלי MD, ונגיעה
         // ישירה בתיבה של פתק טקסט רגיל. הכניסה מיידית, והרענון יוצא ברקע (``_refreshBeforeEdit``).
@@ -2261,7 +2371,7 @@
      * **הטיוטה אינה נכנסת לתיבה, ואינה נשמרת לבד** (הכרעת המשתמש, דצמבר 2026). עד אז השחזור הציב אותה בתיבה, וכשהשרת
      * לא השתנה מאז הבסיס שלה — שלח לשמירה את מה שהיה בתיבה באותו רגע, בלי לשאול. ב-3.12.2026 פתקים בלוח קיבלו גוף של
      * פתקים אחרים כחצי שנייה אחרי טעינה, בלי פעולה של המשתמש — ובעמוד שרק נטען ושלא הוקלד בו דבר, המסלול הזה היה
-     * היחיד ששלח טקסט לשמירה. איך הגיע טקסט זר לטיוטות עוד לא הוכח; מה שידוע — ב-``docs/dev/sticky_notes_extending_backend.rst``.
+     * היחיד ששלח טקסט לשמירה. הטקסט הזר הגיע לתיבות מהדפדפן, שהחזיר להן ערכים של תיבות אחרות (``trackFieldValue``).
      * היום התיבה ממשיכה להציג את מה שהשרת מחזיק, נעולה לעריכה, והפתק אינו שולח כלום (``_isSaveHeld``) עד "שמור טיוטה"
      * או "ותר על הטיוטה" (``_saveHeldDraft``, ``_discardHeldDraft``).
      *
@@ -4677,6 +4787,8 @@
           const textarea = el.querySelector('.sticky-note-content');
           if (!view || !textarea) return;
           const editing = !!(opts && opts.editing);
+          // התצוגה נבנית מהתיבה — ולכן רק ממה שהגיע אליה בדרך מוכרת (``_healFields``).
+          this._healFields(el);
           const lines = String(textarea.value == null ? '' : textarea.value).split('\n');
           const hasTask = lines.some((line) => TASK_LINE_RE.test(line));
           // התצוגה נפתחת אם יש צ'קבוקס (תמיד), או אם המארקדאון דלוק ויש בו
@@ -6195,7 +6307,11 @@
         const body = createEl('div', 'sticky-thread-body');
         const error = createEl('div', 'sticky-thread-error', { role: 'alert', 'data-testid': 'thread-error' });
         const composer = createEl('div', 'sticky-thread-composer');
-        const input = createEl('textarea', 'sticky-thread-input', { rows: '2', 'aria-label': 'תגובה בשרשור' });
+        // ``name`` לפי מזהה הפתק: תיבת התגובה היא תיבת טקסט נוספת בעמוד, והקוד מציב בה ערך (ריק) בכל פתיחה — ולכן
+        // הדפדפן שמר אותה, וכשלא היה לה שם היא הזיזה באחד את הערכים שהוא החזיר לתיבות שאחריה (``trackFieldValue``).
+        const input = createEl('textarea', 'sticky-thread-input', {
+          rows: '2', 'aria-label': 'תגובה בשרשור', name: `sticky-thread-input-${el.dataset.noteId}`
+        });
         const actions = createEl('div', 'sticky-thread-actions');
         const counter = createEl('span', 'sticky-thread-counter', { 'aria-live': 'polite' });
         composer.appendChild(input); composer.appendChild(actions);
@@ -6629,6 +6745,8 @@
           const entry = this._getEntry(el);
           // טיוטה מחכה בפתק להחלטה — גם השם נעול עד שהיא נעשית, כמו התיבה (``_restoreHeldDraft``).
           const editing = !!on && !(entry && entry.heldDraft);
+          // כמו בכניסה לעריכת התוכן: לפני שאפשר להקליד, השדה מחזיק רק מה שהגיע אליו בדרך מוכרת.
+          if (editing) this._healFields(el);
           el.classList.toggle('is-editing-title', editing);
           // אותו כלל כמו ``entry.editing`` של התוכן: המצב ברשומה, וזה המקום היחיד שמשנה אותו.
           if (entry) entry.titleEditing = editing;
@@ -7119,9 +7237,57 @@
         return entry.base;
       }
 
-      /** מה שבמסך עכשיו — הטקסט בתיבה והשם בשדה. */
+      /**
+       * **רושם שדה של פתק — תיבת התוכן או שדה השם — למעקב** (``trackFieldValue``), ומחזיר אותו לערך המוכר **לפני כל
+       * קלט של המשתמש**.
+       *
+       * ``beforeinput`` נורה לפני שהדפדפן משנה את השדה (Input Events Level 2, "beforeinput"). בלי ההחזרה שם, ערך שהגיע
+       * לשדה בלי קלט **כשהשדה כבר בעריכה** — אחרי ההחזרה שבכניסה לעריכה — היה נשאר עד ההקלדה הבאה, ואירוע ה-``input``
+       * שלה היה הופך אותו, יחד עם התו שהוקלד, ל"מה שהמשתמש הקליד": השמירה שולחת את כל מה שבשדה. נמדד בכרומיום —
+       * ``test_text_that_reaches_a_field_in_edit_without_input_is_not_saved_with_the_next_keystroke``.
+       */
+      _trackNoteField(el, field){
+        trackFieldValue(field);
+        field.addEventListener('beforeinput', () => { this._healFields(el); }, true);
+      }
+
+      /**
+       * **שדה בפתק מחזיק רק מה שהעמוד הציב בו או שהגיע באירוע קלט** (``trackFieldValue``). ערך אחר שנמצא בתיבת התוכן
+       * או בשדה השם — למשל מה שהדפדפן החזיר לשדה מעמוד קודם — מוחלף כאן בערך המוכר. קוד של העמוד ממילא אינו קורא
+       * ערך כזה (התכונה ``value`` שעל השדה מחזירה את המוכר); כאן הוא יוצא גם **מהמסך**, כך שהמשתמש אינו רואה אותו בפתק
+       * ואינו מקליד מעליו.
+       *
+       * מי שקורא: ``_localFields`` (כל הכרעה על "מה במסך" עוברת בו — ``_dirtyFields``, ``_isTouched``, הטיוטות, השמירות),
+       * ``_syncTaskView`` (התצוגה נבנית מהתיבה; והוא רץ בכניסה לעריכת התוכן, לפני שאפשר להקליד מעל הערך),
+       * ``_setTitleEditing`` (הכניסה לעריכת השם), ``beforeinput`` של השדה (``_trackNoteField``), ו-``pageshow`` (הדפדפן
+       * מסיים להחזיר ערכים לפני האירוע הזה — ``RestoreImmediately`` ב-``local_dom_window.cc`` של Blink,
+       * ``chromium/chromium@d110e6c0``). ``true`` כשמשהו הוחזר. נרשם ב-console עם מזהה הפתק ושם השדה, בלי תוכן.
+       */
+      _healFields(el){
+        if (!el || !el.querySelector) return false;
+        let healed = false;
+        for (const selector of NOTE_FIELD_SELECTORS) {
+          const field = el.querySelector(selector);
+          const tracked = field ? FIELD_VALUES.get(field) : null;
+          if (!tracked || !tracked.heal()) continue;
+          healed = true;
+          console.warn('sticky note: a field held a value that neither the page nor an input event put there, and was set back',
+            String(el.dataset && el.dataset.noteId), selector);
+        }
+        return healed;
+      }
+
+      /** ``_healFields`` לכל הפתקים שבמסך. */
+      _healAllFields(){
+        for (const entry of this.notes.values()) {
+          if (entry && entry.el) this._healFields(entry.el);
+        }
+      }
+
+      /** מה שבמסך עכשיו — הטקסט בתיבה והשם בשדה. **רק ערך שהגיע בדרך מוכרת** (``_healFields``). */
       _localFields(entry){
         const el = entry && entry.el;
+        if (el) this._healFields(el);
         const textarea = el ? el.querySelector('.sticky-note-content') : null;
         const titleInput = el ? el.querySelector('.sticky-note-title') : null;
         return {
