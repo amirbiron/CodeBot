@@ -322,6 +322,12 @@ class FakeEl {
   }
   set className(v) { this._classes = new Set(String(v || '').split(/\s+/).filter(Boolean)); }
   get className() { return [...this._classes].join(' '); }
+  // **``value`` כמו בדפדפן: תכונה של אב-הטיפוס, מעל ערך פנימי** (``_value``). בדפדפן קוד של העמוד כותב לשדה דרך התכונה,
+  // והדפדפן עצמו — כשהוא מחזיר לשדות ערכים מעמוד קודם — כותב לערך הפנימי בלי לעבור בה ובלי ``input``. הקוד עוטף את
+  // התכונה על האלמנט (``trackFieldValue``), ולכן ההבדל הזה הוא מה שהבדיקות צריכות כדי לחקות את הדפדפן: ``el.value = x``
+  // היא השמה של העמוד, ו-``browserWrites(el, x)`` היא כתיבה של הדפדפן. הערך אינו מומר למחרוזת — כמו התכונה הסתמית שהייתה כאן.
+  get value() { return this._value; }
+  set value(v) { this._value = v; }
   appendChild(c) { this.children.push(c); c.parentNode = this; return c; }
   // ``Element.remove`` קיים בכל דפדפן, והקוד קורא לו מאחורי guard. בלי
   // מימוש כאן ה-guard מדלג בשקט, והבדיקה "החיווי נעלם" עוברת סתם.
@@ -3843,7 +3849,12 @@ check('מנהל שבוטל תוך כדי טעינה אינו רושם מאזינ
   const m = new StickyNotesManager({ repo: 'CodeBot', path: 'a.py' });
   m._destroyed = true;         // בוטל לפני ש-loadNotes נחת
   await delay(10);
-  eq(m._boundHandlers.length, 0, 'לא נרשמו מאזינים אחרי ביטול');
+  // מאזין אחד נרשם **לפני** ההמתנה לרשימה, ובכוונה: ``pageshow`` (``_healAllFields``) יכול להגיע לפני שהרשימה חוזרת.
+  // אחרי הביטול לא נרשם שום דבר נוסף, ו-``destroy`` מסיר גם אותו (נרשם דרך ``_on``).
+  eq(m._boundHandlers.map((h) => h.type).join(','), 'pageshow', 'אחרי ביטול לא נרשמו מאזינים נוספים');
+  const early = m._boundHandlers[0].fn;
+  await m.destroy();
+  eq(sandbox.__listeners.removedFns.has(early), true, 'והמאזין שנרשם לפני הטעינה הוסר בפירוק');
 });
 
 check('גרירה ושינוי גודל רושמים את מאזיני ה-window דרך _on', async () => {
@@ -9274,6 +9285,305 @@ check('Markdown: נעיצה ושחרור מודדים באותו מקום כמו
   m._toggleAnchor(el);
   eq([saved[0].anchor_id, saved[0].position.x, saved[0].position.y].join(','), '__pinned__,50,100', 'נעוץ');
   eq([saved[1].anchor_id, saved[1].position.x, saved[1].position.y].join(','), '__floating__,50,100', 'צף');
+});
+
+// ---------- שדה של פתק מחזיק רק מה שהעמוד הציב בו, או מה שהגיע באירוע קלט ----------
+//
+// ב-3.12.2026 פתקים קיבלו גוף של פתקים אחרים: כרומיום, בחזרה לעמוד ובשחזור לשוניות, מחזיר לתיבות בלי ``name`` את הערכים
+// שהיו בהן **לפי הסדר במסמך**, בלי ``input``; סדר הפתקים בעמוד תלוי במצב, והקוד ראה בכל תיבה ששונה מהבסיס עריכה של
+// המשתמש. השחזור בכרומיום אמיתי — ``tests/test_sticky_notes_live_sync_browser.py``; כאן אותו דבר ב-node, כדי שירוץ ב-CI.
+// **הדפדפן מחוקה כמו שהוא עובד:** ``browserWrites`` כותב לערך הפנימי של השדה, בלי לעבור בתכונה שהעמוד רואה ובלי אירוע.
+// ``field.value = x`` איננה חיקוי כזה — היא השמה של העמוד עצמו.
+
+const RF = { a: 'a'.repeat(24), b: 'b'.repeat(24), c: 'c'.repeat(24) };
+const RF_BODY = { [RF.a]: 'גוף א', [RF.b]: 'גוף ב', [RF.c]: 'גוף ג' };
+const rfNote = (id, extra) => Object.assign({ id, content: RF_BODY[id], title: `שם ${id[0]}`, updated_at: 'T0',
+                                              position: { x: 0, y: 0 }, board_id: 'rf' }, extra || {});
+
+/** כתיבה של הדפדפן לערך הפנימי של שדה — כמו החזרת טופס: לא דרך התכונה שהעמוד רואה, ובלי ``input`` (``FakeEl.value``). */
+function browserWrites(field, value) { field._value = value; }
+/** מה שהמשתמש רואה בשדה — הערך הפנימי. ``field.value`` הוא מה שקוד של העמוד קורא, והוא תמיד הערך המוכר (``trackFieldValue``). */
+function onScreen(field) { return field._value; }
+/** הקלדה של המשתמש, כמו שהדפדפן מבצע אותה: ``beforeinput``, אחריו השינוי בערך הפנימי, ואז ``input``. */
+function userTypes(field, value) { field._fire('beforeinput', {}); field._value = value; field._fire('input', {}); }
+/** הקלדה בסוף השדה: הדפדפן מוסיף את ``text`` למה שבשדה **ברגע השינוי** — אחרי ``beforeinput``, ולא לפניו. */
+function userAppends(field, text) {
+  field._fire('beforeinput', {});
+  field._value = String(field._value == null ? '' : field._value) + text;
+  field._fire('input', {});
+}
+
+/**
+ * לוח ``rf`` שנטען כמו עמוד: הפתקים מצוירים מהקאש מיד, והרשימה מהשרת מוחזקת עד ``release``. ``server`` — מה שהשרת
+ * מחזיר (ברירת המחדל: אותם פתקים). שמירות נרשמות ב-``requests`` ונענות ``ok``.
+ */
+function boardLoadedFromCache(cached, server, target = { board: 'rf' }) {
+  const env = archiveSandbox((req) => [200, { ok: true, updated_at: 'T1' }]);
+  const storage = withDraftStorage(env);
+  // מפתח הקאש וכתובת הרשימה של היעד נלקחים מהמנהל עצמו (``_cacheKey``, ``_scopeUrl``), ולא מועתקים לכאן.
+  const probe = new env.sb.window.StickyNotesManager(target);
+  const cacheKey = probe._cacheKey;
+  const listUrl = probe._scopeUrl;
+  probe._destroyed = true;
+  storage.set(cacheKey, JSON.stringify({ ts: Date.now(), notes: cached }));
+  const held = [];
+  const answer = env.sb.fetch;
+  env.sb.fetch = (url, init) => {
+    const method = (init && init.method) || 'GET';
+    if (method !== 'GET' || !String(url).startsWith(listUrl)) return answer(url, init);
+    return new Promise((resolve) => held.push(() => resolve({
+      ok: true, status: 200, json: async () => ({ ok: true, notes: server || cached }) })));
+  };
+  const m = new env.sb.window.StickyNotesManager(target);
+  const field = (id, cls) => m.notes.get(id).el.querySelector(cls);
+  return {
+    env, m, storage,
+    content: (id) => field(id, '.sticky-note-content'),
+    title: (id) => field(id, '.sticky-note-title'),
+    saves: () => env.requests.filter((r) => r.method === 'PUT' || r.method === 'POST'),
+    release: async () => { held.splice(0).forEach((go) => go()); for (let i = 0; i < 6; i++) await tick(); },
+  };
+}
+
+check('שדה של פתק: נושא name ייחודי לפי מזהה הפתק, ובלי autocomplete="off" — התוכן, השם, ותיבת התגובה בשרשור', async () => {
+  // עם ``name`` ייחודי הדפדפן מחזיר ערך רק לשדה של אותו פתק, ולא לפי המיקום בעמוד — נמדד בכרומיום ב-
+  // ``tests/test_form_restore_browser.py``. כאן נעול שהשדות באמת נושאים אותו.
+  // **ושאינם נושאים ``autocomplete="off"``:** בכרום לאנדרואיד הוא מסמן למקלדת לא להציע מילים. ההסבר והמקורות — בהערה
+  // שמעל ``FIELD_VALUES`` ב-``webapp/static/js/sticky-notes.js``. מי שרוצה להוסיף אותו כהגנה נוספת — זה המחיר.
+  const page = boardLoadedFromCache([rfNote(RF.a), rfNote(RF.b)]);
+  const noSuggestionsOff = (field, what) => eq(String(field.getAttribute('autocomplete')).toLowerCase() !== 'off', true,
+                                               `${what}: autocomplete="off" מסמן למקלדת של אנדרואיד לא להציע מילים`);
+  try {
+    for (const id of [RF.a, RF.b]) {
+      eq(page.content(id).getAttribute('name'), `sticky-note-content-${id}`, `תיבת התוכן של ${id[0]}: name`);
+      noSuggestionsOff(page.content(id), `תיבת התוכן של ${id[0]}`);
+      eq(page.title(id).getAttribute('name'), `sticky-note-title-${id}`, `שדה השם של ${id[0]}: name`);
+      noSuggestionsOff(page.title(id), `שדה השם של ${id[0]}`);
+    }
+    // שלד החלונית, שבו התיבה נבנית (``_ensureThreadPanel``) — הפתיחה עצמה ממקמת את החלונית, וזה כבר עניין של דפדפן.
+    const reply = page.m._ensureThreadPanel(page.m.notes.get(RF.a).el).input;
+    eq(reply.getAttribute('name'), `sticky-thread-input-${RF.a}`, 'תיבת התגובה: name');
+    noSuggestionsOff(reply, 'תיבת התגובה');
+  } finally { stopSaveTimers(page.m); await page.m.destroy(); }
+});
+
+check('טעינה: ערכים שהדפדפן מחזיר לתיבות לפי הסדר, בלי input, אינם הופכים לעריכה — לא בשרת, לא בטיוטות ולא במסך', async () => {
+  // השחזור של האירוע: בין הציור מהקאש לבין הרשימה מהשרת, כל תיבה מקבלת את הגוף של פתק אחר, ואחת מתרוקנת. עד דצמבר 2026
+  // פתק כזה נחשב "נגוע" ולא נבנה מחדש, ובהסתרת הלשונית נכתבה ממנו טיוטה — שהטעינה הבאה שמרה.
+  const page = boardLoadedFromCache([rfNote(RF.a), rfNote(RF.b), rfNote(RF.c)]);
+  try {
+    browserWrites(page.content(RF.a), '');
+    browserWrites(page.content(RF.b), 'גוף א');
+    browserWrites(page.content(RF.c), 'גוף ב');
+    eq([RF.a, RF.b, RF.c].map((id) => page.m._isTouched(page.m.notes.get(id))).join(','), 'false,false,false',
+       'אף פתק אינו נחשב נגוע');
+    await page.release();
+    eq([RF.a, RF.b, RF.c].map((id) => onScreen(page.content(id))).join(' | '), 'גוף א | גוף ב | גוף ג',
+       'אחרי הרשימה כל תיבה מחזיקה את הגוף של הפתק שלה');
+    page.m._flushPendingKeepalive();
+    page.m._persistDraftsThatWontSurviveClose();
+    eq(draftsOf(page.storage).length, 0, 'הסתרת הלשונית אינה כותבת טיוטה');
+    eq(page.saves().length, 0, 'ושום שמירה לא יצאה');
+  } finally { stopSaveTimers(page.m); await page.m.destroy(); }
+});
+
+check('טעינה: גם כשהרשימה מהשרת לא מגיעה, ערך שהדפדפן החזיר לתיבה אינו נכתב כטיוטה ואינו נשאר במסך', async () => {
+  // בלי רשת הפתק אינו נבנה מחדש מהשרת — ולכן ההחזרה אינה נשענת על הבנייה מחדש: כל מי שקורא את השדה מקבל את הערך המוכר.
+  const page = boardLoadedFromCache([rfNote(RF.a), rfNote(RF.b)]);
+  try {
+    browserWrites(page.content(RF.a), 'גוף ב');
+    browserWrites(page.title(RF.a), 'שם זר');
+    page.m._flushPendingKeepalive();
+    page.m._persistDraftsThatWontSurviveClose();
+    eq(draftsOf(page.storage).length, 0, 'אין טיוטה');
+    eq(onScreen(page.content(RF.a)), 'גוף א', 'התיבה חזרה לגוף של הפתק');
+    eq(onScreen(page.title(RF.a)), 'שם a', 'ושדה השם לשם שלו');
+    eq(page.saves().length, 0, 'ושום שמירה לא יצאה');
+  } finally { stopSaveTimers(page.m); await page.m.destroy(); }
+});
+
+check('שדה של פתק: הקלדה נחשבת עריכה — אירוע input הוא מה שמבדיל אותה מערך שהדפדפן החזיר', async () => {
+  // הבקרה של הבדיקות שמעל: אותה כתיבה לערך הפנימי, והפעם עם ``input`` — כמו הקלדה. היא נכנסת לתור, והפתק נגוע.
+  const page = boardLoadedFromCache([rfNote(RF.a), rfNote(RF.b)]);
+  try {
+    await page.release();
+    userTypes(page.content(RF.a), 'גוף א + הקלדה');
+    eq(page.m._pending.get(RF.a).content, 'גוף א + הקלדה', 'ההקלדה בתור לשמירה');
+    eq(page.m._isTouched(page.m.notes.get(RF.a)), true, 'והפתק נגוע');
+    // הקריאה של "מה במסך" היא שמחזירה ערך לא מוכר — ולכן היא הבדיקה שההקלדה מוכרת: מה שהוקלד נשאר, ולא מוחזר לבסיס.
+    eq(page.m._localFields(page.m.notes.get(RF.a)).content, 'גוף א + הקלדה', 'מה שהוקלד הוא מה שבמסך');
+    eq(onScreen(page.content(RF.a)), 'גוף א + הקלדה', 'והתיבה ממשיכה להחזיק אותו');
+    eq(page.m._isTouched(page.m.notes.get(RF.b)), false, 'הפתק השני לא נגוע');
+  } finally { stopSaveTimers(page.m); await page.m.destroy(); }
+});
+
+check('שדה של פתק: השמה מקוד העמוד נשארת — כלי MD, ביטול והחלת עדכון מהשרת כותבים ל-value', async () => {
+  // העוקב עוטף את התכונה ``value`` שעל האלמנט, ולכן כל השמה מהעמוד מוכרת בלי שתצטרך לדווח. בלי זה כל מקום שכותב לתיבה
+  // היה צריך לזכור לעדכן את העוקב, ומקום אחד שנשכח היה מוחזר לערך הקודם.
+  const page = boardLoadedFromCache([rfNote(RF.a)]);
+  try {
+    await page.release();
+    page.content(RF.a).value = 'גוף א — מהקוד';
+    eq(page.m._localFields(page.m.notes.get(RF.a)).content, 'גוף א — מהקוד', 'מה שהקוד הציב הוא מה שבמסך');
+    eq(onScreen(page.content(RF.a)), 'גוף א — מהקוד', 'והוא נשאר בתיבה');
+    page.m._reconcileServerNote(SRV(RF.a, 'גוף א — מהשרת', 'T2', { title: 'שם a' }), 'poll');
+    eq(onScreen(page.content(RF.a)), 'גוף א — מהקוד', 'בקרה: טקסט ששונה מהבסיס אינו מוחלף בשקט בעדכון מהשרת');
+  } finally { stopSaveTimers(page.m); await page.m.destroy(); }
+});
+
+check('כניסה לעריכה: ערך שהדפדפן החזיר לתיבה מוחלף לפני שאפשר להקליד מעליו, וההקלדה נשמרת על הגוף של הפתק', async () => {
+  // בלי ההחזרה בכניסה לעריכה, מי שמקליד בפתק שמציג גוף של פתק אחר היה שומר אותו: ההקלדה היא עריכה אמיתית, והשמירה
+  // שולחת את כל מה שבתיבה.
+  const page = boardLoadedFromCache([rfNote(RF.a), rfNote(RF.b)]);
+  try {
+    await page.release();
+    const box = page.content(RF.a);
+    browserWrites(box, 'גוף ב');
+    box._fire('focus', {});
+    eq(onScreen(box), 'גוף א', 'בכניסה לעריכה התיבה מחזיקה את הגוף של הפתק');
+    userTypes(box, box.value + '!');
+    eq(page.m._pending.get(RF.a).content, 'גוף א!', 'ומה שנכנס לתור הוא הגוף של הפתק עם ההקלדה');
+  } finally { stopSaveTimers(page.m); await page.m.destroy(); }
+});
+
+check('שם הפתק: ערך שהדפדפן החזיר לשדה השם אינו נשלח, והכניסה לעריכת השם מחזירה את השם של הפתק', async () => {
+  const page = boardLoadedFromCache([rfNote(RF.a)]);
+  try {
+    await page.release();
+    const el = page.m.notes.get(RF.a).el;
+    browserWrites(page.title(RF.a), 'שם של פתק אחר');
+    eq(page.m._dirtyFields(page.m.notes.get(RF.a)).title, false, 'השם אינו נחשב שונה מהבסיס');
+    browserWrites(page.title(RF.a), 'שם של פתק אחר');
+    page.m._setTitleEditing(el, true);
+    eq(onScreen(page.title(RF.a)), 'שם a', 'בכניסה לעריכת השם השדה מחזיק את השם של הפתק');
+    eq(page.saves().length, 0, 'ושום שמירה לא יצאה');
+  } finally { stopSaveTimers(page.m); await page.m.destroy(); }
+});
+
+check('שדה של פתק: קוד שקורא את השדה ישירות מקבל את הערך המוכר — סימון משימה ואחריו ביטול מחזירים את הגוף של הפתק', async () => {
+  // לא כל הקוד קורא את "מה שבמסך" דרך ``_localFields``. ``_applyServerContent`` — מה שרץ כשהשרת עונה על סימון משימה —
+  // קורא את התיבה ישירות ושם את מה שקרא במחסנית הביטול; ביטול מציב אותו בתיבה בהשמה של העמוד, והשמירה שולחת אותו.
+  // עם ``name`` הדפדפן מחזיר לתיבה את הגוף הישן של הפתק, ולפני דצמבר 2026 גם גוף של פתק אחר: בלי שהקריאה עצמה תחזיר
+  // את הערך המוכר, שני צעדים של המשתמש היו שומרים אותו.
+  const page = boardLoadedFromCache([rfNote(RF.a, { content: '- [ ] משימה' })]);
+  try {
+    await page.release();
+    const entry = page.m.notes.get(RF.a);
+    const box = page.content(RF.a);
+    browserWrites(box, 'גוף של פתק אחר');
+    eq(box.value, '- [ ] משימה', 'קוד של העמוד קורא את הערך המוכר');
+    eq(onScreen(box), 'גוף של פתק אחר', 'והקריאה עצמה אינה נוגעת בשדה');
+    page.m._applyServerContent(entry.el, entry, '- [x] משימה', 'T2');
+    eq(onScreen(box), '- [x] משימה', 'בקרה: התוכן מהשרת הוחל');
+    page.m._undoLastChange(entry.el);
+    eq(onScreen(box), '- [ ] משימה', 'הביטול מחזיר לתיבה את הגוף של הפתק');
+  } finally { stopSaveTimers(page.m); await page.m.destroy(); }
+});
+
+check('שדה של פתק: כשאין מה להחזיר, שום קריאה של "מה במסך" אינה כותבת לשדה — גם לא באמצע הקלדה', async () => {
+  // ``_localFields`` קורא ל-``_healFields`` בכל קריאה. השמה לשדה באמצע הקלדה במקלדת שמרכיבה טקסט (כל מקלדת של טאבלט)
+  // שוברת את ההרכבה, ולכן ``heal`` כותב רק כשהשדה מחזיק ערך אחר מהמוכר. הסופר כאן הוא על הערך הפנימי של השדה עצמו.
+  // אותו דבר בכרומיום, עם הרכבה אמיתית — ``test_reading_the_note_during_an_ime_composition_writes_nothing_to_the_field``.
+  const page = boardLoadedFromCache([rfNote(RF.a)]);
+  try {
+    await page.release();
+    const entry = page.m.notes.get(RF.a);
+    const box = page.content(RF.a);
+    let writes = 0;
+    let inner = box._value;
+    Object.defineProperty(box, '_value', { configurable: true, get: () => inner, set: (v) => { writes += 1; inner = v; } });
+    const readEverything = () => {
+      page.m._localFields(entry); page.m._dirtyFields(entry); page.m._isTouched(entry);
+      page.m._healAllFields(); page.m._syncTaskView(entry.el, { editing: true });
+    };
+    readEverything();
+    eq(writes, 0, 'בלי שינוי בשדה, שום קריאה אינה כותבת אליו');
+    userAppends(box, 'ש');
+    const typed = writes;
+    readEverything();
+    eq(writes, typed, 'וגם לא אחרי הקלדה: מה שהוקלד הוא הערך המוכר');
+    browserWrites(box, 'גוף של פתק אחר');
+    const foreign = writes;
+    page.m._localFields(entry);
+    eq(writes, foreign + 1, 'בקרה: כשהשדה מחזיק ערך אחר, ההחזרה כן כותבת — פעם אחת');
+    eq(onScreen(box), 'גוף אש', 'ומחזירה את מה שהוקלד');
+  } finally { stopSaveTimers(page.m); await page.m.destroy(); }
+});
+
+check('שדה בלי תכונת value לעטוף: המעקב אינו פועל עליו, והמקרה נרשם ב-console ואינו עובר בשקט', async () => {
+  // בדפדפן לכל תיבה ולכל שדה קלט יש תכונת ``value`` על אב-הטיפוס. אובייקט בלי תכונה כזו (דמה של בדיקה, או סביבה פגומה)
+  // נשאר כמו שהוא — ומי שמסתכל ב-console רואה שהשכבה כבויה לשדה הזה.
+  const env = archiveSandbox();
+  const warns = [];
+  env.sb.console = Object.assign(Object.create(console), { warn: (...a) => warns.push(a.join(' ')) });
+  const { m, el } = await openArchive(env, { id: RF.a, content: 'גוף א', updated_at: 'T0', archived_at: '2026-11-28T10:00:00+00:00' });
+  try {
+    const plain = { value: 'ערך', addEventListener() {} };
+    m._trackNoteField(el, plain);
+    eq(warns.filter((w) => w.includes('no value accessor to wrap')).length, 1, 'נרשמה אזהרה אחת');
+    plain.value = 'ערך אחר';
+    eq(plain.value, 'ערך אחר', 'והאובייקט ממשיך לעבוד כמו קודם');
+    const before = warns.length;
+    m._healFields(el);
+    eq(warns.length, before, 'ושדות אמיתיים של הפתק אינם מושפעים');
+  } finally { stopSaveTimers(m); await m.destroy(); }
+});
+
+for (const [name, cls, enter, pendingKey, own, foreign] of [
+  ['תוכן הפתק', '.sticky-note-content', (m, el, field) => field._fire('focus', {}), 'content', 'גוף א', 'גוף ב'],
+  ['שם הפתק', '.sticky-note-title', (m, el) => m._setTitleEditing(el, true), 'title', 'שם a', 'שם של פתק אחר'],
+]) {
+  check(`${name} בעריכה: ערך שמגיע לשדה בלי קלט מוחזר לפני ההקלדה הבאה, והיא נשמרת על הערך של הפתק`, async () => {
+    // הכניסה לעריכה מחזירה ערך שהגיע **לפניה**. כאן הוא מגיע כשהשדה כבר בעריכה (תוסף, או דפדפן שמחזיר ערכים מאוחר):
+    // בלי ההחזרה ב-``beforeinput``, אירוע ה-``input`` של ההקלדה היה הופך את הערך הזר, עם התו שהוקלד, למה שנשמר.
+    // אותו דבר בכרומיום — ``test_text_that_reaches_a_field_in_edit_without_input_is_not_saved_with_the_next_keystroke``.
+    const page = boardLoadedFromCache([rfNote(RF.a), rfNote(RF.b)]);
+    try {
+      await page.release();
+      const el = page.m.notes.get(RF.a).el;
+      const field = el.querySelector(cls);
+      enter(page.m, el, field);
+      browserWrites(field, foreign);
+      userAppends(field, '!');
+      eq(onScreen(field), `${own}!`, 'השדה מחזיק את הערך של הפתק עם ההקלדה');
+      eq(page.m._pending.get(RF.a)[pendingKey], `${own}!`, 'וזה מה שנכנס לתור לשמירה');
+    } finally { stopSaveTimers(page.m); await page.m.destroy(); }
+  });
+}
+
+for (const [surface, target] of [['פתקים על קובץ', 'rf-file'], ['פתקים על ריפו', { repo: 'CodeBot', path: 'a.py' }]]) {
+  check(`${surface}: ערכים שהדפדפן מחזיר לתיבות לפי הסדר אינם הופכים לעריכה — אותו מנהל, אותה הגנה`, async () => {
+    // המשפחה של הבאג אינה של הלוח בלבד: כל משטח שמצייר פתקים מהקאש בזמן הטעינה בנה תיבות בלי ``name``, והדפדפן היה
+    // מחזיר להן ערכים לפי הסדר. ההגנה יושבת ב-``_renderNote``, שכל המשטחים עוברים בו.
+    const page = boardLoadedFromCache([rfNote(RF.a, { board_id: undefined }), rfNote(RF.b, { board_id: undefined })], null, target);
+    try {
+      eq(page.content(RF.a).getAttribute('name'), `sticky-note-content-${RF.a}`, 'name');
+      browserWrites(page.content(RF.a), 'גוף ב');
+      browserWrites(page.content(RF.b), '');
+      await page.release();
+      eq([RF.a, RF.b].map((id) => onScreen(page.content(id))).join(' | '), 'גוף א | גוף ב', 'כל תיבה מחזיקה את הגוף של הפתק שלה');
+      page.m._flushPendingKeepalive();
+      page.m._persistDraftsThatWontSurviveClose();
+      eq(draftsOf(page.storage).length, 0, 'הסתרת הלשונית אינה כותבת טיוטה');
+      eq(page.saves().length, 0, 'ושום שמירה לא יצאה');
+    } finally { stopSaveTimers(page.m); await page.m.destroy(); }
+  });
+}
+
+check('פתק שנפתח מעל עמוד: התיבה שלו נושאת את אותו name, וערך שנכתב אליה בלי קלט אינו נשמר ואינו נשאר', async () => {
+  // הארכיון ועמוד הקבצים פותחים פתק מעל העמוד (``openOverlayNote``) — דרך אותו ``_renderNote``.
+  const env = archiveSandbox();
+  const storage = withDraftStorage(env);
+  const { m, el } = await openArchive(env, { id: RF.a, content: 'גוף א', updated_at: 'T0', archived_at: '2026-11-28T10:00:00+00:00' });
+  try {
+    const box = el.querySelector('.sticky-note-content');
+    eq(box.getAttribute('name'), `sticky-note-content-${RF.a}`, 'name');
+    browserWrites(box, 'גוף של פתק אחר');
+    eq(m._hasUnsavedLocalEdits(RF.a), false, 'אין בפתק שינוי שלא נשמר');
+    eq(onScreen(box), 'גוף א', 'והתיבה חזרה לגוף של הפתק');
+    m._persistDraftsThatWontSurviveClose();
+    eq(draftsOf(storage).length, 0, 'ואין טיוטה');
+  } finally { stopSaveTimers(m); await m.destroy(); }
 });
 
 (async () => {

@@ -2675,3 +2675,318 @@ def test_in_a_phone_sized_note_the_draft_bar_scrolls_inside_itself_and_is_not_cu
     assert on_top == [True, True], f"אחרי גלילה לסוף הרצועה כפתור עדיין אינו מקבל לחיצה: {on_top}"
     assert not lp.errors, lp.errors
     lp.close()
+
+
+# ---------- הדפדפן מחזיר ערכים לשדות — והם אינם הופכים לעריכה ----------
+#
+# **מה קרה.** ב-3.12.2026 פתקים בלוח קיבלו גוף של פתקים אחרים. כרומיום, בחזרה לעמוד דרך ההיסטוריה ובשחזור לשוניות, מחזיר
+# לתיבות טקסט בלי ``name`` את הערכים שהיו בהן לפי הסדר שלהן במסמך, בלי אירוע ``input`` (``tests/test_form_restore_browser.py``
+# מודד את זה בלי הקוד של הפתקים). סדר הפתקים בעמוד תלוי במצב: ``loadNotes`` משאיר במקומו פתק שנגעו בו; חלונית שרשור פתוחה
+# מוסיפה תיבה ריקה; והקאש, שממנו העמוד מצויר לפני שהרשימה מגיעה, משותף ללשוניות ויכול להיכתב בסדר של לשונית אחרת. הקוד
+# ראה בתיבה ששונה מהבסיס עריכה של המשתמש: הפתק לא נבנה מחדש מהשרת, בהסתרת הלשונית נכתבה ממנו טיוטה, והטעינה הבאה שמרה
+# אותה.
+#
+# **התרחיש כאן הוא אחד שנותן בדיוק את מה שנראה באירוע** — פתק 1 מתרוקן, 2 מקבל את של 6, 3 את של 1, 4 את של 2, 5 את של 3
+# ו-6 את של 4 — ולא בהכרח הרצף שקרה אז: שתי לשוניות על אותו לוח, בכל אחת פתק אחר בעריכה כשהרשימה מגיעה, ובאחת מהן
+# חלונית שרשור פתוחה. על הקוד שלפני דצמבר 2026 הטעינה הבאה כתבה את הגופים האלה לשרת.
+
+RESTORED = [str(i) * 24 for i in range(1, 7)]
+RESTORED_BODY = {nid: f"גוף סינתטי של פתק {i}" for i, nid in enumerate(RESTORED, 1)}
+NOTE_ORDER_JS = "() => Array.from(document.querySelectorAll('.sticky-note')).map((n) => n.dataset.noteId[0]).join('')"
+#: מה שהמשתמש רואה בשדה — הערך של הדפדפן עצמו. ``field.value`` מהעמוד הוא מה ש**קוד של העמוד** קורא, והוא תמיד הערך
+#: המוכר (``trackFieldValue`` ב-``sticky-notes.js``); כדי לראות מה באמת בשדה קוראים דרך התכונה של אב-הטיפוס.
+SHOWN_JS = "(field) => Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').get.call(field)"
+NOTE_BODIES_JS = f"""() => Object.fromEntries(Array.from(document.querySelectorAll('.sticky-note')).map((n) =>
+    [n.dataset.noteId, ({SHOWN_JS})(n.querySelector('.sticky-note-content'))]))"""
+CACHE_ORDER_JS = """(board) => { const raw = localStorage.getItem('sticky-notes:board:' + board);
+    return raw ? JSON.parse(raw).notes.map((n) => String(n.id)[0]).join('') : null; }"""
+#: כל הטיוטות שבאחסון, לפי מזהה הפתק — **רשימה** לכל פתק. לפתק יכולה להיות יותר מטיוטה אחת (המפתח נושא גם מזהה של
+#: הטיוטה, וכל לשונית שכתבה מוסיפה משלה), ומיפוי של גוף אחד לכל פתק היה מסתיר את כל השאר.
+ALL_DRAFTS_JS = """() => { const out = {};
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i);
+      if (!k.startsWith('sticky-notes:held-draft:')) continue;
+      const id = k.split(':')[2];
+      (out[id] = out[id] || []).push(JSON.parse(localStorage.getItem(k)).local.content); }
+    return out; }"""
+#: השדות של הפתק נבנים **בלי** ``name`` — כמו עד דצמבר 2026. כך כרומיום מחזיר להם ערכים לפי המיקום בעמוד, והבדיקה רואה
+#: מה הקוד עושה כשפתק מקבל ערך של פתק אחר.
+RESTORABLE_FIELDS_JS = """(() => { const set = Element.prototype.setAttribute;
+    Element.prototype.setAttribute = function (name, value) {
+      if (name === 'name' && (this.tagName === 'TEXTAREA' || this.tagName === 'INPUT')) return;
+      return set.call(this, name, value); }; })()"""
+#: מה ש-``_healFields`` רושם כשהוא מחזיר לשדה את הערך שהעמוד הציב בו.
+SET_BACK = "neither the page nor an input event put there"
+
+
+def _set_back_warnings(lp):
+    return [text for kind, text in lp.console if SET_BACK in text]
+
+
+def _wait_note_order(page, expected):
+    page.wait_for_function(f"(e) => ({NOTE_ORDER_JS})() === e", arg=expected, timeout=8000)
+
+
+def _load_with_a_note_in_edit(lp, page, nid):
+    """הטעינה של ``page`` כשהרשימה מוחזקת: נכנסים לעריכה בפתק ``nid`` מהציור מהקאש, ורק אז הרשימה מגיעה — כך הפתק נשאר
+    במקומו, ושאר הפתקים מצוירים אחריו."""
+    page.wait_for_selector(lp.sel(nid, ".sticky-note-content"))
+    page.click(lp.sel(nid, ".sticky-note-content"))
+    page.wait_for_function("(id) => window.__mgr.notes.get(id) && window.__mgr.notes.get(id).editing === true", arg=nid)
+    lp.release_list()
+
+
+def _leave_and_come_back(lp, page):
+    """ניווט לעמוד אחר וחזרה, כשהרשימה מוחזקת. Playwright מפעיל את כרומיום בלי bfcache, ולכן העמוד נבנה מחדש — והדפדפן
+    מחזיר לשדות טופס את הערכים שהיו בהם."""
+    page.route("**/away.html", lambda r: r.fulfill(status=200, content_type="text/html", body="<!doctype html><p>away</p>"))
+    lp.hold_list = True
+    page.goto("http://notes.test/away.html")
+    page.go_back()
+    page.wait_for_selector(lp.sel(RESTORED[0], ".sticky-note-content"))
+    assert page.evaluate("() => performance.getEntriesByType('navigation')[0].type") == "back_forward"
+    # ההחזרה של הדפדפן רצה אחרי סיום הפענוח, ו-``pageshow`` אחריה; ההמתנה מכסה את שניהם.
+    page.wait_for_timeout(700)
+
+
+def _two_tabs_like_the_incident(browser, client, restorable, with_draft=False):
+    """שש פתקים, ושתי לשוניות על אותו לוח. ``x``: פתק 6 נשאר ראשון (612345), עם חלונית שרשור פתוחה. ``y``: פתק 2 ראשון
+    (213456), והקאש נכתב בסדר שלה — אחרי שעדכון של סוכן לפתק 5 נקלט בדגימה שלה.
+
+    ``with_draft`` — לפתק 6 נשארת טיוטה כש-``x`` נסגרת, בדרך טבעית: הקלדה שהשמירה שלה נכשלת (השרת עונה 503 עד
+    שהלשונית עוזבת — ``lp.fail_saves``), והחזרת הטקסט. מה שבתיבה שווה לגוף של הפתק, והטיוטה נכתבת כי השמירה שנכשלה
+    אולי נחתה."""
+    for i, nid in enumerate(RESTORED):
+        client.db.sticky_notes.docs.append(_doc(
+            nid, RESTORED_BODY[nid], created_at=T0 + dt.timedelta(seconds=i),
+            position_x=30 + 170 * (i % 3), position_y=30 + 300 * (i // 3), width=160, height=140))
+    lp = LivePage(browser, client, BOARD_MANAGER, viewport=(1100, 900))
+    for nid in RESTORED:
+        lp.wait_note(nid)
+    if restorable:
+        lp.ctx.add_init_script(RESTORABLE_FIELDS_JS)
+    lp.hold_list = True
+    lp.reopen()
+    x = lp.page
+    _load_with_a_note_in_edit(lp, x, RESTORED[5])
+    _wait_note_order(x, "612345")
+    if with_draft:
+        # הפתק עדיין בעריכה מהטעינה, ולכן מקלידים בו ישר — לפני שחלונית השרשור נפתחת ומכסה אותו.
+        lp.fail_saves = 500
+        x.keyboard.press("Control+End")
+        x.keyboard.type("x")
+        _wait_until(lp, lambda: lp.fail_saves < 500, what="השמירה של ההקלדה יצאה ונכשלה")
+        x.keyboard.press("Backspace")
+        x.wait_for_timeout(200)
+        assert lp.textarea(RESTORED[5]) == RESTORED_BODY[RESTORED[5]], "בקרה: הטקסט הוחזר"
+    x.evaluate("() => document.activeElement && document.activeElement.blur()")
+    x.click(lp.sel(RESTORED[5], ".sticky-note-threads-btn"))
+    x.wait_for_selector(lp.sel(RESTORED[5], ".sticky-thread-input"))
+    lp.hold_list = True
+    y = lp.new_tab()
+    _load_with_a_note_in_edit(lp, y, RESTORED[1])
+    _wait_note_order(y, "213456")
+    y.evaluate("() => document.activeElement && document.activeElement.blur()")
+    lp.agent_writes(RESTORED[4], RESTORED_BODY[RESTORED[4]] + " — אחרי עדכון של סוכן")
+    lp.poll_now(page=y)
+    assert y.evaluate(CACHE_ORDER_JS, BOARD) == "213456", "בקרה: הקאש נכתב בסדר של הלשונית השנייה"
+    return lp, x
+
+
+def _server_bodies(lp):
+    return {nid: lp.doc(nid)["content"] for nid in RESTORED}
+
+
+def _foreign(texts, expected):
+    """מתוך ``{מזהה פתק: גוף}`` — רק מה שאינו הגוף של אותו פתק."""
+    return {nid: body for nid, body in texts.items() if body != expected[nid]}
+
+
+def _foreign_drafts(drafts, expected):
+    """מתוך ``{מזהה פתק: [הגוף של כל טיוטה שלו]}`` (``ALL_DRAFTS_JS``) — רק הטיוטות שהגוף שלהן אינו הגוף של אותו פתק."""
+    return {nid: bad for nid, bodies in drafts.items() if (bad := [body for body in bodies if body != expected[nid]])}
+
+
+@pytest.mark.parametrize("with_draft", [False, True], ids=["בלי טיוטה", "עם טיוטה לפתק 6"])
+@pytest.mark.parametrize("restorable", [False, True], ids=["השדות כמו שהקוד בונה אותם", "שדות בלי name"])
+def test_coming_back_to_the_board_moves_no_text_between_notes(browser, client, restorable, with_draft):
+    """**השחזור של האירוע, מקצה לקצה.** הלשונית עם חלונית השרשור חוזרת לעמוד; אחר כך היא מוסתרת, והלוח נטען שוב.
+
+    * **השדות כמו שהקוד בונה אותם** — עם ``name`` לפי מזהה הפתק: הדפדפן מחזיר לכל שדה את הערך הישן **שלו**, והקוד מחזיר
+      לשדה את מה שהעמוד הציב בו. אזהרה ב-console יש רק על פתק שהגוף שלו השתנה בין שתי הטעינות, ולא על שום פתק אחר.
+    * **שדות בלי** ``name`` — כמו עד דצמבר 2026: הדפדפן מחזיר לפי המיקום, כל פתק מקבל גוף של פתק אחר, והקוד מחזיר לכל
+      שדה את מה שהעמוד הציב בו — האזהרה ב-console היא הראיה שזה קרה.
+    * **עם טיוטה לפתק 6** — כמו בבוקר של האירוע, כשפתק אחד נשלח מיד אחרי החזרה לעמוד. **בלי טיוטה** — כמו אחר הצהריים,
+      כשכל השאר נשלחו בטעינה הבאה.
+
+    **ההשוואה מתחילה ממה שהגיע לשרת**, כדי שעל קוד ישן הבדיקה תיכשל על מה שנכתב: שום שמירה אינה נושאת גוף של פתק אחר,
+    והשרת מחזיק לכל פתק את הגוף שלו. אחר כך: שום טיוטה באחסון אינה מחזיקה גוף של פתק אחר, הטעינה הבאה אינה מציעה
+    טיוטה, וכל תיבה מחזיקה את הגוף של הפתק שלה — לפני שהרשימה מגיעה ואחריה."""
+    lp, x = _two_tabs_like_the_incident(browser, client, restorable, with_draft)
+    expected = _server_bodies(lp)
+    since = len(lp.sent)
+    # מה שכל תיבה מחזיקה בלשונית רגע לפני שהיא עוזבת — מה שהדפדפן יחזיר לשדה עם אותו ``name``. שונה ממה שהעמוד יציב
+    # רק בפתק שסוכן עדכן בינתיים (פתק 5), כל עוד הדגימה של הלשונית הזו לא קלטה את העדכון.
+    stale = set(_foreign(x.evaluate(NOTE_BODIES_JS), expected))
+    _leave_and_come_back(lp, x)
+    lp.fail_saves = 0                     # השרת חזר (``with_draft``)
+    order = x.evaluate(NOTE_ORDER_JS)
+    before_list = x.evaluate(NOTE_BODIES_JS)
+    warnings = _set_back_warnings(lp)
+    lp.release_list()
+    x.wait_for_timeout(1500)        # הרשימה, הפיוס, וההמתנה של השמירה האוטומטית
+    after_list = x.evaluate(NOTE_BODIES_JS)
+    _set_visibility(lp, "hidden")
+    x.wait_for_timeout(300)
+    drafts = x.evaluate(ALL_DRAFTS_JS)
+    lp.reopen()
+    lp.page.wait_for_selector(lp.sel(RESTORED[0], ".sticky-note-content"))
+    lp.page.wait_for_timeout(1500)
+    bars = lp.page.locator(".sticky-note-draft").count()
+    sent = [{nid: fields["content"] for nid, fields in req.items() if "content" in fields} for req in lp.sent[since:]]
+    errors = list(lp.errors)
+    server = _server_bodies(lp)
+    lp.close()
+    assert order == "213456", "בקרה: העמוד צויר מהקאש, בסדר שונה מזה שהיה בלשונית"
+    wrong = [bad for bad in (_foreign(req, expected) for req in sent) if bad]
+    assert not wrong, f"שמירה נשאה גוף שאינו של הפתק: {wrong}"
+    assert server == expected
+    assert not _foreign_drafts(drafts, expected), \
+        f"טיוטה באחסון מחזיקה גוף שאינו של הפתק: {_foreign_drafts(drafts, expected)}"
+    assert bars == 0, "הטעינה הבאה מציעה טיוטה"
+    assert before_list == expected, "אחרי החזרה לעמוד, לפני שהרשימה הגיעה"
+    assert after_list == expected, "אחרי שהרשימה הגיעה"
+    if restorable:
+        assert warnings, "בקרה: הדפדפן לא החזיר ערכים לשדות — הבדיקה לא בדקה את מה שהתכוונה"
+    else:
+        # עם ``name`` הדפדפן מחזיר לכל שדה רק את הערך הישן שלו, ולכן הקוד מחזיר למקום רק שדה שהערך הישן שלו שונה ממה
+        # שהעמוד הציב. אזהרה על פתק אחר פירושה שהדפדפן שם בו ערך שאינו שלו.
+        warned = {nid for nid in RESTORED if any(nid in text for text in warnings)}
+        assert warned == stale, f"הוחזרו שדות של {sorted(warned)}, והערך הישן היה שונה רק ב-{sorted(stale)}: {warnings}"
+    assert not errors, errors
+
+
+def test_typing_in_a_note_after_coming_back_saves_the_text_of_that_note(browser, client):
+    """הקלדה היא עריכה אמיתית, והשמירה שולחת את כל מה שבתיבה — ולכן מה שבתיבה ברגע ההקלדה חייב להיות הגוף של הפתק. כאן
+    השדות בלי ``name`` (``RESTORABLE_FIELDS_JS``), ולכן הדפדפן מחזיר להם ערכים לפי המיקום; הרשימה מהשרת עוד לא הגיעה,
+    והמשתמש מקליד בפתק 1 — שהדפדפן רוקן. לשרת מגיע הגוף של פתק 1 עם מה שהוקלד, ושום פתק אחר אינו נשלח."""
+    lp, x = _two_tabs_like_the_incident(browser, client, restorable=True)
+    expected = _server_bodies(lp)
+    since = len(lp.sent)
+    _leave_and_come_back(lp, x)
+    x.click(lp.sel(RESTORED[0], ".sticky-note-content"))
+    x.keyboard.press("Control+End")
+    x.keyboard.type("!")
+    lp.release_list()
+    lp.wait_saved(RESTORED[0], RESTORED_BODY[RESTORED[0]] + "!")
+    x.wait_for_timeout(800)
+    sent = {nid: fields["content"] for req in lp.sent[since:] for nid, fields in req.items() if "content" in fields}
+    assert sent == {RESTORED[0]: RESTORED_BODY[RESTORED[0]] + "!"}, f"נשלח גוף שאינו ההקלדה על פתק 1: {sent}"
+    expected[RESTORED[0]] = RESTORED_BODY[RESTORED[0]] + "!"
+    assert _server_bodies(lp) == expected
+    # הבקרה בסוף, כדי שעל קוד שאינו מחזיר את הערך הבדיקה תיכשל על מה שהגיע לשרת ולא עליה.
+    assert _set_back_warnings(lp), "בקרה: הדפדפן לא החזיר ערכים לשדות — הבדיקה לא בדקה את מה שהתכוונה"
+    assert not lp.errors, lp.errors
+    lp.close()
+
+
+# --- ערך שמגיע לשדה בלי קלט, כשהשדה כבר בעריכה -----------------------------------------------------------------------
+#
+# הבדיקות שלמעלה מגיעות לערך כזה דרך החזרת הטפסים של כרומיום, שרצה לפני שהמשתמש נוגע בפתק — ולכן הכניסה לעריכה כבר
+# מחזירה את השדה לערך שלו. כאן הערך מגיע **אחרי** הכניסה לעריכה, ובדרך שאינה תלויה בהחזרת טפסים: כתיבה מעולם סקריפטים
+# נפרד, כמו content script של תוסף דפדפן.
+
+def _write_from_outside_the_page(page, selector, value):
+    """מציב ערך בשדה **מחוץ לעולם של העמוד** — ``Page.createIsolatedWorld`` של CDP, העולם שבו רץ content script של תוסף.
+    בעולם הזה האלמנט אינו נושא את תכונת ``value`` שהעמוד הגדיר עליו (``trackFieldValue`` ב-``sticky-notes.js``), ולכן
+    ההשמה מגיעה ישר לערך הפנימי של השדה, בלי אירוע ``input`` — כמו ערך שהדפדפן עצמו מחזיר לשדה."""
+    cdp = page.context.new_cdp_session(page)
+    try:
+        frame = cdp.send("Page.getFrameTree")["frameTree"]["frame"]["id"]
+        world = cdp.send("Page.createIsolatedWorld", {"frameId": frame, "worldName": "outside-the-page"})
+        cdp.send("Runtime.evaluate", {"contextId": world["executionContextId"], "expression":
+                 f"document.querySelector({json.dumps(selector)}).value = {json.dumps(value)}"})
+    finally:
+        cdp.detach()
+
+
+@pytest.mark.parametrize("field, selector, enter", [
+    ("content", ".sticky-note-content", ".sticky-note-content"),
+    ("title", ".sticky-note-title", ".sticky-note-edit-title"),
+], ids=["תוכן הפתק", "שם הפתק"])
+def test_text_that_reaches_a_field_in_edit_without_input_is_not_saved_with_the_next_keystroke(browser, client, field, selector,
+                                                                                            enter):
+    """המשתמש כבר בעריכה, ולשדה מגיע ערך בלי קלט. ההקלדה הבאה היא עריכה אמיתית, והשמירה שולחת את כל מה שבשדה — ולכן
+    הערך הזר מוחזר **לפני** שהדפדפן מוסיף אליו את התו (``beforeinput``). לשרת מגיע הערך של הפתק עם מה שהוקלד."""
+    own = {"content": "גוף סינתטי של הפתק", "title": "שם סינתטי"}
+    foreign = {"content": "גוף סינתטי של פתק אחר", "title": "שם של פתק אחר"}[field]
+    client.db.sticky_notes.docs.append(_doc(N1, own["content"], title=own["title"]))
+    lp = LivePage(browser, client, BOARD_MANAGER)
+    lp.wait_note(N1)
+    lp.page.click(lp.sel(N1, enter))
+    lp.page.wait_for_function("(sel) => document.activeElement === document.querySelector(sel)", arg=lp.sel(N1, selector))
+    lp.page.keyboard.press("Control+End")
+    since = len(lp.sent)
+    _write_from_outside_the_page(lp.page, lp.sel(N1, selector), foreign)
+    assert lp.page.eval_on_selector(lp.sel(N1, selector), SHOWN_JS) == foreign, "בקרה: הערך הגיע לשדה"
+    assert lp.page.eval_on_selector(lp.sel(N1, selector), "e => e.value") == own[field], "קוד של העמוד קורא את הערך המוכר"
+    assert not _set_back_warnings(lp), "בקרה: עד ההקלדה שום דבר לא החזיר את הערך"
+    lp.page.keyboard.type("!")
+    _wait_until(lp, lambda: lp.doc(N1)[field] != own[field], what="השמירה של ההקלדה הגיעה לשרת")
+    lp.page.wait_for_timeout(800)
+    sent = [fields[field] for req in lp.sent[since:] for fields in req.values() if field in fields]
+    assert sent == [own[field] + "!"], f"נשלח ערך שאינו ההקלדה על הפתק: {sent}"
+    assert lp.doc(N1)[field] == own[field] + "!"
+    assert _set_back_warnings(lp), "בקרה: הערך הזר לא הוחזר — הבדיקה לא בדקה את מה שהתכוונה"
+    assert not lp.errors, lp.errors
+    lp.close()
+
+
+# --- הקלדה במקלדת שמרכיבה טקסט (IME) ---------------------------------------------------------------------------------
+#
+# מקלדת וירטואלית, כמו כל מקלדת של טאבלט, אינה שולחת תו אחרי תו: היא מחזיקה בשדה "טקסט בהרכבה" ומחליפה אותו עד שהוא
+# מאושר. השמה של קוד העמוד לשדה באמצע הייתה שוברת את ההרכבה. ``_localFields`` קורא ל-``_healFields`` בכל קריאה, ולכן
+# מה שנבדק כאן הוא ש-``heal`` אינו כותב לשדה כשאין מה להחזיר — גם באמצע הרכבה, כשהערך בשדה משתנה בלי שהוא "סופי".
+# ``Input.imeSetComposition`` של CDP מגיע ב-Blink לאותו מקום שאליו מגיעה מקלדת של אנדרואיד
+# (``InputMethodController::SetComposition``). **מה שלא נבדק:** מקלדת אמיתית במכשיר.
+
+#: סופר כל השמה לערך של תיבת תוכן של פתק דרך התכונה של הדפדפן — מה ש-``heal`` עושה כשהוא מחזיר ערך. נרשם לפני הסקריפטים
+#: של העמוד, ולכן העוקב (``trackFieldValue``) עוטף את התכונה הסופרת.
+COUNT_FIELD_WRITES_JS = """(() => { const d = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+    window.__fieldWrites = 0;
+    Object.defineProperty(HTMLTextAreaElement.prototype, 'value', { configurable: true, enumerable: d.enumerable,
+      get() { return d.get.call(this); },
+      set(v) { if (this.classList.contains('sticky-note-content')) window.__fieldWrites += 1; d.set.call(this, v); } }); })()"""
+
+
+def test_reading_the_note_during_an_ime_composition_writes_nothing_to_the_field(browser, client):
+    """באמצע הרכבה, כל מי ששואל "מה במסך" — ההכרעות של המנהל, ההחזרה של ``pageshow``, וסבב דגימה שלם — אינו כותב לתיבה,
+    וההרכבה נמשכת: העדכון הבא של המקלדת מחליף את הטקסט שבהרכבה ולא נוסף אחריו, ומה שאושר נשמר."""
+    own = "גוף סינתטי"
+    client.db.sticky_notes.docs.append(_doc(N1, own))
+    lp = LivePage(browser, client, BOARD_MANAGER, before_goto=lambda page: page.add_init_script(COUNT_FIELD_WRITES_JS))
+    lp.wait_note(N1)
+    box = lp.sel(N1, ".sticky-note-content")
+    lp.page.click(box)
+    lp.page.wait_for_function("(id) => window.__mgr.notes.get(id).editing === true", arg=N1)
+    lp.page.keyboard.press("Control+End")
+    lp.page.evaluate("""(sel) => { window.__composing = [];
+        document.querySelector(sel).addEventListener('input', (ev) => window.__composing.push(ev.isComposing)); }""", box)
+    cdp = lp.page.context.new_cdp_session(lp.page)
+    try:
+        cdp.send("Input.imeSetComposition", {"text": "של", "selectionStart": 2, "selectionEnd": 2})
+        assert lp.page.eval_on_selector(box, SHOWN_JS) == own + "של", "בקרה: הטקסט שבהרכבה נמצא בתיבה"
+        writes = lp.page.evaluate("() => window.__fieldWrites")
+        lp.page.evaluate("""(id) => { const m = window.__mgr, e = m.notes.get(id);
+            m._localFields(e); m._dirtyFields(e); m._isTouched(e); m._healAllFields(); }""", N1)
+        lp.poll_now()
+        assert lp.page.evaluate("() => window.__fieldWrites") == writes, "הקוד כתב לתיבה באמצע הרכבה"
+        cdp.send("Input.imeSetComposition", {"text": "שלום", "selectionStart": 4, "selectionEnd": 4})
+        assert lp.page.eval_on_selector(box, SHOWN_JS) == own + "שלום", "ההרכבה נשברה: הטקסט החדש נוסף במקום להחליף"
+        cdp.send("Input.insertText", {"text": "שלום"})
+    finally:
+        cdp.detach()
+    lp.wait_saved(N1, own + "שלום")
+    assert lp.page.evaluate("() => window.__composing").count(True) >= 2, "בקרה: המקלדת ירתה input של הרכבה בכל עדכון"
+    assert not _set_back_warnings(lp), _set_back_warnings(lp)
+    assert not lp.errors, lp.errors
+    lp.close()
