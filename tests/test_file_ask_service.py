@@ -559,7 +559,7 @@ def llm_server():
 
 def test_the_request_the_sdk_sends_carries_only_the_model_and_the_messages(llm_server, monkeypatch):
     """הלקוח האמיתי (``_openai_client``), מול שרת מקומי: הכתובת והמפתח מההגדרות של הפיצ'ר ולא מ-``OPENAI_*`` או
-    מ-``DOCS_EXTRACT_*``, ובגוף רק ``model`` ו-``messages``."""
+    מ-``DOCS_EXTRACT_*``, ובגוף רק ``model`` ו-``messages`` — בלי ``FILE_ASK_REASONING_EFFORT``."""
     monkeypatch.setenv("OPENAI_API_KEY", "openai-key-should-not-be-used")
     monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:9/should-not-be-used/")
     monkeypatch.setattr(svc, "emit_event", lambda *a, **k: None)
@@ -576,6 +576,63 @@ def test_the_request_the_sdk_sends_carries_only_the_model_and_the_messages(llm_s
     assert seen["body"]["model"] == "ask-model"
     assert [message["role"] for message in seen["body"]["messages"]] == ["system", "user"]
     assert result == {"found": True, "locations": [{"start": 3, "end": 3}]}
+
+
+def test_the_reasoning_effort_reaches_the_request_body_as_it_is(llm_server, monkeypatch):
+    """הלקוח האמיתי, מול שרת מקומי: ``FILE_ASK_REASONING_EFFORT`` נכנס לגוף הבקשה בשם ``reasoning_effort``, כמו שהוא —
+    גם ערך שאינו ברשימת ה-``Literal`` של ה-SDK, כי הרמות שונות בין מודלים ואין רשימה בקוד. ו-``thinking_level`` לא נשלח:
+    לפי עמוד התאימות של Gemini השניים *"can't be used at the same time"*."""
+    monkeypatch.setattr(svc, "emit_event", lambda *a, **k: None)
+    _Recorder.answer = json.dumps({"found": False})
+
+    svc.ask(QUESTION, lambda: DOCUMENT,
+            environ={**ENV, "FILE_ASK_BASE_URL": llm_server, "FILE_ASK_REASONING_EFFORT": " level-from-env "},
+            can_enforce_deadline=lambda: True)
+
+    body = _Recorder.seen["body"]
+    assert set(body) == {"model", "messages", "reasoning_effort"}
+    assert body["reasoning_effort"] == "level-from-env"
+    assert "thinking" not in json.dumps(body)
+
+
+@pytest.mark.parametrize("value, sent", [
+    (None, None), ("", None), ("   ", None), ("low", "low"), (" medium\n", "medium"),
+], ids=["unset", "empty", "spaces", "low", "trimmed"])
+def test_the_reasoning_effort_is_sent_only_when_it_is_set(world, value, sent):
+    """ריק או חסר — הפרמטר לא נשלח בכלל, והמודל עובד בברירת המחדל שלו. אחרת — הערך אחרי ``strip``."""
+    environ = dict(ENV) if value is None else {**ENV, "FILE_ASK_REASONING_EFFORT": value}
+
+    world.ask(environ=environ)
+
+    (call,) = world.llm.calls
+    if sent is None:
+        assert set(call) == {"model", "messages"}
+    else:
+        assert call["reasoning_effort"] == sent and set(call) == {"model", "messages", "reasoning_effort"}
+
+
+def test_a_level_the_model_does_not_support_is_a_provider_failure_like_any_other(world):
+    """ערך שהמודל אינו תומך בו (למשל ``minimal`` ב-``gemini-3.8-flash``) חוזר מהספק כשגיאה, ומוצג כמו כל כשל של
+    הקריאה — ``ask_failed`` עם הסטטוס — ולא נבדק מראש מול רשימה."""
+    world.llm.error = openai.BadRequestError("unsupported thinking level", response=_response(400), body=None)
+
+    error = _failed(world, environ={**ENV, "FILE_ASK_REASONING_EFFORT": "minimal"})
+
+    assert (error.code, error.http_status, error.detail) == ("ask_failed", 502, "status 400")
+    assert world.llm.calls[0]["reasoning_effort"] == "minimal"
+
+
+def test_the_extract_does_not_send_the_reasoning_effort_of_the_file_ask(monkeypatch):
+    """המשתנה של "שאל את המסמך" בלבד: המסלול של "חלץ" בחיפוש בתיעוד שולח ``model`` ו-``messages`` גם כשהוא מוגדר."""
+    from services import docs_extract_service as extract
+
+    monkeypatch.setenv("FILE_ASK_REASONING_EFFORT", "high")
+    llm = _FakeLLM()
+    endpoint = svc.LlmEndpoint(api_key="k", base_url="https://llm.example.test/v1/", model="m")
+
+    extract._call_model(endpoint, [{"role": "user", "content": "q"}], llm)
+
+    assert [set(call) for call in llm.calls] == [{"model", "messages"}]
 
 
 # ---------------------------------------------------------------------------

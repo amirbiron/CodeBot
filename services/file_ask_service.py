@@ -17,7 +17,7 @@
 **הקריאה למודל משותפת לחילוץ בחיפוש בתיעוד** (``services/llm_call.py``): הלקוח, תקרת הזמן על הקריאה כולה
 (:data:`ASK_DEADLINE_SECONDS`), מיפוי השגיאות של ה-SDK והלוג. ההגדרות משלו — ``FILE_ASK_API_KEY``,
 ``FILE_ASK_BASE_URL``, ``FILE_ASK_MODEL`` — באותם כללים כמו של החילוץ ושל היועץ (``services/llm_endpoint_settings.py``),
-ונפרדות מהם. בקוד אין ברירת מחדל למודל.
+ונפרדות מהם. בקוד אין ברירת מחדל למודל. ו-:data:`REASONING_EFFORT_ENV` — רמת החשיבה, רשות, של הפיצ'ר הזה בלבד.
 
 **השאלה, המסמך ותשובת המודל אינם נרשמים** — לא בלוג ולא באירוע :data:`EVENT`.
 """
@@ -43,6 +43,11 @@ logger = logging.getLogger(__name__)
 
 #: הקידומת של משתני הסביבה: ``FILE_ASK_API_KEY``, ``FILE_ASK_BASE_URL``, ``FILE_ASK_MODEL``.
 ENV_PREFIX = "FILE_ASK_"
+
+#: רמת החשיבה של המודל, שנשלחת כ-``reasoning_effort`` (``llm_call.call_model``, והמקורות שם). רשות, ושל הפיצ'ר
+#: הזה בלבד — לא חלק מ-``load_endpoint``, כדי שלא ייווצרו בשקט משתנים כאלה ל"חלץ" וליועץ. ריק — לא נשלח, והמודל
+#: עובד בברירת המחדל שלו. לא נבדק מול רשימה: הרמות הנתמכות שונות בין מודלים.
+REASONING_EFFORT_ENV = f"{ENV_PREFIX}REASONING_EFFORT"
 
 #: מה שפותח כל שורה של הפיצ'ר בלוג של הקריאה למודל (``llm_call.call_model``).
 LOG_LABEL = "file ask"
@@ -154,6 +159,12 @@ def load_settings(environ: Mapping[str, str] = os.environ) -> Tuple[Optional[Llm
     return load_endpoint(ENV_PREFIX, environ)
 
 
+def reasoning_effort(environ: Mapping[str, str] = os.environ) -> Optional[str]:
+    """הערך של :data:`REASONING_EFFORT_ENV` אחרי ``strip``, או ``None`` כשהוא חסר או ריק — אז הפרמטר לא נשלח."""
+    value = environ.get(REASONING_EFFORT_ENV, "").strip()
+    return value or None
+
+
 def is_offered(environ: Mapping[str, str] = os.environ) -> bool:
     """האם להציג את הכפתור: כן כשההגדרות תקינות, וגם כשהן חלקיות או פגומות — אז הלחיצה אומרת מה חסר. כשאף אחת מהן לא
     מוגדרת, לא (``endpoint_offered``, הכלל של "חלץ")."""
@@ -215,12 +226,13 @@ def _openai_client(endpoint: LlmEndpoint) -> Any:
 
 
 def _call_model(endpoint: LlmEndpoint, messages: List[Dict[str, str]],
-                client_factory: Callable[[LlmEndpoint], Any]) -> object:
-    """תוכן התשובה של המודל, או ``FileAskError`` עם הקוד של :data:`MODEL_FAILURE_CODES`."""
+                client_factory: Callable[[LlmEndpoint], Any], effort: Optional[str]) -> object:
+    """תוכן התשובה של המודל, או ``FileAskError`` עם הקוד של :data:`MODEL_FAILURE_CODES`. ``effort`` — רמת החשיבה
+    (:func:`reasoning_effort`), או ``None``."""
     try:
         return llm_call.call_model(
             endpoint, messages, client_factory,
-            deadline_seconds=ASK_DEADLINE_SECONDS, logger=logger, label=LOG_LABEL,
+            deadline_seconds=ASK_DEADLINE_SECONDS, logger=logger, label=LOG_LABEL, reasoning_effort=effort,
         )
     except llm_call.ModelCallFailed as exc:
         raise FileAskError(MODEL_FAILURE_CODES[exc.kind], exc.http_status, detail=exc.detail) from exc.__cause__
@@ -369,7 +381,8 @@ def ask(
         if _utf8_size(text) > MAX_FILE_BYTES:
             raise FileAskError("file_too_large", 422, detail=f"max {MAX_FILE_BYTES} bytes", max_bytes=MAX_FILE_BYTES)
         lines = source_lines(text)
-        content = _call_model(endpoint, build_messages(text_question, lines), client_factory)
+        content = _call_model(endpoint, build_messages(text_question, lines), client_factory,
+                              reasoning_effort(environ))
         locations = parse_answer(content, lines)
     except FileAskError as exc:
         _emit(llm_call.OUTCOME_FAILED, exc.code, model, started, clock)

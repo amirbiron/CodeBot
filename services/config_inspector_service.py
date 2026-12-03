@@ -970,6 +970,13 @@ class ConfigService:
             description="שם המודל ש-\"שאל את המסמך\" בתצוגת ה-Markdown פונה אליו",
             category="ai",
         ),
+        "FILE_ASK_REASONING_EFFORT": ConfigDefinition(
+            key="FILE_ASK_REASONING_EFFORT",
+            services=("webapp",),
+            default="",
+            description="רמת החשיבה של המודל של \"שאל את המסמך\", נשלחת כ-reasoning_effort (ב-Gemini ממופה ל-thinking_level). ריק — לא נשלח, והמודל בברירת המחדל שלו",
+            category="ai",
+        ),
         "SEMANTIC_SEARCH_ENABLED": ConfigDefinition(
             key="SEMANTIC_SEARCH_ENABLED",
             services=("webapp", "bot"),
