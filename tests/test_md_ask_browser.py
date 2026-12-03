@@ -659,11 +659,15 @@ def test_a_location_on_an_empty_line_is_dropped_and_alone_it_is_not_found(site):
 def test_the_text_does_not_move_when_the_frames_appear(site):
     """העוגנים של המסגרות נכנסים בין הבלוקים של המסמך, והטקסט לא זז — לא לרוחב, לא בגובה, וגם לא למטה: בגובה אפס, בלי
     ריפוד ומרווח, המרווחים של הבלוקים מתמזגים דרכם. כולל מקום על הכותרת הראשונה במסמך — עוגן לפניה היה מחזיר לה את
-    המרווח העליון ש-``#md-content > :first-child`` מבטל — ושני מקומות באותו בלוק עליון (פריט ותת-פריט ברשימה אחת)."""
+    המרווח העליון ש-``#md-content > :first-child`` מבטל — ושני מקומות באותו בלוק עליון (פריט ותת-פריט ברשימה אחת).
+
+    רק בלוקים מצוירים (``checkVisibility``): המיקום של תוכן בבלוק מתקפל סגור אינו מתאר שום דבר על המסך, והאנימציה של
+    התוכן שלו (``slideDown`` על ``.details-content``) יכולה עוד לחול עליו כשנלקחת התמונה הראשונה — בהרצה תחת עומס
+    הפסקה שבתוכו נמדדה 10 פיקסלים גבוה יותר לפני השאלה מאשר אחריה, בלי קשר למסגרות."""
     page = site.open()
     blocks_js = ("() => { const top = document.getElementById('md-content').getBoundingClientRect().top; "
-                 "return [...document.querySelectorAll('#md-content [data-source-line]')].map((e) => "
-                 "{ const r = e.getBoundingClientRect(); return [r.left, r.width, r.height, r.top - top]; }); }")
+                 "return [...document.querySelectorAll('#md-content [data-source-line]')].filter((e) => e.checkVisibility())"
+                 ".map((e) => { const r = e.getBoundingClientRect(); return [r.left, r.width, r.height, r.top - top]; }); }")
     before = page.evaluate(blocks_js)
 
     def answer(sent):
