@@ -665,7 +665,10 @@ _NOTE_PART_PARAM_DOC = (
     '"all" (the default) returns the note and then its comment threads: each open thread with '
     f"its latest {handlers.NOTE_THREAD_DEFAULT_TAIL} comments (earlier_comments counts the "
     'rest), each resolved thread as one collapsed line. "threads" returns every thread in '
-    "full, resolved ones included, without the note body — for a long note you already read."
+    "full, resolved ones included, without the note body — for a long note you already read. "
+    "The user can edit their own comments and delete any comment: an edited comment carries "
+    "edited_at, and a comment deleted while it was the only one in its thread stays in its "
+    "place as {id, created_at, deleted_at}, with no author and no body."
 )
 _GET_NOTE_THREAD_ID_PARAM_DOC = (
     'Only with part="threads": just this thread (an id from threads[].id), in full.'

@@ -270,6 +270,8 @@ def test_concurrent_answers_cannot_pass_the_comment_cap_together(coll):
     assert {r.get("error") for r in results if not r["ok"]} == {"thread_full"}
     assert stored["comment_count"] == len(stored["comments"]) == nt.MAX_COMMENTS_PER_THREAD
     assert stored["body_bytes"] == sum(nt.body_wire_bytes(c["body"]) for c in stored["comments"])
+    # הגרסה עלתה פעם אחת לכל כתיבה שהצליחה, ולא לכל ניסיון: היצירה, ועוד MAX - 1 תשובות.
+    assert nt.thread_revision(stored) == 1 + sum(r["ok"] for r in results)
 
 
 def test_concurrent_resolve_and_answer_never_leave_a_half_state(coll):
@@ -293,6 +295,468 @@ def test_concurrent_resolve_and_answer_never_leave_a_half_state(coll):
                 f.result()
         stored = _doc(coll, tid)
         assert (stored["status"] == "open") == (stored["resolved_by"] is None) == (stored["resolved_at"] is None)
+
+
+# -- עריכה ומחיקה של תגובה ----------------------------------------------------------------
+
+
+def _counters_match_the_array(doc: dict) -> None:
+    """השדות הנגזרים מהתגובות שווים למה שבמערך — מה ששום כתיבה אינה רשאית לשבש."""
+    comments = doc["comments"]
+    assert doc["comment_count"] == len(comments)
+    assert doc.get("deleted_count", 0) == sum(1 for c in comments if nt.is_deleted_comment(c))
+    assert doc["body_bytes"] == sum(nt.body_wire_bytes(c["body"]) for c in comments if not nt.is_deleted_comment(c))
+    last = comments[-1]
+    assert doc["last_at"] == last["created_at"]
+    assert doc["last_author_kind"] == (None if nt.is_deleted_comment(last) else last["author"]["kind"])
+
+
+def _three(coll, note: str) -> tuple[str, list[str]]:
+    """שרשור: משתמש, סוכן, משתמש — בזמנים שונים, כדי ש"האחרון" יהיה חד-משמעי."""
+    from datetime import datetime, timedelta, timezone
+
+    t0 = datetime(2026, 11, 1, 9, 0, tzinfo=timezone.utc)
+    res = nt.create_thread(coll, user_id=USER, note_id=note, author=nt.user_author(), body="שאלה", now=t0)
+    tid = res["thread_id"]
+    ids = [res["comment_id"]]
+    for minutes, author, body in ((1, _agent(), "תשובה של סוכן"), (2, nt.user_author(), "תודה 🙂")):
+        r = nt.add_comment(coll, user_id=USER, note_id=note, thread_id=tid, author=author, body=body,
+                           now=t0 + timedelta(minutes=minutes))
+        assert r["ok"], r
+        ids.append(r["comment_id"])
+    return tid, ids
+
+
+def test_editing_replaces_the_body_marks_it_edited_and_is_not_activity(coll):
+    """העריכה מחליפה את הגוף ורושמת ``edited_at`` — ו**אינה פעילות**: ``last_at``, ``last_author_kind``
+    והסטטוס לא זזים, ו-``created_at`` של התגובה נשאר. התשובה מחזירה את התגובה שנערכה, ולא את האחרונה
+    במערך (``$elemMatch`` ולא ``$slice: -1``)."""
+    from datetime import datetime, timezone
+
+    note = _note()
+    tid, (first, _agent_id, _last) = _three(coll, note)
+    before = _doc(coll, tid)
+    when = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+
+    res = nt.edit_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=first,
+                          body="שאלה מנוסחת אחרת, ארוכה יותר", now=when)
+
+    stored = _doc(coll, tid)
+    assert res["ok"] is True and res["action"] == "edited"
+    edited = stored["comments"][0]
+    assert edited["body"] == "שאלה מנוסחת אחרת, ארוכה יותר"
+    assert edited["edited_at"] == when and edited["created_at"] == before["comments"][0]["created_at"]
+    assert nt.stored_comment(res) == edited, "התשובה היא התגובה שנערכה, כפי שנשמרה"
+    for key in ("last_at", "last_author_kind", "status", "resolved_by", "comment_count"):
+        assert stored[key] == before[key], key
+    assert stored["comments"][1:] == before["comments"][1:]
+    _counters_match_the_array(stored)
+
+
+def test_editing_does_not_move_the_thread_in_the_display_order(coll):
+    """שני שרשורים פתוחים: עריכה בזה שהפעילות האחרונה בו ישנה יותר אינה מקדימה אותו."""
+    from datetime import datetime, timedelta, timezone
+
+    note = _note()
+    t0 = datetime(2026, 11, 1, 9, 0, tzinfo=timezone.utc)
+    older = nt.create_thread(coll, user_id=USER, note_id=note, author=nt.user_author(), body="ישן", now=t0)
+    newer = nt.create_thread(coll, user_id=USER, note_id=note, author=nt.user_author(), body="חדש",
+                             now=t0 + timedelta(minutes=5))
+    order = lambda: [str(r["_id"]) for r in nt.display_order(nt.list_threads(coll, user_id=USER, note_id=note))]  # noqa: E731
+    assert order() == [newer["thread_id"], older["thread_id"]]
+
+    assert nt.edit_comment(coll, user_id=USER, note_id=note, thread_id=older["thread_id"],
+                           comment_id=older["comment_id"], body="ישן, ערוך",
+                           now=t0 + timedelta(minutes=30))["ok"]
+
+    assert order() == [newer["thread_id"], older["thread_id"]]
+
+
+def test_editing_a_resolved_thread_leaves_it_resolved(coll):
+    note = _note()
+    tid, (first, _a, _b) = _three(coll, note)
+    assert nt.resolve_thread(coll, user_id=USER, note_id=note, thread_id=tid, author=nt.user_author())["ok"]
+
+    assert nt.edit_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=first, body="ערוך")["ok"]
+
+    assert _doc(coll, tid)["status"] == "resolved"
+
+
+def test_an_agent_comment_cannot_be_edited_and_nothing_is_written(coll):
+    """הכלל "עורכים רק תגובה של המשתמש" בפילטר ובסיווג — לא רק בממשק."""
+    note = _note()
+    tid, (_first, agent_id, _last) = _three(coll, note)
+    before = _doc(coll, tid)
+
+    res = nt.edit_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=agent_id, body="שכתוב")
+
+    assert res == {"ok": False, "error": "comment_not_editable"}
+    assert _doc(coll, tid) == before
+
+
+def test_an_edit_with_the_same_body_writes_nothing_and_is_not_marked_edited(coll):
+    note = _note()
+    tid, (first, _a, _b) = _three(coll, note)
+    before = _doc(coll, tid)
+
+    res = nt.edit_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=first, body="שאלה")
+
+    assert res["ok"] is True and res["action"] == "unchanged"
+    assert _doc(coll, tid) == before and "edited_at" not in before["comments"][0]
+
+
+def test_an_edit_that_grows_past_the_byte_budget_refuses_but_shrinking_is_always_allowed(coll):
+    note = _note()
+    big = "\x01" * nt.MAX_COMMENT_CHARS  # שישה בתים לתו ב-JSON
+    res = nt.create_thread(coll, user_id=USER, note_id=note, author=nt.user_author(), body="קצר")
+    tid, short_id = res["thread_id"], res["comment_id"]
+    while nt.add_comment(coll, user_id=USER, note_id=note, thread_id=tid, author=nt.user_author(), body=big)["ok"]:
+        pass
+    before = _doc(coll, tid)
+    assert before["body_bytes"] + nt.body_wire_bytes(big) > nt.MAX_THREAD_BODY_BYTES
+
+    grown = nt.edit_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=short_id, body=big)
+    assert grown == {"ok": False, "error": "thread_too_long", "max_bytes": nt.MAX_THREAD_BODY_BYTES}
+    assert _doc(coll, tid) == before
+
+    big_id = before["comments"][1]["id"]
+    assert nt.edit_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=big_id, body="קוצר")["ok"]
+    _counters_match_the_array(_doc(coll, tid))
+
+
+def test_edit_refuses_a_body_the_new_comment_rules_refuse(coll):
+    note = _note()
+    tid, (first, _a, _b) = _three(coll, note)
+    before = _doc(coll, tid)
+    for body, error in (("  \n", "empty_body"), ("x" * (nt.MAX_COMMENT_CHARS + 1), "body_too_long"), (5, "invalid_body")):
+        assert nt.edit_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=first,
+                               body=body)["error"] == error
+    assert _doc(coll, tid) == before
+
+
+def test_deleting_one_of_several_removes_it_and_recomputes_from_the_comment_before(coll):
+    """מחיקת האחרונה מחשבת מחדש את ``last_author_kind`` ואת ``last_at`` מהתגובה שלפניה — כאן הסוכן,
+    ולכן השרשור עובר מ"מחכה לסוכן" ל"מחכה לך". מחיקה באמצע אינה משנה את השניים. ``body_bytes`` מהגוף
+    שהיה במסד."""
+    note = _note()
+    tid, (first, agent_id, last) = _three(coll, note)
+    assert [p["note_id"] for p in nt.pending_for_agent(coll, user_id=USER)] == [note]
+
+    res = nt.delete_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=last)
+
+    stored = _doc(coll, tid)
+    assert (res["ok"], res["action"], res["removed"], res["comment_id"], res["deleted_comment_id"]) == (
+        True, "comment_deleted", True, None, last)
+    assert [c["id"] for c in stored["comments"]] == [first, agent_id]
+    assert stored["last_author_kind"] == "agent" and stored["deleted_count"] == 0
+    assert nt.awaits_user(stored) and nt.pending_for_agent(coll, user_id=USER) == []
+    _counters_match_the_array(stored)
+
+    # של סוכן, באמצע: המשתמש הוא בעל הפתק, ולכן גם זו נמחקת.
+    assert nt.delete_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=agent_id)["removed"] is True
+    stored = _doc(coll, tid)
+    assert [c["id"] for c in stored["comments"]] == [first] and stored["last_author_kind"] == "user"
+    _counters_match_the_array(stored)
+
+
+def test_deleting_the_only_comment_leaves_a_placeholder_that_waits_for_nobody(coll):
+    """התגובה היחידה מוחלפת ב"התגובה נמחקה": ``id``, ``created_at`` ו-``deleted_at`` בלבד — הגוף והכותב
+    נמחקו מהמסד. השרשור נשאר במקומו ובמספרו, ואינו מחכה לאף אחד: לא בפריימר ולא "מחכה לך". הבועה
+    מציגה 0 (``live_comment_count``), ו"התגובה נמחקה" אינה נמחקת ואינה נערכת."""
+    from datetime import datetime, timezone
+
+    note = _note()
+    res = nt.create_thread(coll, user_id=USER, note_id=note, author=nt.user_author(), body="ממתין לסוכן")
+    tid, only = res["thread_id"], res["comment_id"]
+    later = _create(coll, note, author=nt.user_author(), body="שרשור שני")
+    assert [p["note_id"] for p in nt.pending_for_agent(coll, user_id=USER)] == [note, note]
+    created = _doc(coll, tid)["comments"][0]["created_at"]
+    when = datetime(2026, 12, 2, 8, 0, tzinfo=timezone.utc)
+
+    res = nt.delete_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=only, now=when)
+
+    stored = _doc(coll, tid)
+    assert (res["ok"], res["removed"], res["comment_id"]) == (True, False, only)
+    assert stored["comments"] == [{"id": only, "created_at": created, "deleted_at": when}]
+    assert nt.is_deleted_comment(stored["comments"][0]) and nt.stored_comment(res) == stored["comments"][0]
+    assert (stored["comment_count"], stored["deleted_count"], stored["body_bytes"]) == (1, 1, 0)
+    assert stored["last_author_kind"] is None and stored["last_at"] == created
+    assert nt.live_comment_count(stored) == 0 and not nt.awaits_user(stored)
+    assert [str(p["note_id"]) for p in nt.pending_for_agent(coll, user_id=USER)] == [note], "רק השרשור השני"
+    assert [(str(t["_id"]), t["number"]) for t in nt.list_threads(coll, user_id=USER, note_id=note)] == [
+        (tid, 1), (later, 2)], "המספרים לא זזים"
+    _counters_match_the_array(stored)
+
+    for again in (nt.delete_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=only),
+                  nt.edit_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=only, body="x")):
+        assert again == {"ok": False, "error": "comment_not_found"}
+    assert _doc(coll, tid) == stored
+
+
+def test_writing_after_the_placeholder_keeps_it_and_the_thread_waits_again(coll):
+    """"התגובה נמחקה" נשארת כשנכתבת אחריה תגובה (הכרעת המשתמש), והשרשור מחכה שוב לפי מי שכתב. מחיקת
+    התגובה החדשה מחזירה אותו ל"התגובה נמחקה" בלבד — ולא יוצרת שנייה."""
+    note = _note()
+    res = nt.create_thread(coll, user_id=USER, note_id=note, author=_agent(), body="שאלה של סוכן")
+    tid = res["thread_id"]
+    nt.delete_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=res["comment_id"])
+
+    answer = nt.add_comment(coll, user_id=USER, note_id=note, thread_id=tid, author=nt.user_author(), body="חזרה")
+
+    stored = _doc(coll, tid)
+    assert [nt.is_deleted_comment(c) for c in stored["comments"]] == [True, False]
+    assert stored["last_author_kind"] == "user" and nt.live_comment_count(stored) == 1
+    assert [p["note_id"] for p in nt.pending_for_agent(coll, user_id=USER)] == [note]
+    _counters_match_the_array(stored)
+
+    assert nt.delete_comment(coll, user_id=USER, note_id=note, thread_id=tid,
+                             comment_id=answer["comment_id"])["removed"] is True
+    stored = _doc(coll, tid)
+    assert [nt.is_deleted_comment(c) for c in stored["comments"]] == [True]
+    assert stored["last_author_kind"] is None and nt.pending_for_agent(coll, user_id=USER) == []
+    _counters_match_the_array(stored)
+
+
+def test_a_delete_is_one_write_that_recomputes_the_derived_fields_in_the_database(coll):
+    """**במבנה, לא בהסתברות** — כמו בדיקת הפתיחה מחדש למעלה: מחיקה היא כתיבה אחת, עדכון ב-pipeline
+    שמחשב את ``comment_count``, ``deleted_count``, ``last_at`` ו-``last_author_kind`` מהמערך שנשאר. מימוש
+    שמוריד ואחר כך מעדכן מונים בכתיבה שנייה — או מחשב אותם בפייתון ממה שנקרא — נופל כאן."""
+    note = _note()
+    tid, (_first, _agent_id, last) = _three(coll, note)
+    writes = []
+
+    class _Recording:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            attr = getattr(self._inner, name)
+            if name in ("update_one", "update_many", "find_one_and_update", "replace_one", "bulk_write"):
+                def recorded(*args, **kwargs):
+                    writes.append((name, args, kwargs))
+                    return attr(*args, **kwargs)
+                return recorded
+            return attr
+
+    assert nt.delete_comment(_Recording(coll), user_id=USER, note_id=note, thread_id=tid, comment_id=last)["ok"]
+
+    assert [w[0] for w in writes] == ["find_one_and_update"]
+    pipeline = writes[0][1][1]
+    assert isinstance(pipeline, list), "עדכון ב-pipeline, שמחשב מהמערך במסד"
+    derived = next(stage["$set"] for stage in pipeline if "comment_count" in stage.get("$set", {}))
+    assert {"comment_count", "deleted_count", "last_at", "last_author_kind", "body_bytes"} <= set(derived)
+    assert all(isinstance(derived[key], dict) for key in ("comment_count", "deleted_count", "last_at",
+                                                           "last_author_kind")), "ביטויים, לא ערכים מפייתון"
+    # וגם הגרסה — באותה כתיבה, מהערך שבמסד (``_revised``), ולא מספר שנקרא קודם.
+    assert any(isinstance(stage.get("$set", {}).get("revision"), dict) for stage in pipeline), pipeline
+
+
+def test_edit_and_delete_refuse_bad_ids_and_reach_no_other_user_or_note(coll):
+    note, other_note = _note(), _note()
+    tid, (first, _a, _b) = _three(coll, note)
+    foreign_tid = _create(coll, note, user_id=OTHER, author=nt.user_author())
+    elsewhere = _create(coll, other_note, author=nt.user_author())
+    before = list(coll.find({}).sort("_id", 1))
+
+    for op in (
+        lambda **kw: nt.edit_comment(coll, user_id=USER, body="x", **kw),
+        lambda **kw: nt.delete_comment(coll, user_id=USER, **kw),
+    ):
+        assert op(note_id=note, thread_id=tid, comment_id={"$ne": ""}) == {"ok": False, "error": "invalid_comment_id"}
+        assert op(note_id=note, thread_id=tid, comment_id="a" * 23) == {"ok": False, "error": "invalid_comment_id"}
+        assert op(note_id=note, thread_id="xyz", comment_id=first) == {"ok": False, "error": "invalid_thread_id"}
+        assert op(note_id=note, thread_id=tid, comment_id=str(ObjectId())) == {"ok": False, "error": "comment_not_found"}
+        foreign_comment = coll.find_one({"_id": ObjectId(foreign_tid)})["comments"][0]["id"]
+        assert op(note_id=note, thread_id=foreign_tid, comment_id=foreign_comment) == {
+            "ok": False, "error": "thread_not_found"}
+        sibling_comment = coll.find_one({"_id": ObjectId(elsewhere)})["comments"][0]["id"]
+        assert op(note_id=note, thread_id=elsewhere, comment_id=sibling_comment) == {
+            "ok": False, "error": "thread_not_found"}
+    assert list(coll.find({}).sort("_id", 1)) == before
+
+
+def test_concurrent_edits_of_one_comment_keep_the_byte_counter_true(coll):
+    """**במקביל** (testing.md §3): עשר עריכות של אותה תגובה, באורכים שונים. הכתיבה האחרונה מנצחת,
+    ו-``body_bytes`` שווה בדיוק לסכום הגופים — ההפרש נלקח מהגוף שבאמת היה במסד, וה-CAS על הגוף מכשיל
+    עריכה שחישבה הפרש מגוף שכבר הוחלף."""
+    note = _note()
+    tid, (first, _a, _b) = _three(coll, note)
+    revision_before = nt.thread_revision(_doc(coll, tid))
+    barrier = threading.Barrier(10)
+
+    def edit(i: int) -> dict:
+        barrier.wait()
+        return nt.edit_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=first,
+                               body="ש" * (5 + 37 * i))
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(edit, range(10)))
+
+    assert all(r["ok"] or r["error"] == "conflict" for r in results), results
+    assert any(r["ok"] for r in results)
+    stored = _doc(coll, tid)
+    _counters_match_the_array(stored)
+    # עריכה ששיגרה CAS שלא תפס וניסתה שוב לא העלתה את הגרסה פעמיים: רק כתיבה שתפסה נספרת.
+    assert nt.thread_revision(stored) == revision_before + sum(r["action"] == "edited" for r in results if r["ok"])
+
+
+def test_concurrent_edit_and_delete_never_leave_the_counters_wrong(coll):
+    """עריכה ומחיקה של אותה תגובה בו זמנית, שוב ושוב: בכל סבב המונים שווים למערך, ואם המחיקה ניצחה —
+    העריכה עונה ``comment_not_found`` ולא כותבת לתוך "התגובה נמחקה"."""
+    for _round in range(10):
+        note = _note()
+        res = nt.create_thread(coll, user_id=USER, note_id=note, author=nt.user_author(), body="יחידה")
+        tid, only = res["thread_id"], res["comment_id"]
+        barrier = threading.Barrier(2)
+
+        def edit():
+            barrier.wait()
+            return nt.edit_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=only,
+                                   body="ערוכה וארוכה יותר")
+
+        def delete():
+            barrier.wait()
+            return nt.delete_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=only)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            edited, deleted = pool.submit(edit), pool.submit(delete)
+            edited, deleted = edited.result(), deleted.result()
+        stored = _doc(coll, tid)
+        assert deleted["ok"] is True, deleted
+        assert stored["comments"][0].keys() == {"id", "created_at", "deleted_at"}, stored["comments"]
+        assert edited["ok"] or edited["error"] in ("comment_not_found", "conflict"), edited
+        _counters_match_the_array(stored)
+        # היצירה, המחיקה, והעריכה — אם תפסה לפני המחיקה.
+        assert nt.thread_revision(stored) == 2 + (1 if edited["ok"] else 0)
+
+
+def test_concurrent_deletes_of_the_last_two_leave_exactly_one_placeholder(coll):
+    """שתי התגובות האחרונות נמחקות בו זמנית: ההכרעה "האם זו היחידה" נעשית בתוך העדכון, מהמערך שבמסד —
+    ולכן נשארת "התגובה נמחקה" אחת, ולא שרשור ריק ולא שתיים."""
+    for _round in range(10):
+        note = _note()
+        res = nt.create_thread(coll, user_id=USER, note_id=note, author=nt.user_author(), body="א")
+        tid = res["thread_id"]
+        second = nt.add_comment(coll, user_id=USER, note_id=note, thread_id=tid, author=_agent(), body="ב")
+        barrier = threading.Barrier(2)
+
+        def delete(cid: str) -> dict:
+            barrier.wait()
+            return nt.delete_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=cid)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(delete, [res["comment_id"], second["comment_id"]]))
+        stored = _doc(coll, tid)
+        assert all(r["ok"] for r in results), results
+        assert sorted(r["removed"] for r in results) == [False, True]
+        assert [nt.is_deleted_comment(c) for c in stored["comments"]] == [True]
+        _counters_match_the_array(stored)
+        assert nt.thread_revision(stored) == 4  # יצירה, תשובה, ושתי המחיקות
+
+
+# -- גרסת השרשור -------------------------------------------------------------------------
+
+
+def test_every_writer_moves_the_revision_by_exactly_one_and_answers_with_it(coll):
+    """**כל כותב, נקרא בחזרה מהמסד** (``derived-field-added-to-one-writer``: הטסט המבני בודק שהכתיבה
+    עוברת ב-``_revised``, וזה בודק שהתוצאה נכתבה). והגרסה בתשובה היא זו שבמסד — מה שהלקוח משווה."""
+    note = _note()
+    steps: list[tuple[str, dict]] = []
+    created = nt.create_thread(coll, user_id=USER, note_id=note, author=nt.user_author(), body="שאלה")
+    tid = created["thread_id"]
+    steps.append(("create_thread", created))
+    agent = nt.add_comment(coll, user_id=USER, note_id=note, thread_id=tid, author=_agent(), body="תשובה")
+    steps.append(("add_comment", agent))
+    steps.append(("resolve_thread + summary", nt.resolve_thread(coll, user_id=USER, note_id=note, thread_id=tid,
+                                                               author=_agent(), body="סיכום")))
+    steps.append(("reopen_thread", nt.reopen_thread(coll, user_id=USER, note_id=note, thread_id=tid)))
+    steps.append(("resolve_thread", nt.resolve_thread(coll, user_id=USER, note_id=note, thread_id=tid,
+                                                     author=nt.user_author())))
+    steps.append(("add_comment, reopen=False", nt.add_comment(coll, user_id=USER, note_id=note, thread_id=tid,
+                                                              author=nt.user_author(), body="בלי לפתוח",
+                                                              reopen=False)))
+    steps.append(("reopen_thread", nt.reopen_thread(coll, user_id=USER, note_id=note, thread_id=tid)))
+    steps.append(("edit_comment", nt.edit_comment(coll, user_id=USER, note_id=note, thread_id=tid,
+                                                 comment_id=created["comment_id"], body="שאלה מתוקנת")))
+    steps.append(("delete_comment (removed)", nt.delete_comment(coll, user_id=USER, note_id=note, thread_id=tid,
+                                                               comment_id=agent["comment_id"])))
+    for expected, (writer, res) in enumerate(steps, start=1):
+        assert res["ok"] is True, (writer, res)
+        assert nt.thread_revision(res["thread"]) == expected, writer
+    assert nt.thread_revision(_doc(coll, tid)) == len(steps)
+
+    # "התגובה נמחקה" — הצורה השנייה של המחיקה, אותה עלייה.
+    lonely = nt.create_thread(coll, user_id=USER, note_id=note, author=nt.user_author(), body="יחידה")
+    placeholder = nt.delete_comment(coll, user_id=USER, note_id=note, thread_id=lonely["thread_id"],
+                                    comment_id=lonely["comment_id"])
+    assert placeholder["removed"] is False
+    assert nt.thread_revision(placeholder["thread"]) == nt.thread_revision(_doc(coll, lonely["thread_id"])) == 2
+
+    # הסגירה שבהעברה לארכיון: כל שרשור פתוח שנסגר — אחת לכל אחד; שרשור שכבר נפתר אינו נכתב.
+    other = _create(coll, note)
+    nt.resolve_thread(coll, user_id=USER, note_id=note, thread_id=other, author=_agent())
+    before = {t: nt.thread_revision(_doc(coll, t)) for t in (tid, lonely["thread_id"], other)}
+    assert nt.resolve_open_threads(coll, user_id=USER, note_id=note, author=nt.user_author()) == 2
+    after = {t: nt.thread_revision(_doc(coll, t)) for t in before}
+    assert after == {tid: before[tid] + 1, lonely["thread_id"]: before[lonely["thread_id"]] + 1, other: before[other]}
+
+
+def test_a_refused_or_unchanged_write_leaves_the_revision_alone(coll):
+    """רק כתיבה שקרתה מעלה את הגרסה: סירוב, וגוף זהה לשמור, אינם כתיבה."""
+    note = _note()
+    tid, (mine, theirs, _last) = _three(coll, note)
+    revision = nt.thread_revision(_doc(coll, tid))
+    current = _doc(coll, tid)["comments"][0]["body"]
+    attempts = {
+        "unchanged": nt.edit_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=mine, body=current),
+        "comment_not_editable": nt.edit_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=theirs,
+                                                body="לא שלי"),
+        "not_resolved": nt.reopen_thread(coll, user_id=USER, note_id=note, thread_id=tid),
+        "invalid_comment_id": nt.delete_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id="x"),
+        "thread_not_found": nt.add_comment(coll, user_id=OTHER, note_id=note, thread_id=tid, author=_agent(),
+                                           body="משתמש אחר"),
+    }
+    assert attempts["unchanged"]["action"] == "unchanged"
+    assert nt.thread_revision(attempts["unchanged"]["thread"]) == revision
+    for code, res in attempts.items():
+        assert res.get("error", "unchanged") == code, res
+    assert nt.thread_revision(_doc(coll, tid)) == revision
+    nt.resolve_thread(coll, user_id=USER, note_id=note, thread_id=tid, author=_agent())
+    again = nt.resolve_thread(coll, user_id=USER, note_id=note, thread_id=tid, author=_agent(), body="שוב")
+    assert again["error"] == "already_resolved"
+    assert nt.thread_revision(_doc(coll, tid)) == revision + 1  # רק הסגירה הראשונה
+
+
+def test_a_thread_written_before_revisions_counts_from_zero(coll):
+    """מסמך בלי השדה (נכתב לפני שנוסף) נקרא כאפס, וכל אחת מצורות הכתיבה כותבת עליו 1 — ``$inc`` על
+    שדה חסר, ו-``$ifNull`` ב-pipeline של המחיקה. לכן אין צורך במיגרציה."""
+    note = _note()
+    tid, (_mine, _theirs, last) = _three(coll, note)
+    others = [_create(coll, note) for _ in range(2)]
+    coll.update_many({}, {"$unset": {"revision": ""}})  # הכנה ישירה: מסמכים מלפני השדה
+    assert {nt.thread_revision(_doc(coll, t)) for t in [tid, *others]} == {0}
+
+    deleted = nt.delete_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=last)
+    assert nt.thread_revision(deleted["thread"]) == 1
+    replied = nt.add_comment(coll, user_id=USER, note_id=note, thread_id=others[0], author=nt.user_author(), body="y")
+    assert nt.thread_revision(replied["thread"]) == 1
+    edited = nt.edit_comment(coll, user_id=USER, note_id=note, thread_id=others[0], comment_id=replied["comment_id"],
+                             body="y2")
+    assert nt.thread_revision(edited["thread"]) == 2
+    nt.resolve_open_threads(coll, user_id=USER, note_id=note, author=nt.user_author())
+    assert [nt.thread_revision(_doc(coll, t)) for t in (tid, others[0], others[1])] == [2, 3, 1]
+
+
+def test_load_thread_reads_state_comments_and_revision_from_one_document_within_scope(coll):
+    """השרשור כולו מקריאה אחת — אותו מסמך שבמסד — ותחום למשתמש ולפתק כמו כל קריאה אחרת."""
+    note, elsewhere = _note(), _note()
+    tid, _ids = _three(coll, note)
+    doc = nt.load_thread(coll, user_id=USER, note_id=note, thread_id=tid)
+    assert doc == _doc(coll, tid)
+    assert len(doc["comments"]) == 3 and nt.thread_revision(doc) == 3
+    assert nt.load_thread(coll, user_id=OTHER, note_id=note, thread_id=tid) is None
+    assert nt.load_thread(coll, user_id=USER, note_id=elsewhere, thread_id=tid) is None
+    assert nt.load_thread(coll, user_id=USER, note_id=note, thread_id="not-an-id") is None
 
 
 # -- תחום: משתמש ופתק --------------------------------------------------------------------

@@ -384,13 +384,15 @@
  * הוא מקבל צבע משלו: קיים על המסך, וברור שאינו פעיל. */
 .sticky-note-btn[disabled] { color: var(--note-ink-muted); cursor: default; }
 
-/* חיווי העתקה. כשל חייב להיראות, לא רק הצלחה. אותו חיווי לשני כפתורי
-   ההעתקה — התוכן (⧉, בשורת הפעולות) ומזהה הפתק (בשורת השם) — כי שניהם
-   עוברים ב-``_flashCopyResult``. */
+/* חיווי העתקה. כשל חייב להיראות, לא רק הצלחה. אותו חיווי לכפתורי ההעתקה
+   שעוברים ב-``_flashCopyResult`` — התוכן (⧉, בשורת הפעולות), מזהה הפתק (בשורת
+   השם) והעתקה של תגובה בשרשור (``_copyComment``) — ולכן כולם בכלל אחד. */
 .sticky-note-copy.is-copy-done,
-.sticky-note-copy-id.is-copy-done { background: #d1fae5; color: #065f46; border-radius: 6px; }
+.sticky-note-copy-id.is-copy-done,
+.sticky-thread-copy.is-copy-done { background: #d1fae5; color: #065f46; border-radius: 6px; }
 .sticky-note-copy.is-copy-fail,
-.sticky-note-copy-id.is-copy-fail { background: #fee2e2; color: #b91c1c; border-radius: 6px; }
+.sticky-note-copy-id.is-copy-fail,
+.sticky-thread-copy.is-copy-fail { background: #fee2e2; color: #b91c1c; border-radius: 6px; }
 
 /* שם הפתק — בצד השני של שורת הכפתורים, וגלוי גם במיזעור.
    זו כל הסיבה שהוא בכותרת ולא בגוף: פתק ממוזער מציג רק את השורה הזו. */
@@ -1192,6 +1194,7 @@
 .sticky-thread-close:hover { background: rgba(43, 63, 106, .06); }
 .sticky-thread-close:focus-visible,
 .sticky-thread-btn:focus-visible,
+.sticky-thread-action:focus-visible,
 .sticky-thread-resolved-row:focus-visible,
 .sticky-thread-more-text:focus-visible,
 .sticky-thread-menu-item:focus-visible {
@@ -1318,6 +1321,112 @@
   cursor: pointer;
 }
 
+/* **עריכה, העתקה ומחיקה של תגובה** (``_buildCommentActions``). השורה שבתחתית התגובה: "הצגת הכול" בצד
+   ההתחלה, והאייקונים בצד הסוף (``margin-inline-start: auto``) — תכונות לוגיות בלבד, כי החלונית נפרשת
+   מימין לשמאל (H7). הסדר עריכה · העתקה · מחיקה הוא סדר ה-DOM, והוא נקרא מימין לשמאל.
+
+   **הכפתור 32px, ושטח הלחיצה 44×44 בלי חפיפה** — כמו בבועות: ``::after`` מרחיב 6px לכל צד, והמרווח בין
+   הכפתורים 12px, כלומר 44 בין מרכזים, והשטחים נוגעים ואינם חופפים. הרווח בין הגוף לשורה הוא ה-``gap`` של
+   הכרטיס (6px), ולכן השטח המורחב מגיע עד הגוף ואינו מכסה קישור בשורה האחרונה שלו. הכפתור עצמו נשאר
+   32px בכוונה: ערכת הניגודיות הגבוהה כופה על כל ``button`` רקע שחור וגבול לבן, וכך היא מציירת כפתור, ולא
+   קופסה של 44. הצבעים ליטרליים, כמו כל החלונית (הפתק הוא משטח קשיח, :doc:`/webapp/theming_and_css`). */
+.sticky-thread-comment-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+}
+.sticky-thread-comment-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-inline-start: auto;
+}
+.sticky-thread-action {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #5b6885;
+  cursor: pointer;
+}
+.sticky-thread-action::after { content: ''; position: absolute; inset: -6px; }
+.sticky-thread-action svg { width: 17px; height: 17px; }
+/* הריחוף אינו חל בזמן חיווי ההעתקה: (0,3,0) שלו היה גובר על הכלל המשותף של החיווי (0,2,0), והעכבר — שעדיין
+   על הכפתור אחרי הלחיצה — היה מסתיר את הירוק (נמדד בכרומיום). */
+.sticky-thread-action:hover:not(:disabled, .is-copy-done, .is-copy-fail) { background: rgba(43, 63, 106, .06); }
+.sticky-thread-action:disabled { opacity: .4; cursor: not-allowed; }
+/* מעבר הצבע של חיווי ההעתקה, כמו ``.sticky-note-btn``. **שם המחלקה פעמיים:** ``[data-theme="dark"] *`` ב-
+   ``dark-mode.css`` נטען אחרי הקובץ הזה, באותה ספציפיות, ודורס ``transition`` של מחלקה אחת — וגם את הביטול
+   שלו לפחות תנועה (:doc:`/webapp/theming_and_css`, "מלכודת ספציפיות ב-transition"). */
+.sticky-thread-action.sticky-thread-action { transition: background-color .18s ease, color .18s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .sticky-thread-action.sticky-thread-action { transition: none; }
+}
+
+/* "· נערכה" — אחרי הזמן, באותו גוון עמום (הכרעת המשתמש). */
+.sticky-thread-edited {
+  flex: none;
+  font-size: 12px;
+  color: #5b6885;
+  white-space: nowrap;
+}
+
+/* "התגובה נמחקה" — כרטיס מקווקו בלי רקע, בלי כותב ובלי אייקונים. ``.is-deleted`` (0,2,0) גובר על הרקע של
+   ``.sticky-thread-comment``; אין לה ``data-author-tone``. */
+.sticky-thread-comment.is-deleted {
+  background: transparent;
+  border: 1.5px dashed rgba(43, 63, 106, .22);
+  padding: 9px 12px;
+  color: #5b6885;
+  font-size: 13.5px;
+  font-style: italic;
+}
+
+/* **תיבת העריכה** היא גם ``.sticky-thread-input`` (``_buildCommentEditor``), ולכן כל הכללים של תיבת הכתיבה
+   מול כללי הערכה על ``textarea`` חלים עליה מאותו מקום — הרקע, הגבול, ה-``outline`` ב-``:focus`` וההחרגה
+   של Rose Pine Dawn ב-``base.html``. כאן רק מה ששונה: גובה, והשורה שמתחתיה. הגובה הזה הוא היחיד שחל
+   על התיבה — הגבהים של תיבת הכתיבה יושבים על ``.sticky-thread-composer`` (בהמשך הקובץ, ושם גם למה). */
+.sticky-thread-editor { display: flex; flex-direction: column; gap: 6px; }
+.sticky-note .sticky-thread-edit-input { min-height: 96px; }
+.sticky-thread-editor-actions { display: flex; align-items: center; gap: 8px; }
+
+/* **הכפתורים שבתוך תגובה — ביטול ושמירה בעריכה, ביטול ומחיקה בשאלה — עם מגדיר, ולכן (0,3,0).** הכלל
+   ``.sticky-thread-body .sticky-thread-btn`` (0,2,0) שבהמשך הקובץ הופך כל כפתור בגוף החלונית לכפתור מתאר קטן
+   ("פתיחה מחדש", "נסו שוב"), והיה דורס אותם; בספציפיות שווה ההכרעה הייתה תלויה בסדר הכללים בקובץ. */
+.sticky-thread-comment .sticky-thread-btn:is(.is-primary, .is-ghost, .is-danger) {
+  align-self: auto;
+  height: 30px;
+  border: 0;
+  font-size: 13px;
+}
+.sticky-thread-comment .sticky-thread-btn.is-primary { padding: 0 14px; background: #2b3f6a; color: #fff; }
+.sticky-thread-comment .sticky-thread-btn.is-ghost { padding: 0 10px; background: transparent; color: #5b6885; }
+.sticky-thread-comment .sticky-thread-btn.is-danger { padding: 0 14px; background: #b42318; color: #fff; }
+
+/* שאלת "למחוק?" — במקום האייקונים, באותו צד. הרקע האדמדם והפינות הם מה שהמורף מגדיל מתוך הפח
+   (``_morphDeleteConfirm``): בלי רקע היו זזים רק הכפתורים. */
+.sticky-thread-confirm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+  padding: 2px;
+  padding-inline-start: 10px;
+  border-radius: 10px;
+  background: rgba(180, 35, 24, .08);
+}
+.sticky-thread-confirm-label { font-size: 13.5px; font-weight: 700; color: #24314f; }
+/* "ביטול" בשאלה — בדיו של החלונית ולא בגוון העמום של כפתור רפאים: על הרקע האדמדם מעל הכרטיס של CC
+   הגוון העמום נמדד 4.26:1 (``test_text_in_the_panel_is_readable``, 4.12.2026). (0,4,0) מול (0,3,0). */
+.sticky-thread-comment .sticky-thread-confirm .sticky-thread-btn.is-ghost { color: #24314f; }
+
 .sticky-thread-status { padding: 4px 2px; color: #5b6885; font-size: 13.5px; }
 .sticky-thread-status.is-error { color: #9b1c1c; }
 .sticky-thread-hint { padding: 0 2px; color: #5b6885; font-size: 13.5px; }
@@ -1391,7 +1500,6 @@
 .sticky-note .sticky-thread-input {
   box-sizing: border-box;
   width: 100%;
-  min-height: 64px;
   resize: vertical;
   margin: 0;
   border: 1px solid rgba(43, 63, 106, .20);
@@ -1404,8 +1512,15 @@
   line-height: 1.5;
   outline: none;
 }
-.sticky-note .sticky-thread-panel.is-narrow .sticky-thread-input { min-height: 56px; padding: 8px 10px; }
-.sticky-note .sticky-thread-panel[data-state="new"] .sticky-thread-input { min-height: 80px; }
+.sticky-note .sticky-thread-panel.is-narrow .sticky-thread-input { padding: 8px 10px; }
+/* **הגובה — לכל תיבה מקום אחד** (H7, "שתי נוסחאות לאותו מימד"). תיבת העריכה נושאת גם את
+   ``sticky-thread-input`` (``_buildCommentEditor``), ולכן גובה שיושב על המחלקה המשותפת חל גם עליה: עד
+   4.12.2026 ה-64 וה-56 שכאן גברו על ה-96 של ``.sticky-thread-edit-input``, בספציפיות שווה או גבוהה ומאוחר
+   יותר בקובץ, והיא לא קיבלה אותו אף פעם. הגבהים של תיבת הכתיבה חלים רק על תיבת הכתיבה, וכך הכלל של כל
+   תיבה הוא היחיד שקובע את הגובה שלה, בלי תלות בסדר (``test_each_box_gets_the_height_its_own_rule_declares``). */
+.sticky-note .sticky-thread-composer .sticky-thread-input { min-height: 64px; }
+.sticky-note .sticky-thread-panel.is-narrow .sticky-thread-composer .sticky-thread-input { min-height: 56px; }
+.sticky-note .sticky-thread-panel[data-state="new"] .sticky-thread-composer .sticky-thread-input { min-height: 80px; }
 .sticky-note .sticky-thread-input::placeholder { color: var(--note-ink-muted, #66739A); opacity: 1; }
 .sticky-note .sticky-thread-input:focus {
   border: 1.5px solid #2b3f6a;
@@ -1763,7 +1878,21 @@
 }
 [data-theme="high-contrast"] .sticky-note :is(.sticky-thread-meta, .sticky-thread-working-on, .sticky-thread-time,
   .sticky-thread-counter, .sticky-thread-hint, .sticky-thread-status, .sticky-thread-resolved-count,
-  .sticky-thread-chevron, .sticky-thread-menu-meta) { color: #fff; }
+  .sticky-thread-chevron, .sticky-thread-menu-meta, .sticky-thread-edited, .sticky-thread-confirm-label) { color: #fff; }
+/* "התגובה נמחקה" על הכרטיס השחור: הגבול נשאר מקווקו — זה מה שמבדיל אותה מתגובה — והטקסט לבן. */
+[data-theme="high-contrast"] .sticky-note .sticky-thread-comment.is-deleted { border-style: dashed; color: #fff; }
+[data-theme="high-contrast"] .sticky-note .sticky-thread-confirm { background: #000; border: 1px solid #fff; }
+/* **אייקון של תגובה בערכה הזו.** הערכה כופה על כל ``button`` רקע שחור, טקסט לבן וגבול לבן ב-``!important``
+   (0,1,1), ולכן גם כאן ההבדלים נאמרים בגבול ובצבע ב-``!important`` ספציפי יותר: כפתור מושבת נראה שם
+   כמו פעיל (כמו "שמור טיוטה", :ref:`sticky-notes-draft-notice`) — גבול מקווקו ודיו אפור-בהיר; וחיווי ההעתקה
+   נבלע ברקע השחור — גבול וקו בצהוב (הצלחה) או באדום בהיר (כשל), צבעי ההדגשה של הערכה. */
+[data-theme="high-contrast"] .sticky-note .sticky-thread-action:disabled {
+  border-style: dashed !important;
+  color: #d0d0d0 !important;
+  opacity: 1;
+}
+[data-theme="high-contrast"] .sticky-note .sticky-thread-action.is-copy-done { border-color: #ffff00 !important; color: #ffff00 !important; }
+[data-theme="high-contrast"] .sticky-note .sticky-thread-action.is-copy-fail { border-color: #ff8080 !important; color: #ff8080 !important; }
 [data-theme="high-contrast"] .sticky-note .sticky-thread-panel[data-state="resolved"] .sticky-thread-title { color: #fff; }
 [data-theme="high-contrast"] .sticky-note .sticky-thread-more-text { color: #ffff00; }
 [data-theme="high-contrast"] .sticky-note .sticky-thread-input::placeholder { color: #d0d0d0; }

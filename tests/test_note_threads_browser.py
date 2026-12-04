@@ -187,7 +187,7 @@ PANEL_JS = """(nid) => {
   const text = (sel) => { const el = q(sel); return el ? el.textContent : null; };
   const shown = (el) => !!el && !el.hidden && getComputedStyle(el).display !== 'none';
   const arrow = q(':scope > .sticky-thread-arrow');
-  const input = q('.sticky-thread-input');
+  const input = q('.sticky-thread-composer .sticky-thread-input');
   const ics = getComputedStyle(input);
   const dot = q('.sticky-thread-head .sticky-thread-dot');
   const dcs = getComputedStyle(dot);
@@ -205,7 +205,8 @@ PANEL_JS = """(nid) => {
     arrow: shown(arrow) ? rect(arrow) : null,
     status: text('.sticky-thread-status'), hint: text('.sticky-thread-hint'),
     bodyMaxHeight: getComputedStyle(body).maxHeight,
-    comments: [...p.querySelectorAll('.sticky-thread-comment')].map((c) => {
+    // "התגובה נמחקה" (``.is-deleted``) — בלי כותב, זמן וגוף; ``COMMENTS_JS`` מתאר אותה.
+    comments: [...p.querySelectorAll('.sticky-thread-comment:not(.is-deleted)')].map((c) => {
       const b = c.querySelector('.sticky-thread-comment-body');
       const av = c.querySelector('.sticky-thread-avatar');
       const work = c.querySelector('.sticky-thread-working-on');
@@ -214,8 +215,9 @@ PANEL_JS = """(nid) => {
               avatar: av.textContent, avatarBg: getComputedStyle(av).backgroundColor,
               author: c.querySelector('.sticky-thread-author').textContent,
               workingOn: work ? work.textContent : '', time: c.querySelector('.sticky-thread-time').textContent,
-              body: b.textContent, clamped: b.classList.contains('is-clamped'),
-              bodyHeight: b.getBoundingClientRect().height, lineHeight: parseFloat(getComputedStyle(b).lineHeight),
+              body: b ? b.textContent : null, clamped: !!b && b.classList.contains('is-clamped'),
+              bodyHeight: b ? b.getBoundingClientRect().height : null,
+              lineHeight: b ? parseFloat(getComputedStyle(b).lineHeight) : null,
               more: more ? more.textContent : null};
     }),
     resolvedLabel: text('.sticky-thread-resolved-label'), resolvedCount: text('.sticky-thread-resolved-count'),
@@ -258,6 +260,68 @@ HIT_JS = """([x, y]) => {
   return b ? b.dataset.threadId : (el ? (el.className || el.tagName) : null);
 }"""
 
+#: התגובות בחלונית הפתוחה, כפי שהן מצוירות: מי, האייקונים (מלבן, מושבת, שם), "הצגת הכול", שאלת
+#: "למחוק?" ותיבת העריכה — ``null`` כשאין חלונית.
+COMMENTS_JS = """(nid) => {
+  const rect = %s;
+  const p = document.querySelector(`.sticky-note[data-note-id="${nid}"] > [data-testid="thread-panel"]`);
+  if (!p) return null;
+  const text = (el) => (el ? el.textContent : null);
+  return [...p.querySelectorAll('.sticky-thread-comment')].map((c) => {
+    const body = c.querySelector('.sticky-thread-comment-body');
+    const foot = c.querySelector('.sticky-thread-comment-foot');
+    const more = c.querySelector('.sticky-thread-more-text');
+    const edited = c.querySelector('.sticky-thread-edited');
+    const confirm = c.querySelector('.sticky-thread-confirm');
+    const editor = c.querySelector('.sticky-thread-editor');
+    const input = editor && editor.querySelector('textarea');
+    return {
+      id: c.dataset.commentId, deleted: c.classList.contains('is-deleted'),
+      editing: c.classList.contains('is-editing'),
+      text: c.classList.contains('is-deleted') ? c.textContent : text(body),
+      edited: text(edited), editedTitle: edited ? edited.title : null,
+      actions: [...c.querySelectorAll('.sticky-thread-action')].map((b) => ({
+        action: b.dataset.action, label: b.getAttribute('aria-label'), title: b.title, disabled: b.disabled,
+        rect: rect(b), focused: document.activeElement === b,
+      })),
+      more: more ? {text: more.textContent, rect: rect(more), inFoot: !!foot && foot.contains(more)} : null,
+      body: body ? rect(body) : null, foot: foot ? rect(foot) : null,
+      confirm: confirm ? {label: text(confirm.querySelector('.sticky-thread-confirm-label')),
+                          buttons: [...confirm.querySelectorAll('button')].map((b) => [b.textContent, b.disabled]),
+                          focused: confirm.contains(document.activeElement) ? document.activeElement.textContent : null,
+                          rect: rect(confirm)} : null,
+      editor: editor ? {value: input.value, counter: text(editor.querySelector('.sticky-thread-counter')),
+                        buttons: [...editor.querySelectorAll('button')].map((b) => [b.textContent, b.disabled]),
+                        focused: document.activeElement === input,
+                        selection: [input.selectionStart, input.selectionEnd]} : null,
+    };
+  });
+}""" % _RECT
+
+#: מה נמצא בנקודה בתוך תגובה: ``<מזהה תגובה>:<פעולה>`` כשזה אייקון, ואחרת המחלקה או התג.
+#: מה המשתמש רואה בחלונית ברגע שבדיקה מוותרת — לאבחון בלבד (``_wait_doc``): האם החלונית פתוחה ועסוקה,
+#: הודעת השגיאה, האם שאלת "למחוק?" או תיבת עריכה פתוחות, ואיפה הפוקוס.
+PANEL_UI_JS = """(nid) => {
+  const p = document.querySelector(`.sticky-note[data-note-id="${nid}"] > [data-testid="thread-panel"]`);
+  if (!p) return {open: false};
+  const err = p.querySelector('[data-testid="thread-error"]');
+  const a = document.activeElement;
+  return {open: true, busy: p.classList.contains('is-busy'), error: err ? err.textContent : null,
+          confirm: !!p.querySelector('.sticky-thread-confirm'),
+          editing: !!p.querySelector('.sticky-thread-comment.is-editing'),
+          focus: a ? `${a.tagName}.${a.className}` : null};
+}"""
+
+
+ACTION_HIT_JS = """([x, y]) => {
+  const el = document.elementFromPoint(x, y);
+  const b = el && el.closest && el.closest('.sticky-thread-action');
+  if (b) return `${b.closest('.sticky-thread-comment').dataset.commentId}:${b.dataset.action}`;
+  if (!el) return null;
+  const owner = el.closest && el.closest('.sticky-thread-comment-body');
+  return owner ? 'body' : (typeof el.className === 'string' && el.className ? el.className : el.tagName);
+}"""
+
 
 class ThreadsPage:
     """עמוד אמיתי של המשתמש המחובר, עם רישום של כל שגיאת JS שבו."""
@@ -281,6 +345,17 @@ class ThreadsPage:
         # to load resource", שמסונן למטה — ולכן היא נספרת כאן, מהרשת עצמה.
         self.page.on("response", lambda r: self._errors.append(f"HTTP {r.status}: {r.url}")
                      if r.status >= 500 and urlsplit(r.url).hostname == "127.0.0.1" else None)
+        # **עקבת הכתיבות — לאבחון בלבד.** בדיקה שמחכה למסד אחרי לחיצה יודעת רק שהמסד לא הגיע למצב; העקבה
+        # אומרת אם הבקשה יצאה מהעמוד, ומה ענה השרת. ``test_deleting_asks_first_grows_from_the_trash_and_removes_what_the_server_removed``
+        # נכשל פעם אחת בריצה מקבילה מלאה (4.12.2026): המסד לא השתנה, ולוג השרת לא הראה אף ``DELETE``, ובשלוש-עשרה
+        # ריצות אחריו — גם מקבילות ותחת עומס — זה לא חזר, ולכן הסיבה לא נמצאה. מכאן שכשל כזה צריך להביא איתו את הראיה.
+        self.writes: list[str] = []
+        self.page.on("request", lambda r: self.writes.append(f"→ {r.method} {urlsplit(r.url).path}")
+                     if r.method != "GET" and urlsplit(r.url).hostname == "127.0.0.1" else None)
+        self.page.on("response", lambda r: self.writes.append(f"← {r.status} {r.request.method} {urlsplit(r.url).path}")
+                     if r.request.method != "GET" and urlsplit(r.url).hostname == "127.0.0.1" else None)
+        self.page.on("requestfailed", lambda r: self.writes.append(f"✗ {r.method} {urlsplit(r.url).path}: {r.failure}")
+                     if r.method != "GET" and urlsplit(r.url).hostname == "127.0.0.1" else None)
         # בקשות לכל מארח אחר נקטעות (גופנים, CDN) — כמו ב-``open_admin_page``. ``route`` של
         # בדיקה, כשיש, מחליט על השאר; הראוט שנרשם אחרון מנצח (``stub_profiler_api``).
         self.page.route("**/*", route or self._local_only)
@@ -306,7 +381,12 @@ class ThreadsPage:
         text = msg.text
         if text.startswith("Failed to load resource"):
             return
-        if text.startswith("Refused to load") and "'http://127.0.0.1" not in text:
+        # שני הנוסחים של אותו דיווח: "Refused to load …" בכרומיום הישן, ו-"Loading the script '…' violates the
+        # following Content Security Policy directive" בחדש (נמדד בכרומיום של הסביבה הזו ב-4.12.2026: הבדיקה
+        # ``test_repo_browser_surface`` נכשלה עליו גם על הקוד שלפני השינוי). בשניהם הכתובת שנחסמה בתוך המחרוזת.
+        csp_block = text.startswith("Refused to load") or (
+            text.startswith("Loading the ") and "violates the following Content Security Policy" in text)
+        if csp_block and "'http://127.0.0.1" not in text:
             return
         self._errors.append(f"console.error: {text}")
 
@@ -378,7 +458,37 @@ class ThreadsPage:
             "button", name=name, exact=True)
 
     def panel_input(self, nid):
-        return self.note(nid).locator(':scope > [data-testid="thread-panel"] .sticky-thread-input')
+        # **תיבת הכתיבה — ולא כל ``.sticky-thread-input``:** גם תיבת העריכה של תגובה נושאת את המחלקה הזו
+        # (``_buildCommentEditor``), כדי שכללי הערכה על ``textarea`` יחולו עליה מאותו מקום.
+        return self.note(nid).locator(':scope > [data-testid="thread-panel"] .sticky-thread-composer .sticky-thread-input')
+
+    def comments(self, nid):
+        return self.page.evaluate(COMMENTS_JS, nid)
+
+    def action_hit(self, x, y):
+        return self.page.evaluate(ACTION_HIT_JS, [x, y])
+
+    def comment(self, nid, comment_id):
+        return self.note(nid).locator(
+            f':scope > [data-testid="thread-panel"] .sticky-thread-comment[data-comment-id="{comment_id}"]')
+
+    def comment_action(self, nid, comment_id, action):
+        return self.comment(nid, comment_id).locator(f'.sticky-thread-action[data-action="{action}"]')
+
+    def editor_input(self, nid):
+        return self.note(nid).locator(':scope > [data-testid="thread-panel"] .sticky-thread-edit-input')
+
+    def wait_comments(self, nid, check, what):
+        """התגובות בחלונית, כשהן כבר במצב ש-``check`` מאשר (פונקציית פייתון על הפלט של ``COMMENTS_JS``)."""
+        deadline = time.monotonic() + WAIT_S
+        while True:
+            seen = self.comments(nid)
+            if seen is not None and check(seen):
+                self.settle()
+                return self.comments(nid)
+            if time.monotonic() > deadline:
+                raise AssertionError(f"החלונית לא הגיעה למצב תוך {WAIT_S} שניות: {what} — נצפה: {seen!r}")
+            time.sleep(0.05)
 
     def js_errors(self):
         return list(self._errors)
@@ -439,8 +549,11 @@ def _doc(db, tid):
     return db[nt.NOTE_THREADS_COLLECTION].find_one({"_id": ObjectId(tid)})
 
 
-def _wait_doc(db, tid, check, what):
-    """השרשור במסד, כשהוא כבר במצב ש-``check`` מאשר — המסד הוא מה שנבדק, לא התשובה."""
+def _wait_doc(db, tid, check, what, tp=None, nid=None):
+    """השרשור במסד, כשהוא כבר במצב ש-``check`` מאשר — המסד הוא מה שנבדק, לא התשובה.
+
+    עם ``tp`` ו-``nid``, כשל מביא איתו גם את עקבת הכתיבות של העמוד (``ThreadsPage.writes``) ואת מצב החלונית
+    — האם הבקשה יצאה, מה השרת ענה, ומה המשתמש רואה עכשיו."""
     deadline = time.monotonic() + WAIT_S
     while True:
         doc = _doc(db, tid)
@@ -449,7 +562,11 @@ def _wait_doc(db, tid, check, what):
         if time.monotonic() > deadline:
             seen = None if doc is None else {k: doc.get(k) for k in
                                              ("status", "comment_count", "last_author_kind", "resolved_by")}
-            raise AssertionError(f"המסד לא הגיע למצב תוך {WAIT_S} שניות: {what} — נצפה: {seen!r}")
+            trail = ""
+            if tp is not None and nid is not None:
+                ui = tp.page.evaluate(PANEL_UI_JS, nid)
+                trail = f" — כתיבות מהעמוד: {tp.writes[-8:]!r} — החלונית: {ui!r}"
+            raise AssertionError(f"המסד לא הגיע למצב תוך {WAIT_S} שניות: {what} — נצפה: {seen!r}{trail}")
         time.sleep(0.1)
 
 
@@ -1269,8 +1386,18 @@ CONTRAST_JS = """(nid) => {
         check(`${tone} ${sel}`, c.querySelector(sel));
       }
     }
-    const input = p.querySelector('.sticky-thread-input');
+    const input = p.querySelector('.sticky-thread-composer .sticky-thread-input');
     if (!input.value) check('placeholder', input, getComputedStyle(input, '::placeholder').color);
+    // עריכה ומחיקה של תגובה: "נערכה", "התגובה נמחקה", "למחוק?" וכפתוריה, ותיבת העריכה — והאייקונים, כטקסט.
+    for (const sel of ['.sticky-thread-edited', '.sticky-thread-confirm-label', '.sticky-thread-confirm-cancel',
+                       '.sticky-thread-confirm-delete', '.sticky-thread-edit-cancel', '.sticky-thread-edit-save']) {
+      check(sel, p.querySelector(sel));
+    }
+    check('deleted', p.querySelector('.sticky-thread-comment.is-deleted'));
+    check('edit-counter', p.querySelector('.sticky-thread-editor .sticky-thread-counter'));
+    for (const b of p.querySelectorAll('.sticky-thread-action:not(:disabled)')) {
+      check(`action ${b.dataset.action} on ${b.closest('.sticky-thread-comment').dataset.authorTone}`, b);
+    }
   }
   const menu = note.querySelector(':scope > .sticky-thread-menu');
   if (menu) {
@@ -1291,13 +1418,29 @@ def test_text_in_the_panel_is_readable(wired_mongo, admin_live_server, chromium_
         t1 = _thread(db, nid, (USER, "שאלה", 30), (CC, "תשובה", 29), (CLAUDE, "סקירה", 28), (GEMINI, "נגישות", 27),
                      (CURSOR, "עוד", 26), (NAMELESS, "ועוד", 25))
         t2 = _thread(db, nid, (USER, "א", 24), resolved_by=(CC, 23))
-        for k in range(4):                                    # שישה שרשורים בפתק של 260 — שניים ב-"+N"
-            _thread(db, nid, (USER, f"שרשור {k + 3}", 20 - k))
+        later = [_thread(db, nid, (USER, f"שרשור {k + 3}", 20 - k)) for k in range(4)]  # שישה בפתק של 260 — שניים ב-"+N"
+        coll = db[nt.NOTE_THREADS_COLLECTION]
+        mine = _comment_ids(db, t1)[0]
+        assert nt.edit_comment(coll, user_id=USER_ID, note_id=nid, thread_id=t1, comment_id=mine, body="שאלה, ערוכה")["ok"]
+        assert nt.delete_comment(coll, user_id=USER_ID, note_id=nid, thread_id=later[0],
+                                 comment_id=_comment_ids(db, later[0])[0])["ok"]       # "התגובה נמחקה"
         tp.goto(f"/boards/{board}")
         tp.wait_bubbles(nid, 5)
         measured = []
         tp.bubble(nid, t1).click()
         tp.wait_panel(nid, "open", 6)
+        measured += tp.page.evaluate(CONTRAST_JS, nid)
+        theirs = _comment_ids(db, t1)[1]
+        tp.comment_action(nid, theirs, "delete").click()             # "למחוק?" על הכרטיס של CC
+        tp.wait_comments(nid, lambda cs: cs[1]["confirm"] is not None, "השאלה")
+        measured += tp.page.evaluate(CONTRAST_JS, nid)
+        tp.page.keyboard.press("Escape")
+        tp.comment_action(nid, mine, "edit").click()                 # תיבת העריכה על הכרטיס של המשתמש
+        tp.wait_comments(nid, lambda cs: cs[0]["editor"] is not None, "העריכה")
+        measured += tp.page.evaluate(CONTRAST_JS, nid)
+        tp.comment(nid, mine).get_by_role("button", name="ביטול", exact=True).click()
+        tp.bubble(nid, later[0]).click()
+        tp.wait_comments(nid, lambda cs: len(cs) == 1 and cs[0]["deleted"], '"התגובה נמחקה"')
         measured += tp.page.evaluate(CONTRAST_JS, nid)
         tp.bubble(nid, t2).click()
         tp.wait_panel(nid, "resolved", 0)
@@ -1308,10 +1451,625 @@ def test_text_in_the_panel_is_readable(wired_mongo, admin_live_server, chromium_
         measured += tp.page.evaluate(CONTRAST_JS, nid)
     names = {name for name, _ in measured}
     for expected in ("placeholder", ".sticky-thread-counter", ".sticky-thread-resolved-count",
-                     "user .sticky-thread-time", "agent .sticky-thread-time", "sticky-thread-menu-meta"):
+                     "user .sticky-thread-time", "agent .sticky-thread-time", "sticky-thread-menu-meta",
+                     ".sticky-thread-edited", ".sticky-thread-confirm-label", ".sticky-thread-confirm-cancel",
+                     ".sticky-thread-confirm-delete", ".sticky-thread-edit-cancel", ".sticky-thread-edit-save",
+                     "deleted", "edit-counter", "action edit on user", "action copy on cc", "action delete on agent"):
         assert expected in names, (expected, sorted(names))
     low = [(name, value) for name, value in measured if value < 4.5]
     assert low == [], f"טקסט מתחת ל-4.5:1: {low}"
+
+
+# --- עריכה, העתקה ומחיקה של תגובה -----------------------------------------------------------
+#
+# הכפתורים והמצבים — ``_buildCommentActions``, ``_startCommentEdit``, ``_askDeleteComment`` ב-``sticky-notes.js``.
+# ההכרעות של המשתמש: האייקונים גלויים תמיד, בתחתית התגובה בצד הסוף, ובסדר עריכה · העתקה · מחיקה מימין
+# לשמאל; עריכה רק לתגובה שלו; "· נערכה" אחרי הזמן; "התגובה נמחקה" במקום התגובה היחידה, ו-0 בבועה.
+
+
+def _comment_ids(db, tid):
+    return [c["id"] for c in _doc(db, tid)["comments"]]
+
+
+def test_comment_actions_follow_who_wrote_and_have_44_hit_areas_without_overlap(
+        wired_mongo, admin_live_server, chromium_executable):
+    """תגובה של המשתמש: עריכה · העתקה · מחיקה, מימין לשמאל; תגובה של סוכן: העתקה · מחיקה — **באותו מקום**
+    כמו אצל המשתמש, כי העיפרון הוא הפנימי. כל כפתור 32×32, ושטח הלחיצה 44×44 בלי חפיפה בין שכנים, ולא
+    על השורה האחרונה של הגוף. "הצגת הכול" יושב באותה שורה, בצד ההתחלה."""
+    db = wired_mongo.get_db()
+    # **עמוד גבוה, כדי שהתגובות ייכנסו בלי גלילה:** כרטיס שמתחת לקצה הגלוי של הרשימה מוסתר מתחת לתיבת הכתיבה,
+    # וגלילה יזומה אליו מזיזה גם את הלוח ואת החלונית — ואז המלבנים שנמדדו אינם המלבנים שנבדקים.
+    with threads_page(admin_live_server, chromium_executable, db, viewport={"width": 1280, "height": 1100}) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=420, y=240, w=380, h=240)
+        tid = _thread(db, nid, (USER, "שאלה [עם קישור](https://example.com)", 30), (CC, LONG_TEXT, 20))
+        mine, theirs = _comment_ids(db, tid)
+        tp.goto(f"/boards/{board}")
+        tp.wait_bubbles(nid, 1)
+        tp.bubble(nid, tid).click()
+        tp.wait_panel(nid, "open", 2)
+        comments = tp.wait_comments(nid, lambda cs: cs[1]["more"] is not None, '"הצגת הכול" בתגובה הארוכה')
+        user_c, agent_c = comments
+        assert tp.note(nid).locator(".sticky-thread-body").evaluate("(b) => b.scrollHeight <= b.clientHeight + 1"), \
+            "בקרה: הרשימה אינה נגללת, ולכן כל שורות האייקונים גלויות"
+
+        assert [a["action"] for a in user_c["actions"]] == ["edit", "copy", "delete"]
+        assert [a["label"] for a in user_c["actions"]] == ["עריכת התגובה", "העתקת התגובה", "מחיקת התגובה"]
+        assert [a["action"] for a in agent_c["actions"]] == ["copy", "delete"], "אין עיפרון בתגובה של סוכן"
+        lefts = [a["rect"]["left"] for a in user_c["actions"]]
+        assert lefts == sorted(lefts, reverse=True), "מימין לשמאל: עריכה, העתקה, מחיקה"
+        for a, b in zip(user_c["actions"][1:], agent_c["actions"]):
+            assert _near(a["rect"]["left"], b["rect"]["left"]), "העתקה ומחיקה באותו מקום בשתי התגובות"
+        for a in user_c["actions"] + agent_c["actions"]:
+            assert _near(a["rect"]["width"], 32) and _near(a["rect"]["height"], 32), a
+        assert agent_c["more"]["inFoot"] and agent_c["more"]["rect"]["right"] > agent_c["actions"][0]["rect"]["right"], \
+            '"הצגת הכול" בשורה של האייקונים, בצד ההתחלה (מימין)'
+
+        # שטח לחיצה: 44×44 סביב המרכז, ונוגע בשכן בלי לחפוף. בדיקת הפגיעה של כרומיום מעגלת לפיקסלים
+        # שלמים, ולכן הנקודות קצת בתוך הגבול, וגבול בין שכנים בחצי פיקסל (כמו בבועות).
+        for c in (user_c, agent_c):
+            for a in c["actions"]:
+                cx = _center_x(a["rect"])
+                cy = (a["rect"]["top"] + a["rect"]["bottom"]) / 2
+                for dx in (-20.5, 20.5):
+                    for dy in (-20.5, 20.5):
+                        assert tp.action_hit(cx + dx, cy + dy) == f"{c['id']}:{a['action']}", (
+                            f"{a['action']} ({dx}, {dy}): button {a['rect']['top']:.1f}-{a['rect']['bottom']:.1f}, "
+                            f"foot {c['foot']['top']:.1f}-{c['foot']['bottom']:.1f}, body bottom {c['body']['bottom']:.1f}")
+            for a, b in zip(c["actions"], c["actions"][1:]):
+                boundary = a["rect"]["left"] - 6                       # 12px בין הכפתורים: 6 לכל צד
+                mid = (a["rect"]["top"] + a["rect"]["bottom"]) / 2
+                assert tp.action_hit(boundary + 0.5, mid) == f"{c['id']}:{a['action']}"
+                assert tp.action_hit(boundary - 0.5, mid) == f"{c['id']}:{b['action']}"
+        # השורה האחרונה של הגוף אינה בשטח הלחיצה של האייקון שמתחתיה.
+        copy = user_c["actions"][1]
+        assert tp.action_hit(_center_x(copy["rect"]), user_c["body"]["bottom"] - 1.5) == "body"
+        _assert_clean(tp)
+
+
+#: מראה של אייקון ושל תיבת העריכה, כפי שהם מצוירים.
+ACTION_STYLE_JS = """([nid, cid]) => {
+  const c = document.querySelector(`.sticky-note[data-note-id="${nid}"] .sticky-thread-comment[data-comment-id="${cid}"]`);
+  const style = (el) => { if (!el) return null; const cs = getComputedStyle(el); const r = el.getBoundingClientRect();
+    return {bg: cs.backgroundColor, color: cs.color, border: `${cs.borderTopStyle} ${cs.borderTopWidth} ${cs.borderTopColor}`,
+            outline: cs.outlineStyle, shadow: cs.boxShadow, width: r.width, height: r.height}; };
+  const ed = document.querySelector(`.sticky-note[data-note-id="${nid}"] .sticky-thread-edit-input`);
+  return {copy: style(c && c.querySelector('[data-action="copy"]')), edit: style(c && c.querySelector('[data-action="edit"]')),
+          editor: ed && ed.isConnected ? Object.assign(style(ed), {focused: document.activeElement === ed}) : null};
+}"""
+
+
+@pytest.mark.parametrize("theme", ["dark", "rose-pine-dawn", "high-contrast"])
+def test_comment_actions_and_the_editor_in_other_themes(theme, wired_mongo, admin_live_server, chromium_executable):
+    """בערכה כהה וב-Rose Pine Dawn החלונית נשארת "נייר": האייקונים בגוון העמום, ותיבת העריכה — שנושאת גם את
+    ``sticky-thread-input`` — מקבלת את הכללים של תיבת הכתיבה ולא את כללי הערכה על ``textarea``. בניגודיות
+    גבוהה הכפתורים מצטרפים לערכה (שחור, גבול לבן), עיפרון מושבת מקווקו, וחיווי ההעתקה צהוב."""
+    db = wired_mongo.get_db()
+    db.users.update_one({"user_id": USER_ID}, {"$set": {"ui_prefs.theme": theme}}, upsert=True)
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        tp.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=admin_live_server.base_url)
+        board = _board(tp)
+        nid = _board_note(tp, board, x=420, y=240, w=380, h=240)
+        tid = _thread(db, nid, (USER, "ראשונה", 30), (USER, "שנייה", 20))
+        first, second = _comment_ids(db, tid)
+        tp.goto(f"/boards/{board}")
+        tp.wait_bubbles(nid, 1)
+        tp.bubble(nid, tid).click()
+        tp.wait_panel(nid, "open", 2)
+        tp.comment_action(nid, first, "edit").click()
+        tp.wait_comments(nid, lambda cs: cs[0]["editor"] is not None and cs[1]["actions"][0]["disabled"],
+                         "עריכה בראשונה — העיפרון של השנייה מושבת")
+        seen = tp.page.evaluate(ACTION_STYLE_JS, [nid, second])
+        editor = seen["editor"]
+        assert editor["focused"]
+        if theme == "high-contrast":
+            assert (seen["copy"]["bg"], seen["copy"]["border"]) == ("rgb(0, 0, 0)", "solid 2px rgb(255, 255, 255)")
+            assert _near(seen["copy"]["width"], 32) and _near(seen["copy"]["height"], 32), "כפתור, ולא קופסה של 44"
+            assert seen["edit"]["border"] == "dashed 2px rgb(255, 255, 255)" and seen["edit"]["color"] == "rgb(208, 208, 208)"
+            assert (editor["bg"], editor["color"]) == ("rgb(0, 0, 0)", "rgb(255, 255, 255)")
+            tp.comment_action(nid, second, "copy").click()
+            poll(tp.page, f"""() => {{ const b = document.querySelector('.sticky-thread-comment[data-comment-id="{second}"] '
+                    + '[data-action="copy"]'); return {{ok: getComputedStyle(b).borderTopColor === 'rgb(255, 255, 0)'}}; }}""",
+                 "חיווי ההעתקה בגבול צהוב")
+        else:
+            assert seen["copy"]["color"] == MUTED and seen["copy"]["bg"] == "rgba(0, 0, 0, 0)"
+            assert (editor["bg"], editor["color"], editor["outline"]) == ("rgb(255, 255, 255)", INK, "none"), editor
+            assert editor["border"].startswith("solid ") and editor["border"].endswith("rgb(43, 63, 106)"), editor
+            assert editor["shadow"] == "rgba(43, 63, 106, 0.12) 0px 0px 0px 3px"
+        _assert_clean(tp)
+
+
+def test_copy_copies_the_markdown_source_and_flashes_like_the_note_copy(
+        wired_mongo, admin_live_server, chromium_executable):
+    """העתקה מעתיקה את הטקסט המקורי — ה-Markdown כפי שנשמר — ולא את התצוגה המעוצבת, והכפתור מקבל את
+    החיווי של כפתור ההעתקה של הפתק (``is-copy-done``, אותו כלל CSS)."""
+    db = wired_mongo.get_db()
+    source = "**מודגש** ו-`קוד` ו-[קישור](https://example.com)\n- פריט"
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        tp.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=admin_live_server.base_url)
+        board = _board(tp)
+        nid = _board_note(tp, board, x=420, y=240, w=380, h=240)
+        tid = _thread(db, nid, (CC, source, 10))
+        (cid,) = _comment_ids(db, tid)
+        tp.goto(f"/boards/{board}")
+        tp.wait_bubbles(nid, 1)
+        tp.bubble(nid, tid).click()
+        tp.wait_panel(nid, "open", 1)
+        rendered = tp.comments(nid)[0]["text"]
+        assert "**" not in rendered, "בקרה: התצוגה מעוצבת, ולכן שונה מהמקור"
+
+        tp.comment_action(nid, cid, "copy").click()
+
+        # העכבר נשאר על הכפתור אחרי הלחיצה — והירוק נראה גם כך (הריחוף אינו חל בזמן החיווי). הרקע נבדק
+        # כשהמעבר (``transition``, ‏0.18 שניות) נגמר: #d1fae5, כמו ⧉ של הפתק.
+        poll(tp.page, f"""() => {{ const b = document.querySelector('.sticky-thread-comment[data-comment-id="{cid}"]'
+                + ' [data-action="copy"]'); const bg = b && getComputedStyle(b).backgroundColor;
+                return {{ok: !!b && b.classList.contains('is-copy-done') && bg === 'rgb(209, 250, 229)', bg}}; }}""",
+             "חיווי הצלחה ירוק על כפתור ההעתקה")
+        assert tp.page.evaluate("() => navigator.clipboard.readText()") == source
+        _assert_clean(tp)
+
+
+def test_editing_in_place_saves_marks_edited_and_moves_nothing(wired_mongo, admin_live_server, chromium_executable):
+    """העיפרון הופך את הטקסט לתיבה בתוך התגובה עצמה, עם המונה והתקרה של תגובה חדשה. "שמירה" כותבת למסד,
+    ומה שמוצג הוא מה שנשמר, עם "· נערכה" אחרי הזמן. **עריכה אינה פעילות:** סדר הבועות, "מחכה לך",
+    ``last_at`` ו-``last_author_kind`` לא זזים."""
+    db = wired_mongo.get_db()
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=420, y=240, w=380, h=240)
+        t1 = _thread(db, nid, (USER, "שאלה **מודגשת**", 30), (CC, "תשובה", 20))
+        t2 = _thread(db, nid, (USER, "שרשור אחר", 10))
+        mine, _theirs = _comment_ids(db, t1)
+        before = _doc(db, t1)
+        tp.goto(f"/boards/{board}")
+        row = tp.wait_bubbles(nid, 2)
+        tp.bubble(nid, t1).click()
+        tp.wait_panel(nid, "open", 2)
+
+        tp.comment_action(nid, mine, "edit").click()
+
+        comments = tp.wait_comments(nid, lambda cs: cs[0]["editor"] is not None, "תיבת העריכה בתגובה הראשונה")
+        editor = comments[0]["editor"]
+        assert comments[0]["editing"] and comments[0]["actions"] == [], "בעריכה התיבה מחליפה את האייקונים"
+        assert editor["value"] == "שאלה **מודגשת**" and editor["focused"]
+        assert editor["counter"] == f"{len('שאלה **מודגשת**')} / {COMMENT_CAP:,}"
+        assert editor["buttons"] == [["ביטול", False], ["שמירה", False]]
+        tp.page.keyboard.press("Control+A")
+        tp.page.keyboard.type("שאלה מתוקנת 🙂")
+        assert tp.comments(nid)[0]["editor"]["counter"] == f"{len('שאלה מתוקנת 🙂')} / {COMMENT_CAP:,}", \
+            "המונה סופר נקודות קוד — אימוג'י הוא תו אחד"
+        tp.comment(nid, mine).get_by_role("button", name="שמירה", exact=True).click()
+
+        doc = _wait_doc(db, t1, lambda d: d["comments"][0]["body"] == "שאלה מתוקנת 🙂", "הגוף הערוך במסד", tp, nid)
+        assert doc["comments"][0]["edited_at"] is not None
+        assert (doc["last_at"], doc["last_author_kind"], doc["status"]) == (
+            before["last_at"], before["last_author_kind"], before["status"])
+        comments = tp.wait_comments(nid, lambda cs: cs[0]["editor"] is None, "יציאה מהעריכה")
+        assert comments[0]["text"] == "שאלה מתוקנת 🙂" and comments[0]["edited"] == "· נערכה"
+        assert comments[0]["editedTitle"].startswith("נערכה"), comments[0]["editedTitle"]
+        assert [a["focused"] for a in comments[0]["actions"]] == [True, False, False], "הפוקוס חוזר לעיפרון"
+        after = tp.bubbles(nid)
+        assert [s["id"] for s in after["slots"]] == [t1, t2] == [s["id"] for s in row["slots"]]
+        assert after["slots"][0]["waiting"] is not None, "עדיין מחכה לך — העריכה אינה תגובה חדשה"
+        assert after["slots"][0]["text"] == "2"
+        _assert_clean(tp)
+
+
+def test_an_edit_survives_a_rerender_and_closing_the_panel(wired_mongo, admin_live_server, chromium_executable):
+    """**מצב העריכה והטקסט חיים מחוץ ל-DOM.** רשימת התגובות נבנית מחדש בכל עדכון — כאן תשובה שנשלחה
+    מתיבת הכתיבה וחוזרת מהשרת בזמן שעורכים — והתיבה נשארת עם מה שהוקלד, עם הפוקוס ומיקום הסמן. סגירה
+    ופתיחה מחדש מחזירות את העריכה מהטיוטה; "ביטול" מוחק אותה."""
+    db = wired_mongo.get_db()
+    held = []
+
+    def route(r):
+        if urlsplit(r.request.url).hostname != "127.0.0.1":
+            r.abort()
+        elif r.request.method == "POST" and r.request.url.endswith("/comments"):
+            held.append(r)                       # התשובה מתיבת הכתיבה מחכה עד שהבדיקה משחררת אותה
+        else:
+            r.continue_()
+
+    with threads_page(admin_live_server, chromium_executable, db, route=route) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=420, y=240, w=380, h=240)
+        tid = _thread(db, nid, (USER, "טקסט מקורי", 30), (CC, "תשובה", 20))
+        mine, _theirs = _comment_ids(db, tid)
+        tp.goto(f"/boards/{board}")
+        tp.wait_bubbles(nid, 1)
+        tp.bubble(nid, tid).click()
+        tp.wait_panel(nid, "open", 2)
+        tp.panel_input(nid).fill("תשובה מהתיבה")
+        tp.panel_button(nid, "שליחה").click()
+        deadline = time.monotonic() + WAIT_S
+        while not held and time.monotonic() < deadline:
+            tp.page.wait_for_timeout(20)
+        assert held, "התשובה לא נשלחה"
+
+        tp.comment_action(nid, mine, "edit").click()
+        tp.wait_comments(nid, lambda cs: cs[0]["editor"] is not None and cs[0]["editor"]["focused"], "עריכה")
+        tp.page.keyboard.type(" — נוסף")
+        tp.page.keyboard.press("ArrowLeft")
+        tp.page.keyboard.press("ArrowLeft")
+        typed = tp.comments(nid)[0]["editor"]
+        assert typed["value"] == "טקסט מקורי — נוסף"
+        held.pop().continue_()                  # התשובה חוזרת — והחלונית נבנית מחדש
+
+        comments = tp.wait_comments(nid, lambda cs: len(cs) == 3, "התשובה שנשלחה מוצגת")
+        editor = comments[0]["editor"]
+        assert editor is not None, "העריכה לא נעלמה ברינדור"
+        assert (editor["value"], editor["focused"], editor["selection"]) == (
+            "טקסט מקורי — נוסף", True, typed["selection"]), editor
+
+        tp.panel_button(nid, "סגירת השרשור").click()
+        poll(tp.page, f"""() => ({{ok: !document.querySelector('.sticky-note[data-note-id="{nid}"] > '
+                + '[data-testid="thread-panel"]')}})""", "החלונית נסגרה")
+        tp.bubble(nid, tid).click()
+        comments = tp.wait_comments(nid, lambda cs: len(cs) == 3 and cs[0]["editor"] is not None,
+                                    "העריכה חוזרת מהטיוטה בפתיחה מחדש")
+        assert comments[0]["editor"]["value"] == "טקסט מקורי — נוסף"
+        assert _doc(db, tid)["comments"][0]["body"] == "טקסט מקורי", "שום דבר לא נשמר בלי שמירה"
+
+        tp.comment(nid, mine).get_by_role("button", name="ביטול", exact=True).click()
+        comments = tp.wait_comments(nid, lambda cs: cs[0]["editor"] is None, "ביטול")
+        assert comments[0]["text"] == "טקסט מקורי" and comments[0]["edited"] is None
+        tp.panel_button(nid, "סגירת השרשור").click()
+        tp.bubble(nid, tid).click()
+        comments = tp.wait_comments(nid, lambda cs: len(cs) == 3, "פתיחה אחרי ביטול")
+        assert comments[0]["editor"] is None, "אחרי ביטול אין טיוטה שחוזרת"
+        _assert_clean(tp)
+
+
+def test_deleting_asks_first_grows_from_the_trash_and_removes_what_the_server_removed(
+        wired_mongo, admin_live_server, chromium_executable):
+    """הפח מחליף את האייקונים בשאלה "למחוק?" — שצומחת מתוך הפח (``AnimUtils.morphFromRect``, ``morph-tooltip``),
+    והפוקוס עובר ל"ביטול". Escape ו"ביטול" מחזירים את האייקונים ולא כותבים כלום. "מחיקה" של תגובת סוכן מורידה
+    אותה מהמסד ומהחלונית, והשרשור כבר אינו מחכה לך. ובלי תנועה למי שביקש פחות תנועה."""
+    db = wired_mongo.get_db()
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=420, y=240, w=380, h=240)
+        tid = _thread(db, nid, (USER, "שלי", 30), (CC, "של סוכן", 20), (CC, "עוד של סוכן", 10))
+        mine, theirs, last = _comment_ids(db, tid)
+        tp.goto(f"/boards/{board}")
+        tp.wait_bubbles(nid, 1)
+        tp.bubble(nid, tid).click()
+        tp.wait_panel(nid, "open", 3)
+        tp.page.evaluate("""() => { const AU = window.AnimUtils; const orig = AU.morphFromRect; window.__morphs = [];
+            AU.morphFromRect = (el, from, r, t) => { const a = orig(el, from, r, t);
+              window.__morphs.push({cls: el.className, from: {left: from.left, top: from.top, width: from.width},
+                                    timing: t, animated: !!a}); return a; }; }""")
+        trash = tp.comments(nid)[1]["actions"][1]
+        assert trash["action"] == "delete"
+
+        tp.comment_action(nid, theirs, "delete").click()
+
+        comments = tp.wait_comments(nid, lambda cs: cs[1]["confirm"] is not None, 'השאלה "למחוק?"')
+        assert comments[1]["actions"] == [] and comments[1]["confirm"]["label"] == "למחוק?"
+        assert comments[1]["confirm"]["buttons"] == [["ביטול", False], ["מחיקה", False]]
+        assert comments[1]["confirm"]["focused"] == "ביטול", "הפוקוס על הבחירה הבטוחה"
+        morphs = tp.page.evaluate("() => window.__morphs")
+        assert len(morphs) == 1 and morphs[0]["cls"] == "sticky-thread-confirm" and morphs[0]["animated"], morphs
+        assert _near(morphs[0]["from"]["left"], trash["rect"]["left"]) and _near(morphs[0]["from"]["width"], 32)
+        assert morphs[0]["timing"] == tp.page.evaluate("() => window.AnimUtils.MOTION.commentConfirm")
+
+        tp.page.keyboard.press("Escape")
+        comments = tp.wait_comments(nid, lambda cs: cs[1]["confirm"] is None, "Escape מבטל")
+        assert tp.panel(nid)["open"], "Escape בשאלה אינו סוגר את החלונית"
+        assert [a["focused"] for a in comments[1]["actions"]] == [False, True], "הפוקוס חוזר לפח"
+        tp.comment_action(nid, theirs, "delete").click()
+        tp.comment(nid, theirs).get_by_role("button", name="ביטול", exact=True).click()
+        tp.wait_comments(nid, lambda cs: cs[1]["confirm"] is None, '"ביטול"')
+        assert _comment_ids(db, tid) == [mine, theirs, last], "שום דבר לא נמחק"
+
+        tp.comment_action(nid, last, "delete").click()
+        tp.comment(nid, last).get_by_role("button", name="מחיקה", exact=True).click()
+        _wait_doc(db, tid, lambda d: [c["id"] for c in d["comments"]] == [mine, theirs], "התגובה האחרונה נמחקה", tp, nid)
+        comments = tp.wait_comments(nid, lambda cs: len(cs) == 2, "התגובה ירדה מהחלונית")
+        assert [c["id"] for c in comments] == [mine, theirs]
+        row = tp.wait_bubbles(nid, 1)
+        assert row["slots"][0]["text"] == "2" and row["slots"][0]["waiting"] is not None
+
+        tp.page.emulate_media(reduced_motion="reduce")
+        tp.comment_action(nid, theirs, "delete").click()
+        tp.wait_comments(nid, lambda cs: cs[1]["confirm"] is not None, "שאלה בלי תנועה")
+        assert tp.page.evaluate("() => window.__morphs.at(-1).animated") is False
+        tp.comment(nid, theirs).get_by_role("button", name="מחיקה", exact=True).click()
+        _wait_doc(db, tid, lambda d: [c["id"] for c in d["comments"]] == [mine], "גם התגובה של הסוכן נמחקה", tp, nid)
+        row = tp.wait_bubbles(nid, 1)
+        poll(tp.page, f"""() => {{ const w = document.querySelector('.sticky-note[data-note-id="{nid}"] .sticky-thread-waiting');
+                return {{ok: !w}}; }}""", 'בלי "מחכה לך" — התגובה של המשתמש אחרונה')
+        _assert_clean(tp)
+
+
+def test_deleting_the_only_comment_leaves_deleted_and_the_bubble_shows_zero(
+        wired_mongo, admin_live_server, chromium_executable):
+    """התגובה היחידה ← "התגובה נמחקה", בלי כותב ובלי אייקונים. השרשור נשאר במספרו, הבועה מציגה 0 (הכרעת
+    המשתמש), ונקודת "מחכה לך" יורדת — שרשור כזה אינו מחכה לאף אחד."""
+    db = wired_mongo.get_db()
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=420, y=240, w=380, h=240)
+        t1 = _thread(db, nid, (USER, "שרשור ראשון", 40))
+        t2 = _thread(db, nid, (CC, "שאלה של סוכן", 30))
+        (only,) = _comment_ids(db, t2)
+        tp.goto(f"/boards/{board}")
+        row = tp.wait_bubbles(nid, 2)
+        assert row["slots"][1]["waiting"] is not None and row["slots"][1]["text"] == "1"
+        tp.bubble(nid, t2).click()
+        tp.wait_panel(nid, "open", 1)
+
+        tp.comment_action(nid, only, "delete").click()
+        tp.comment(nid, only).get_by_role("button", name="מחיקה", exact=True).click()
+
+        doc = _wait_doc(db, t2, lambda d: nt.is_deleted_comment(d["comments"][0]), '"התגובה נמחקה" במסד', tp, nid)
+        assert doc["comments"][0].keys() == {"id", "created_at", "deleted_at"}
+        comments = tp.wait_comments(nid, lambda cs: cs[0]["deleted"], '"התגובה נמחקה" בחלונית')
+        assert comments == [dict(comments[0], text="התגובה נמחקה", actions=[], confirm=None, editor=None)]
+        assert tp.panel(nid)["meta"] == "· 0 תגובות"
+        row = tp.wait_bubbles(nid, 2)
+        assert [s["id"] for s in row["slots"]] == [t1, t2], "המספרים לא זזו"
+        assert row["slots"][1]["text"] == "0" and row["slots"][1]["waiting"] is None
+        assert row["slots"][1]["label"] == "שרשור 2 · 0 תגובות"
+        tp.goto(f"/boards/{board}")                                   # מה שהשרת שולח ברשימת הפתקים
+        row = tp.wait_bubbles(nid, 2)
+        assert row["slots"][1]["text"] == "0" and row["slots"][1]["waiting"] is None
+        _assert_clean(tp)
+
+
+def test_editing_in_a_resolved_thread_keeps_it_resolved(wired_mongo, admin_live_server, chromium_executable):
+    db = wired_mongo.get_db()
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=420, y=240, w=380, h=240)
+        tid = _thread(db, nid, (USER, "לפני", 30), resolved_by=(USER, 20))
+        (mine,) = _comment_ids(db, tid)
+        tp.goto(f"/boards/{board}")
+        tp.wait_bubbles(nid, 1)
+        tp.bubble(nid, tid).click()
+        tp.wait_panel(nid, "resolved", 0)
+        tp.note(nid).locator(".sticky-thread-resolved-row").click()
+        tp.comment_action(nid, mine, "edit").click()
+        tp.page.keyboard.press("Control+A")
+        tp.page.keyboard.type("אחרי")
+        tp.comment(nid, mine).get_by_role("button", name="שמירה", exact=True).click()
+
+        doc = _wait_doc(db, tid, lambda d: d["comments"][0]["body"] == "אחרי", "הגוף הערוך במסד", tp, nid)
+        assert doc["status"] == "resolved" and doc["resolved_by"] is not None
+        assert tp.wait_panel(nid, "resolved")["state"] == "resolved"
+        _assert_clean(tp)
+
+
+def test_asking_to_delete_keeps_a_long_thread_where_it_was(wired_mongo, admin_live_server, chromium_executable):
+    """רשימת התגובות נבנית מאפס בכל רינדור, ו"למחוק?" של התגובה האחרונה חייב להישאר בעין. **זו שמירה על
+    התנהגות, ולא בדיקה של תיקון:** הניקוי והבנייה ב-``_renderThreadPanel`` קורים באותה משימה בלי מדידה ביניהם,
+    ולכן הדפדפן אינו מאפס את הגלילה — נמדד ב-4.12.2026: הבדיקה עוברת גם כשמסירים שחזור יזום של ``scrollTop``.
+    מדידה שתתווסף בין הניקוי לבנייה תקפיץ את הרשימה לראש, וכאן זה ייתפס."""
+    db = wired_mongo.get_db()
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=420, y=240, w=380, h=240)
+        tid = _thread(db, nid, *[(USER if i % 2 else CC, f"תגובה מספר {i}\n" * 3, 60 - i) for i in range(10)])
+        last = _comment_ids(db, tid)[-1]
+        tp.goto(f"/boards/{board}")
+        tp.wait_bubbles(nid, 1)
+        tp.bubble(nid, tid).click()
+        tp.wait_panel(nid, "open", 10)
+        body = tp.note(nid).locator(".sticky-thread-body")
+        scrolled = body.evaluate("(b) => { b.scrollTop = b.scrollHeight; return b.scrollTop; }")
+        assert scrolled > 200, "בקרה: הרשימה באמת נגללת"
+
+        tp.comment_action(nid, last, "delete").click()
+
+        tp.wait_comments(nid, lambda cs: cs[-1]["confirm"] is not None, 'השאלה "למחוק?" על האחרונה')
+        assert abs(body.evaluate("(b) => b.scrollTop") - scrolled) <= 1
+        box = body.evaluate("(b) => { const r = b.getBoundingClientRect(); return {top: r.top, bottom: r.bottom}; }")
+        confirm = tp.comments(nid)[-1]["confirm"]["rect"]
+        assert box["top"] <= confirm["top"] and confirm["bottom"] <= box["bottom"] + 1, (box, confirm)
+        _assert_clean(tp)
+
+
+def test_an_edit_of_a_comment_deleted_elsewhere_moves_the_text_to_the_reply_box(
+        wired_mongo, admin_live_server, chromium_executable):
+    """התגובה נמחקה (מלשונית אחרת) בזמן שעורכים אותה: "שמירה" מקבלת ``comment_not_found``, ההודעה מוצגת,
+    השרשור נטען מחדש — ומה שהוקלד עובר לתיבת התשובה (הכרעת המשתמש), ולא נעלם עם התגובה."""
+    db = wired_mongo.get_db()
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=420, y=240, w=380, h=240)
+        tid = _thread(db, nid, (USER, "תגובה שתימחק", 30), (CC, "נשארת", 20))
+        mine, _theirs = _comment_ids(db, tid)
+        tp.goto(f"/boards/{board}")
+        tp.wait_bubbles(nid, 1)
+        tp.bubble(nid, tid).click()
+        tp.wait_panel(nid, "open", 2)
+        tp.comment_action(nid, mine, "edit").click()
+        tp.page.keyboard.press("Control+A")
+        tp.page.keyboard.type("טיוטה חשובה")
+        assert nt.delete_comment(db[nt.NOTE_THREADS_COLLECTION], user_id=USER_ID, note_id=nid, thread_id=tid,
+                                 comment_id=mine)["removed"] is True
+
+        tp.comment(nid, mine).get_by_role("button", name="שמירה", exact=True).click()
+
+        comments = tp.wait_comments(nid, lambda cs: len(cs) == 1, "השרשור נטען מחדש בלי התגובה")
+        assert comments[0]["text"] == "נשארת" and all(c["editor"] is None for c in comments)
+        panel = tp.panel(nid)
+        assert panel["error"] == "התגובה הזו כבר לא קיימת."
+        assert panel["input"]["value"] == "טיוטה חשובה"
+        _assert_clean(tp)
+
+
+def test_after_a_delete_and_an_answer_elsewhere_a_write_shows_the_thread_as_stored(
+        wired_mongo, admin_live_server, chromium_executable):
+    """**אותו מספר תגובות אינו אותן תגובות** (ממצא של Codex ב-PR #3769). החלונית נטענה עם [שלי, של סוכן].
+    מחוץ לחלונית — לשונית אחרת מוחקת את תגובת הסוכן, וסוכן עונה תגובה חדשה: שוב שתיים. ואז המשתמש עורך את
+    שלו. כשההתאמה הייתה לפי מספר התגובות, התשובה נראתה תואמת, והחלונית הציגה את התגובה שנמחקה ולא את
+    החדשה. לפי הגרסה — היא עלתה בשלוש ולא באחת — והשרשור נטען מהמסד. ואותו דבר אחרי תשובה מתיבת הכתיבה,
+    המסלול השני של ההתאמה (``_sendThreadAction``)."""
+    db = wired_mongo.get_db()
+    coll = db[nt.NOTE_THREADS_COLLECTION]
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=420, y=240, w=380, h=240)
+        tid = _thread(db, nid, (USER, "שלי", 30), (CC, "של סוכן", 20))
+        mine, theirs = _comment_ids(db, tid)
+        tp.goto(f"/boards/{board}")
+        tp.wait_bubbles(nid, 1)
+        tp.bubble(nid, tid).click()
+        tp.wait_panel(nid, "open", 2)
+
+        assert nt.delete_comment(coll, user_id=USER_ID, note_id=nid, thread_id=tid, comment_id=theirs)["removed"]
+        fresh = nt.add_comment(coll, user_id=USER_ID, note_id=nid, thread_id=tid, author=CC, body="חדשה של סוכן")
+        assert [c["text"] for c in tp.comments(nid)] == ["שלי", "של סוכן"], "בקרה: החלונית עוד לא יודעת"
+
+        tp.comment_action(nid, mine, "edit").click()
+        tp.wait_comments(nid, lambda cs: cs[0]["editor"] is not None, "תיבת העריכה")
+        tp.page.keyboard.press("Control+A")
+        tp.page.keyboard.type("שלי, מתוקנת")
+        tp.comment(nid, mine).get_by_role("button", name="שמירה", exact=True).click()
+
+        _wait_doc(db, tid, lambda d: d["comments"][0]["body"] == "שלי, מתוקנת", "העריכה במסד", tp, nid)
+        comments = tp.wait_comments(nid, lambda cs: [c["id"] for c in cs] == [mine, fresh["comment_id"]],
+                                    "השרשור כפי שבמסד — בלי התגובה שנמחקה, עם החדשה")
+        assert [c["text"] for c in comments] == ["שלי, מתוקנת", "חדשה של סוכן"]
+
+        # המסלול השני: שוב מחיקה ותגובה חדשה מחוץ לחלונית — שוב שתיים — ואז "שליחה" מתיבת הכתיבה.
+        assert nt.delete_comment(coll, user_id=USER_ID, note_id=nid, thread_id=tid,
+                                 comment_id=fresh["comment_id"])["removed"]
+        newer = nt.add_comment(coll, user_id=USER_ID, note_id=nid, thread_id=tid, author=CC, body="ועוד אחת")
+        tp.panel_input(nid).fill("התשובה שלי")
+        tp.panel_button(nid, "שליחה").click()
+
+        doc = _wait_doc(db, tid, lambda d: d["comments"][-1].get("body") == "התשובה שלי", "התשובה במסד", tp, nid)
+        stored_ids = [c["id"] for c in doc["comments"]]
+        assert stored_ids[:2] == [mine, newer["comment_id"]]
+        comments = tp.wait_comments(nid, lambda cs: [c["id"] for c in cs] == stored_ids, "השרשור כפי שבמסד")
+        assert [c["text"] for c in comments] == ["שלי, מתוקנת", "ועוד אחת", "התשובה שלי"]
+        _assert_clean(tp)
+
+
+def test_text_moved_to_the_reply_box_while_a_reply_is_sent_survives_its_success(
+        wired_mongo, admin_live_server, chromium_executable):
+    """**רק מה שנשלח יורד מתיבת הכתיבה** (ממצא בסקירה של PR #3769). התיבה נעולה למשתמש בזמן שליחה, אבל לא
+    לקוד: כאן תשובה באוויר, ובינתיים נשמרת עריכה של תגובה שנמחקה בלשונית אחרת — ``comment_not_found``,
+    השרשור נטען מחדש, ומה שהוקלד בעריכה עובר לתיבה ולטיוטה (``_resumeCommentUi``). עד 4.12.2026 הצלחת
+    התשובה רוקנה את התיבה ואת הטיוטה כולן, והטקסט של העריכה — שהועבר לשם כדי לא להיעלם — נעלם. עכשיו
+    נשאר בדיוק מה שלא נשלח: בתיבה, ובטיוטה (סגירה ופתיחה של החלונית מחזירות אותו)."""
+    db = wired_mongo.get_db()
+    held = []
+
+    def route(r):
+        if urlsplit(r.request.url).hostname != "127.0.0.1":
+            r.abort()
+        elif r.request.method == "POST" and r.request.url.endswith("/comments"):
+            held.append(r)                       # התשובה מחכה עד שהבדיקה משחררת אותה
+        else:
+            r.continue_()
+
+    with threads_page(admin_live_server, chromium_executable, db, route=route) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=420, y=240, w=380, h=260)
+        tid = _thread(db, nid, (USER, "תגובה שתימחק", 30), (CC, "תשובה של סוכן", 20))
+        mine, _theirs = _comment_ids(db, tid)
+        tp.goto(f"/boards/{board}")
+        tp.wait_bubbles(nid, 1)
+        tp.bubble(nid, tid).click()
+        tp.wait_panel(nid, "open", 2)
+        tp.comment_action(nid, mine, "edit").click()
+        tp.wait_comments(nid, lambda cs: cs[0]["editor"] is not None, "תיבת העריכה")
+        tp.page.keyboard.press("Control+A")
+        tp.page.keyboard.type("טיוטת עריכה")
+        tp.panel_input(nid).fill("תשובה ראשונה")
+        assert nt.delete_comment(db[nt.NOTE_THREADS_COLLECTION], user_id=USER_ID, note_id=nid, thread_id=tid,
+                                 comment_id=mine)["removed"] is True
+        tp.panel_button(nid, "שליחה").click()
+        deadline = time.monotonic() + WAIT_S
+        while not held and time.monotonic() < deadline:
+            tp.page.wait_for_timeout(20)
+        assert held, "התשובה לא נשלחה"
+
+        tp.comment(nid, mine).get_by_role("button", name="שמירה", exact=True).click()
+        poll(tp.page, f"""() => {{
+            const box = document.querySelector('.sticky-note[data-note-id="{nid}"] .sticky-thread-composer textarea');
+            return {{ok: !!box && box.value.includes('טיוטת עריכה'), value: box && box.value}};
+        }}""", "טקסט העריכה הועבר לתיבה בזמן שהתשובה באוויר")
+        assert tp.panel(nid)["input"]["value"] == "תשובה ראשונה\n\nטיוטת עריכה", "בקרה: התיבה קיבלה את הטקסט"
+        held.pop().continue_()
+
+        doc = _wait_doc(db, tid, lambda d: d["comments"][-1].get("body") == "תשובה ראשונה", "התשובה במסד", tp, nid)
+        assert [c.get("body") for c in doc["comments"]] == ["תשובה של סוכן", "תשובה ראשונה"]
+        tp.wait_comments(nid, lambda cs: [c["text"] for c in cs] == ["תשובה של סוכן", "תשובה ראשונה"],
+                         "התשובה מוצגת")
+        assert tp.panel(nid)["input"]["value"] == "טיוטת עריכה", "רק מה שנשלח ירד"
+
+        tp.panel_button(nid, "סגירת השרשור").click()
+        poll(tp.page, f"""() => ({{ok: !document.querySelector('.sticky-note[data-note-id="{nid}"] > '
+                + '[data-testid="thread-panel"]')}})""", "החלונית נסגרה")
+        tp.bubble(nid, tid).click()
+        tp.wait_comments(nid, lambda cs: len(cs) == 2, "השרשור נפתח שוב")
+        assert tp.panel(nid)["input"]["value"] == "טיוטת עריכה", "הטיוטה שמרה את מה שלא נשלח"
+        _assert_clean(tp)
+
+
+#: הגובה המינימלי המחושב של שתי התיבות בחלונית, מול מה **שהוצהר** בכלל של כל אחת (CSSOM, לפי הסלקטור).
+#: ``null`` לכלל שלא נמצא — כך גם כלל שנמחק או ששמו השתנה נכשל כאן, ולא עובר בשקט.
+BOX_HEIGHTS_JS = """(nid) => {
+  const declared = (selector) => {
+    for (const sheet of document.styleSheets) {
+      let rules;
+      try { rules = sheet.cssRules; } catch (e) { continue; }
+      for (const rule of rules) {
+        if (rule.selectorText === selector && rule.style.minHeight) return rule.style.minHeight;
+      }
+    }
+    return null;
+  };
+  const p = document.querySelector(`.sticky-note[data-note-id="${nid}"] > [data-testid="thread-panel"]`);
+  const editor = p && p.querySelector('.sticky-thread-edit-input');
+  const composer = p && p.querySelector('.sticky-thread-composer .sticky-thread-input');
+  const narrow = !!p && p.classList.contains('is-narrow');
+  return {
+    narrow,
+    editor: editor ? getComputedStyle(editor).minHeight : null,
+    editorDeclared: declared('.sticky-note .sticky-thread-edit-input'),
+    composer: composer ? getComputedStyle(composer).minHeight : null,
+    composerDeclared: declared(narrow
+      ? '.sticky-note .sticky-thread-panel.is-narrow .sticky-thread-composer .sticky-thread-input'
+      : '.sticky-note .sticky-thread-composer .sticky-thread-input'),
+  };
+}"""
+
+
+@pytest.mark.parametrize("width,narrow", [(380, False), (260, True)], ids=["wide", "narrow"])
+def test_each_box_gets_the_height_its_own_rule_declares(wired_mongo, admin_live_server, chromium_executable,
+                                                        width, narrow):
+    """**לכל תיבה מקום אחד שקובע את הגובה שלה** (H7, "שתי נוסחאות לאותו מימד"). תיבת העריכה נושאת גם את
+    ``sticky-thread-input``, בשביל הרקע, הגבול והפוקוס של תיבת הכתיבה. עד 4.12.2026 הגבהים של תיבת הכתיבה
+    (64, ו-56 בחלונית צרה) ישבו על המחלקה המשותפת, בספציפיות שווה או גבוהה מזו של תיבת העריכה ומאוחר יותר
+    בקובץ — ולכן ה-96 שהוצהר לתיבת העריכה לא חל אף פעם: היא קיבלה 64 בחלונית רחבה ו-56 בצרה (נמדד כאן,
+    על הקוד שלפני התיקון). עכשיו הגבהים של תיבת הכתיבה חלים רק עליה."""
+    db = wired_mongo.get_db()
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=420, y=240, w=width, h=260)
+        tid = _thread(db, nid, (USER, "שלי", 30), (CC, "של סוכן", 20))
+        mine, _theirs = _comment_ids(db, tid)
+        tp.goto(f"/boards/{board}")
+        tp.wait_bubbles(nid, 1)
+        tp.bubble(nid, tid).click()
+        tp.wait_panel(nid, "open", 2)
+        tp.comment_action(nid, mine, "edit").click()
+        tp.wait_comments(nid, lambda cs: cs[0]["editor"] is not None, "תיבת העריכה")
+
+        heights = tp.page.evaluate(BOX_HEIGHTS_JS, nid)
+
+        assert heights["narrow"] is narrow, heights
+        assert heights["editorDeclared"] and heights["composerDeclared"], heights
+        assert heights["editor"] == heights["editorDeclared"], f"תיבת העריכה: {heights}"
+        assert heights["composer"] == heights["composerDeclared"], f"תיבת הכתיבה: {heights}"
+        assert heights["editor"] != heights["composer"], heights
+        _assert_clean(tp)
 
 
 # --- Markdown בתגובות ------------------------------------------------------------------

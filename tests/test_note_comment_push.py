@@ -184,6 +184,41 @@ def test_nothing_to_open_is_closed_without_sending(sender, db, what):
     assert (event["needs_push"], event.get("skipped_reason")) == (False, "incomplete_event"), event
 
 
+@pytest.mark.parametrize("left_behind", [True, False])
+def test_a_comment_deleted_before_sending_is_closed_without_sending(sender, db, left_behind):
+    """תגובת סוכן שהמשתמש מחק אחרי שהאירוע נרשם ולפני שנשלח: אין התראה. כשהיא הייתה היחידה בשרשור
+    במקומה עומדת "התגובה נמחקה" **עם אותו מזהה** (``nt.delete_comment``), ולכן השולח מוצא אותה לפי המזהה —
+    ובלי גוף וכותב היא נסגרת כ-``incomplete_event``, ולא נשלחת התראה עם גוף ריק. כשבשרשור יש עוד תגובה,
+    התגובה יורדת לגמרי ואינה נמצאת."""
+    note, thread_id, comment_id = _comment_event(db)
+    coll = db[nt.NOTE_THREADS_COLLECTION]
+    if not left_behind:
+        assert nt.add_comment(coll, user_id=USER, note_id=note, thread_id=thread_id,
+                              author=nt.user_author(), body="תודה")["ok"]
+    res = nt.delete_comment(coll, user_id=USER, note_id=note, thread_id=thread_id, comment_id=comment_id)
+    assert res["ok"] and res["removed"] is (not left_behind), res
+
+    assert sender.run() == []
+    [event] = sender.events()
+    assert (event["needs_push"], event.get("skipped_reason")) == (False, "incomplete_event"), event
+
+
+def test_a_placeholder_is_never_notified_even_with_an_author_and_a_body():
+    """**ההגנה המפורשת נבדקת לבדה.** היום "התגובה נמחקה" ממילא בלי כותב ובלי גוף, ולכן גם הבדיקות שאחריה
+    בבונה היו מסננות אותה (הבדיקה שמעל עוברת גם בלי ``nt.is_deleted_comment``). כאן היא נבנית עם שניהם —
+    כך שינוי עתידי בצורה שלה לא יפתח התראה עם גוף ריק או ישן. בלי מסד: הבונה מקבל את מה שנקרא כמילונים."""
+    import webapp.push_api as push_api
+
+    note, thread, comment = "a" * 24, "b" * 24, "c" * 24
+    event = {"note_id": note, "thread_id": thread, "comment_id": comment}
+    alive = {"note_id": note, "author": _agent(), "body": "גוף"}
+    build = lambda c: push_api._build_note_comment_payload(  # noqa: E731
+        event, note_titles={note: "פתק"}, comments={(thread, comment): c})
+
+    assert build(alive) is not None, "בקרה: תגובה חיה באותה צורה כן מתריעה"
+    assert build({**alive, "deleted_at": T0}) is None
+
+
 def test_one_batch_reads_notes_and_comments_once_not_per_event(sender, db):
     """R8: שלושה אירועים במנה — שאילתה אחת לשמות הפתקים ואחת לתגובות, ולא קריאה לכל אירוע."""
     for minutes in range(3):

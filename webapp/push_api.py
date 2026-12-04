@@ -1568,9 +1568,9 @@ def _build_note_comment_payload(
     לכאן כמילונים.
 
     ``None`` — ואז האירוע נסגר כ-``incomplete_event`` ולא נשלח — כשאין מה לפתוח: מזהה פגום,
-    פתק שנמחק (או שאינו של המשתמש), תגובה שאינה בשרשור או ששייכת לפתק אחר, או תגובה
-    שאינה של סוכן (רק תגובת סוכן מתריעה; ה-MCP אוכף את זה ברישום, וכאן זה נבדק שוב מול
-    מה שבמסד).
+    פתק שנמחק (או שאינו של המשתמש), תגובה שאינה בשרשור או ששייכת לפתק אחר, תגובה שנמחקה
+    ובמקומה "התגובה נמחקה" (``nt.is_deleted_comment``), או תגובה שאינה של סוכן (רק תגובת
+    סוכן מתריעה; ה-MCP אוכף את זה ברישום, וכאן זה נבדק שוב מול מה שבמסד).
 
     **הטקסט עובר ניקוי סודות לפני הקיצור** (K13): ההתראה מוצגת גם במסך הנעילה, וה-Service
     Worker מדווח את תחילת הגוף הגולמי ל-``/api/push/sw-report``. ניקוי אחרי קיצור היה מפספס
@@ -1586,6 +1586,12 @@ def _build_note_comment_payload(
         return None
     comment = comments.get((thread_id, comment_id))
     if not isinstance(comment, dict) or comment.get("note_id") != note_id:
+        return None
+    # **תגובה שנמחקה אחרי שהאירוע נרשם אינה מתריעה.** תגובה שירדה מהשרשור כבר אינה ב-``comments``
+    # (למעלה). אבל כשהיא הייתה היחידה בשרשור, במקומה עומדת "התגובה נמחקה" — עם **אותו מזהה**, בלי
+    # גוף ובלי כותב (``nt.delete_comment``) — ולכן היא נמצאת לפי המזהה, ונבדקת כאן במפורש, ולא רק
+    # דרך הכותב או הגוף החסרים.
+    if nt.is_deleted_comment(comment):
         return None
     author = comment.get("author")
     if not isinstance(author, dict) or author.get("kind") != nt.AUTHOR_AGENT:

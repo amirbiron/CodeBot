@@ -303,6 +303,21 @@
     ['rect', { width: '18', height: '18', x: '3', y: '3', rx: '2' }],
     ['path', { d: 'm16 10-4 4-4-4' }],
   ];
+  //: שני האייקונים של תגובה בשרשור שאינם העתקה (``_buildCommentActions``) — עריכה ומחיקה. הועתקו מילה במילה
+  //: מאותה גרסה של Lucide, 1.73.0: ``icons/pencil.svg`` ו-``icons/trash.svg`` (בגרסה הזו ``trash-2`` הוא כינוי
+  //: מיושן של ``trash``, לפי ``icons/trash.json``). ההעתקה היא ``COPY_ICON_SHAPES``, אותו אייקון של בלוק קוד:
+  //: אותה פעולה, ולכן אותה צורה.
+  const PENCIL_ICON_SHAPES = [
+    ['path', { d: 'M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z' }],
+    ['path', { d: 'm15 5 4 4' }],
+  ];
+  const TRASH_ICON_SHAPES = [
+    ['path', { d: 'M10 11v6' }],
+    ['path', { d: 'M14 11v6' }],
+    ['path', { d: 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6' }],
+    ['path', { d: 'M3 6h18' }],
+    ['path', { d: 'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2' }],
+  ];
 
   //: ``buildFabIcon`` מצייר צורות מלאות עם ``fill`` משלהן. האייקונים המקווקווים (הצורות שלמעלה) נבנים ב-
   //: ``buildStrokeIcon`` של המנוע — אותה פונקציה שגם התצוגה של פתק בתוך Claude בונה בה את האייקונים שלה.
@@ -5493,6 +5508,9 @@
           list: list || [],
           unavailable: false,
           drafts: new Map(),   // 'new' או מזהה שרשור ← טקסט שטרם נשלח
+          // מזהה שרשור ← ``{commentId, text}``: עריכה של תגובה שטרם נשמרה. כמו ``drafts`` היא נשארת
+          // כשהחלונית נסגרת, וחוזרת כשהשרשור נפתח שוב (``_resumeCommentUi``). עריכה אחת לכל שרשור.
+          editDrafts: new Map(),
           open: null,          // החלונית הפתוחה — ראו ``_openThread``
           menuOpen: false,     // רשימת "+N"
           hidden: [],          // השרשורים שבתוך "+N", מהפריסה האחרונה
@@ -5531,12 +5549,20 @@
         return out;
       }
 
-      /** תגובה מהשרת (``_comment_out``) ← צורה בטוחה לתצוגה, או ``null``. */
+      /**
+       * תגובה מהשרת (``_comment_out``) ← צורה בטוחה לתצוגה, או ``null``.
+       *
+       * ``authorKind`` — מי כתב: ``'user'``, ``'agent'``, או ריק ל"התגובה נמחקה". רק תגובה של
+       * ``'user'`` מקבלת עיפרון; השרת אוכף את זה בעצמו (``comment_not_editable``). ``deleted`` רק כשהשרת
+       * אמר ``true`` במפורש — ערך אחר אינו "נמחקה" (U3).
+       */
       _commentFromServer(raw){
         if (!raw || typeof raw !== 'object') return null;
         const str = (v) => (typeof v === 'string' ? v : '');
+        const kind = str(raw.author_kind);
         return {
           id: str(raw.id),
+          authorKind: (kind === 'user' || kind === 'agent') ? kind : '',
           label: str(raw.author_label),
           initials: str(raw.author_initials),
           // הגוון נקבע בשרת (``_author_tone``), ולכן אין כאן רשימה שנייה שלו: ערך שאין
@@ -5545,12 +5571,16 @@
           workingOn: str(raw.working_on),
           body: str(raw.body),
           createdAt: str(raw.created_at),
+          editedAt: str(raw.edited_at),
+          deleted: raw.deleted === true,
         };
       }
 
       /**
        * מצב שרשור מהשרת (``_thread_state_out``, ועם ``comments`` בקריאת שרשור) ← צורה
        * בטוחה, או ``null``. ``comments`` הוא ``null`` כשהתשובה לא נשאה תגובות (כתיבה).
+       * ``revision`` הוא מספר שלם אי-שלילי, או ``null`` כשהשרת לא שלח כזה — ואז שום כתיבה אינה
+       * נחשבת "היחידה מאז" (``_nextRevision``), והשרשור נטען מחדש.
        */
       _threadStateFromServer(raw){
         const rows = this._threadsFromServer([raw]);
@@ -5558,10 +5588,27 @@
         const t = rows[0];
         t.resolvedBy = typeof raw.resolved_by_label === 'string' ? raw.resolved_by_label : '';
         t.resolvedAt = typeof raw.resolved_at === 'string' ? raw.resolved_at : '';
+        t.revision = Number.isInteger(raw.revision) && raw.revision >= 0 ? raw.revision : null;
         t.comments = Array.isArray(raw.comments)
           ? raw.comments.map((c) => this._commentFromServer(c)).filter(Boolean)
           : null;
         return t;
+      }
+
+      /**
+       * הגרסה שהשרשור הגיע אליה **אם הכתיבה שלנו הייתה היחידה** מאז ש-``thread`` נקרא — או ``null``
+       * כשאין גרסה ידועה. בשרת כל כתיבה מוסיפה אחת לגרסה (``nt.thread_revision``), ולכן גרסה אחרת
+       * בתשובה פירושה שמישהו נוסף כתב בינתיים — לשונית אחרת או סוכן — ומה שמוצג ועוד השינוי שלנו
+       * אינם המצב. מספר התגובות אינו תחליף: מחיקה ותשובה מקבילות משאירות אותו כמו שהיה, ועריכה אינה
+       * משנה אותו בכלל. שרשור חדש מתחיל מאפס, ולכן היצירה שלו היא גרסה 1.
+       *
+       * ``thread`` נקרא **ברגע שהתשובה מגיעה**, ולא כשהבקשה יצאה — אותו ``open.thread`` שממנו נבנית
+       * הרשימה שתוצג. טעינה שהסתיימה בזמן ההמתנה כבר יכולה לכלול את הכתיבה שלנו, ואז הגרסה שלה ועוד
+       * אחת אינה הגרסה בתשובה, והשרשור נטען שוב — במקום שהתגובה שלנו תוצג פעמיים.
+       */
+      _nextRevision(thread, creating){
+        if (creating) return 1;
+        return thread && Number.isInteger(thread.revision) ? thread.revision + 1 : null;
       }
 
       /** רשימת הפתקים חזרה בלי תקצירים (``threads_unavailable``): לא "אין", אלא "לא נטענו". */
@@ -5974,6 +6021,10 @@
         st.open = {
           id: String(threadId), isNew: false, phase: 'loading', thread: null,
           error: '', busy: false, request: null, expanded: new Set(), resolvedOpen: false,
+          // עריכה ומחיקה של תגובה — **המצב כאן ולא ב-DOM**, כמו ``expanded``: רשימת התגובות נבנית מאפס
+          // בכל רינדור. ``editing`` — ``{commentId}`` של התגובה שבעריכה; ``confirmDelete`` — ``{commentId,
+          // morphFrom, morphRadius}`` כששאלת "למחוק?" פתוחה; ``commentBusy`` — מזהה התגובה שבקשה עליה באוויר.
+          editing: null, confirmDelete: null, commentBusy: null,
         };
         this._raiseToFront(el);
         this._renderThreadRow(el);
@@ -6000,6 +6051,7 @@
         st.open = {
           id: null, isNew: true, phase: 'ready', thread: null,
           error: '', busy: false, request: null, expanded: new Set(), resolvedOpen: false,
+          editing: null, confirmDelete: null, commentBusy: null,
         };
         this._raiseToFront(el);
         this._renderThreadRow(el);
@@ -6098,25 +6150,34 @@
       /**
        * הודעה למשתמש על בקשה שנכשלה — בעברית, בלי פרטים טכניים (H5). קודי השרת הם
        * של ``note_threads.py`` (דרך ``_THREAD_ERROR_STATUS``), ו-``max`` מגיע מהתשובה.
+       * ``action`` — ``'edit'`` או ``'delete'`` כשהבקשה היא עריכה או מחיקה של תגובה: שם ההודעה
+       * הכללית מדברת על הפעולה הזו, ולא על שליחה או טעינה.
        */
-      _threadErrorMessage(res, sending){
+      _threadErrorMessage(res, sending, action){
         const data = (res && res.data) || {};
         const code = typeof data.error === 'string' ? data.error : '';
         const max = Number.isInteger(data.max) ? formatCount(data.max) : '';
         switch (code) {
-          case 'empty_body': return 'אי אפשר לשלוח תגובה ריקה.';
+          case 'empty_body': return action === 'edit' ? 'אי אפשר לשמור תגובה ריקה.' : 'אי אפשר לשלוח תגובה ריקה.';
           case 'body_too_long': return max ? `התגובה ארוכה מ-${max} תווים.` : 'התגובה ארוכה מהמותר.';
           case 'thread_full': return 'השרשור הגיע למספר התגובות המרבי — אפשר לפתוח שרשור חדש.';
-          case 'thread_too_long': return 'השרשור ארוך מדי — אפשר לפתוח שרשור חדש.';
+          case 'thread_too_long':
+            return action === 'edit' ? 'השרשור הגיע לגודל המרבי — אפשר לקצר את העריכה.'
+              : 'השרשור ארוך מדי — אפשר לפתוח שרשור חדש.';
           case 'already_resolved': return 'השרשור כבר נסגר בינתיים.';
           case 'not_resolved': return 'השרשור כבר פתוח.';
           case 'conflict': return 'השרשור השתנה בזמן השליחה — נסו שוב.';
           case 'thread_not_found': case 'invalid_thread_id': return 'השרשור הזה כבר לא קיים.';
+          case 'comment_not_found': case 'invalid_comment_id': return 'התגובה הזו כבר לא קיימת.';
+          case 'comment_not_editable': return 'אפשר לערוך רק תגובות שכתבת.';
           case 'note_not_found': case 'invalid_note_id': return 'הפתק כבר לא קיים.';
           default: break;
         }
         if (res && res.status === 401) return 'החיבור פג — יש לרענן את העמוד ולהתחבר שוב.';
         if (res && res.status === 429) return 'יותר מדי פעולות ברצף — נסו שוב בעוד רגע.';
+        if (action === 'delete') {
+          return (res && res.status === 0) ? 'המחיקה לא הגיעה לשרת — נסו שוב.' : 'המחיקה נכשלה — נסו שוב.';
+        }
         if (res && res.status === 0) {
           return sending ? 'השליחה לא הגיעה לשרת — הטקסט נשאר בתיבה, נסו שוב.' : 'לא הצלחנו להגיע לשרת.';
         }
@@ -6150,6 +6211,7 @@
           open.phase = 'ready';
           const list = this._threadsFromServer(res.data.threads);
           if (list) st.list = list;
+          this._resumeCommentUi(el);
         } else {
           open.phase = 'error';
           open.error = res.ok ? 'משהו השתבש בטעינה.' : this._threadErrorMessage(res, false);
@@ -6166,8 +6228,8 @@
        *
        * **מה שמוצג אחרי ההצלחה הוא מה שהשרת החזיר** — מצב השרשור אחרי הכתיבה, התגובה כפי
        * שנשמרה, והתקצירים שנקראו אחריה — ולא מה ששלחנו (K11: קרא את המצב, אל תהדהד את
-       * הבקשה). כשמספר התגובות שהשרת מדווח אינו מה שמוצג — סוכן כתב בינתיים — השרשור
-       * נטען מחדש. ובכשל: הטקסט נשאר בתיבה, וההודעה מוצגת בחלונית.
+       * הבקשה). כשהגרסה בתשובה אינה הגרסה שנטענה ועוד אחת (``_nextRevision``) — מישהו נוסף
+       * כתב בינתיים — השרשור נטען מחדש. ובכשל: הטקסט נשאר בתיבה, וההודעה מוצגת בחלונית.
        *
        * **``busy`` נכבה ב-``finally``** — בקשה שנכשלה או נתקעה אינה משאירה את הכפתורים
        * נעולים (``wait-without-own-deadline``), והתקרה שלה ב-``_apiFetch``.
@@ -6213,27 +6275,36 @@
           if (code === 'thread_not_found' || res.status === 404) this._refreshThreadSummaries(el);
           return;
         }
-        // **הצלחה.** הטיוטה נמחקה — היא כבר בשרת.
-        if (sentBody) st.drafts.delete(draftKey);
+        // **הצלחה.** מה שנשלח כבר בשרת, ויורד מהטיוטה ומהתיבה — **רק הוא** (``_unsentRemainder``): מה
+        // שנכנס אליהן בזמן ההמתנה נשאר. בשרשור חדש שנוצר, והחלונית עדיין שלו, התיבה היא מעכשיו תיבת
+        // התשובה שלו, ולכן היתרה עוברת לטיוטה שלו.
+        if (sentBody) {
+          const created = kind === 'create' && st.open === open && typeof res.data.thread_id === 'string';
+          const rest = this._unsentRemainder(st.drafts.get(draftKey), text);
+          st.drafts.delete(draftKey);
+          if (rest) st.drafts.set(created ? res.data.thread_id : draftKey, rest);
+        }
         const list = this._threadsFromServer(res.data.threads);
         if (list) st.list = list;
         else this._refreshThreadSummaries(el);
         if (st.open === open) {
-          if (sentBody) ui.input.value = '';
+          if (sentBody) ui.input.value = this._unsentRemainder(ui.input.value, text);
           const state = this._threadStateFromServer(res.data.thread);
           const comment = this._commentFromServer(res.data.comment);
           const threadId = typeof res.data.thread_id === 'string' ? res.data.thread_id : open.id;
           if (open.isNew) { open.isNew = false; open.id = threadId; }
-          const before = (open.thread && open.thread.comments) || (kind === 'create' ? [] : null);
+          const creating = kind === 'create';
+          const before = (open.thread && open.thread.comments) || (creating ? [] : null);
           const after = before ? (comment ? before.concat([comment]) : before) : null;
-          if (state && after && state.count === after.length) {
+          const expected = this._nextRevision(open.thread, creating);
+          if (state && after && expected !== null && state.revision === expected) {
             state.comments = after;
             open.thread = state;
             open.phase = 'ready';
             this._renderThreadRow(el);
             this._renderThreadPanel(el);
           } else {
-            // מצב שאינו תואם למה שמוצג (סוכן כתב בינתיים), או שהקריאה החוזרת בשרת נכשלה
+            // מישהו נוסף כתב בינתיים (הגרסה אינה הצפויה), או שהקריאה החוזרת בשרת נכשלה
             // (``thread: null``) — הכתיבה הצליחה, ומה שמוצג נטען מהמסד.
             this._renderThreadRow(el);
             this._loadThread(el, open.id);
@@ -6242,6 +6313,22 @@
           this._renderThreadRow(el);
         }
         this._syncThreadsButton(el);
+      }
+
+      /**
+       * מה שנשאר בתיבה (או בטיוטה) אחרי שהטקסט שנשלח יצא ממנה — **רק מה שנשלח יורד**.
+       *
+       * תיבת הכתיבה נעולה למשתמש בזמן שליחה (``readOnly`` ב-``_renderThreadPanel``), אבל לא לקוד: עריכה
+       * שנשמרת בזמן שתשובה באוויר, ומתגלה שהתגובה שלה נמחקה ממקום אחר, מעבירה את מה שהוקלד בה לתיבה
+       * ולטיוטה (``_resumeCommentUi``) — לפני שהתשובה חוזרת. ריקון מלא של התיבה בהצלחה היה מוחק אותו.
+       * כשהתיבה עדיין מתחילה במה שנשלח, נשאר מה שאחריו, מהתו הראשון שאינו רווח — בלי השורות הריקות
+       * שהפרידו ביניהם (וגם הזחה של שורה ראשונה, שהיא כאן רק המפריד). כשהיא אינה מתחילה בו, אין דרך לדעת
+       * מה מתוכו כבר בשרת, והתיבה נשארת כמו שהיא: טקסט כפול עדיף על טקסט שנמחק.
+       */
+      _unsentRemainder(current, sent){
+        const value = typeof current === 'string' ? current : '';
+        if (!sent || !value.startsWith(sent)) return value;
+        return value.slice(sent.length).replace(/^\s+/, '');
       }
 
       /** טוען מחדש אחרי סירוב (השרשור השתנה), ומשאיר את הודעת הסירוב גלויה. */
@@ -6323,6 +6410,13 @@
         panel.setAttribute('aria-labelledby', titleId);
         el.appendChild(panel);
 
+        // **תיבת העריכה של תגובה — גם היא נבנית פעם אחת**, מאותה סיבה כמו תיבת הכתיבה. רשימת התגובות
+        // נבנית מחדש בכל רינדור, ולכן התיבה **מועברת** לתגובה שבעריכה ואינה נבנית שוב: הטקסט שבה נשאר
+        // עליה, והפוקוס ומיקום הסמן מוחזרים אחרי הבנייה (``_renderThreadPanel``). היא נושאת גם את
+        // ``sticky-thread-input``, ולכן כל הכללים של תיבת הכתיבה מול כללי הערכה על ``textarea`` חלים עליה
+        // מאותו מקום — כולל ההחרגה של Rose Pine Dawn ב-``base.html``. ``name`` מאותה סיבה כמו של תיבת הכתיבה.
+        const editor = this._buildCommentEditor(el);
+
         close.addEventListener('click', (ev) => { ev.stopPropagation(); this._closeThreadPanel(el, { returnFocus: true }); });
         input.addEventListener('input', () => {
           const open = st.open;
@@ -6335,10 +6429,16 @@
           if (ev.isComposing || ev.keyCode === 229) return;
           if (ev.key === 'Escape') {
             ev.preventDefault();
-            this._closeThreadPanel(el, { returnFocus: true });
+            // שאלת "למחוק?" פתוחה — Escape מבטל אותה בלבד, כמו "ביטול". אחרת הוא סוגר את החלונית,
+            // ועריכה שבאמצע נשארת בטיוטה (``editDrafts``) וחוזרת בפתיחה הבאה.
+            if (st.open && st.open.confirmDelete) this._cancelDeleteComment(el, { returnFocus: true });
+            else this._closeThreadPanel(el, { returnFocus: true });
           } else if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && ev.target === input) {
             ev.preventDefault();
             this._threadPrimaryAction(el);
+          } else if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && ev.target === editor.input) {
+            ev.preventDefault();
+            this._saveCommentEdit(el);
           }
         });
         panel.addEventListener('keyup', (ev) => { ev.stopPropagation(); });
@@ -6354,7 +6454,7 @@
           }
           this._threadPanelSizeObserver.observe(panel);
         }
-        st.panel = { panel, arrow, head, dot, title, meta, body, error, composer, input, actions, counter };
+        st.panel = { panel, arrow, head, dot, title, meta, body, error, composer, input, actions, counter, editor };
         this._observeThreadNoteSize(el);
         this._syncNoteClipping(el);
         return st.panel;
@@ -6382,7 +6482,7 @@
         const resolved = !open.isNew && !!thread && thread.resolved;
         const state = open.isNew ? 'new' : (open.phase !== 'ready' ? open.phase : (resolved ? 'resolved' : 'open'));
         ui.panel.dataset.state = state;
-        ui.panel.classList.toggle('is-busy', open.busy);
+        ui.panel.classList.toggle('is-busy', open.busy || !!open.commentBusy);
         const number = this._openThreadNumber(st);
         ui.panel.dataset.tone = String(((number || 1) - 1) % THREAD_TONE_COUNT);
 
@@ -6391,7 +6491,15 @@
         ui.meta.textContent = open.isNew ? '· חדש'
           : (state === 'open' ? `· ${commentCountLabel(thread.count)}` : '');
 
-        // הגוף.
+        // הגוף. **הוא נבנה מאפס, ולכן הפוקוס ומיקום הסמן של תיבת העריכה נשמרים לפני ומוחזרים אחרי:**
+        // התיבה מועברת לכרטיס החדש, והסרה מהמסמך מעבירה את הפוקוס ל-``body``. מקלדת IME שבאמצע הרכבה בדיוק
+        // ברגע של רינדור עדיין נקטעת: ההסרה מבטלת את ההרכבה. **מיקום הגלילה אינו צריך את זה:** הניקוי והבנייה
+        // קורים באותה משימה, בלי מדידה ביניהם, ולכן הדפדפן אינו מאפס את ``scrollTop`` — נמדד בכרומיום ב-4.12.2026
+        // (``test_asking_to_delete_keeps_a_long_thread_where_it_was`` עובר גם בלי לשחזר אותו). מדידה שתתווסף
+        // בין הניקוי לבנייה תשבור את זה, והבדיקה תיפול.
+        const ed = ui.editor;
+        const editFocus = (ed && document.activeElement === ed.input)
+          ? { start: ed.input.selectionStart, end: ed.input.selectionEnd } : null;
         ui.body.textContent = '';
         if (state === 'loading') {
           const status = createEl('div', 'sticky-thread-status');
@@ -6427,7 +6535,13 @@
         ui.input.placeholder = open.isNew ? 'על מה השרשור?' : 'כתיבת תשובה…';
         ui.input.readOnly = open.busy;
         this._syncThreadComposer(el);
+        this._syncCommentEditor(el);
         this._layoutThreadUi(el);
+        if (editFocus && ed.input.isConnected) {
+          ed.input.focus({ preventScroll: true });
+          ed.input.setSelectionRange(editFocus.start, editFocus.end);
+        }
+        this._morphDeleteConfirm(el);
       }
 
       /**
@@ -6449,7 +6563,15 @@
         const narrow = !!(st.panel && st.panel.panel.classList.contains('is-narrow'));
         const pending = [];
         for (const c of comments) {
-          const card = createEl('div', 'sticky-thread-comment');
+          // "התגובה נמחקה" — כרטיס בלי כותב, בלי זמן ובלי אייקונים (הכרעת המשתמש): אין בה מה להעתיק,
+          // אין מה לערוך, ואי אפשר למחוק אותה שוב (``nt.delete_comment``).
+          if (c.deleted) {
+            const gone = createEl('div', 'sticky-thread-comment is-deleted', { 'data-comment-id': c.id });
+            gone.textContent = 'התגובה נמחקה';
+            list.appendChild(gone);
+            continue;
+          }
+          const card = createEl('div', 'sticky-thread-comment', { 'data-comment-id': c.id });
           if (c.tone) card.dataset.authorTone = c.tone;
           const head = createEl('div', 'sticky-thread-comment-head');
           const avatar = createEl('span', 'sticky-thread-avatar', { 'aria-hidden': 'true' });
@@ -6466,14 +6588,36 @@
           const when = createEl('span', 'sticky-thread-time');
           when.textContent = window.RelativeTime ? window.RelativeTime.format(c.createdAt, { compact: narrow }) : '';
           head.appendChild(when);
+          // "· נערכה" אחרי הזמן (הכרעת המשתמש). הזמן עצמו נשאר זמן הכתיבה; מתי נערכה — בריחוף.
+          if (c.editedAt) {
+            const edited = createEl('span', 'sticky-thread-edited');
+            edited.textContent = '· נערכה';
+            const editedWhen = window.RelativeTime ? window.RelativeTime.format(c.editedAt) : '';
+            edited.title = editedWhen ? `נערכה ${editedWhen}` : 'נערכה';
+            head.appendChild(edited);
+          }
+          card.appendChild(head);
+          // **בעריכה, התיבה הקבועה מחליפה את הגוף ואת שורת האייקונים** — מועברת לכאן, ולא נבנית
+          // (``_buildCommentEditor``), ולכן מה שהוקלד נשאר בה בכל רינדור.
+          if (open.editing && open.editing.commentId === c.id && st.panel && st.panel.editor) {
+            card.classList.add('is-editing');
+            card.appendChild(st.panel.editor.box);
+            list.appendChild(card);
+            continue;
+          }
           const text = createEl('div', 'sticky-thread-comment-body');
           StickyMdRender.render(text, c.body);
-          card.appendChild(head); card.appendChild(text);
+          card.appendChild(text);
+          // השורה שבתחתית: "הצגת הכול" בצד אחד (נוסף בפריים הבא, ``_syncThreadCommentMore``), והאייקונים
+          // בצד השני — או שאלת "למחוק?" במקומם.
+          const foot = createEl('div', 'sticky-thread-comment-foot');
+          foot.appendChild(this._buildCommentActions(el, c));
+          card.appendChild(foot);
           const key = c.id || '';
           if (opts && opts.clampLines && !(key && open.expanded.has(key))) {
             text.classList.add('is-clamped');
             text.style.setProperty('--thread-clamp', String(opts.clampLines));
-            const p = { card, text, key, open, length: codePointLength(c.body), more: null };
+            const p = { card, foot, text, key, open, length: codePointLength(c.body), more: null };
             pending.push(p);
             // **בלוק מתקפל שנפתח בתוך תגובה חתוכה משנה את השאלה "האם היא ארוכה".** תגובה שנכנסה
             // בגובה בזמן הבנייה גולשת אחרי שפותחים בה ``::: details``, והמכל החתוך (``overflow: hidden``)
@@ -6482,7 +6626,7 @@
             // toggle event task"), ולכן המאזין יושב על הגוף של התגובה בשלב הלכידה.
             text.addEventListener('toggle', () => this._syncThreadCommentMore(el, p), true);
           } else if (key && open.expanded.has(key)) {
-            pending.push({ card, text, key, open, length: codePointLength(c.body), expanded: true, more: null });
+            pending.push({ card, foot, text, key, open, length: codePointLength(c.body), expanded: true, more: null });
           }
           list.appendChild(card);
         }
@@ -6518,8 +6662,408 @@
           else if (p.key) open.expanded.add(p.key);
           this._renderThreadPanel(el);
         });
-        p.card.appendChild(more);
+        // בשורה שבתחתית, לפני האייקונים — ולא בסוף הכרטיס, מתחת להם.
+        p.foot.insertBefore(more, p.foot.firstChild);
         p.more = more;
+      }
+
+      // ── עריכה, העתקה ומחיקה של תגובה ───────────────────────────────────────────
+      //
+      // **השרת הוא שמכריע מי רשאי** (``nt.edit_comment`` / ``nt.delete_comment``): עריכה רק לתגובה שהמשתמש
+      // כתב, מחיקה לכל תגובה בפתק שלו. הממשק רק לא מציע מה שהשרת יסרב לו. המצב חי ב-``st.open`` (``editing``,
+      // ``confirmDelete``, ``commentBusy``) ובטיוטות ב-``st.editDrafts``, וכל רינדור בונה ממנו את התגובות מאפס.
+
+      /** התגובה שמוצגת בחלונית עם המזהה הזה — או ``null``. */
+      _openComment(st, commentId){
+        const comments = (st.open && st.open.thread && st.open.thread.comments) || [];
+        return comments.find((c) => c.id === commentId) || null;
+      }
+
+      /** הכתובת של תגובה אחת — ``PATCH`` לעריכה, ``DELETE`` למחיקה. */
+      _commentUrl(el, threadId, commentId){
+        return `${this._threadUrl(el, threadId, 'comments')}/${encodeURIComponent(commentId)}`;
+      }
+
+      /** הכרטיס של תגובה בחלונית הפתוחה — או ``null``. */
+      _commentEl(el, commentId){
+        const st = this._getEntry(el).threads;
+        if (!st.panel || !commentId) return null;
+        return st.panel.body.querySelector(`.sticky-thread-comment[data-comment-id="${CSS.escape(commentId)}"]`);
+      }
+
+      /** מחזיר את הפוקוס לאייקון של תגובה — אחרי ביטול, שמירה או סגירת השאלה, כדי שמקלדת לא תאבד את מקומה. */
+      _focusCommentAction(el, commentId, action){
+        const card = this._commentEl(el, commentId);
+        const btn = card ? card.querySelector(`.sticky-thread-action[data-action="${action}"]`) : null;
+        if (btn) btn.focus({ preventScroll: true });
+      }
+
+      /** כפתור אייקון של תגובה: SVG מקווקו (``buildStrokeIcon``), שם נגיש, ושטח לחיצה של 44×44 (ב-CSS). */
+      _commentActionButton(action, shapes, label, onClick){
+        const btn = createEl('button', `sticky-thread-action sticky-thread-${action}`, {
+          type: 'button', 'aria-label': label, title: label, 'data-action': action,
+        });
+        btn.appendChild(buildStrokeIcon(shapes));
+        btn.addEventListener('click', (ev) => { ev.stopPropagation(); onClick(btn); });
+        return btn;
+      }
+
+      /**
+       * האייקונים בתחתית תגובה, או שאלת "למחוק?" במקומם.
+       *
+       * **הסדר בקוד הוא עריכה · העתקה · מחיקה, ובעמוד מימין לשמאל** (הכרעת המשתמש, הצעה א'): המחיקה בקצה,
+       * רחוק מהשאר. העיפרון רק בתגובה שהמשתמש כתב, ולכן הוא הפנימי — כך העתקה ומחיקה באותו מקום בכל תגובה,
+       * ושום אייקון אינו קופץ בין תגובה של המשתמש לתגובה של סוכן. בזמן שתגובה אחת בעריכה, העיפרון של
+       * האחרות מושבת: עריכה אחת בכל פעם, כדי שטיוטה אחת לא תדרוס אחרת.
+       */
+      _buildCommentActions(el, c){
+        const st = this._getEntry(el).threads;
+        const open = st.open;
+        const busy = open.commentBusy === c.id;
+        const confirm = open.confirmDelete;
+        if (confirm && confirm.commentId === c.id) {
+          const strip = createEl('div', 'sticky-thread-confirm', { role: 'group', 'aria-label': 'מחיקת התגובה' });
+          const label = createEl('span', 'sticky-thread-confirm-label');
+          label.textContent = 'למחוק?';
+          const cancel = createEl('button', 'sticky-thread-btn is-ghost sticky-thread-confirm-cancel', { type: 'button' });
+          cancel.textContent = 'ביטול';
+          const del = createEl('button', 'sticky-thread-btn is-danger sticky-thread-confirm-delete', { type: 'button' });
+          del.textContent = 'מחיקה';
+          cancel.disabled = busy;
+          del.disabled = busy;
+          cancel.addEventListener('click', (ev) => { ev.stopPropagation(); this._cancelDeleteComment(el, { returnFocus: true }); });
+          del.addEventListener('click', (ev) => { ev.stopPropagation(); this._deleteComment(el, c.id); });
+          strip.appendChild(label); strip.appendChild(cancel); strip.appendChild(del);
+          return strip;
+        }
+        const group = createEl('div', 'sticky-thread-comment-actions');
+        if (c.authorKind === 'user') {
+          const edit = this._commentActionButton('edit', PENCIL_ICON_SHAPES, 'עריכת התגובה',
+            () => this._startCommentEdit(el, c.id));
+          // כשהאייקונים בנויים, התגובה הזו אינה זו שבעריכה (שם התיבה מחליפה אותם) — כלומר אחרת בעריכה.
+          const editingOther = !!open.editing;
+          edit.disabled = busy || editingOther;
+          if (editingOther) edit.title = 'אפשר לערוך תגובה אחת בכל פעם';
+          group.appendChild(edit);
+        }
+        group.appendChild(this._commentActionButton('copy', COPY_ICON_SHAPES, 'העתקת התגובה',
+          (btn) => this._copyComment(btn, c)));
+        const trash = this._commentActionButton('delete', TRASH_ICON_SHAPES, 'מחיקת התגובה',
+          (btn) => this._askDeleteComment(el, c.id, btn));
+        trash.disabled = busy;
+        group.appendChild(trash);
+        return group;
+      }
+
+      /**
+       * מעתיק את **הטקסט המקורי** של התגובה — ה-Markdown כפי שנשמר ושהשרת שלח — ולא את התצוגה המעוצבת. דרך
+       * ``_copyText``, המקום היחיד שמעתיק, והחיווי על הכפתור הזה עצמו (יעד מפורש), כמו בבלוק קוד.
+       */
+      async _copyComment(btn, c){
+        this._flashCopyResult(null, await this._copyText(c.body), btn);
+      }
+
+      /**
+       * תיבת העריכה — נבנית פעם אחת לכל חלונית (``_ensureThreadPanel``), ומועברת לתגובה שבעריכה. מונה ותקרה
+       * כמו בתגובה חדשה (``_syncCommentCounter``). כל הקלדה נשמרת ב-``editDrafts``, ולכן גם סגירת החלונית
+       * אינה מאבדת אותה.
+       */
+      _buildCommentEditor(el){
+        const box = createEl('div', 'sticky-thread-editor');
+        const input = createEl('textarea', 'sticky-thread-input sticky-thread-edit-input', {
+          rows: '3', 'aria-label': 'עריכת התגובה', name: `sticky-thread-edit-${el.dataset.noteId}`,
+        });
+        const actions = createEl('div', 'sticky-thread-editor-actions');
+        const counter = createEl('span', 'sticky-thread-counter', { 'aria-live': 'polite' });
+        const cancel = createEl('button', 'sticky-thread-btn is-ghost sticky-thread-edit-cancel', { type: 'button' });
+        cancel.textContent = 'ביטול';
+        const save = createEl('button', 'sticky-thread-btn is-primary sticky-thread-edit-save', { type: 'button' });
+        save.textContent = 'שמירה';
+        actions.appendChild(counter); actions.appendChild(cancel); actions.appendChild(save);
+        box.appendChild(input); box.appendChild(actions);
+        input.addEventListener('input', () => {
+          const st = this._getEntry(el).threads;
+          const editing = st.open && st.open.editing;
+          if (!editing) return;
+          st.editDrafts.set(st.open.id, { commentId: editing.commentId, text: input.value });
+          this._syncCommentEditor(el);
+        });
+        cancel.addEventListener('click', (ev) => { ev.stopPropagation(); this._cancelCommentEdit(el); });
+        save.addEventListener('click', (ev) => { ev.stopPropagation(); this._saveCommentEdit(el); });
+        return { box, input, counter, cancel, save };
+      }
+
+      /** המונה והכפתורים של תיבת העריכה, לפי הטקסט ולפי בקשה שבאוויר. */
+      _syncCommentEditor(el){
+        const st = this._getEntry(el).threads;
+        const ed = st.panel && st.panel.editor;
+        const open = st.open;
+        if (!ed || !open || !open.editing) return;
+        const value = ed.input.value;
+        const over = this._syncCommentCounter(ed.counter, value);
+        const busy = open.commentBusy === open.editing.commentId;
+        ed.input.readOnly = busy;
+        ed.cancel.disabled = busy;
+        ed.save.disabled = busy || over || !value.trim();
+      }
+
+      /** פותח את התגובה לעריכה — מהטיוטה שנשארה, אם יש, ואחרת מהטקסט כפי שנשמר. */
+      _startCommentEdit(el, commentId){
+        const st = this._getEntry(el).threads;
+        const open = st.open;
+        const c = this._openComment(st, commentId);
+        if (!open || !st.panel || !c || c.deleted || c.authorKind !== 'user' || open.editing || open.commentBusy) return;
+        open.confirmDelete = null;
+        const draft = st.editDrafts.get(open.id);
+        open.editing = { commentId };
+        const input = st.panel.editor.input;
+        input.value = (draft && draft.commentId === commentId) ? draft.text : c.body;
+        this._renderThreadPanel(el);
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(input.value.length, input.value.length);
+      }
+
+      /** "ביטול" בעריכה: הטיוטה נמחקת, והתגובה חוזרת להיות מוצגת כפי שנשמרה. */
+      _cancelCommentEdit(el){
+        const st = this._getEntry(el).threads;
+        const open = st.open;
+        if (!open || !open.editing || open.commentBusy) return;
+        const commentId = open.editing.commentId;
+        open.editing = null;
+        st.editDrafts.delete(open.id);
+        this._renderThreadPanel(el);
+        this._focusCommentAction(el, commentId, 'edit');
+      }
+
+      /**
+       * "שמירה" בעריכה — ``PATCH``, ומה שמוצג אחרי ההצלחה הוא מה שהשרת החזיר (``_applyCommentChange``).
+       *
+       * טקסט זהה לשמור אינו נשלח בכלל — כמו "ביטול", ובלי "נערכה". בכשל הטקסט נשאר בתיבה ובטיוטה, וההודעה
+       * מוצגת; סירוב שאומר שהתגובה או השרשור השתנו (נמחקה בינתיים, השרשור הגיע לתקרה, התנגשות) טוען את
+       * השרשור מחדש ומשאיר את ההודעה — ותגובה שנמחקה מעבירה את מה שהוקלד לתיבת התשובה (``_resumeCommentUi``).
+       * ``commentBusy`` נכבה ב-``finally``, ולבקשה תקרת זמן משלה ב-``_apiFetch``.
+       */
+      async _saveCommentEdit(el){
+        const entry = this._getEntry(el);
+        const st = entry && entry.threads;
+        const open = st && st.open;
+        const ed = st && st.panel && st.panel.editor;
+        if (!open || !open.editing || !ed || open.commentBusy) return;
+        const commentId = open.editing.commentId;
+        const c = this._openComment(st, commentId);
+        const text = ed.input.value;
+        if (c && text === c.body) { this._cancelCommentEdit(el); return; }
+        if (!text.trim() || this._syncCommentCounter(ed.counter, text)) return;
+        open.commentBusy = commentId;
+        open.error = '';
+        this._renderThreadPanel(el);
+        let res;
+        try {
+          res = await this._apiFetch(this._commentUrl(el, open.id, commentId), {
+            method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body: text }),
+          }).result;
+        } finally {
+          open.commentBusy = null;
+        }
+        if (this._destroyed || this._getEntry(el) !== entry) return;
+        if (!res.ok) {
+          if (st.open === open) {
+            open.error = this._threadErrorMessage(res, true, 'edit');
+            this._renderThreadPanel(el);
+          }
+          const code = res.data && typeof res.data.error === 'string' ? res.data.error : '';
+          if (['comment_not_found', 'invalid_comment_id', 'conflict', 'thread_too_long'].includes(code) && st.open === open) {
+            this._reloadThreadKeepingError(el, open);
+          }
+          if (code === 'thread_not_found' || res.status === 404) this._refreshThreadSummaries(el);
+          return;
+        }
+        // **הצלחה** — הטיוטה כבר בשרת. התיבה נעולה בזמן הבקשה, ולכן הטקסט שבה הוא מה שנשלח.
+        const draft = st.editDrafts.get(open.id);
+        if (draft && draft.commentId === commentId) st.editDrafts.delete(open.id);
+        if (st.open !== open) { this._applySummariesFrom(el, res.data); return; }
+        open.editing = null;
+        this._applyCommentChange(el, open, res.data, { edited: commentId });
+        this._focusCommentAction(el, commentId, 'edit');
+      }
+
+      /**
+       * פח: שורת האייקונים מתחלפת בשאלה "למחוק?" (הכרעת המשתמש), והשאלה **צומחת מתוך הפח עצמו**
+       * (``_morphDeleteConfirm``, ``morph-tooltip`` של finesse). הפוקוס עובר ל"ביטול" — הבחירה הבטוחה.
+       */
+      _askDeleteComment(el, commentId, btn){
+        const st = this._getEntry(el).threads;
+        const open = st.open;
+        const c = this._openComment(st, commentId);
+        if (!open || !c || c.deleted || open.commentBusy) return;
+        open.confirmDelete = {
+          commentId,
+          morphFrom: btn ? btn.getBoundingClientRect() : null,
+          morphRadius: btn ? (parseFloat(window.getComputedStyle(btn).borderTopLeftRadius) || 0) : 0,
+        };
+        this._renderThreadPanel(el);
+        const card = this._commentEl(el, commentId);
+        const cancel = card ? card.querySelector('.sticky-thread-confirm-cancel') : null;
+        if (cancel) cancel.focus({ preventScroll: true });
+      }
+
+      /**
+       * השאלה "למחוק?" צומחת מהמלבן של הפח אל המקום שלה — ``AnimUtils.morphFromRect``, אותה תנועה של
+       * ``morph-tooltip`` ב-finesse (הכפתור עצמו גדל לתוך מה שהוא פותח: מיקום, גודל ופינות), בתזמון
+       * ``MOTION.commentConfirm``. פעם אחת לכל שאלה: ``morphFrom`` מתאפס, ורינדור נוסף בזמן שהיא פתוחה אינו
+       * מנפיש שוב. בלי ``AnimUtils``, או כשהמשתמש ביקש פחות תנועה (``canAnimate``) — השאלה פשוט מופיעה.
+       */
+      _morphDeleteConfirm(el){
+        const st = this._getEntry(el).threads;
+        const confirm = st.open && st.open.confirmDelete;
+        if (!confirm || !confirm.morphFrom) return;
+        const from = confirm.morphFrom;
+        confirm.morphFrom = null;
+        const AU = window.AnimUtils;
+        const card = this._commentEl(el, confirm.commentId);
+        const strip = card ? card.querySelector('.sticky-thread-confirm') : null;
+        if (!AU || !AU.morphFromRect || !AU.MOTION || !strip) return;
+        AU.morphFromRect(strip, from, confirm.morphRadius, AU.MOTION.commentConfirm);
+      }
+
+      /** "ביטול" בשאלה (או Escape): האייקונים חוזרים. */
+      _cancelDeleteComment(el, opts){
+        const st = this._getEntry(el).threads;
+        const open = st.open;
+        if (!open || !open.confirmDelete || open.commentBusy) return;
+        const commentId = open.confirmDelete.commentId;
+        open.confirmDelete = null;
+        this._renderThreadPanel(el);
+        if (opts && opts.returnFocus) this._focusCommentAction(el, commentId, 'delete');
+      }
+
+      /**
+       * "מחיקה" — ``DELETE``. השרת מוריד את התגובה, או מחליף אותה ב"התגובה נמחקה" כשהיא הייתה היחידה
+       * (``removed``), ומה שמוצג אחרי הוא מה שהוא החזיר. בכשל השאלה נשארת פתוחה וההודעה מוצגת; תגובה
+       * שכבר אינה, או התנגשות, טוענות את השרשור מחדש.
+       */
+      async _deleteComment(el, commentId){
+        const entry = this._getEntry(el);
+        const st = entry && entry.threads;
+        const open = st && st.open;
+        if (!open || open.commentBusy || !open.confirmDelete || open.confirmDelete.commentId !== commentId) return;
+        open.commentBusy = commentId;
+        open.error = '';
+        this._renderThreadPanel(el);
+        let res;
+        try {
+          res = await this._apiFetch(this._commentUrl(el, open.id, commentId), { method: 'DELETE' }).result;
+        } finally {
+          open.commentBusy = null;
+        }
+        if (this._destroyed || this._getEntry(el) !== entry) return;
+        if (!res.ok) {
+          if (st.open === open) {
+            open.error = this._threadErrorMessage(res, false, 'delete');
+            this._renderThreadPanel(el);
+          }
+          const code = res.data && typeof res.data.error === 'string' ? res.data.error : '';
+          if (['comment_not_found', 'invalid_comment_id', 'conflict'].includes(code) && st.open === open) {
+            this._reloadThreadKeepingError(el, open);
+          }
+          if (code === 'thread_not_found' || res.status === 404) this._refreshThreadSummaries(el);
+          return;
+        }
+        if (st.open !== open) { this._applySummariesFrom(el, res.data); return; }
+        open.confirmDelete = null;
+        this._applyCommentChange(el, open, res.data, { deleted: commentId });
+        if (st.panel) st.panel.panel.focus({ preventScroll: true });
+      }
+
+      /** התקצירים (הבועות) מתשובת כתיבה — או טעינה שלהם, כשהקריאה החוזרת בשרת נכשלה. */
+      _applySummariesFrom(el, data){
+        const st = this._getEntry(el).threads;
+        const list = this._threadsFromServer(data && data.threads);
+        if (list) st.list = list;
+        else this._refreshThreadSummaries(el);
+        this._renderThreadRow(el);
+        this._syncThreadsButton(el);
+      }
+
+      /**
+       * אחרי עריכה או מחיקה שהצליחו: מה שמוצג נבנה ממה שהשרת החזיר — התגובה שנערכה כפי שנשמרה, או "התגובה
+       * נמחקה" במקום התגובה, או הורדתה — והמצב והתקצירים שנקראו אחרי הכתיבה. כשהגרסה בתשובה אינה הגרסה
+       * שנטענה ועוד אחת (``_nextRevision``: מישהו נוסף כתב בינתיים — מחק, ענה, ערך מלשונית אחרת), או
+       * שהתשובה לא נשאה את מה שצריך, השרשור נטען מחדש מהמסד.
+       */
+      _applyCommentChange(el, open, data, change){
+        const st = this._getEntry(el).threads;
+        const list = this._threadsFromServer(data.threads);
+        if (list) st.list = list;
+        else this._refreshThreadSummaries(el);
+        const state = this._threadStateFromServer(data.thread);
+        const before = (open.thread && open.thread.comments) || null;
+        let after = null;
+        if (before && change.edited) {
+          const saved = this._commentFromServer(data.comment);
+          if (saved && saved.id === change.edited) after = before.map((c) => (c.id === change.edited ? saved : c));
+        } else if (before && change.deleted) {
+          if (data.removed === true) {
+            after = before.filter((c) => c.id !== change.deleted);
+          } else {
+            const placeholder = this._commentFromServer(data.comment);
+            if (placeholder && placeholder.deleted && placeholder.id === change.deleted) {
+              after = before.map((c) => (c.id === change.deleted ? placeholder : c));
+            }
+          }
+        }
+        const expected = this._nextRevision(open.thread, false);
+        if (state && after && expected !== null && state.revision === expected) {
+          state.comments = after;
+          open.thread = state;
+          open.phase = 'ready';
+          this._renderThreadRow(el);
+          this._renderThreadPanel(el);
+        } else {
+          this._renderThreadRow(el);
+          this._loadThread(el, open.id);
+        }
+        this._syncThreadsButton(el);
+      }
+
+      /**
+       * אחרי שהשרשור נטען מהמסד: מה שהיה פתוח על תגובה מותאם למה שיש בה עכשיו.
+       *
+       * - שאלת "למחוק?" על תגובה שכבר אינה — נסגרת.
+       * - עריכה שנשארה בטיוטה (``editDrafts``, למשל אחרי שהחלונית נסגרה) — חוזרת, ובשרשור שנפתר השורה
+       *   המקופלת נפרשת (``resolvedOpen``) כדי שהיא תיראה. הסטטוס אינו משתנה — עריכה אינה פותחת מחדש.
+       * - עריכה, או טיוטה, של תגובה שכבר אינה (נמחקה ממקום אחר) — **מה שהוקלד עובר לתיבת התשובה**
+       *   (הכרעת המשתמש), ולא נעלם עם התגובה.
+       */
+      _resumeCommentUi(el){
+        const st = this._getEntry(el).threads;
+        const open = st.open;
+        if (!open || !open.thread || !st.panel) return;
+        const live = (id) => {
+          const c = this._openComment(st, id);
+          return (c && !c.deleted) ? c : null;
+        };
+        if (open.confirmDelete && !live(open.confirmDelete.commentId)) open.confirmDelete = null;
+        const draft = st.editDrafts.get(open.id) || null;
+        const target = open.editing ? open.editing.commentId : (draft ? draft.commentId : null);
+        if (!target) return;
+        const c = live(target);
+        if (c && c.authorKind === 'user') {
+          if (!open.editing) {
+            open.editing = { commentId: target };
+            st.panel.editor.input.value = draft ? draft.text : c.body;
+            if (open.thread.resolved) open.resolvedOpen = true;
+          }
+          return;
+        }
+        const text = open.editing ? st.panel.editor.input.value : (draft ? draft.text : '');
+        open.editing = null;
+        st.editDrafts.delete(open.id);
+        if (!text.trim()) return;
+        const current = st.panel.input.value;
+        const merged = current.trim() ? `${current}\n\n${text}` : text;
+        st.panel.input.value = merged;
+        st.drafts.set(open.id, merged);
       }
 
       /**
@@ -6577,14 +7121,9 @@
         const open = st.open;
         const ui = st.panel;
         if (!open || !ui) return;
-        const cap = Number(window.NOTE_THREAD_MAX_CHARS);
-        const hasCap = Number.isInteger(cap) && cap > 0;
         const value = ui.input.value;
-        const length = codePointLength(value);
-        const over = hasCap && length > cap;
+        const over = this._syncCommentCounter(ui.counter, value);
         const empty = !value.trim();
-        ui.counter.textContent = hasCap ? `${formatCount(length)} / ${formatCount(cap)}` : formatCount(length);
-        ui.counter.classList.toggle('is-over', over);
         const resolved = !open.isNew && !!open.thread && open.thread.resolved;
         const buttons = [];
         const make = (label, cls, onClick, disabled) => {
@@ -6612,6 +7151,21 @@
         ui.actions.textContent = '';
         ui.actions.appendChild(ui.counter);
         buttons.forEach((b) => ui.actions.appendChild(b));
+      }
+
+      /**
+       * המונה של תיבת טקסט בחלונית — תיבת הכתיבה ותיבת העריכה, **מקום אחד לשתיהן** (R6): נקודות קוד
+       * (``codePointLength``) מול התקרה שמגיעה מהשרת (``window.NOTE_THREAD_MAX_CHARS``). מחזיר אם הטקסט
+       * מעל התקרה. בלי תקרה — סופר בלי "/ N", ואין "מעל": השרת הוא שיסרב.
+       */
+      _syncCommentCounter(counter, value){
+        const cap = Number(window.NOTE_THREAD_MAX_CHARS);
+        const hasCap = Number.isInteger(cap) && cap > 0;
+        const length = codePointLength(value);
+        const over = hasCap && length > cap;
+        counter.textContent = hasCap ? `${formatCount(length)} / ${formatCount(cap)}` : formatCount(length);
+        counter.classList.toggle('is-over', over);
+        return over;
       }
 
       /** Ctrl/Cmd+Enter: הפעולה הראשית של המצב, אם היא זמינה. */

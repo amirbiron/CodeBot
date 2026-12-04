@@ -88,6 +88,9 @@ class _Api:
     def delete(self, path: str):
         return self.client.delete("/api/sticky-notes" + path)
 
+    def patch(self, path: str, body: Any = None):
+        return self.client.patch("/api/sticky-notes" + path, json={} if body is None else body)
+
     def threads(self) -> list[dict]:
         return list(self.db[nt.NOTE_THREADS_COLLECTION].find({}).sort("_id", 1))
 
@@ -98,6 +101,17 @@ class _Api:
 @pytest.fixture
 def api(monkeypatch, db):
     return _Api(monkeypatch, db)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_rate_limits(monkeypatch):
+    """מגבלת הקצב של ראוטי הפתקים חיה בזיכרון התהליך (``_RATE_LOG``), ו-``thread_write`` מוגבל לשישים
+    כתיבות בדקה למשתמש — בלי איפוס, בדיקה מאוחרת בקובץ נחסמת ב-429 בגלל הכתיבות של קודמותיה (T3: מצב משותף
+    בלי איפוס בין בדיקות). אותו פיקסצ'ר כמו ב-``tests/test_note_threads_browser.py``; ``_rate_limit_check``
+    קורא את השם בזמן הקריאה, ולכן החלפת המילון מספיקה."""
+    import webapp.sticky_notes_api as sticky_notes_api
+
+    monkeypatch.setattr(sticky_notes_api, "_RATE_LOG", {})
 
 
 def _board_note(db: Any, user_id: int = USER, **kwargs: Any) -> str:
@@ -129,6 +143,7 @@ def test_a_foreign_note_is_404_on_every_route_and_nothing_is_written(api, db):
     """
     foreign_note = _board_note(db, OTHER)
     foreign_thread = _thread(db, foreign_note, user_id=OTHER, author=_agent())
+    foreign_comment = api.thread(foreign_thread)["comments"][0]["id"]
     before = api.threads()
     base = f"/note/{foreign_note}/threads"
     answers = [
@@ -138,6 +153,8 @@ def test_a_foreign_note_is_404_on_every_route_and_nothing_is_written(api, db):
         api.post(f"{base}/{foreign_thread}/comments", {"body": "ניסיון"}),
         api.post(f"{base}/{foreign_thread}/resolve", {"body": "ניסיון"}),
         api.post(f"{base}/{foreign_thread}/reopen"),
+        api.patch(f"{base}/{foreign_thread}/comments/{foreign_comment}", {"body": "ניסיון"}),
+        api.delete(f"{base}/{foreign_thread}/comments/{foreign_comment}"),
     ]
     assert [(r.status_code, r.get_json()) for r in answers] == [
         (404, {"ok": False, "error": "note_not_found"})
@@ -155,13 +172,16 @@ def test_a_thread_of_another_note_is_not_found_and_nothing_is_written(api, db):
     before = api.threads()
     for thread_id in (foreign_thread, sibling_thread):
         base = f"/note/{mine}/threads/{thread_id}"
+        comment_id = api.thread(thread_id)["comments"][0]["id"]
         answers = [
             api.get(base),
             api.post(f"{base}/comments", {"body": "ניסיון"}),
             api.post(f"{base}/resolve", {"body": "ניסיון"}),
             api.post(f"{base}/reopen"),
+            api.patch(f"{base}/comments/{comment_id}", {"body": "ניסיון"}),
+            api.delete(f"{base}/comments/{comment_id}"),
         ]
-        assert [(r.status_code, r.get_json()["error"]) for r in answers] == [(404, "thread_not_found")] * 4
+        assert [(r.status_code, r.get_json()["error"]) for r in answers] == [(404, "thread_not_found")] * 6
     assert api.threads() == before
 
 
@@ -254,8 +274,9 @@ def test_creating_a_thread_answers_from_what_was_stored(api, db):
     assert data["thread_id"] == str(doc["_id"])
     assert data["thread"] == {
         "id": str(doc["_id"]), "number": 1, "status": "open", "comment_count": 1,
-        "awaits_user": False, "resolved_by_label": "", "resolved_at": None,
+        "awaits_user": False, "resolved_by_label": "", "resolved_at": None, "revision": 1,
     }
+    assert doc["revision"] == 1
     assert data["comment"] == {
         "id": stored_comment["id"],
         "author_kind": "user",
@@ -265,6 +286,8 @@ def test_creating_a_thread_answers_from_what_was_stored(api, db):
         "working_on": "",
         "body": stored_comment["body"],
         "created_at": stored_comment["created_at"].astimezone(timezone.utc).isoformat(),
+        "edited_at": None,
+        "deleted": False,
     }
     assert data["comment"]["created_at"].endswith("+00:00"), "בלי היסט הדפדפן קורא את הזמן כמקומי (R7)"
     assert data["threads"] == [{"id": str(doc["_id"]), "number": 1, "status": "open",
@@ -426,6 +449,7 @@ def test_a_thread_is_read_with_labels_initials_and_tones_from_the_server(api, db
     assert res.status_code == 200, res.get_json()
     thread = res.get_json()["thread"]
     assert (thread["number"], thread["comment_count"], thread["awaits_user"]) == (1, 6, True)
+    assert thread["revision"] == api.thread(tid)["revision"] == 6, "הגרסה של המסמך שממנו נקראו התגובות"
     rows = [(c["author_label"], c["author_initials"], c["author_tone"], c["working_on"], c["body"])
             for c in thread["comments"]]
     assert rows == [
@@ -513,6 +537,137 @@ def test_a_bug_in_the_summaries_is_not_reported_as_a_database_failure(api, db, m
 
     monkeypatch.setattr(nt, "list_threads_for_notes", _bug)
     assert api.get(f"/board/{board}").status_code == 500
+
+
+# -- עריכה ומחיקה של תגובה ------------------------------------------------------------
+
+
+def _with_agent_reply(api: Any, db: Any) -> tuple[str, str, str, str]:
+    """פתק עם שרשור: תגובה של המשתמש ואחריה תגובה של סוכן. מחזיר (פתק, שרשור, שלי, של הסוכן)."""
+    note = _board_note(db)
+    tid = _thread(db, note, body="שאלה שלי")
+    res = nt.add_comment(db[nt.NOTE_THREADS_COLLECTION], user_id=USER, note_id=note, thread_id=tid,
+                         author=_agent(), body="תשובה של סוכן", now=T0 + timedelta(minutes=1))
+    assert res["ok"], res
+    mine = api.thread(tid)["comments"][0]["id"]
+    return note, tid, mine, res["comment_id"]
+
+
+def test_editing_my_comment_answers_with_the_edited_comment_as_stored(api, db):
+    """``PATCH`` על תגובה של המשתמש: התשובה היא התגובה שנערכה, כפי שנשמרה — עם ``edited_at`` עם היסט
+    UTC — ולא התגובה האחרונה בשרשור. במסד: הגוף הוחלף, וסדר הפעילות ולמי השרשור מחכה לא זזו."""
+    note, tid, mine, _agent_id = _with_agent_reply(api, db)
+    before = api.thread(tid)
+
+    res = api.patch(f"/note/{note}/threads/{tid}/comments/{mine}", {"body": "שאלה מנוסחת מחדש"})
+
+    assert res.status_code == 200, res.get_json()
+    data = res.get_json()
+    doc = api.thread(tid)
+    stored = doc["comments"][0]
+    assert stored["body"] == "שאלה מנוסחת מחדש" and stored["edited_at"] is not None
+    assert data["action"] == "edited"
+    assert data["comment"]["id"] == mine and data["comment"]["body"] == "שאלה מנוסחת מחדש"
+    assert data["comment"]["edited_at"] == stored["edited_at"].astimezone(timezone.utc).isoformat()
+    assert data["comment"]["edited_at"].endswith("+00:00") and data["comment"]["deleted"] is False
+    assert data["thread"]["comment_count"] == 2 and data["thread"]["awaits_user"] is True
+    assert (doc["last_at"], doc["last_author_kind"]) == (before["last_at"], before["last_author_kind"])
+    assert data["thread"]["revision"] == doc["revision"] == before["revision"] + 1
+
+
+def test_editing_an_agent_comment_is_403_and_nothing_is_written(api, db):
+    note, tid, _mine, agent_id = _with_agent_reply(api, db)
+    before = api.threads()
+
+    res = api.patch(f"/note/{note}/threads/{tid}/comments/{agent_id}", {"body": "שכתוב"})
+
+    assert (res.status_code, res.get_json()) == (403, {"ok": False, "error": "comment_not_editable"})
+    assert api.threads() == before
+
+
+def test_deleting_an_agent_comment_removes_it_and_says_so(api, db):
+    """מחיקה של תגובת סוכן מפתק של המשתמש — מותרת. השרשור חוזר לחכות לסוכן (התגובה של המשתמש אחרונה)."""
+    note, tid, mine, agent_id = _with_agent_reply(api, db)
+
+    res = api.delete(f"/note/{note}/threads/{tid}/comments/{agent_id}")
+
+    assert res.status_code == 200, res.get_json()
+    data = res.get_json()
+    doc = api.thread(tid)
+    assert [c["id"] for c in doc["comments"]] == [mine]
+    assert (data["action"], data["deleted_comment_id"], data["removed"], data["comment"]) == (
+        "comment_deleted", agent_id, True, None)
+    assert data["thread"]["comment_count"] == 1 and data["thread"]["awaits_user"] is False
+    assert doc["last_author_kind"] == "user"
+    assert data["thread"]["revision"] == doc["revision"] == 3  # יצירה, תשובת הסוכן, והמחיקה
+
+
+def test_deleting_the_only_comment_leaves_deleted_and_the_bubble_counts_zero(api, db):
+    """התגובה היחידה ← "התגובה נמחקה": בתשובה כתגובה עם ``deleted: true`` ובלי כותב וגוף, ובתקצירים —
+    ובבועות של רשימת הפתקים — ``comment_count: 0`` ובלי "מחכה לך" (הכרעת המשתמש). בקריאת השרשור היא חוזרת
+    במקומה."""
+    board = insert_board(db, USER)
+    note = insert_note(db, USER, board_id=board)
+    tid = _thread(db, note, author=_agent(), body="שאלה של סוכן")
+    only = api.thread(tid)["comments"][0]["id"]
+
+    res = api.delete(f"/note/{note}/threads/{tid}/comments/{only}")
+
+    assert res.status_code == 200, res.get_json()
+    data = res.get_json()
+    assert data["removed"] is False and data["deleted_comment_id"] == only
+    assert data["comment"] == {
+        "id": only, "author_kind": "", "author_label": "", "author_initials": "", "author_tone": "",
+        "working_on": "", "body": "", "created_at": data["comment"]["created_at"], "edited_at": None,
+        "deleted": True,
+    }
+    assert data["threads"] == [{"id": tid, "number": 1, "status": "open", "comment_count": 0, "awaits_user": False}]
+    doc = api.thread(tid)
+    assert doc["comments"][0].keys() == {"id", "created_at", "deleted_at"}
+    assert api.get(f"/board/{board}").get_json()["notes"][0]["threads"] == data["threads"]
+    read = api.get(f"/note/{note}/threads/{tid}").get_json()["thread"]
+    assert [c["deleted"] for c in read["comments"]] == [True] and read["comment_count"] == 0
+
+    again = api.delete(f"/note/{note}/threads/{tid}/comments/{only}")
+    assert (again.status_code, again.get_json()["error"]) == (404, "comment_not_found")
+
+
+@pytest.mark.parametrize(
+    "payload, error",
+    [({"body": "   "}, "empty_body"), ({"body": 5}, "invalid_body"), ({}, "invalid_body"),
+     ({"body": "😀" * (nt.MAX_COMMENT_CHARS + 1)}, "body_too_long")],
+)
+def test_edit_body_refusals_are_400_and_write_nothing(api, db, payload, error):
+    note, tid, mine, _agent_id = _with_agent_reply(api, db)
+    before = api.threads()
+    res = api.patch(f"/note/{note}/threads/{tid}/comments/{mine}", payload)
+    assert (res.status_code, res.get_json()["error"]) == (400, error)
+    assert api.threads() == before
+
+
+def test_malformed_comment_ids_and_payloads_are_400(api, db):
+    note, tid, mine, _agent_id = _with_agent_reply(api, db)
+    before = api.threads()
+    base = f"/note/{note}/threads/{tid}/comments"
+    for res in (api.patch(f"{base}/xyz", {"body": "x"}), api.delete(f"{base}/xyz")):
+        assert (res.status_code, res.get_json()["error"]) == (400, "invalid_comment_id")
+    res = api.client.patch(f"/api/sticky-notes{base}/{mine}", json=["x"])
+    assert (res.status_code, res.get_json()) == (400, {"ok": False, "error": "invalid_payload"})
+    for res in (api.patch(f"{base}/{ObjectId()}", {"body": "x"}), api.delete(f"{base}/{ObjectId()}")):
+        assert (res.status_code, res.get_json()["error"]) == (404, "comment_not_found")
+    assert api.threads() == before
+
+
+def test_edit_and_delete_are_not_reachable_with_post(api, db):
+    """**``PATCH`` ו-``DELETE`` בלבד** — ההגנה מפני עמוד זר שמגיש טופס בשם המשתמש: טופס HTML שולח רק
+    ``GET`` ו-``POST``, ובקשה מאתר אחר בשיטה אחרת נעצרת ב-preflight (אין CORS). ``POST`` לכתובת של תגובה
+    עונה 405 ושום דבר לא נכתב."""
+    note, tid, mine, _agent_id = _with_agent_reply(api, db)
+    before = api.threads()
+    res = api.client.post(f"/api/sticky-notes/note/{note}/threads/{tid}/comments/{mine}",
+                          data={"body": "x"}, content_type="application/x-www-form-urlencoded")
+    assert res.status_code == 405
+    assert api.threads() == before
 
 
 # -- המיפויים מסונכרנים עם המודול (R6) ---------------------------------------------------

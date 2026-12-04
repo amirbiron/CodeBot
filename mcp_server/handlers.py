@@ -3402,6 +3402,11 @@ def _thread_cost_bounds() -> tuple[int, int, int, int]:
     ו-``working_on`` בתקרה ובתווי בקרה (שש בתים כל אחד ב-JSON) — דרך אותו
     ``list_item_cost`` שבו כל רשימה בשרת נמדדת, ולא נספרים ביד. גוף התגובה נספר בנפרד,
     מ-``body_bytes`` השמור, ולכן כאן התגובה נמדדת עם גוף ריק.
+
+    **לתגובה יש שתי צורות** (``ProductionBackend._as_comment``): תגובה, וכשנערכה — עם
+    ``edited_at``; ו"התגובה נמחקה" — ``id``, ``created_at`` ו-``deleted_at``, בלי כותב ובלי גוף.
+    התוספת לכל תגובה היא הכבדה מבין שתיהן, כפי שהן נמדדות, ולא הנחה על איזו מהן כבדה: שדה שיתווסף
+    לאחת מהן נכנס לחסם מעצמו, כל עוד הוא נוסף גם כאן.
     """
     from .answer_size import list_item_cost
 
@@ -3417,13 +3422,19 @@ def _thread_cost_bounds() -> tuple[int, int, int, int]:
         "last_at": when, "created_at": when, "resolved_by": who, "resolved_at": when,
         "earlier_comments": MAX_COMMENTS_PER_THREAD,
     }
-    comment = {"id": "f" * 24, "author": who, "body": "", "created_at": when}
+    shapes = (
+        {"id": "f" * 24, "author": who, "body": "", "created_at": when, "edited_at": when},
+        {"id": "f" * 24, "created_at": when, "deleted_at": when},
+    )
     collapsed = list_item_cost(row, depth=0)
-    one = list_item_cost({**row, "comments": [comment]}, depth=0)
-    two = list_item_cost({**row, "comments": [comment, comment]}, depth=0)
-    step = two - one
+    base = step = 0
+    for comment in shapes:
+        one = list_item_cost({**row, "comments": [comment]}, depth=0)
+        two = list_item_cost({**row, "comments": [comment, comment]}, depth=0)
+        step = max(step, two - one)
+        base = max(base, one - (two - one))
     body_max = MAX_COMMENT_CHARS * len("\\u0000") + len('""')
-    return collapsed, one - step, step, body_max
+    return collapsed, base, step, body_max
 
 
 #: הסיכומים של שרשור — כולם נגזרים מרשימת התגובות: הספירה היא מספר התגובות, הכותב והזמן

@@ -23,11 +23,30 @@
 מקבילות אינן יכולות לעבור תקרה יחד (``race-toctou``). כשהפילטר לא תפס, קריאה חוזרת
 מסווגת למה, וזו התשובה.
 
+**עריכה ומחיקה של תגובה קיימת** (:func:`edit_comment`, :func:`delete_comment`) קוראות קודם
+את התגובה עצמה, ורק אותה (היטלת ``$elemMatch``), ואז כותבות ב-CAS שנושא את **הגוף שנקרא**.
+כך השינוי ב-``body_bytes`` מחושב מהגוף שבאמת היה במסד, ועריכה מקבילה שהחליפה אותו בינתיים
+מכשילה את הפילטר במקום לשבש את המונה. מחיקה היא עדכון ב-pipeline אחד: התגובה יורדת — או,
+כשהיא היחידה בשרשור, מוחלפת ב"התגובה נמחקה" (:func:`is_deleted_comment`) — ובאותה פעולה
+המסד מחשב מחדש מהמערך שנשאר את ``comment_count``, ``deleted_count``, ``last_at`` ו-
+``last_author_kind``. **עריכה אינה פעילות:** היא אינה נוגעת ב-``last_at``, ב-
+``last_author_kind`` ובסטטוס, ולכן אינה מזיזה את סדר השרשורים ואינה משנה למי השרשור מחכה.
+
+**גרסת השרשור** (``revision``, :func:`thread_revision`). כל כתיבה כאן — יצירה, תשובה, סגירה,
+פתיחה מחדש, הסגירה שבהעברה לארכיון, עריכה ומחיקה — מעלה אותה באחת, **באותה פעולה** ובמקום אחד
+(:func:`_revised`). כך מי שקרא שרשור בגרסה N ואחר כך כתב בו יודע מהגרסה שחזרה אם הכתיבה שלו הייתה
+היחידה מאז: N+1 — כן; כל מספר אחר — מישהו כתב בינתיים, ומה שהוא מציג צריך להיקרא מחדש. מספר
+התגובות אינו תשובה לשאלה הזו: עד שנוספו עריכה ומחיקה הרשימה רק גדלה, ושני מספרים שווים פירושם
+אותה רשימה — אבל מחיקה ותשובה מקבילות משאירות את המספר כמו שהיה, ועריכה אינה משנה אותו בכלל.
+מסמך שנכתב לפני שהשדה נוסף נקרא כאפס, ו-``$inc`` על שדה חסר כותב 1, כך שאין צורך במיגרציה.
+``tests/test_note_threads_single_writer.py`` נופל על כתיבה במודול שאינה עוברת ב-:func:`_revised`.
+
 **התחום הוא תמיד המשתמש, ובפעולה על פתק אחד — גם הפתק.** כל שאילתה כאן מסננת ``user_id``,
 וכל מסמך שנכתב נושא אותו. כל מה שפועל על השרשורים של פתק אחד תחום ל-``user_id`` ול-``note_id``
 יחד (:func:`thread_scope`): :func:`create_thread` והקריאה החוזרת אחריה, :func:`add_comment`,
-:func:`resolve_thread` ו-:func:`reopen_thread` (כולל הקריאה שמסווגת למה העדכון לא תפס),
-:func:`resolve_open_threads`, :func:`list_threads`, :func:`load_comments` ו-:func:`delete_note_threads`. זה נכון גם כשיש
+:func:`resolve_thread`, :func:`reopen_thread`, :func:`edit_comment` ו-:func:`delete_comment`
+(כולל הקריאה שמסווגת למה העדכון לא תפס),
+:func:`resolve_open_threads`, :func:`list_threads`, :func:`load_comments`, :func:`load_thread` ו-:func:`delete_note_threads`. זה נכון גם כשיש
 ``_id`` של שרשור: מזהה שרשור של משתמש אחר, או של פתק אחר של אותו משתמש, הוא "לא נמצא".
 **ארבע קריאות עוברות על כמה פתקים, ולכן אינן תחומות לפתק אחד — בכוונה:**
 :func:`open_thread_counts` סופרת בשאילתה אחת את השרשורים הפתוחים בפתקים שהקורא העביר
@@ -89,12 +108,17 @@ __all__ = [
     "comment_body_error",
     "comments_by_ref",
     "create_thread",
+    "delete_comment",
     "delete_note_threads",
     "display_order",
+    "edit_comment",
     "is_canonical_note_id",
+    "is_deleted_comment",
     "list_threads",
     "list_threads_for_notes",
+    "live_comment_count",
     "load_comments",
+    "load_thread",
     "normalize_client_name",
     "note_comment_push_event",
     "note_threads_indexes",
@@ -105,6 +129,7 @@ __all__ = [
     "resolve_open_threads",
     "resolve_thread",
     "stored_comment",
+    "thread_revision",
     "thread_scope",
     "user_author",
     "utf8_encodable",
@@ -179,11 +204,22 @@ _AUTHOR_FIELDS = ("kind", "client", "working_on")
 #: שדות היעד של פתק שאירוע ההתראה נושא — ``note_target_ref`` של ``sticky_notes_target``.
 _PUSH_TARGET_FIELDS = ("target", "file_name", "file_id", "board_id", "repo_name", "repo_path")
 
-#: השדות של **תקציר** שרשור — מה שהבועות שמעל הפתק צריכות: המספר שבבועה (``comment_count``),
-#: הסטטוס, "מחכה לך" (``last_author_kind``), והסדר (``created_at``). בלי התגובות, ובלי
-#: ``body_bytes`` / ``resolved_by`` שרק חלונית פתוחה צריכה. היטלת **הכללה** ולא החרגה: שדה
-#: שיתווסף למסמך בעתיד לא ייגרר מעצמו לכל טעינת לוח (``work-disproportionate-to-answer`` §5).
-THREAD_SUMMARY_FIELDS = ("note_id", "status", "comment_count", "last_author_kind", "created_at")
+#: השדות של **תקציר** שרשור — מה שהבועות שמעל הפתק צריכות: המספר שבבועה (``comment_count``
+#: פחות ``deleted_count``: "התגובה נמחקה" אינה נספרת בבועה), הסטטוס, "מחכה לך"
+#: (``last_author_kind``), והסדר (``created_at``). בלי התגובות, ובלי ``body_bytes`` /
+#: ``resolved_by`` שרק חלונית פתוחה צריכה. היטלת **הכללה** ולא החרגה: שדה שיתווסף למסמך
+#: בעתיד לא ייגרר מעצמו לכל טעינת לוח (``work-disproportionate-to-answer`` §5).
+THREAD_SUMMARY_FIELDS = ("note_id", "status", "comment_count", "deleted_count", "last_author_kind",
+                         "created_at")
+
+#: השדה של גרסת השרשור — ראו בראש המודול, :func:`_revised` ו-:func:`thread_revision`.
+_REVISION_FIELD = "revision"
+
+#: מה שתשובה לעריכה או למחיקה של תגובה צריכה מהשרשור, **בלי** התגובות: המצב שהחלונית מציגה
+#: (``_thread_state_out`` בוובאפ), המונים, והגרסה שהכתיבה השאירה. התגובה עצמה נוספת להיטלה
+#: ב-``$elemMatch`` לפי המזהה (:func:`_one_comment_projection`), ולכן גם היא נקראת לבד, ולא השרשור כולו.
+_COMMENT_CHANGE_FIELDS = ("status", "resolved_by", "resolved_at", "last_author_kind", "last_at",
+                          "comment_count", "deleted_count", "body_bytes", _REVISION_FIELD)
 
 
 # -- גדלים, מזהים וקלט ------------------------------------------------------
@@ -382,6 +418,48 @@ def _new_comment(author: dict[str, Any], body: str, now: datetime) -> dict[str, 
     return {"id": str(ObjectId()), "author": dict(author), "body": body, "created_at": now}
 
 
+def is_deleted_comment(comment: Any) -> bool:
+    """האם התגובה היא "התגובה נמחקה" — המקום שבו תגובה שנמחקה עומדת כשהיא הייתה היחידה בשרשור.
+
+    **ההגדרה במקום אחד** (R6): הוובאפ, ה-MCP ושולח ההתראות שואלים כאן, ולא בודקים שדה בעצמם.
+    "התגובה נמחקה" נכתבת רק ב-:func:`delete_comment`, ונושאת רק ``id``, ``created_at`` ו-
+    ``deleted_at``: הגוף והכותב נמחקים מהמסד באמת, ולא רק מוסתרים. היא נשארת במקומה גם כשנכתבת
+    אחריה תגובה חדשה (הכרעת המשתמש), ואין דרך למחוק או לערוך אותה.
+    """
+    return isinstance(comment, Mapping) and comment.get("deleted_at") is not None
+
+
+def _revised(write: Any) -> Any:
+    """מה שנכתב, יחד עם עליית גרסת השרשור באחת — **המקום היחיד** שבו הגרסה עולה.
+
+    שלוש צורות של כתיבה, ולכל אחת הדרך שלה: מסמך חדש (``insert_one``) מקבל ``revision: 1`` —
+    הכתיבה הראשונה, מאפס; עדכון באופרטורים מקבל ``$inc`` על השדה, לצד ``$inc`` שכבר יש בו; ו-pipeline
+    (:func:`_delete_comment_pipeline`) מקבל שלב אחרון שמוסיף אחד לערך שבמסד, ואפס כשהשדה חסר. בכל
+    הצורות העלייה היא חלק מאותה פעולה, ולכן אין רגע שבו השרשור השתנה והגרסה עוד לא.
+
+    צורה אחרת — מילון ריק, או מילון שמערבב שדות ואופרטורים (מונגו דוחה את שניהם) — נזרקת כאן,
+    ולא נכתבת בלי גרסה.
+    """
+    if isinstance(write, list):
+        current = {"$ifNull": [f"${_REVISION_FIELD}", 0]}
+        return [*write, {"$set": {_REVISION_FIELD: {"$add": [current, 1]}}}]
+    if not isinstance(write, Mapping) or not write:
+        raise ValueError("_revised needs a new document, an operator update or a pipeline")
+    operators = [isinstance(key, str) and key.startswith("$") for key in write]
+    if all(operators):
+        return {**write, "$inc": {**(write.get("$inc") or {}), _REVISION_FIELD: 1}}
+    if any(operators):
+        raise ValueError("_revised got a document mixed with update operators")
+    return {**write, _REVISION_FIELD: 1}
+
+
+def thread_revision(row: Any) -> int:
+    """גרסת השרשור — כמה כתיבות עברו עליו (:func:`_revised`). מסמך שנכתב לפני שהשדה נוסף נקרא
+    כאפס, ו-``$inc`` הראשון עליו כותב 1 — כלומר אותה ספירה, בלי מיגרציה."""
+    value = row.get(_REVISION_FIELD) if isinstance(row, Mapping) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
 def _thread_oid(thread_id: Any) -> Any:
     """``ObjectId`` של שרשור מהקלט — או ``None`` כשאינו בצורת מזהה."""
     canonical = parse_thread_id(thread_id)
@@ -444,7 +522,7 @@ def create_thread(
         "created_at": when,
     }
     read_back = _primary(coll)
-    inserted_id = coll.insert_one(doc).inserted_id
+    inserted_id = coll.insert_one(_revised(doc)).inserted_id
     try:
         stored = read_back.find_one({**scope, "_id": inserted_id})
     except PyMongoError:
@@ -590,13 +668,219 @@ def resolve_open_threads(
     when = _now(now)
     result = coll.update_many(
         {**scope, "status": STATUS_OPEN},
-        {"$set": {
+        _revised({"$set": {
             "status": STATUS_RESOLVED,
             "resolved_by": {key: author[key] for key in _AUTHOR_FIELDS},
             "resolved_at": when,
-        }},
+        }}),
     )
     return int(result.modified_count)
+
+
+def edit_comment(
+    coll: Any,
+    *,
+    user_id: int,
+    note_id: str,
+    thread_id: Any,
+    comment_id: Any,
+    body: Any,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """עריכת תגובה של המשתמש — הגוף מוחלף, ו-``edited_at`` נרשם. **רק תגובה שכתב המשתמש.**
+
+    הכלל "עורכים רק תגובה של המשתמש" יושב **בפילטר** (``author.kind``), ולא רק בממשק: תגובה של
+    סוכן עונה ``comment_not_editable``, ו"התגובה נמחקה" — ``comment_not_found``. הגוף החדש עובר
+    את :func:`comment_body_error`, כמו תגובה חדשה.
+
+    **עריכה אינה פעילות חדשה** (הכרעת המשתמש): ``last_at``, ``last_author_kind`` והסטטוס אינם
+    זזים — השרשור נשאר במקומו בסדר, "מחכה לך" והפריימר אינם משתנים, שרשור שנפתר נשאר נפתר,
+    ואין התראה (היא נשלחת רק על תגובת סוכן שנכתבה, ב-MCP). גוף זהה לשמור אינו נכתב כלל ועונה
+    ``action: "unchanged"``, כדי ש"נערכה" לא יופיע על תגובה שלא השתנתה.
+
+    **``body_bytes`` מהגוף שבמסד** (``write-from-cached-read``): התגובה נקראת קודם, ההפרש מחושב
+    מהגוף השמור, וה-CAS נושא את אותו גוף — עריכה מקבילה שהחליפה אותו מכשילה את הפילטר, הקריאה
+    חוזרת והחישוב נעשה מחדש. התוספת לגודל נבדקת מול :data:`MAX_THREAD_BODY_BYTES` בפילטר.
+
+    :returns: ``{"ok": True, "action": "edited" | "unchanged", "thread", "thread_id",
+        "comment_id"}`` — ``thread`` הוא מה שהמסד החזיר, עם התגובה שנערכה בלבד ב-``comments``
+        (:func:`stored_comment`) — או מילון שגיאה.
+    """
+    refused = comment_body_error(body)
+    if refused:
+        return refused
+    oid = _thread_oid(thread_id)
+    if oid is None:
+        return {"ok": False, "error": "invalid_thread_id"}
+    cid = _hex_id(comment_id)
+    if cid is None:
+        return {"ok": False, "error": "invalid_comment_id"}
+    from pymongo import ReturnDocument
+
+    base = {**thread_scope(user_id, note_id), "_id": oid}
+    when = _now(now)
+    cost = body_wire_bytes(body)
+    projection = _one_comment_projection(cid)
+    for _attempt in range(_CAS_ATTEMPTS):
+        current = coll.find_one(base, projection)
+        refused = _comment_refusal(current, editing=True)
+        if refused is not None:
+            return refused
+        old = current["comments"][0].get("body")
+        ok = {"ok": True, "thread_id": str(oid), "comment_id": cid}
+        if old == body:
+            return {**ok, "action": "unchanged", "thread": current}
+        delta = cost - (body_wire_bytes(old) if isinstance(old, str) else 0)
+        used = current.get("body_bytes")
+        if delta > 0 and isinstance(used, int) and used + delta > MAX_THREAD_BODY_BYTES:
+            return {"ok": False, "error": "thread_too_long", "max_bytes": MAX_THREAD_BODY_BYTES}
+        cas: dict[str, Any] = {
+            **base,
+            "comments": {"$elemMatch": {"id": cid, "author.kind": AUTHOR_USER, "body": old}},
+        }
+        if delta > 0:
+            cas["body_bytes"] = {"$lte": MAX_THREAD_BODY_BYTES - delta}
+        stored = coll.find_one_and_update(
+            cas,
+            _revised({"$set": {"comments.$.body": body, "comments.$.edited_at": when}, "$inc": {"body_bytes": delta}}),
+            projection=projection,
+            return_document=ReturnDocument.AFTER,
+        )
+        if stored is not None:
+            return {**ok, "action": "edited", "thread": stored}
+    logger.warning("note_threads: edit_comment kept missing its CAS after %d attempts (_id=%s)",
+                   _CAS_ATTEMPTS, oid)
+    return {"ok": False, "error": "conflict"}
+
+
+def delete_comment(
+    coll: Any,
+    *,
+    user_id: int,
+    note_id: str,
+    thread_id: Any,
+    comment_id: Any,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """מחיקת תגובה — של המשתמש או של סוכן: המשתמש הוא בעל הפתק (הכרעת המשתמש).
+
+    **כשיש בשרשור עוד משהו** (תגובות, או "התגובה נמחקה" שקדמה) התגובה יורדת מהמערך. **כשהיא
+    היחידה** היא מוחלפת ב"התגובה נמחקה" (:func:`is_deleted_comment`): השרשור נשאר, והמספרים של
+    השרשורים — שנגזרים מסדר היצירה שלהם (:func:`_numbered`) — אינם זזים. ההכרעה בין השניים נעשית
+    **בתוך העדכון**, מהמערך שבמסד ברגע הכתיבה, ולא מספירה שנקראה קודם.
+
+    הכול עדכון אחד ב-pipeline: באותה פעולה המסד מחשב מחדש מהמערך שנשאר את ``comment_count``,
+    ``deleted_count``, ``last_at`` ו-``last_author_kind`` (של הרשומה האחרונה במערך — "התגובה
+    נמחקה" אינה נושאת כותב, ולכן שרשור שזה כל מה שיש בו אינו מחכה לאף אחד: לא "מחכה לך" ולא שורה
+    בפריימר, עד שמישהו כותב בו שוב). ``body_bytes`` יורד בגודל של הגוף **שנקרא מהמסד**, וה-CAS
+    נושא את אותו גוף — כמו ב-:func:`edit_comment`.
+
+    "התגובה נמחקה" עצמה אינה נמחקת שוב: ``comment_not_found``.
+
+    :returns: ``{"ok": True, "action": "comment_deleted", "thread", "thread_id",
+        "deleted_comment_id", "removed", "comment_id"}`` — ``removed`` אומר אם התגובה ירדה
+        מהמערך (``True``) או הוחלפה ב"התגובה נמחקה" (``False``), ו-``comment_id`` הוא המזהה של
+        "התגובה נמחקה" כשהיא נכתבה (ואז :func:`stored_comment` מחזיר אותה), ו-``None`` כשהתגובה
+        ירדה — אז לא נכתבה שום תגובה. או מילון שגיאה.
+    """
+    oid = _thread_oid(thread_id)
+    if oid is None:
+        return {"ok": False, "error": "invalid_thread_id"}
+    cid = _hex_id(comment_id)
+    if cid is None:
+        return {"ok": False, "error": "invalid_comment_id"}
+    from pymongo import ReturnDocument
+
+    base = {**thread_scope(user_id, note_id), "_id": oid}
+    when = _now(now)
+    projection = _one_comment_projection(cid)
+    for _attempt in range(_CAS_ATTEMPTS):
+        current = coll.find_one(base, projection)
+        refused = _comment_refusal(current, editing=False)
+        if refused is not None:
+            return refused
+        old = current["comments"][0].get("body")
+        cost = body_wire_bytes(old) if isinstance(old, str) else 0
+        stored = coll.find_one_and_update(
+            {**base, "comments": {"$elemMatch": {"id": cid, "body": old}}},
+            _revised(_delete_comment_pipeline(cid, cost, when)),
+            projection=projection,
+            return_document=ReturnDocument.AFTER,
+        )
+        if stored is not None:
+            placeholder = any(isinstance(c, Mapping) and c.get("id") == cid for c in stored.get("comments") or [])
+            return {
+                "ok": True,
+                "action": "comment_deleted",
+                "thread": stored,
+                "thread_id": str(oid),
+                "deleted_comment_id": cid,
+                "removed": not placeholder,
+                "comment_id": cid if placeholder else None,
+            }
+    logger.warning("note_threads: delete_comment kept missing its CAS after %d attempts (_id=%s)",
+                   _CAS_ATTEMPTS, oid)
+    return {"ok": False, "error": "conflict"}
+
+
+def _one_comment_projection(comment_id: str) -> dict[str, Any]:
+    """היטלה של תגובה אחת לפי מזהה (``$elemMatch``) ושל מה שתשובה לשינוי שלה צריכה
+    (:data:`_COMMENT_CHANGE_FIELDS`) — לא השרשור כולו, שיכול להגיע ל-:data:`MAX_THREAD_BODY_BYTES`.
+
+    **``$elemMatch`` מחזיר את האיבר הראשון שתואם**, ולכן המזהה חייב להיות ייחודי בשרשור. הוא
+    ייחודי מבנייתו — ``str(ObjectId())`` חדש לכל תגובה (:func:`_new_comment`), ושום כתיבה אינה
+    משכפלת תגובה — ולא מאינדקס.
+    """
+    return {"comments": {"$elemMatch": {"id": comment_id}}, **{field: 1 for field in _COMMENT_CHANGE_FIELDS}}
+
+
+def _comment_refusal(current: Any, *, editing: bool) -> dict[str, Any] | None:
+    """למה אי אפשר לשנות את התגובה, לפי מה שנקרא עכשיו מהמסד — או ``None`` כשאפשר.
+
+    ``current`` הוא השרשור עם התגובה המבוקשת בלבד ב-``comments`` (:func:`_one_comment_projection`).
+    """
+    if not isinstance(current, Mapping):
+        return {"ok": False, "error": "thread_not_found"}
+    comments = current.get("comments")
+    comment = comments[0] if isinstance(comments, list) and comments else None
+    if not isinstance(comment, Mapping) or is_deleted_comment(comment):
+        return {"ok": False, "error": "comment_not_found"}
+    author = comment.get("author")
+    if editing and not (isinstance(author, Mapping) and author.get("kind") == AUTHOR_USER):
+        return {"ok": False, "error": "comment_not_editable"}
+    return None
+
+
+def _delete_comment_pipeline(comment_id: str, cost: int, now: datetime) -> list[dict[str, Any]]:
+    """העדכון של :func:`delete_comment`: הורדה או "התגובה נמחקה", והשדות הנגזרים מהמערך שנשאר.
+
+    **ערכים מבחוץ עטופים ב-``$literal``**: בתוך ביטוי של pipeline מחרוזת שמתחילה ב-``$`` היא נתיב
+    שדה. המזהה כבר נבדק לצורתו (24 תווי hex) והזמן הוא תאריך, ולכן זה אינו קורה היום — העטיפה
+    מבטיחה שגם שינוי עתידי לא יהפוך ערך לנתיב.
+    """
+    cid = {"$literal": comment_id}
+    last = {"$arrayElemAt": ["$comments", -1]}
+    return [
+        {"$set": {"comments": {"$cond": [
+            {"$gt": [{"$size": "$comments"}, 1]},
+            {"$filter": {"input": "$comments", "cond": {"$ne": ["$$this.id", cid]}}},
+            {"$map": {"input": "$comments", "in": {"$cond": [
+                {"$eq": ["$$this.id", cid]},
+                {"id": "$$this.id", "created_at": "$$this.created_at", "deleted_at": {"$literal": now}},
+                "$$this",
+            ]}}},
+        ]}}},
+        {"$set": {
+            "comment_count": {"$size": "$comments"},
+            "deleted_count": {"$size": {"$filter": {
+                "input": "$comments",
+                "cond": {"$ne": [{"$type": "$$this.deleted_at"}, "missing"]},
+            }}},
+            "body_bytes": {"$subtract": ["$body_bytes", cost]},
+            "last_at": {"$let": {"vars": {"last": last}, "in": "$$last.created_at"}},
+            "last_author_kind": {"$let": {"vars": {"last": last}, "in": {"$ifNull": ["$$last.author.kind", None]}}},
+        }},
+    ]
 
 
 def _apply(
@@ -631,7 +915,7 @@ def _apply(
     projection = {"comments": {"$slice": -1}} if comment_id is not None else {"comments": 0}
     for _attempt in range(_CAS_ATTEMPTS):
         stored = coll.find_one_and_update(
-            cas, update, projection=projection, return_document=ReturnDocument.AFTER
+            cas, _revised(update), projection=projection, return_document=ReturnDocument.AFTER
         )
         if stored is not None:
             return {"ok": True, "action": action, "thread": stored, "thread_id": str(oid),
@@ -667,10 +951,13 @@ def _why_not(current: Any, require_status: str | None, adds_bytes: int | None) -
 def stored_comment(result: Mapping[str, Any]) -> dict[str, Any] | None:
     """התגובה שהפעולה כתבה, **כפי שהמסד החזיר אותה** — או ``None`` כשאינה בתשובה.
 
-    ``result`` הוא מה ש-:func:`create_thread` / :func:`add_comment` / :func:`resolve_thread`
-    החזירו. ``None`` כשלא נכתבה תגובה, כשהקריאה החוזרת נכשלה, או כשהתגובה עם המזהה הזה
-    אינה בזנב שחזר — את המקרה האחרון אטומיות של פעולה אחת שוללת, ולכן הוא נרשם ברמת
-    ERROR: הקורא מדווח "לא ידוע" ולא תגובה של מישהו אחר כאילו היא שלו.
+    ``result`` הוא מה ש-:func:`create_thread` / :func:`add_comment` / :func:`resolve_thread` /
+    :func:`edit_comment` / :func:`delete_comment` החזירו. בשלוש הראשונות התגובה היא האחרונה
+    במערך שחזר (``$slice: -1``); בעריכה — התגובה שנערכה, ובמחיקה — "התגובה נמחקה", כשנכתבה: שם
+    ההיטלה מחזירה רק את התגובה עם המזהה (``$elemMatch``), ולא את האחרונה. ``None`` כשלא נכתבה
+    תגובה (גם מחיקה שהורידה את התגובה), כשהקריאה החוזרת נכשלה, או כשהתגובה עם המזהה הזה אינה
+    במה שחזר — את המקרה האחרון אטומיות של פעולה אחת שוללת, ולכן הוא נרשם ברמת ERROR: הקורא
+    מדווח "לא ידוע" ולא תגובה של מישהו אחר כאילו היא שלו.
     """
     comment_id = result.get("comment_id")
     thread = result.get("thread")
@@ -741,6 +1028,22 @@ def list_threads_for_notes(
     for group in by_note.values():
         _numbered(group)
     return by_note
+
+
+def live_comment_count(row: Mapping[str, Any]) -> int:
+    """כמה תגובות יש בשרשור **שהמשתמש רואה** — ``comment_count`` פחות "התגובה נמחקה".
+
+    ``comment_count`` שבמסד סופר כל רשומה במערך, כולל "התגובה נמחקה" (:func:`is_deleted_comment`):
+    ה-MCP מתכנן לפיו כמה תגובות לטעון ומה ייכנס בתשובה, ולכן הוא חייב להיות אורך המערך. הבועה
+    מעל הפתק, לעומת זאת, מציגה את מה שנשאר — ולכן שרשור שכל מה שיש בו הוא "התגובה נמחקה" מציג
+    0 (הכרעת המשתמש). ``deleted_count`` נכתב רק ב-:func:`delete_comment`, ומסמך שלא נמחקה בו
+    תגובה מעולם אינו נושא אותו — כלומר אפס.
+    """
+    count = row.get("comment_count")
+    deleted = row.get("deleted_count")
+    count = count if isinstance(count, int) and not isinstance(count, bool) else 0
+    deleted = deleted if isinstance(deleted, int) and not isinstance(deleted, bool) else 0
+    return max(count - deleted, 0)
 
 
 def awaits_user(row: Mapping[str, Any]) -> bool:
@@ -820,6 +1123,20 @@ def load_comments(
     rows = coll.find({**thread_scope(user_id, note_id), "_id": {"$in": oids}},
                      {"comments": comments, "comment_count": 1})
     return {str(row["_id"]): list(row.get("comments") or []) for row in rows}
+
+
+def load_thread(coll: Any, *, user_id: int, note_id: str, thread_id: Any) -> dict[str, Any] | None:
+    """שרשור אחד עם כל התגובות שלו — **מקריאה אחת** — או ``None`` כשאינו, או כשהמזהה פגום.
+
+    בשביל החלונית בוובאפ: המצב, התגובות והגרסה (:func:`thread_revision`) מגיעים מאותו מסמך
+    באותו רגע, ולכן הגרסה מתארת בדיוק את התגובות שהחלונית מציגה — וזה מה שההתאמה שאחרי כתיבה
+    נשענת עליה. גרסה מקריאה אחת ותגובות מקריאה אחרת היו יכולות לתאר שני רגעים שונים. מסמך שלם
+    ולא היטלה: החלונית צריכה את כולו, והוא חסום ב-:data:`MAX_THREAD_BODY_BYTES`.
+    """
+    oid = _thread_oid(thread_id)
+    if oid is None:
+        return None
+    return coll.find_one({**thread_scope(user_id, note_id), "_id": oid})
 
 
 def display_order(rows: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:

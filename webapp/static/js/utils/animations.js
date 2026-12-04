@@ -199,6 +199,11 @@
     extractMorph: Object.freeze({ duration: 500, easing: 'cubic-bezier(.2, 1.35, .3, 1)' }),
     extractMorphContent: Object.freeze({ duration: 300, easing: 'ease', delay: 180 }),
     extractCollapse: Object.freeze({ duration: 500, easing: 'cubic-bezier(.2, 1.3, .3, 1)' }),
+    // שאלת "למחוק?" של תגובה בשרשור צומחת מתוך הפח (``_morphDeleteConfirm`` ב-``sticky-notes.js``, דרך
+    // ``morphFromRect``): ``morph-tooltip`` של finesse — ‏420ms ו-``cubic-bezier(.2,1.25,.3,1)`` ב-``tip.animate``
+    // של הקומפוננטה (נקרא ב-4.12.2026 מ-``morph-tooltip.tsx`` דרך ``get_component`` של finesse). השקיפות שהיא
+    // מוסיפה (מ-0.6) אינה כאן: ``morphFromRect`` מזיז, מגדיל ומעגל פינות בלבד.
+    commentConfirm: Object.freeze({ duration: 420, easing: 'cubic-bezier(.2, 1.25, .3, 1)' }),
   });
 
   /**

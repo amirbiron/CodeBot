@@ -9071,7 +9071,10 @@ check('מנוע: mixInto מסרב לדרוס שם שכבר קיים, וה-API ק
 /** גופי התגובות כפי ש-``_buildThreadComments`` בונה אותם, עם ``this`` מדומה שמחזיק רק את מצב החלונית. */
 function threadCommentBodies(bodies){
   const st = { open: { expanded: new Set() }, panel: null };
-  const host = { _getEntry: () => ({ threads: st }) };
+  // שורת האייקונים שבתחתית כל תגובה (``_buildCommentActions``) נבנית יחד עם הגוף; היא אינה חלק ממה שנבדק כאן.
+  const P = StickyNotesManager.prototype;
+  const host = { _getEntry: () => ({ threads: st }), _buildCommentActions: P._buildCommentActions,
+                 _commentActionButton: P._commentActionButton };
   const comments = bodies.map((body, i) => ({
     id: 'c' + i, body, label: 'Claude', initials: 'CL', tone: 'claude', workingOn: '', createdAt: null,
   }));

@@ -186,7 +186,17 @@ check('תגובה: כל שדה שאינו מחרוזת מוצג ריק — לא 
   eq(P._commentFromServer('x'), null);
   eq(P._commentFromServer({ id: 5, author_label: ['x'], author_initials: 'CC', author_tone: 'cc',
                              working_on: null, body: 'גוף', created_at: 12 }),
-     { id: '', label: '', initials: 'CC', tone: 'cc', workingOn: '', body: 'גוף', createdAt: '' });
+     { id: '', authorKind: '', label: '', initials: 'CC', tone: 'cc', workingOn: '', body: 'גוף', createdAt: '',
+       editedAt: '', deleted: false });
+});
+
+check('תגובה: מי כתב רק user או agent, "נמחקה" רק כשהשרת אמר true, ו-edited_at רק כמחרוזת', () => {
+  const one = (extra) => P._commentFromServer({ id: 'c1', body: 'x', ...extra });
+  eq([one({ author_kind: 'user' }).authorKind, one({ author_kind: 'agent' }).authorKind,
+      one({ author_kind: 'admin' }).authorKind, one({ author_kind: ['user'] }).authorKind], ['user', 'agent', '', '']);
+  eq([one({ deleted: true }).deleted, one({ deleted: 'true' }).deleted, one({ deleted: 1 }).deleted], [true, false, false]);
+  eq([one({ edited_at: '2026-12-01T10:00:00+00:00' }).editedAt, one({ edited_at: 5 }).editedAt],
+     ['2026-12-01T10:00:00+00:00', '']);
 });
 
 check('מצב שרשור: התגובות רק כשנשאו אותן, ומי סגר — רק כמחרוזת', () => {
@@ -322,6 +332,7 @@ function composer({ value = '', isNew = false, resolved = false, busy = false } 
   const sent = [];
   const mgr = {
     _getEntry: () => entry,
+    _syncCommentCounter: P._syncCommentCounter,
     _closeThreadPanel: () => sent.push(['cancel']),
     _sendThreadAction: (_el, kind, opts) => sent.push([kind, opts || null]),
   };
@@ -389,13 +400,13 @@ check('בזמן שליחה הכול נעול — גם "ביטול" של שרשו
 
 // ── שליחת פעולה: מה יוצא לשרת, ומה מוצג אחרי ──────────────────────────────────
 /** מנהל מדומה ל-``_sendThreadAction``: הבקשה נרשמת, והתשובה היא ``answer``. */
-function sender({ value = '', isNew = false, resolved = false, comments = [], answer }) {
+function sender({ value = '', isNew = false, resolved = false, comments = [], revision = 4, answer, during = null }) {
   const el = fakeEl('div');
   el.dataset.noteId = NOTE_ID;
   const ui = { input: fakeEl('textarea') };
   ui.input.value = value;
   const open = { id: isNew ? null : THREAD_ID, isNew, busy: false, error: '', phase: 'ready',
-                 thread: isNew ? null : { resolved, comments, count: comments.length, number: 1 } };
+                 thread: isNew ? null : { resolved, comments, count: comments.length, number: 1, revision } };
   const st = { list: [], drafts: new Map([[isNew ? 'new' : THREAD_ID, value]]), open, panel: ui };
   const entry = { el, threads: st };
   const log = { requests: [], reloads: 0, refreshed: 0, busyDuring: null };
@@ -406,12 +417,16 @@ function sender({ value = '', isNew = false, resolved = false, comments = [], an
     _threadsFromServer: P._threadsFromServer,
     _threadStateFromServer: P._threadStateFromServer,
     _commentFromServer: P._commentFromServer,
+    _nextRevision: P._nextRevision,
     _threadErrorMessage: P._threadErrorMessage,
     _apiFetch(url, init) {
       log.requests.push([url, JSON.parse(init.body)]);
       log.busyDuring = open.busy;
+      // מה שהמשתמש עושה בזמן שהבקשה באוויר — לפני שהתשובה מטופלת.
+      if (during) during({ ui, st, open });
       return { result: Promise.resolve(answer), abort() {} };
     },
+    _unsentRemainder: P._unsentRemainder,
     _renderThreadPanel() {}, _renderThreadRow() {}, _syncThreadsButton() {},
     _loadThread() { log.reloads += 1; },
     _reloadThreadKeepingError() { log.reloads += 1; },
@@ -460,34 +475,62 @@ check('סירוב 409 (נסגר בינתיים) — ההודעה, וטעינה �
 
 const COMMENT = (id, body) => ({ id, body, author_label: 'אני', author_initials: 'אנ', author_tone: 'user',
                                   working_on: '', created_at: '2026-10-13T10:00:00+00:00' });
-const STATE = (count, status = 'open') => ({ id: THREAD_ID, number: 1, status, comment_count: count, awaits_user: false,
-                                             resolved_by_label: '', resolved_at: null });
+const STATE = (count, revision, status = 'open') => ({ id: THREAD_ID, number: 1, status, comment_count: count,
+                                                       awaits_user: false, resolved_by_label: '', resolved_at: null,
+                                                       revision });
 
 check('הצלחה: מוצג מה שהשרת החזיר — המצב, התגובה כפי שנשמרה, והתקצירים — והתיבה מתרוקנת', async () => {
   const before = [P._commentFromServer(COMMENT('c1', 'שאלה'))];
   const s = sender({
-    value: 'תשובה', comments: before,
+    value: 'תשובה', comments: before, revision: 4,
     answer: { ok: true, status: 200, data: {
-      ok: true, action: 'replied', thread_id: THREAD_ID, thread: STATE(2),
+      ok: true, action: 'replied', thread_id: THREAD_ID, thread: STATE(2, 5),
       comment: COMMENT('c2', 'תשובה כפי שנשמרה'),
       threads: [{ id: THREAD_ID, number: 1, status: 'open', comment_count: 2, awaits_user: false }],
     } },
   });
   await s.run('reply', { reopen: true });
   eq(s.open.thread.comments.map((c) => c.body), ['שאלה', 'תשובה כפי שנשמרה'], 'הגוף מהשרת, לא מהתיבה');
-  eq([s.open.thread.count, s.st.list[0].count, s.ui.input.value, s.st.drafts.has(THREAD_ID), s.log.reloads],
-     [2, 2, '', false, 0]);
+  eq([s.open.thread.count, s.open.thread.revision, s.st.list[0].count, s.ui.input.value, s.st.drafts.has(THREAD_ID),
+      s.log.reloads], [2, 5, 2, '', false, 0], 'הגרסה החדשה נשמרת — הכתיבה הבאה תושווה אליה');
 });
 
-check('המספר מהשרת אינו מה שמוצג (סוכן כתב בינתיים) — נטען מחדש מהמסד', async () => {
+check('מישהו נוסף כתב בינתיים — הגרסה קפצה ביותר מאחת — נטען מחדש מהמסד', async () => {
   const s = sender({
-    value: 'תשובה', comments: [P._commentFromServer(COMMENT('c1', 'שאלה'))],
+    value: 'תשובה', comments: [P._commentFromServer(COMMENT('c1', 'שאלה'))], revision: 4,
     answer: { ok: true, status: 200, data: {
-      ok: true, thread_id: THREAD_ID, thread: STATE(3), comment: COMMENT('c3', 'תשובה'), threads: [],
+      ok: true, thread_id: THREAD_ID, thread: STATE(3, 6), comment: COMMENT('c3', 'תשובה'), threads: [],
     } },
   });
   await s.run('reply', { reopen: true });
   eq(s.log.reloads, 1);
+});
+
+check('אותו מספר תגובות, אבל לא אותן תגובות (מחיקה ותשובה מקבילות) — הגרסה מגלה, ונטען מחדש', async () => {
+  // נטענו [c1, c2] בגרסה 4. בינתיים לשונית אחרת מחקה את c2 וסוכן ענה c9 — שוב שתיים — ואז התשובה שלנו:
+  // שלוש תגובות, כמו [c1, c2] ועוד שלנו. הספירה הייתה מקבלת את הרשימה הישנה; הגרסה (7 ולא 5) — לא.
+  const before = [P._commentFromServer(COMMENT('c1', 'שאלה')), P._commentFromServer(COMMENT('c2', 'נמחקה בינתיים'))];
+  const s = sender({
+    value: 'תשובה', comments: before, revision: 4,
+    answer: { ok: true, status: 200, data: {
+      ok: true, thread_id: THREAD_ID, thread: STATE(3, 7), comment: COMMENT('c3', 'תשובה'), threads: [],
+    } },
+  });
+  await s.run('reply', { reopen: true });
+  eq([s.log.reloads, s.open.thread.comments.map((c) => c.id)], [1, ['c1', 'c2']], 'לא הוצגה רשימה שמעולם לא הייתה במסד');
+});
+
+check('תשובה בלי גרסה (או גרסה שאינה מספר שלם) — אין ממה להסיק, ולכן נטען מחדש', async () => {
+  for (const revision of [undefined, null, 5.5, '5', -1]) {
+    const s = sender({
+      value: 'תשובה', comments: [P._commentFromServer(COMMENT('c1', 'שאלה'))], revision: 4,
+      answer: { ok: true, status: 200, data: {
+        ok: true, thread_id: THREAD_ID, thread: STATE(2, revision), comment: COMMENT('c2', 'תשובה'), threads: [],
+      } },
+    });
+    await s.run('reply', { reopen: true });
+    eq(s.log.reloads, 1, `revision=${JSON.stringify(revision)}`);
+  }
 });
 
 check('הכתיבה הצליחה אבל הקריאה החוזרת בשרת לא (threads: null) — התקצירים נקראים שוב', async () => {
@@ -503,12 +546,82 @@ check('שרשור חדש שנוצר: מקבל את המזהה מהשרת ומפ�
   const s = sender({
     value: 'ראשונה', isNew: true,
     answer: { ok: true, status: 201, data: {
-      ok: true, action: 'created', thread_id: THREAD_ID, thread: STATE(1),
+      ok: true, action: 'created', thread_id: THREAD_ID, thread: STATE(1, 1),
       comment: COMMENT('c1', 'ראשונה'), threads: [{ id: THREAD_ID, number: 1, status: 'open', comment_count: 1 }],
     } },
   });
   await s.run('create');
-  eq([s.open.isNew, s.open.id, s.open.thread.comments.length, s.st.drafts.has('new')], [false, THREAD_ID, 1, false]);
+  eq([s.open.isNew, s.open.id, s.open.thread.comments.length, s.st.drafts.has('new'), s.log.reloads],
+     [false, THREAD_ID, 1, false, 0], 'היצירה היא הגרסה הראשונה');
+
+  // מישהו כתב בשרשור החדש לפני שהשרת קרא אותו בחזרה — גרסה 2 — ולכן הוא נטען מהמסד.
+  const raced = sender({
+    value: 'ראשונה', isNew: true,
+    answer: { ok: true, status: 201, data: {
+      ok: true, action: 'created', thread_id: THREAD_ID, thread: STATE(2, 2),
+      comment: COMMENT('c1', 'ראשונה'), threads: [],
+    } },
+  });
+  await raced.run('create');
+  eq(raced.log.reloads, 1);
+});
+
+const REPLIED = (body) => ({ ok: true, status: 200, data: {
+  ok: true, action: 'replied', thread_id: THREAD_ID, thread: STATE(2, 5), comment: COMMENT('c2', body),
+  threads: [{ id: THREAD_ID, number: 1, status: 'open', comment_count: 2, awaits_user: false }],
+} });
+const typing = (more) => ({ ui, st }) => {
+  // מה ש-``_resumeCommentUi`` עושה כשעריכה של תגובה שנמחקה נשמרת בזמן ההמתנה: מוסיף לתיבה ולטיוטה יחד.
+  // (המשתמש עצמו אינו יכול להקליד אז — התיבה ``readOnly`` — אבל הקוד כן כותב בה.)
+  ui.input.value += more;
+  st.drafts.set(THREAD_ID, ui.input.value);
+};
+
+check('טקסט שנכנס לתיבה בזמן השליחה: אחרי ההצלחה רק מה שנשלח יורד, ומה שנוסף נשאר בתיבה ובטיוטה', async () => {
+  const s = sender({ value: 'תשובה', comments: [P._commentFromServer(COMMENT('c1', 'שאלה'))],
+                     answer: REPLIED('תשובה'), during: typing('\n\nועוד מחשבה') });
+  await s.run('reply', { reopen: true });
+  eq(s.log.requests[0][1].body, 'תשובה', 'נשלח מה שהיה בתיבה ברגע הלחיצה');
+  eq([s.ui.input.value, s.st.drafts.get(THREAD_ID)], ['ועוד מחשבה', 'ועוד מחשבה'], 'בלי השורות הריקות שהפרידו');
+});
+
+check('מה שנשלח עצמו שונה בזמן ההמתנה — אין דרך לדעת מה כבר בשרת, והתיבה והטיוטה נשארות כמו שהן', async () => {
+  // התיבה כבר אינה מתחילה במה שנשלח. (טקסט שנוסף **בסוף** אינו כזה — הוא נראה בדיוק כמו המשך.)
+  const edited = ({ ui, st }) => { ui.input.value = 'התשובה המתוקנת'; st.drafts.set(THREAD_ID, ui.input.value); };
+  const s = sender({ value: 'תשובה', comments: [], answer: REPLIED('תשובה'), during: edited });
+  await s.run('reply', { reopen: true });
+  eq([s.ui.input.value, s.st.drafts.get(THREAD_ID)], ['התשובה המתוקנת', 'התשובה המתוקנת']);
+});
+
+check('כשל אחרי שנכנס טקסט בזמן השליחה — הכול נשאר: מה שנשלח ומה שנוסף', async () => {
+  const s = sender({ value: 'תשובה', answer: FAIL, during: typing(' ועוד') });
+  await s.run('reply', { reopen: true });
+  eq([s.ui.input.value, s.st.drafts.get(THREAD_ID)], ['תשובה ועוד', 'תשובה ועוד']);
+});
+
+check('שרשור חדש עם טקסט שנכנס בזמן היצירה: היתרה עוברת לטיוטה של השרשור שנוצר', async () => {
+  const more = ({ ui, st }) => { ui.input.value += '\nהמשך'; st.drafts.set('new', ui.input.value); };
+  const s = sender({
+    value: 'ראשונה', isNew: true, during: more,
+    answer: { ok: true, status: 201, data: {
+      ok: true, action: 'created', thread_id: THREAD_ID, thread: STATE(1, 1),
+      comment: COMMENT('c1', 'ראשונה'), threads: [{ id: THREAD_ID, number: 1, status: 'open', comment_count: 1 }],
+    } },
+  });
+  await s.run('create');
+  eq([s.ui.input.value, s.st.drafts.has('new'), s.st.drafts.get(THREAD_ID)], ['המשך', false, 'המשך']);
+});
+
+check('_unsentRemainder: רק הקידומת שנשלחה יורדת', () => {
+  const R = P._unsentRemainder;
+  eq([R('abc', 'abc'), R('abc def', 'abc'), R('abc\n\n  \nנוסף', 'abc'), R('abc   ', 'abc'), R('שונה', 'abc'),
+      R('', 'abc'), R(undefined, 'abc'), R('abc', ''), R('abc\n    קוד מוזח', 'abc')],
+     ['', 'def', 'נוסף', '', 'שונה', '', '', 'abc', 'קוד מוזח']);
+});
+
+check('_nextRevision: הגרסה שנטענה ועוד אחת, שרשור חדש — אחת, ובלי גרסה ידועה — null', () => {
+  eq([P._nextRevision({ revision: 0 }, false), P._nextRevision({ revision: 7 }, false), P._nextRevision(null, true),
+      P._nextRevision({ revision: null }, false), P._nextRevision(null, false)], [1, 8, 1, null, null]);
 });
 
 await chain;
