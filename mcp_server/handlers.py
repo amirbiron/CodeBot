@@ -10,6 +10,7 @@ never pass a client-supplied user id here.
 
 from __future__ import annotations
 
+import datetime as _dt
 import functools
 import itertools
 import json
@@ -49,6 +50,12 @@ from note_threads import (
     utf8_encodable,
     working_on_or_error,
 )
+
+# מתי התזכורת — הפענוח והבדיקה של הזמן שסוכן מוסר, ספריית התקן בלבד.
+from .reminder_time import ReminderTime, local_echo, resolve_reminder_time
+
+# המצב של תזכורת — מודול שורש טהור (``file_dates`` בלבד), ולכן מותר כאן.
+from note_reminder_state import occurrence_key, seconds_until
 
 MAX_PER_PAGE = 200
 MAX_SEARCH_LIMIT = 100
@@ -3710,6 +3717,107 @@ def comment_note(
     if not result.get("ok") and result.get("error") in _COMMENT_HINTS and "hint" not in result:
         return {**result, "hint": _COMMENT_HINTS[str(result["error"])]}
     return result
+
+
+def _now() -> _dt.datetime:
+    """עכשיו, ב-UTC — הרגע היחיד שקביעת תזכורת נמדדת ממנו. פונקציה ולא קריאה ישירה, כמו ``_now`` של
+    ``token_store`` ו-``oauth_store``: הטסטים של מעבר שעון מחליפים אותה, ולא את ``datetime`` כולו."""
+    return _dt.datetime.now(_dt.timezone.utc)
+
+
+def _reminder_answer(doc: Any, zone: Any) -> dict[str, Any] | None:
+    """תזכורת שהוחלפה או בוטלה, לתשובה: ``remind_at`` (UTC), ו-``local_time`` כשנמסר אזור זמן.
+
+    ``doc`` הוא המסמך שהכתיבה עצמה החזירה (``note_reminder_store``), או ``None`` כשלא הייתה תזכורת
+    פעילה — ואז התשובה ``None``. ``remind_at`` שאינו תאריך (מסמך פגום) חוזר ``null`` ולא מופל.
+    """
+    if not isinstance(doc, dict):
+        return None
+    value = doc.get("remind_at")
+    stored = occurrence_key(value) if isinstance(value, _dt.datetime) else None
+    out: dict[str, Any] = {"remind_at": stored.isoformat() if stored is not None else None}
+    local = local_echo(stored, zone)
+    if local is not None:
+        out["local_time"] = local
+    return out
+
+
+def set_note_reminder(
+    backend: Any,
+    user_id: int,
+    *,
+    note_id: Any,
+    in_minutes: Any = None,
+    local_time: Any = None,
+    time_zone: Any = None,
+    is_admin: bool,
+) -> dict[str, Any]:
+    """קובע תזכורת לפתק — הכלי ``codekeeper_set_note_reminder``.
+
+    **הסדר הוא החוזה, כמו ב-:func:`comment_note`.** קודם הקלט — ``note_id`` והזמן
+    (``reminder_time.resolve_reminder_time``) — בלי לגעת במסד; אחר כך **השער של הפתק**
+    (:func:`_readable_note`, אותו קוד של ``codekeeper_get_note``): פתק של משתמש אחר, ופתק ריפו למי
+    שאינו אדמין, עונים ``not_found`` ושום דבר לא נכתב. ורק אחרי השער — הכתיבה, שהיא
+    ``note_reminder_store.arm_note_reminder``, אותה פונקציה שהראוט של הוובאפ קורא לה.
+
+    **רגע אחד לכל הקריאה** (``now``): ממנו נגזרים הדקות מעכשיו, הבדיקה שהמועד עתידי ושאינו רחוק
+    מדי, חותמות הכתיבה, וכמה זמן נשאר — כך שהתשובה עקבית עם עצמה.
+
+    **התשובה מתארת את מה שנשמר:** ``reminder.remind_at`` הוא המועד כפי שהמסד מחזיק אותו —
+    ``occurrence_key``, ברזולוציית המילישניות של BSON, אותו מפתח שאישור התזכורת נשען עליו — ו-
+    ``local_time`` נגזר ממנו ולא מהקלט (``reminder_time.local_echo``), כך ששעה שנפלה במעבר שעון
+    נראית בתשובה כסטייה. ``in_seconds`` — כמה נשאר, מעוגל כלפי מעלה (``seconds_until``): המספר
+    היחסי אין לו אזור זמן, ולכן הוא מה שמגלה טעות באזור. ``replaced`` — התזכורת הפעילה שהקביעה
+    החליפה, מתוך פעולת הכתיבה עצמה, או ``null``. ``time_zone`` ו-``note_id`` אינם חוזרים: הסוכן שלח
+    אותם.
+    """
+    nid = _clean_note_id(note_id)
+    if nid is None:
+        return {"ok": False, "error": "invalid_note_id"}
+    now = _now()
+    when = resolve_reminder_time(in_minutes=in_minutes, local_time=local_time, time_zone=time_zone, now=now)
+    if not isinstance(when, ReminderTime):
+        return when
+
+    current = _readable_note(
+        backend, user_id, note_id=nid, is_admin=is_admin, with_version=False, for_note_view=False)
+    if not current.get("ok"):
+        return current
+
+    result = backend.set_note_reminder(user_id, note_id=nid, remind_at=when.remind_at, now=now)
+    if not result.get("ok"):
+        return result
+    stored = occurrence_key(when.remind_at)
+    reminder: dict[str, Any] = {"remind_at": stored.isoformat()}
+    local = local_echo(stored, when.zone)
+    if local is not None:
+        reminder["local_time"] = local
+    reminder["in_seconds"] = seconds_until(stored, now)
+    return {"ok": True, "reminder": reminder, "replaced": _reminder_answer(result.get("replaced"), when.zone)}
+
+
+def cancel_note_reminder(backend: Any, user_id: int, *, note_id: Any, is_admin: bool) -> dict[str, Any]:
+    """מבטל את התזכורת של פתק — הכלי ``codekeeper_cancel_note_reminder``.
+
+    **השער לפני כל כתיבה, גם כאן** (:func:`_readable_note`): ביטול הוא מחיקה, ומזהה של פתק שאינו של
+    הקורא הוא ``not_found`` ושום דבר לא נמחק — גם לא תזכורת של משתמש אחר שנושאת את אותו ``note_id``.
+    הביטול עצמו הוא ``note_reminder_store.cancel_note_reminder``, אותה פונקציה של הוובאפ.
+
+    ``cancelled`` — התזכורת הפעילה שבוטלה, מתוך פעולת המחיקה עצמה, או ``null`` כשלא הייתה. ``null``
+    הוא ``ok: true``, כי המצב הסופי הוא מה שביקשו; אבל הוא שם, כדי שסוכן ששלח מזהה של פתק אחר יראה
+    שלא בוטל דבר.
+    """
+    nid = _clean_note_id(note_id)
+    if nid is None:
+        return {"ok": False, "error": "invalid_note_id"}
+    current = _readable_note(
+        backend, user_id, note_id=nid, is_admin=is_admin, with_version=False, for_note_view=False)
+    if not current.get("ok"):
+        return current
+    result = backend.cancel_note_reminder(user_id, note_id=nid)
+    if not result.get("ok"):
+        return result
+    return {"ok": True, "cancelled": _reminder_answer(result.get("cancelled"), None)}
 
 
 def list_note_versions(backend: Any, user_id: int, *, note_id: str) -> dict[str, Any]:

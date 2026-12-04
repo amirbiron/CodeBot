@@ -163,6 +163,7 @@ from file_deletion import (
 from mcp_uploads import MCP_UPLOADS_COLLECTION, mcp_uploads_indexes
 # שרשורי התגובות על פתקים — המפרט במודול השורש הטהור שגם הכותבים משתמשים בו.
 from note_threads import NOTE_THREADS_COLLECTION, note_threads_indexes
+from note_reminder_store import NOTE_REMINDERS_COLLECTION, note_reminders_indexes
 from drive_owner import WEBAPP as DRIVE_OWNER_WEBAPP, drive_fields
 # זיכרון השיחה והמכסה היומית של מצב היועץ — המפרט במודול השורש הטהור שגם הכותב משתמש בו.
 from advisor_collections import advisor_indexes
@@ -2503,6 +2504,30 @@ class DatabaseManager:
             )
         return results
 
+    def _create_note_reminders_indexes(self, safe_create_index) -> Dict[str, bool]:
+        """האינדקס של ``note_reminders`` שהכתיבה והביטול של תזכורת נשענים עליו (``user_note_idx``).
+
+        מאז דצמבר 2026 לאוסף שני כותבים — הוובאפ ושירות ה-MCP, שדרכו סוכן קובע ומבטל תזכורת — ושניהם
+        עוברים כאן בעלייה, ולכן ההצהרה כאן ולא ב-``_ensure_indexes`` של הוובאפ, שם הוא נבנה עד אז
+        (``BY-STACK/mongodb.md``, "אינדקס שמוצהר במקום שהכותב אינו עובר בו"). אותו נימוק של
+        ``push_events`` ושל ``note_threads``. המפרט יושב ב-``note_reminder_store.py``, המודול שגם
+        הכותבים משתמשים בו. אינדקס ביצועים בלבד, בלי ``unique``: כשל הוא איטיות ולא שינוי התנהגות.
+
+        Returns:
+            ``{שם אינדקס: האם הוא במצב המבוקש בסוף הקריאה}``.
+        """
+        results: Dict[str, bool] = {}
+        for spec in note_reminders_indexes():
+            results[spec["name"]] = bool(
+                safe_create_index(
+                    NOTE_REMINDERS_COLLECTION,
+                    list(spec["keys"]),
+                    name=spec["name"],
+                    background=True,
+                )
+            )
+        return results
+
     def _create_indexes(self):
         """צור *רק* את האינדקסים הקריטיים (ברקע) למניעת COLLSCAN.
 
@@ -2567,6 +2592,9 @@ class DatabaseManager:
             background=True,
             enforce=False,  # לא לאכוף - אם קיים, לא למחוק
         )
+        # note_reminders - האינדקס שהכתיבה והביטול של תזכורת נשענים עליו. שני כותבים (הוובאפ
+        # ושירות ה-MCP), ולכן ההצהרה כאן ולא אצל אחד מהם.
+        DatabaseManager._create_note_reminders_indexes(self, safe_create_index)
 
         # push_events - תור ההתראות שמקורן בכתיבה דרך שירות ה-MCP.
         #

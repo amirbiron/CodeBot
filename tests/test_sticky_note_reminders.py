@@ -122,6 +122,53 @@ class _StubColl:
             modified_count = 1 if matched else 0
         return R()
 
+    @staticmethod
+    def _sorted(docs, sort):
+        """מיון כמו במונגו, על המפתחות שהקוד ממיין בהם: ``null`` או שדה חסר לפני כל ערך.
+
+        ``note_reminder_store`` ממיין לפי ``ack_at`` (ריק או תאריך) ואז ``remind_at``. מיון פייתוני
+        רגיל היה זורק ``TypeError`` על השוואה בין ``None`` לתאריך — וב-BSON ``null`` פשוט קודם.
+        """
+        ordered = list(docs)
+        for key, direction in reversed(list(sort or [])):
+            ordered.sort(
+                key=lambda d: (d.get(key) is not None, d.get(key) if d.get(key) is not None else 0),
+                reverse=(direction < 0),
+            )
+        return ordered
+
+    def find_one_and_update(self, filt, update, projection=None, sort=None, upsert=False,
+                            return_document=False):
+        """``find_one_and_update`` של pymongo — **מעדכן באמת**, ומחזיר את המסמך שלפני או שאחרי.
+
+        ``return_document`` הוא ``ReturnDocument.BEFORE`` (``False``) או ``AFTER`` (``True``), כמו ב-pymongo
+        4.15.3. בלי התאמה ועם ``upsert`` נוצר מסמך משדות השוויון שבמסנן ומ-``$set`` / ``$setOnInsert``,
+        ו-BEFORE מחזיר ``None`` — אין מסמך שלפני.
+        """
+        self.calls.append(('find_one_and_update', filt, update, upsert))
+        matched = self._sorted([d for d in self._docs if _matches(d, filt)], sort)
+        if matched:
+            target = matched[0]
+            before = dict(target)
+            target.update(dict(update.get('$set') or {}))
+            return _project(dict(target) if return_document else before, projection)
+        if not upsert:
+            return None
+        fresh = {k: v for k, v in filt.items() if not isinstance(v, dict)}
+        fresh.update(dict(update.get('$set') or {}))
+        fresh.update(dict(update.get('$setOnInsert') or {}))
+        self._docs.append(fresh)
+        return _project(dict(fresh), projection) if return_document else None
+
+    def find_one_and_delete(self, filt, projection=None, sort=None):
+        self.calls.append(('find_one_and_delete', filt))
+        matched = self._sorted([d for d in self._docs if _matches(d, filt)], sort)
+        if not matched:
+            return None
+        doomed = matched[0]
+        self._docs = [d for d in self._docs if d is not doomed]
+        return _project(dict(doomed), projection)
+
     def update_many(self, filt, update):
         self.calls.append(('update_many', filt, update))
         matched = [d for d in self._docs if _matches(d, filt)]
@@ -224,9 +271,13 @@ class TestNoteRemindersAPI(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         data = r.get_json()
         self.assertTrue(data['ok'])
-        # ensure DB update called
-        calls = [c for c in self.db.note_reminders.calls if c[0] == 'update_one']
+        # הכתיבה עוברת ב-``note_reminder_store.arm_note_reminder``, שהיא ``find_one_and_update``
+        # (המסמך שלפני חוזר מאותה פעולה). ומה שנכתב — ולא רק שנקראה מתודה.
+        calls = [c for c in self.db.note_reminders.calls if c[0] == 'find_one_and_update']
         self.assertTrue(calls)
+        self.assertEqual(
+            [(d['user_id'], d['note_id']) for d in self.db.note_reminders._docs], [(self.user_id, self.note_id)]
+        )
 
     def test_get_reminder_empty(self):
         self._login()
@@ -376,21 +427,24 @@ class TestNoteRemindersAPI(unittest.TestCase):
         מה שנכתב — 404, ושום תזכורת לא נשארת."""
         self._login()
         note_id = self._bare_note()
-        real_update = self.db.note_reminders.update_one
+        real_write = self.db.note_reminders.find_one_and_update
 
         def _delete_note_runs_first(*args, **kwargs):
             self.db.sticky_notes._docs = [d for d in self.db.sticky_notes._docs if str(d['_id']) != note_id]
             self.db.note_reminders.delete_many({'user_id': self.user_id, 'note_id': note_id})
-            return real_update(*args, **kwargs)
+            return real_write(*args, **kwargs)
 
-        self.db.note_reminders.update_one = _delete_note_runs_first
+        self.db.note_reminders.find_one_and_update = _delete_note_runs_first
         r = self.client.post(f'/api/sticky-notes/note/{note_id}/reminder', json={'preset': '1h', 'tz': 'UTC'})
         self.assertEqual(r.status_code, 404, r.get_json())
         self.assertEqual(self._reminder_owners(), [])
 
     def test_a_failed_recheck_keeps_the_reminder_and_leaves_a_trace(self):
         """קריאה חוזרת שנכשלה אינה "אין פתק": התזכורת שנכתבה נשארת, התשובה היא הצלחה, ובלוג
-        נשארת עקבה."""
+        נשארת עקבה — בלוגר של ``note_reminder_store``, שם יושבת הבדיקה החוזרת מאז שהכתיבה יצאה
+        מהראוט."""
+        import note_reminder_store
+
         self._login()
         note_id = self._bare_note()
 
@@ -399,7 +453,7 @@ class TestNoteRemindersAPI(unittest.TestCase):
                 raise sticky_mod.PyMongoError('primary unavailable')
 
         self.db.sticky_notes.with_options = lambda **_kwargs: _PrimaryDown()
-        with self.assertLogs(sticky_mod.logger, level='WARNING') as logs:
+        with self.assertLogs(note_reminder_store.logger, level='WARNING') as logs:
             r = self.client.post(f'/api/sticky-notes/note/{note_id}/reminder', json={'preset': '1h', 'tz': 'UTC'})
         self.assertEqual(r.status_code, 200, r.get_json())
         self.assertEqual(self._reminder_owners(), [(self.user_id, note_id)])
@@ -701,16 +755,21 @@ class TestNoteRemindersAPI(unittest.TestCase):
         self.assertEqual(r.get_json()['error'], 'invalid_payload')
 
     def test_set_reminder_save_failure_leaves_a_server_side_trace(self):
-        """ה-``except`` הפנימי סביב ``update_one`` החזיר ``Failed to save`` בלי לוג —
+        """ה-``except`` הפנימי סביב הכתיבה החזיר ``Failed to save`` בלי לוג —
         אותו כשל שקט שתוקן בשאר המסלולים, רק בטקסט אחר, ולכן הספירה המילולית
         לא ראתה אותו. החוזה ללקוח נשאר; מה שנוסף הוא העקבה.
+
+        הכתיבה יושבת מאז דצמבר 2026 ב-``note_reminder_store``, שעוטף כשל של המסד ב-
+        ``ReminderWriteFailed`` (הודעה קבועה — היא יכולה להגיע לסוכן ב-MCP), והחריגה של המסד היא
+        ה-``__cause__`` שלה, ולכן היא שם ב-traceback. כשל של המסד הוא ``PyMongoError`` — חריגה מסוג
+        אחר היא באג, ועולה ל-``except`` הכללי של הראוט (500 ``Failed``, גם הוא עם עקבה).
         """
         self._login()
 
         def _boom(*args, **kwargs):
-            raise RuntimeError('mongo is down')
+            raise sticky_mod.PyMongoError('mongo is down')
 
-        self.db.note_reminders.update_one = _boom
+        self.db.note_reminders.find_one_and_update = _boom
         with self.assertLogs('webapp.sticky_notes_api', level='ERROR') as cm:
             r = self.client.post(f'/api/sticky-notes/note/{self.note_id}/reminder', json={'preset': '1h', 'tz': 'UTC'})
         self.assertEqual(r.status_code, 500)
@@ -718,7 +777,7 @@ class TestNoteRemindersAPI(unittest.TestCase):
         recs = [rec for rec in cm.records if 'set_note_reminder' in rec.getMessage()]
         self.assertTrue(recs, [rec.getMessage() for rec in cm.records])
         self.assertIsNotNone(recs[0].exc_info, 'ה-traceback לא צורף ללוג')
-        self.assertIn('mongo is down', str(recs[0].exc_info[1]))
+        self.assertIn('mongo is down', str(recs[0].exc_info[1].__cause__))
 
     # --- WARN-001: האישור סוגר את המועד שההתראה נשאה, לא "איזו שהיא" תזכורת של הפתק ---
 
