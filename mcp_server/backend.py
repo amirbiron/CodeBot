@@ -3037,14 +3037,30 @@ class ProductionBackend:
     @classmethod
     def _as_comment(cls, comment: Any) -> dict[str, Any]:
         """תגובה כפי שהיא נשמרה — מזהה, כותב (:meth:`_as_author`), גוף ומועד. הגוף חוזר בדיוק
-        כפי שנשמר."""
+        כפי שנשמר.
+
+        **תגובה שהמשתמש ערך נושאת ``edited_at``** — כך סוכן שפעל לפי הנוסח הקודם רואה שהוא
+        השתנה. ושדה שאינו רלוונטי נעדר, כמו ב-:meth:`_as_author`: תגובה שלא נערכה — בלי
+        ``edited_at``. **"התגובה נמחקה"** (``note_threads.is_deleted_comment``) חוזרת כ-``id``,
+        ``created_at`` ו-``deleted_at`` בלבד: הכותב והגוף נמחקו מהמסד. שתי הצורות נמדדות ב-
+        ``handlers._thread_cost_bounds``, ושדה חדש כאן חייב להיכנס גם לשם.
+        """
         comment = comment if isinstance(comment, dict) else {}
-        return {
+        if note_threads.is_deleted_comment(comment):
+            return {
+                "id": _json_safe(comment.get("id")),
+                "created_at": _json_safe(comment.get("created_at")),
+                "deleted_at": _json_safe(comment.get("deleted_at")),
+            }
+        out = {
             "id": _json_safe(comment.get("id")),
             "author": cls._as_author(comment.get("author")),
             "body": _json_safe(comment.get("body")),
             "created_at": _json_safe(comment.get("created_at")),
         }
+        if comment.get("edited_at") is not None:
+            out["edited_at"] = _json_safe(comment.get("edited_at"))
+        return out
 
     def note_threads(self, user_id: int, *, note_id: str) -> list[dict[str, Any]] | None:
         """השרשורים של פתק, **בלי התגובות**, בסדר התצוגה — או ``None`` כשהמסד לא ענה.

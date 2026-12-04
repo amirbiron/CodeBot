@@ -186,7 +186,17 @@ check('תגובה: כל שדה שאינו מחרוזת מוצג ריק — לא 
   eq(P._commentFromServer('x'), null);
   eq(P._commentFromServer({ id: 5, author_label: ['x'], author_initials: 'CC', author_tone: 'cc',
                              working_on: null, body: 'גוף', created_at: 12 }),
-     { id: '', label: '', initials: 'CC', tone: 'cc', workingOn: '', body: 'גוף', createdAt: '' });
+     { id: '', authorKind: '', label: '', initials: 'CC', tone: 'cc', workingOn: '', body: 'גוף', createdAt: '',
+       editedAt: '', deleted: false });
+});
+
+check('תגובה: מי כתב רק user או agent, "נמחקה" רק כשהשרת אמר true, ו-edited_at רק כמחרוזת', () => {
+  const one = (extra) => P._commentFromServer({ id: 'c1', body: 'x', ...extra });
+  eq([one({ author_kind: 'user' }).authorKind, one({ author_kind: 'agent' }).authorKind,
+      one({ author_kind: 'admin' }).authorKind, one({ author_kind: ['user'] }).authorKind], ['user', 'agent', '', '']);
+  eq([one({ deleted: true }).deleted, one({ deleted: 'true' }).deleted, one({ deleted: 1 }).deleted], [true, false, false]);
+  eq([one({ edited_at: '2026-12-01T10:00:00+00:00' }).editedAt, one({ edited_at: 5 }).editedAt],
+     ['2026-12-01T10:00:00+00:00', '']);
 });
 
 check('מצב שרשור: התגובות רק כשנשאו אותן, ומי סגר — רק כמחרוזת', () => {
@@ -322,6 +332,7 @@ function composer({ value = '', isNew = false, resolved = false, busy = false } 
   const sent = [];
   const mgr = {
     _getEntry: () => entry,
+    _syncCommentCounter: P._syncCommentCounter,
     _closeThreadPanel: () => sent.push(['cancel']),
     _sendThreadAction: (_el, kind, opts) => sent.push([kind, opts || null]),
   };
@@ -406,6 +417,7 @@ function sender({ value = '', isNew = false, resolved = false, comments = [], an
     _threadsFromServer: P._threadsFromServer,
     _threadStateFromServer: P._threadStateFromServer,
     _commentFromServer: P._commentFromServer,
+    _liveCommentCount: P._liveCommentCount,
     _threadErrorMessage: P._threadErrorMessage,
     _apiFetch(url, init) {
       log.requests.push([url, JSON.parse(init.body)]);

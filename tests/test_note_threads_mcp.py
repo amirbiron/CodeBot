@@ -440,6 +440,65 @@ async def test_part_threads_drops_the_body_and_includes_resolved_threads_in_full
     assert "threads_hint" not in read
 
 
+async def test_an_edit_and_a_delete_are_what_the_agent_reads_next(server, db):
+    """סוכן שקורא אחרי שהמשתמש ערך ומחק: תגובה ערוכה נושאת ``edited_at`` — כך הוא רואה שהנוסח שפעל לפיו
+    השתנה — ותגובה שלא נערכה בלעדיו. "התגובה נמחקה" חוזרת במקומה כ-``id``, ``created_at`` ו-``deleted_at``
+    בלבד, בלי כותב ובלי גוף, בשתי הקריאות (``all`` ו-``threads``). ``answers_fit`` של ``conftest`` בודק כל
+    קריאה מול החסמים של ``_thread_cost_bounds``."""
+    note = _board_note(db)
+    coll = db[nt.NOTE_THREADS_COLLECTION]
+    first = await _new_thread(server, note, body="שאלה של סוכן")
+    mine = nt.add_comment(coll, user_id=USER, note_id=note, thread_id=first, author=nt.user_author(),
+                          body="תשובה שלי")["comment_id"]
+    assert nt.edit_comment(coll, user_id=USER, note_id=note, thread_id=first, comment_id=mine,
+                           body="תשובה שלי, מתוקנת")["ok"]
+    second = await _new_thread(server, note, body="שרשור שני")
+    second_comment = coll.find_one({"_id": ObjectId(second)})["comments"][0]["id"]
+    assert nt.delete_comment(coll, user_id=USER, note_id=note, thread_id=second, comment_id=second_comment)["ok"]
+    stored = {str(t["_id"]): t for t in server.threads()}
+    edited_at = stored[first]["comments"][1]["edited_at"].isoformat()
+    placeholder = stored[second]["comments"][0]
+
+    for read in (await server.call("codekeeper_get_note", note_id=note),
+                 await server.call("codekeeper_get_note", note_id=note, part="threads")):
+        rows = {row["id"]: row for row in read["threads"]}
+        agent_comment, my_comment = rows[first]["comments"]
+        assert "edited_at" not in agent_comment
+        assert my_comment["body"] == "תשובה שלי, מתוקנת" and my_comment["edited_at"] == edited_at
+        assert rows[second]["comments"] == [{
+            "id": second_comment, "created_at": placeholder["created_at"].isoformat(),
+            "deleted_at": placeholder["deleted_at"].isoformat(),
+        }]
+
+
+async def test_the_planner_bounds_cover_an_edited_comment_and_a_placeholder(server, db):
+    """``_plan_threads`` מחליט מה ייכנס לפי ``_thread_cost_bounds`` — לפני שתגובה נקראת. כאן נמדדת שורה
+    אמיתית, כפי שהיא נשלחת, עם תגובות ערוכות (``edited_at``) ועם "התגובה נמחקה": הבסיס, התוספת לכל תגובה
+    וגופי התגובות מ-``body_bytes`` עדיין חוסמים אותה מלמעלה. שדה חדש בתגובה שלא נוסף לחסם נופל כאן."""
+    from mcp_server.answer_size import list_item_cost
+    from mcp_server.handlers import _thread_cost_bounds, _thread_row
+
+    note = _board_note(db)
+    coll = db[nt.NOTE_THREADS_COLLECTION]
+    res = nt.create_thread(coll, user_id=USER, note_id=note, author=nt.user_author(), body="תחילה")
+    tid = res["thread_id"]
+    nt.delete_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=res["comment_id"])
+    for i in range(6):
+        cid = nt.add_comment(coll, user_id=USER, note_id=note, thread_id=tid, author=nt.user_author(),
+                             body=f"תגובה {i}")["comment_id"]
+        nt.edit_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=cid, body=f"תגובה {i}, ערוכה")
+    nt.resolve_thread(coll, user_id=USER, note_id=note, thread_id=tid, author=nt.user_author())
+
+    (meta,) = server.backend.note_threads(USER, note_id=note)
+    comments = server.backend.note_thread_comments(USER, note_id=note, thread_ids=[tid], tail=None)[tid]
+    assert "deleted_at" in comments[0] and all("edited_at" in c for c in comments[1:])
+    _collapsed, base, step, _body_max = _thread_cost_bounds()
+
+    actual = list_item_cost(_thread_row(meta, comments=comments), depth=0)
+
+    assert actual <= base + len(comments) * step + meta["body_bytes"], (actual, base, step, meta["body_bytes"])
+
+
 async def test_get_note_refuses_parts_and_thread_ids_it_does_not_know(server, db):
     note = _board_note(db)
     thread = await _new_thread(server, note)

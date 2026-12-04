@@ -521,6 +521,15 @@
 
 **התקרה של תגובה מגיעה לממשק מהשרת**: ``MAX_COMMENT_CHARS`` עובר לתבניות כ-``max_thread_comment_chars`` (context processor ב-``webapp/app.py``), ומשם ל-``window.NOTE_THREAD_MAX_CHARS`` בשלושת העמודים — ולא מוקלד ב-JS.
 
+.. _sticky-notes-threads-comment-edit-server:
+
+**עריכה ומחיקה של תגובה — ``PATCH`` ו-``DELETE`` על ``.../threads/<thread_id>/comments/<comment_id>``**, ולא ``POST`` לפועל כמו ``resolve`` ו-``reopen``. ה-cookie של ה-session נשלח בלי ``SameSite`` מפורש, ושום ראוט בוובאפ אינו פותח CORS. טופס HTML שולח רק ``GET`` ו-``POST``, ובקשת ``fetch`` מאתר אחר בשיטה אחרת עוברת קודם בדיקה מקדימה (preflight) שנכשלת — ולכן השיטה היא מה שמונע מעמוד זר לערוך או למחוק תגובה בשם המשתמש, בלי טוקן נוסף. ``tests/test_note_threads_webapp.py`` (``test_edit_and_delete_are_not_reachable_with_post``) נועל את זה. מעבר לזה הראוטים הם עטיפה דקה כמו השאר: ``_owned_note_id`` קודם, ואז ``nt.edit_comment`` או ``nt.delete_comment``.
+
+- **מי רשאי — במודול, ולא רק בממשק.** עריכה רק לתגובה שהמשתמש כתב: התנאי על ``author.kind`` יושב בפילטר של הכתיבה, ותגובה של סוכן עונה ``403 comment_not_editable``. מחיקה — לכל תגובה בפתק של המשתמש, כי הוא בעל הפתק. "התגובה נמחקה" אינה נערכת ואינה נמחקת שוב: ``404 comment_not_found``. איך הכתיבות עצמן אטומיות, ולמה ``body_bytes`` נשאר נכון — :ref:`עריכה ומחיקה של תגובה <mcp-note-threads-edit-delete>`.
+- **התשובה, ממה שהמסד החזיר** (``_thread_written``). בעריכה ``comment`` הוא התגובה שנערכה — ``nt.edit_comment`` מחזיר רק אותה, ולא את האחרונה במערך. במחיקה ``comment`` הוא "התגובה נמחקה" כשהיא נכתבה, או ``null`` כשהתגובה ירדה, והתשובה נושאת גם ``deleted_comment_id`` ו-``removed``. בכל תגובה ``_comment_out`` מוסיף ``edited_at`` (``null`` כשלא נערכה, עם היסט UTC כמו ``created_at``) ו-``deleted``; ב"התגובה נמחקה" שדות הכותב והגוף ריקים, ו-``author_kind`` ריק — היא אינה של המשתמש ואינה של סוכן.
+- **``comment_count`` בתשובות הוובאפ הוא מספר התגובות שהמשתמש רואה** — ``nt.live_comment_count``: ``comment_count`` שבמסד פחות ``deleted_count``. לכן שרשור שכל מה שיש בו הוא "התגובה נמחקה" מציג 0 בבועה (הכרעת המשתמש), ו"מחכה לך" יורד ממנו, כי ``last_author_kind`` שלו ``null``. ב-MCP ``comment_count`` נשאר אורך המערך, כי המתכנן של התקציב טוען לפיו.
+- **התראה על תגובה שנמחקה לפני שנשלחה — אין.** תגובה שירדה מהשרשור אינה נמצאת, ו"התגובה נמחקה" נושאת את **אותו מזהה** — ולכן ``_build_note_comment_payload`` ב-``webapp/push_api.py`` בודק ``nt.is_deleted_comment`` במפורש, והאירוע נסגר כ-``incomplete_event``.
+
 .. _sticky-notes-archive:
 
 ארכיון: היעד הרביעי

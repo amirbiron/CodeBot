@@ -3483,19 +3483,23 @@ def toggle_note_task(note_id: str):
 # ---------------------------------------------------------------------------
 
 #: סטטוס HTTP לכל קוד סירוב של ``note_threads`` — סירוב פירושו שלא נכתב דבר. גוף שאינו
-#: תקין ← 400; שרשור שאינו קיים בפתק הזה ← 404; מצב שאינו מאפשר את הפעולה (מלא, כבר נפתר,
-#: לא נפתר, התנגשות) ← 409. שלושת הקודים של ``working_on`` אינם יכולים להגיע מכאן (כותב
-#: משתמש אינו נושא ``working_on``), והם כאן כדי שהמיפוי יכסה את כל הקודים של המודול —
+#: תקין ← 400; שרשור או תגובה שאינם קיימים בפתק הזה (כולל "התגובה נמחקה") ← 404; עריכה של
+#: תגובה שלא המשתמש כתב ← 403; מצב שאינו מאפשר את הפעולה (מלא, כבר נפתר, לא נפתר, התנגשות)
+#: ← 409. שלושת הקודים של ``working_on`` אינם יכולים להגיע מכאן (כותב משתמש אינו נושא
+#: ``working_on``), והם כאן כדי שהמיפוי יכסה את כל הקודים של המודול —
 #: ``tests/test_note_threads_webapp.py`` משווה מול המקור.
 _THREAD_ERROR_STATUS = {
     'invalid_body': 400,
     'empty_body': 400,
     'body_too_long': 400,
     'invalid_thread_id': 400,
+    'invalid_comment_id': 400,
     'working_on_required': 400,
     'invalid_working_on': 400,
     'working_on_too_long': 400,
     'thread_not_found': 404,
+    'comment_not_found': 404,
+    'comment_not_editable': 403,
     'thread_full': 409,
     'thread_too_long': 409,
     'already_resolved': 409,
@@ -3559,9 +3563,28 @@ def _author_tone(author: Any) -> str:
 
 
 def _comment_out(comment: Any, *, user_name: str) -> Optional[Dict[str, Any]]:
-    """תגובה כפי שהיא נשמרה, בצורה שהחלונית מציגה. השם נקבע ב-``nt.author_label`` — מקום אחד."""
+    """תגובה כפי שהיא נשמרה, בצורה שהחלונית מציגה. השם נקבע ב-``nt.author_label`` — מקום אחד.
+
+    ``edited_at`` — מתי נערכה לאחרונה (``None`` כשלא נערכה; עריכה אינה משנה את ``created_at``).
+    ``deleted`` — "התגובה נמחקה" (``nt.is_deleted_comment``): אין לה כותב ואין לה גוף, ולכן כל
+    שדות הכותב והגוף ריקים, ו-``author_kind`` ריק — היא אינה של המשתמש ואינה של סוכן. המפתחות
+    זהים בשתי הצורות, כדי שללקוח תהיה צורה אחת לבדוק.
+    """
     if not isinstance(comment, dict):
         return None
+    if nt.is_deleted_comment(comment):
+        return {
+            'id': str(comment.get('id') or ''),
+            'author_kind': '',
+            'author_label': '',
+            'author_initials': '',
+            'author_tone': '',
+            'working_on': '',
+            'body': '',
+            'created_at': _iso_utc(comment.get('created_at')),
+            'edited_at': None,
+            'deleted': True,
+        }
     raw_author = comment.get('author')
     author: Dict[str, Any] = raw_author if isinstance(raw_author, dict) else {}
     is_user = author.get('kind') == nt.AUTHOR_USER
@@ -3577,19 +3600,25 @@ def _comment_out(comment: Any, *, user_name: str) -> Optional[Dict[str, Any]]:
         'working_on': working_on if isinstance(working_on, str) else '',
         'body': body if isinstance(body, str) else '',
         'created_at': _iso_utc(comment.get('created_at')),
+        'edited_at': _iso_utc(comment.get('edited_at')),
+        'deleted': False,
     }
 
 
 def _thread_summary_out(row: Dict[str, Any]) -> Dict[str, Any]:
     """תקציר שרשור — מה שבועה שמעל הפתק צריכה. ``row`` מ-``nt.list_threads`` /
-    ``nt.list_threads_for_notes``, ולכן הוא נושא ``number``."""
+    ``nt.list_threads_for_notes``, ולכן הוא נושא ``number``.
+
+    ``comment_count`` כאן הוא מספר התגובות **שהמשתמש רואה** — בלי "התגובה נמחקה"
+    (``nt.live_comment_count``), ולכן שרשור שזה כל מה שיש בו מציג 0 בבועה (הכרעת המשתמש). זה
+    אינו ``comment_count`` שבמסד, שסופר כל רשומה במערך: ה-MCP מתכנן לפיו את התקציב.
+    """
     number = row.get('number')
-    count = row.get('comment_count')
     return {
         'id': str(row.get('_id')),
         'number': number if isinstance(number, int) else None,
         'status': nt.STATUS_RESOLVED if row.get('status') == nt.STATUS_RESOLVED else nt.STATUS_OPEN,
-        'comment_count': count if isinstance(count, int) else 0,
+        'comment_count': nt.live_comment_count(row),
         'awaits_user': nt.awaits_user(row),
     }
 
@@ -3671,6 +3700,10 @@ def _thread_written(db: Any, user_id: int, note_id: str, result: Dict[str, Any],
 
     **כשל בקריאה החוזרת אינו כשל של הכתיבה** — היא כבר קרתה. ``threads: None`` (או ``thread:
     None`` כשהקריאה שאחרי היצירה נכשלה) אומר ללקוח "לא ידוע, קרא שוב", ולא "אין שרשורים".
+
+    בעריכה ``comment`` הוא התגובה שנערכה (``nt.edit_comment`` מחזיר רק אותה), ובמחיקה — "התגובה
+    נמחקה" כשנכתבה, או ``None`` כשהתגובה ירדה; מחיקה מוסיפה גם ``deleted_comment_id`` ו-
+    ``removed`` (``nt.delete_comment``), כדי שהלקוח ידע איזו תגובה להוריד או להחליף.
     """
     user_name = _thread_user_name()
     rows: Optional[List[Dict[str, Any]]]
@@ -3686,7 +3719,7 @@ def _thread_written(db: Any, user_id: int, note_id: str, result: Dict[str, Any],
     number = next((row.get('number') for row in rows or [] if str(row.get('_id')) == thread_id), None)
     stored = result.get('thread')
     comment = nt.stored_comment(result)
-    return _no_store(jsonify({
+    body: Dict[str, Any] = {
         'ok': True,
         'action': result.get('action'),
         'thread_id': thread_id,
@@ -3695,7 +3728,11 @@ def _thread_written(db: Any, user_id: int, note_id: str, result: Dict[str, Any],
         ),
         'comment': _comment_out(comment, user_name=user_name) if comment else None,
         'threads': [_thread_summary_out(row) for row in rows] if rows is not None else None,
-    })), status
+    }
+    if 'deleted_comment_id' in result:
+        body['deleted_comment_id'] = result['deleted_comment_id']
+        body['removed'] = result.get('removed') is True
+    return _no_store(jsonify(body)), status
 
 
 @sticky_notes_bp.route('/note/<note_id>/threads', methods=['GET'])
@@ -3864,6 +3901,61 @@ def reopen_note_thread(note_id: str, thread_id: str):
         return _thread_written(db, user_id, nid, result)
     except Exception:
         return _failed('thread_reopen')
+
+
+# **עריכה ומחיקה של תגובה: ``PATCH`` ו-``DELETE`` על המשאב, ולא ``POST`` לפועל.** טופס HTML שולח רק
+# ``GET`` ו-``POST``, ובקשת ``fetch`` מאתר אחר בשיטה אחרת עוברת קודם בדיקה מקדימה (preflight), שנכשלת
+# כי אין כאן CORS. ה-cookie של ה-session נשלח בלי ``SameSite`` מפורש, ולכן השיטה היא מה שמונע מעמוד זר
+# למחוק או לערוך תגובה בשם המשתמש — בלי טוקן נוסף.
+@sticky_notes_bp.route('/note/<note_id>/threads/<thread_id>/comments/<comment_id>', methods=['PATCH'])
+@require_auth
+@notes_rate_limit('thread_write', 60)
+@traced("sticky_notes.thread_comment_edit")
+def edit_note_thread_comment(note_id: str, thread_id: str, comment_id: str):
+    """עריכת תגובה. גוף: ``{"body": "..."}``. רק תגובה שהמשתמש כתב (``nt.edit_comment``) — תגובה של
+    סוכן ← 403 ``comment_not_editable``. עריכה אינה פותחת שרשור שנפתר ואינה פעילות חדשה."""
+    try:
+        user_id = int(session['user_id'])
+        db = get_db()
+        nid = _owned_note_id(db, user_id, note_id)
+        if not isinstance(nid, str):
+            return nid
+        payload = _json_object()
+        if payload is None:
+            return jsonify({'ok': False, 'error': 'invalid_payload'}), 400
+        result = nt.edit_comment(
+            db[nt.NOTE_THREADS_COLLECTION], user_id=user_id, note_id=nid, thread_id=thread_id,
+            comment_id=comment_id, body=payload.get('body'),
+        )
+        if not result.get('ok'):
+            return _thread_refusal(result)
+        return _thread_written(db, user_id, nid, result)
+    except Exception:
+        return _failed('thread_comment_edit')
+
+
+@sticky_notes_bp.route('/note/<note_id>/threads/<thread_id>/comments/<comment_id>', methods=['DELETE'])
+@require_auth
+@notes_rate_limit('thread_write', 60)
+@traced("sticky_notes.thread_comment_delete")
+def delete_note_thread_comment(note_id: str, thread_id: str, comment_id: str):
+    """מחיקת תגובה — של המשתמש או של סוכן, כי הפתק של המשתמש. התגובה היחידה בשרשור מוחלפת ב"התגובה
+    נמחקה" והשרשור נשאר; אחרת היא יורדת (``nt.delete_comment``). בלי גוף."""
+    try:
+        user_id = int(session['user_id'])
+        db = get_db()
+        nid = _owned_note_id(db, user_id, note_id)
+        if not isinstance(nid, str):
+            return nid
+        result = nt.delete_comment(
+            db[nt.NOTE_THREADS_COLLECTION], user_id=user_id, note_id=nid, thread_id=thread_id,
+            comment_id=comment_id,
+        )
+        if not result.get('ok'):
+            return _thread_refusal(result)
+        return _thread_written(db, user_id, nid, result)
+    except Exception:
+        return _failed('thread_comment_delete')
 
 
 #: כמה תוצאות מוחזרות כשלא נתבקש אחרת, וכמה הכי הרבה אפשר לבקש.

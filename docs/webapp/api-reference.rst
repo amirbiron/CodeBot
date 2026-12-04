@@ -185,16 +185,16 @@ Endpoints
      - ``{"ok": true, "query": "...", "color_id": "", "include_archived": false, "count": 1, "truncated": false, "results": [{"id": "...", "url": "/note/...", "title": "...", "preview": "...", "preview_truncated": false, "color": "#...", "color_id": "...", "updated_at": "...", "target": "board", "board_id": "..."}]}``
    * - ``/api/sticky-notes/note/<note_id>/threads``
      - GET
-     - תקצירי שרשורי התגובות של הפתק, בלי התגובות — לבועות. פתק שאינו של המשתמש ← ``404 note_not_found`` (:ref:`sticky-notes-threads-server`)
+     - תקצירי שרשורי התגובות של הפתק, בלי התגובות — לבועות. ``comment_count`` הוא מספר התגובות שהמשתמש רואה, בלי "התגובה נמחקה" (``nt.live_comment_count``). פתק שאינו של המשתמש ← ``404 note_not_found`` (:ref:`sticky-notes-threads-server`)
      - ✅
      - -
      - ``{"ok": true, "threads": [{"id": "...", "number": 1, "status": "open", "comment_count": 2, "awaits_user": true}]}``
    * - ``/api/sticky-notes/note/<note_id>/threads/<thread_id>``
      - GET
-     - שרשור אחד עם כל התגובות שלו, ותקצירי כל השרשורים של הפתק
+     - שרשור אחד עם כל התגובות שלו, ותקצירי כל השרשורים של הפתק. ``edited_at`` — מתי התגובה נערכה (``null`` אם לא); ``deleted: true`` — "התגובה נמחקה", ואז שדות הכותב והגוף ריקים
      - ✅
      - -
-     - ``{"ok": true, "thread": {..., "resolved_by_label": "", "resolved_at": null, "comments": [{"id", "author_kind", "author_label", "author_initials", "author_tone", "working_on", "body", "created_at"}]}, "threads": [...]}``
+     - ``{"ok": true, "thread": {..., "resolved_by_label": "", "resolved_at": null, "comments": [{"id", "author_kind", "author_label", "author_initials", "author_tone", "working_on", "body", "created_at", "edited_at", "deleted"}]}, "threads": [...]}``
    * - ``/api/sticky-notes/note/<note_id>/threads``
      - POST
      - שרשור חדש עם התגובה הראשונה שלו (``201``)
@@ -219,6 +219,18 @@ Endpoints
      - ✅
      - אין גוף. שרשור פתוח ← ``409 not_resolved``
      - כמו ביצירה, עם ``"action": "reopened"``
+   * - ``/api/sticky-notes/note/<note_id>/threads/<thread_id>/comments/<comment_id>``
+     - PATCH
+     - עריכת תגובה — רק תגובה שהמשתמש כתב. אינה משנה מי כתב אחרון ואינה פותחת שרשור שנפתר (:ref:`sticky-notes-threads-server`)
+     - ✅
+     - ``{"body": "..."}`` — אותם כללים כמו תגובה חדשה (``400 empty_body`` / ``body_too_long``); תגובה של סוכן ← ``403 comment_not_editable``; תגובה שאינה (או "התגובה נמחקה") ← ``404 comment_not_found``; הגדלה שעוברת את התקרה של השרשור ← ``409 thread_too_long``
+     - כמו ביצירה, עם ``"action": "edited"`` (או ``"unchanged"`` כשהטקסט זהה, ואז שום דבר לא נכתב). ``comment`` הוא התגובה שנערכה, כפי שנשמרה
+   * - ``/api/sticky-notes/note/<note_id>/threads/<thread_id>/comments/<comment_id>``
+     - DELETE
+     - מחיקת תגובה — של המשתמש או של סוכן. התגובה היחידה בשרשור מוחלפת ב"התגובה נמחקה" והשרשור נשאר; אחרת היא יורדת
+     - ✅
+     - אין גוף. תגובה שאינה ← ``404 comment_not_found``
+     - כמו ביצירה, עם ``"action": "comment_deleted"``, ``deleted_comment_id`` ו-``removed`` (``true`` — ירדה; ``false`` — הוחלפה, ואז ``comment`` הוא "התגובה נמחקה")
    * - ``/api/shared/save``
      - POST
      - שמירת שיתוף פנימי כקובץ Markdown תחת חשבון המשתמש
