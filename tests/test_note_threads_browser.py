@@ -299,6 +299,20 @@ COMMENTS_JS = """(nid) => {
 }""" % _RECT
 
 #: מה נמצא בנקודה בתוך תגובה: ``<מזהה תגובה>:<פעולה>`` כשזה אייקון, ואחרת המחלקה או התג.
+#: מה המשתמש רואה בחלונית ברגע שבדיקה מוותרת — לאבחון בלבד (``_wait_doc``): האם החלונית פתוחה ועסוקה,
+#: הודעת השגיאה, האם שאלת "למחוק?" או תיבת עריכה פתוחות, ואיפה הפוקוס.
+PANEL_UI_JS = """(nid) => {
+  const p = document.querySelector(`.sticky-note[data-note-id="${nid}"] > [data-testid="thread-panel"]`);
+  if (!p) return {open: false};
+  const err = p.querySelector('[data-testid="thread-error"]');
+  const a = document.activeElement;
+  return {open: true, busy: p.classList.contains('is-busy'), error: err ? err.textContent : null,
+          confirm: !!p.querySelector('.sticky-thread-confirm'),
+          editing: !!p.querySelector('.sticky-thread-comment.is-editing'),
+          focus: a ? `${a.tagName}.${a.className}` : null};
+}"""
+
+
 ACTION_HIT_JS = """([x, y]) => {
   const el = document.elementFromPoint(x, y);
   const b = el && el.closest && el.closest('.sticky-thread-action');
@@ -331,6 +345,17 @@ class ThreadsPage:
         # to load resource", שמסונן למטה — ולכן היא נספרת כאן, מהרשת עצמה.
         self.page.on("response", lambda r: self._errors.append(f"HTTP {r.status}: {r.url}")
                      if r.status >= 500 and urlsplit(r.url).hostname == "127.0.0.1" else None)
+        # **עקבת הכתיבות — לאבחון בלבד.** בדיקה שמחכה למסד אחרי לחיצה יודעת רק שהמסד לא הגיע למצב; העקבה
+        # אומרת אם הבקשה יצאה מהעמוד, ומה ענה השרת. ``test_deleting_asks_first_grows_from_the_trash_and_removes_what_the_server_removed``
+        # נכשל פעם אחת בריצה מקבילה מלאה (4.12.2026): המסד לא השתנה, ולוג השרת לא הראה אף ``DELETE``, ובשלוש-עשרה
+        # ריצות אחריו — גם מקבילות ותחת עומס — זה לא חזר, ולכן הסיבה לא נמצאה. מכאן שכשל כזה צריך להביא איתו את הראיה.
+        self.writes: list[str] = []
+        self.page.on("request", lambda r: self.writes.append(f"→ {r.method} {urlsplit(r.url).path}")
+                     if r.method != "GET" and urlsplit(r.url).hostname == "127.0.0.1" else None)
+        self.page.on("response", lambda r: self.writes.append(f"← {r.status} {r.request.method} {urlsplit(r.url).path}")
+                     if r.request.method != "GET" and urlsplit(r.url).hostname == "127.0.0.1" else None)
+        self.page.on("requestfailed", lambda r: self.writes.append(f"✗ {r.method} {urlsplit(r.url).path}: {r.failure}")
+                     if r.method != "GET" and urlsplit(r.url).hostname == "127.0.0.1" else None)
         # בקשות לכל מארח אחר נקטעות (גופנים, CDN) — כמו ב-``open_admin_page``. ``route`` של
         # בדיקה, כשיש, מחליט על השאר; הראוט שנרשם אחרון מנצח (``stub_profiler_api``).
         self.page.route("**/*", route or self._local_only)
@@ -524,8 +549,11 @@ def _doc(db, tid):
     return db[nt.NOTE_THREADS_COLLECTION].find_one({"_id": ObjectId(tid)})
 
 
-def _wait_doc(db, tid, check, what):
-    """השרשור במסד, כשהוא כבר במצב ש-``check`` מאשר — המסד הוא מה שנבדק, לא התשובה."""
+def _wait_doc(db, tid, check, what, tp=None, nid=None):
+    """השרשור במסד, כשהוא כבר במצב ש-``check`` מאשר — המסד הוא מה שנבדק, לא התשובה.
+
+    עם ``tp`` ו-``nid``, כשל מביא איתו גם את עקבת הכתיבות של העמוד (``ThreadsPage.writes``) ואת מצב החלונית
+    — האם הבקשה יצאה, מה השרת ענה, ומה המשתמש רואה עכשיו."""
     deadline = time.monotonic() + WAIT_S
     while True:
         doc = _doc(db, tid)
@@ -534,7 +562,11 @@ def _wait_doc(db, tid, check, what):
         if time.monotonic() > deadline:
             seen = None if doc is None else {k: doc.get(k) for k in
                                              ("status", "comment_count", "last_author_kind", "resolved_by")}
-            raise AssertionError(f"המסד לא הגיע למצב תוך {WAIT_S} שניות: {what} — נצפה: {seen!r}")
+            trail = ""
+            if tp is not None and nid is not None:
+                ui = tp.page.evaluate(PANEL_UI_JS, nid)
+                trail = f" — כתיבות מהעמוד: {tp.writes[-8:]!r} — החלונית: {ui!r}"
+            raise AssertionError(f"המסד לא הגיע למצב תוך {WAIT_S} שניות: {what} — נצפה: {seen!r}{trail}")
         time.sleep(0.1)
 
 
@@ -1609,7 +1641,7 @@ def test_editing_in_place_saves_marks_edited_and_moves_nothing(wired_mongo, admi
             "המונה סופר נקודות קוד — אימוג'י הוא תו אחד"
         tp.comment(nid, mine).get_by_role("button", name="שמירה", exact=True).click()
 
-        doc = _wait_doc(db, t1, lambda d: d["comments"][0]["body"] == "שאלה מתוקנת 🙂", "הגוף הערוך במסד")
+        doc = _wait_doc(db, t1, lambda d: d["comments"][0]["body"] == "שאלה מתוקנת 🙂", "הגוף הערוך במסד", tp, nid)
         assert doc["comments"][0]["edited_at"] is not None
         assert (doc["last_at"], doc["last_author_kind"], doc["status"]) == (
             before["last_at"], before["last_author_kind"], before["status"])
@@ -1733,7 +1765,7 @@ def test_deleting_asks_first_grows_from_the_trash_and_removes_what_the_server_re
 
         tp.comment_action(nid, last, "delete").click()
         tp.comment(nid, last).get_by_role("button", name="מחיקה", exact=True).click()
-        _wait_doc(db, tid, lambda d: [c["id"] for c in d["comments"]] == [mine, theirs], "התגובה האחרונה נמחקה")
+        _wait_doc(db, tid, lambda d: [c["id"] for c in d["comments"]] == [mine, theirs], "התגובה האחרונה נמחקה", tp, nid)
         comments = tp.wait_comments(nid, lambda cs: len(cs) == 2, "התגובה ירדה מהחלונית")
         assert [c["id"] for c in comments] == [mine, theirs]
         row = tp.wait_bubbles(nid, 1)
@@ -1744,7 +1776,7 @@ def test_deleting_asks_first_grows_from_the_trash_and_removes_what_the_server_re
         tp.wait_comments(nid, lambda cs: cs[1]["confirm"] is not None, "שאלה בלי תנועה")
         assert tp.page.evaluate("() => window.__morphs.at(-1).animated") is False
         tp.comment(nid, theirs).get_by_role("button", name="מחיקה", exact=True).click()
-        _wait_doc(db, tid, lambda d: [c["id"] for c in d["comments"]] == [mine], "גם התגובה של הסוכן נמחקה")
+        _wait_doc(db, tid, lambda d: [c["id"] for c in d["comments"]] == [mine], "גם התגובה של הסוכן נמחקה", tp, nid)
         row = tp.wait_bubbles(nid, 1)
         poll(tp.page, f"""() => {{ const w = document.querySelector('.sticky-note[data-note-id="{nid}"] .sticky-thread-waiting');
                 return {{ok: !w}}; }}""", 'בלי "מחכה לך" — התגובה של המשתמש אחרונה')
@@ -1771,7 +1803,7 @@ def test_deleting_the_only_comment_leaves_deleted_and_the_bubble_shows_zero(
         tp.comment_action(nid, only, "delete").click()
         tp.comment(nid, only).get_by_role("button", name="מחיקה", exact=True).click()
 
-        doc = _wait_doc(db, t2, lambda d: nt.is_deleted_comment(d["comments"][0]), '"התגובה נמחקה" במסד')
+        doc = _wait_doc(db, t2, lambda d: nt.is_deleted_comment(d["comments"][0]), '"התגובה נמחקה" במסד', tp, nid)
         assert doc["comments"][0].keys() == {"id", "created_at", "deleted_at"}
         comments = tp.wait_comments(nid, lambda cs: cs[0]["deleted"], '"התגובה נמחקה" בחלונית')
         assert comments == [dict(comments[0], text="התגובה נמחקה", actions=[], confirm=None, editor=None)]
@@ -1803,7 +1835,7 @@ def test_editing_in_a_resolved_thread_keeps_it_resolved(wired_mongo, admin_live_
         tp.page.keyboard.type("אחרי")
         tp.comment(nid, mine).get_by_role("button", name="שמירה", exact=True).click()
 
-        doc = _wait_doc(db, tid, lambda d: d["comments"][0]["body"] == "אחרי", "הגוף הערוך במסד")
+        doc = _wait_doc(db, tid, lambda d: d["comments"][0]["body"] == "אחרי", "הגוף הערוך במסד", tp, nid)
         assert doc["status"] == "resolved" and doc["resolved_by"] is not None
         assert tp.wait_panel(nid, "resolved")["state"] == "resolved"
         _assert_clean(tp)
