@@ -349,6 +349,17 @@ Starlette עם ``lifespan=`` משלה, ולכן ``on_startup`` אינו רץ כ�
        ``expected_unicode_escapes`` מסרב לכתוב כש-escape של יוניקוד שנועד להיות טקסט לא הגיע ב-``body`` כטקסט — ראו :ref:`mcp-expected-unicode-escapes`. בסגירה בלי ``body`` ההצהרה נענית
        ``expected_unicode_escapes_without_body``.
        דורש ``write``
+   * - ``codekeeper_set_note_reminder``
+     - **כתיבה:** תזכורת לפתק — אותו מסמך ואותה התראה כמו תזכורת שהמשתמש קובע בוובאפ.
+       הזמן בדיוק באחת משתי דרכים: ``in_minutes`` מעכשיו, או ``local_time`` עם ``time_zone``,
+       בלי ברירת מחדל לאזור הזמן. תזכורת אחת לפתק: קביעה מחליפה, ו-``replaced`` אומר מה
+       הוחלף. התשובה — ``reminder.remind_at`` כפי שנשמר, ``local_time`` ו-``in_seconds``.
+       אותו שער של ``codekeeper_get_note``, לפני הכתיבה. ראו :ref:`mcp-note-reminder`.
+       דורש ``write``
+   * - ``codekeeper_cancel_note_reminder``
+     - **כתיבה:** ביטול התזכורת של פתק. ``cancelled`` הוא מה שבוטל, או ``null`` כשלא הייתה.
+       אותו שער של ``codekeeper_get_note``, לפני המחיקה. ראו :ref:`mcp-note-reminder`.
+       דורש ``write``
    * - ``codekeeper_list_note_versions``
      - הגרסאות הקודמות של פתק (מטא-דאטה בלבד: מספר, זמן, ואורך **בתווים** —
        לא בבתים כמו ``content_bytes`` של הרשימה הרזה), החדשה תחילה
@@ -736,7 +747,7 @@ Starlette עם ``lifespan=`` משלה, ולכן ``on_startup`` אינו רץ כ�
 נגזרים מהכלי שסירב (``path_denied``, ``outline_and_lines``,
 ``query_and_lines``, ``page_too_large``, ``range_out_of_bounds`` ועוד
 רבים), ורשימה חלקית שנראית סגורה גרועה מאין רשימה. ערך ``status`` חדש
-שיתווסף לקוד מתווסף גם כאן. משפחה אחת בכל זאת מתוארת במקום אחד, כי ההבדל בין הקודים שלה הוא כל הערך שלהם: מה כלי הריפו עונים כשהקריאה לא מגיעה לקובץ — ``invalid_ref``, ``ref_not_mirrored``, ``not_found`` (שנושא את ``ref`` ואת ``resolved_commit``), ``repo_not_mirrored`` ו-``read_failed``. ראו :ref:`mcp-repo-read-misses`.
+שיתווסף לקוד מתווסף גם כאן. משפחה אחת בכל זאת מתוארת במקום אחד, כי ההבדל בין הקודים שלה הוא כל הערך שלהם: מה כלי הריפו עונים כשהקריאה לא מגיעה לקובץ — ``invalid_ref``, ``ref_not_mirrored``, ``not_found`` (שנושא את ``ref`` ואת ``resolved_commit``), ``repo_not_mirrored`` ו-``read_failed``. ראו :ref:`mcp-repo-read-misses`. וכך גם הסירובים של ``codekeeper_set_note_reminder`` על הזמן — ``time_required``, ``in_minutes_and_local_time``, ``invalid_in_minutes``, ``local_time_needs_time_zone``, ``local_time_has_offset``, ``invalid_local_time``, ``unknown_time_zone``, ``time_zones_unavailable``, ``time_in_past`` ו-``time_too_far`` — בטבלה אחת ב-:ref:`mcp-note-reminder`.
 
 **``truncation_reason`` אינו אף אחד מהשניים.** הוא אינו מתאר הצלחה ואינו
 מתאר סירוב, אלא **למה תשובה מוצלחת אינה שלמה** — ולכן הוא מופיע רק כאשר
@@ -817,6 +828,9 @@ Starlette עם ``lifespan=`` משלה, ולכן ``on_startup`` אינו רץ כ�
   ``_readable_note`` ב-``mcp_server/handlers.py``, פונקציה אחת לשני הכלים — לפני כל
   כתיבה. כך "מי שאינו יכול לקרוא פתק אינו יכול להגיב עליו" נכון מבנית. ראו
   :ref:`mcp-note-threads`.
+- ``codekeeper_set_note_reminder`` ו-``codekeeper_cancel_note_reminder`` **אינם** כלי אדמין,
+  ועוברים **באותו שער** (``_readable_note``) לפני כל כתיבה — גם הביטול, שהוא מחיקה. ראו
+  :ref:`mcp-note-reminder`.
 - ``codekeeper_show_note`` **אינו** כלי אדמין, ועובר **באותו שער** — ``_readable_note`` — ואחריו באותה פונקציה שבונה את התשובה של ``codekeeper_get_note`` (``_note_with_target``). כך הפתק שהתצוגה בתוך Claude מציגה הוא בדיוק הפתק שהקריאה מחזירה. ראו :ref:`mcp-apps`.
 - ``codekeeper_note_view_save`` עובר באותו שער של ``codekeeper_show_note`` (``_readable_note``), אחרי ``require_write``: מה שאפשר לראות בתצוגה אפשר לשמור ממנה, ופתק ריפו פתוח לאדמין בלבד. ראו :ref:`mcp-note-view-edit`.
 
@@ -1862,6 +1876,8 @@ Claude Desktop
      - ``SECRET_KEY`` לא זהה בין הוובאפ לשירות ה-MCP
    * - ``insufficient_scope`` בשמירה
      - חיבור בקריאה בלבד — חברו מחדש עם write (או ``/connect_claude write``)
+   * - סוכן קבע תזכורת לפתק, וההתראה לא הגיעה לטלפון
+     - תזכורת שסוכן קבע היא תזכורת רגילה, ופוש מגיע רק למכשיר שהפעיל התראות בעמוד ההגדרות של הוובאפ. בלי זה היא מופיעה בפעמון שבאתר כשמועדה מגיע. תזכורת שהגיעה בהפרש של שעות שלמות יכולה להעיד על אזור זמן שגוי. כשהסוכן שלח ``time_zone``, ``local_time`` בתשובה של ``codekeeper_set_note_reminder`` אומר באיזו שעה מקומית היא נקבעה; בלעדיו יש בתשובה רק ``remind_at`` ב-UTC ו-``in_seconds``. ראו :ref:`mcp-note-reminder`
    * - ``file_exists`` בשמירה
      - כבר קיים קובץ בשם הזה, ו-``codekeeper_save_file`` אינו דורס: שמירה כזו
        הייתה יוצרת גרסה חדשה, והתוכן הקודם היה נעלם מהחיפוש ומעמוד הקובץ.

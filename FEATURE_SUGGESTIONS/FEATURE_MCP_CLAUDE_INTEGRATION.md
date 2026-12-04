@@ -153,7 +153,7 @@ db.delete_file(user_id, file_name)                 # מחיקה רכה (recycle 
 | `update_note` *(✅ מומש)* | `note_id`, שדות חלקיים | עדכון פתק במקום (ללא היסטוריה) | `sticky_notes` |
 | `docs_get_section` *(✅ מומש, public)* | `path` (slug/מלא), `section?`, `include_subsections?`, `max_chars?`, `offset?`, `repo?`, `ref?` | סקשן RST בודד + ניווט (breadcrumb/תת‑סקשנים/שכנים); בלי `section` — עץ כותרות | `services/rst_parser` + `RepoBackend.get_file` |
 
-**Non‑goal לפתקים:** אין מחיקת פתקים ואין תזכורות (`note_reminders`) דרך ה‑MCP — מוחקים/מתזמנים ב‑UI של הוובאפ.
+**Non‑goal לפתקים:** אין מחיקת פתקים דרך ה‑MCP — מוחקים ב‑UI של הוובאפ. **תזכורות כבר אינן Non‑goal (דצמבר 2026):** סוכן קובע ומבטל תזכורת לפתק (`codekeeper_set_note_reminder`, `codekeeper_cancel_note_reminder`), באותה כתיבה שהוובאפ כותב (`note_reminder_store.py`); קריאה של תזכורת דרך ה‑MCP נשארה בחוץ. ראו `docs/mcp-server-state.rst`, "תזכורת לפתק".
 
 ### 5.2 Resources (אופציונלי, מומלץ)
 לחשוף כל קובץ כ‑`codekeeper://file/{file_name}` כדי לאפשר תיוג `@` של קובץ בתוך Claude. רשימת המשאבים = `get_user_files` (בלי תוכן), והקריאה בפועל = `get_latest_version`.
@@ -549,8 +549,8 @@ RST — מחזיר סקשן בודד עם ניווט במקום קובץ שלם;
 
 ### 14.11 מה שעדיין לא מומש
 
-כדי שהמסמך יישאר מדויק: מחיקת קבצים (`delete_file`), כתיבה לאוספים, מחיקת פתקים
-ותזכורות — כולם נשארו בתכנון. `get_version_diff` ו‑Resources (סעיף 5.2) גם הם לא מומשו.
+כדי שהמסמך יישאר מדויק: מחיקת קבצים (`delete_file`), כתיבה לאוספים ומחיקת פתקים
+— כולם נשארו בתכנון. (תזכורות לפתקים מומשו בדצמבר 2026 — קביעה וביטול, בלי קריאה.) `get_version_diff` ו‑Resources (סעיף 5.2) גם הם לא מומשו.
 זה לא פער שדורש תיקון; זה היקף שנבחר במודע.
 
 ---

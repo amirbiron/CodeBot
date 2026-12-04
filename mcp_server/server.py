@@ -59,7 +59,7 @@ from services import doc_sections
 # pull anything heavy into the MCP process at import.
 from services.git_mirror_service import MAX_FILE_SIZE_FOR_DISPLAY
 
-from . import answer_fit, answer_size, docs_handlers, handlers, note_view, read_batch, repo_handlers
+from . import answer_fit, answer_size, docs_handlers, handlers, note_view, read_batch, reminder_time, repo_handlers
 from .backend import LEAN_NOTE_FIELDS, file_read_answer
 from .handlers import StrictInt, StrictLines
 from .limits import (
@@ -217,6 +217,9 @@ def build_instructions(
         "codekeeper_get_note_version.\n"
         "- Threads: codekeeper_comment_note comments on a note; codekeeper_get_note reads its "
         "threads.\n"
+        # תזכורת אחת לפתק, וקביעה מחליפה — העובדה המפתיעה, ולכן היא כאן ולא רק בתיאור הכלי.
+        "- Reminder (one per note; setting replaces it): codekeeper_set_note_reminder, "
+        "codekeeper_cancel_note_reminder.\n"
         "- Show the user a note in the conversation: codekeeper_show_note.\n"
         "\n"
         + docs
@@ -688,6 +691,27 @@ _COMMENT_THREAD_ID_PARAM_DOC = (
     "threads. Omit it to start a new thread on the note."
 )
 _RESOLVE_PARAM_DOC = "true closes the thread given in thread_id; body then becomes optional."
+
+# -- תזכורת לפתק (``note_reminder_store``, ``mcp_server/reminder_time.py``) ----------------------
+#
+# תיאורי הפרמטרים של ``codekeeper_set_note_reminder``. **הדבר החשוב ראשון בכל אחד** — יש לקוח שמציג
+# רק את תחילת התיאור — והמספרים נגזרים מהקבועים שאוכפים אותם, ולא מוקלדים. מה שהתיאורים חייבים
+# ללמד, כי מזה נגזרות הטעויות השקטות: לא לנחש אזור זמן; בדיוק דרך אחת.
+_REMINDER_IN_MINUTES_DOC = (
+    "Minutes from now — use this when you do not know the user's time zone; the server counts from "
+    f"its own clock. A whole number, {reminder_time.MIN_IN_MINUTES} to {reminder_time.MAX_IN_MINUTES:,} "
+    f"({reminder_time.REMINDER_MAX_DAYS} days). Not together with local_time."
+)
+_REMINDER_LOCAL_TIME_DOC = (
+    f"The user's wall-clock time, exactly {reminder_time.LOCAL_TIME_FORMAT}, with no offset and no Z; "
+    "requires time_zone. The server converts it to UTC, daylight saving time included. Not together "
+    "with in_minutes."
+)
+_REMINDER_TIME_ZONE_DOC = (
+    'The user\'s IANA time zone, such as "Asia/Jerusalem" — never a guess: if you do not know it, ask '
+    "the user or use in_minutes. Required with local_time; with in_minutes it only adds local_time to "
+    "the answer. There is no default zone."
+)
 _REOPEN_PARAM_DOC = (
     "Answering a resolved thread reopens it (true, the default); false answers it and leaves "
     "it resolved."
@@ -1568,9 +1592,10 @@ _WRITE_TOOL = {
 }
 
 # In-place update: overwrites a stored value rather than appending a version.
-# Idempotent (same input twice ⇒ same final state). Two tools carry it —
-# ``codekeeper_update_note`` and ``codekeeper_update_file_description`` — and
-# ``destructiveHint`` is ``True`` for each for a *different* reason:
+# Idempotent (same input twice ⇒ same final state). Three tools carry it —
+# ``codekeeper_update_note``, ``codekeeper_update_file_description`` and
+# ``codekeeper_cancel_note_reminder`` — and ``destructiveHint`` is ``True`` for
+# each for a *different* reason:
 #
 # - **פתק:** ``destructiveHint`` נשאר ``True`` גם אחרי שנוספה היסטוריה.
 #   השחזור חסום ל-``NOTE_VERSION_RETENTION`` גרסאות אחרונות, ולכן אחרי
@@ -1580,8 +1605,11 @@ _WRITE_TOOL = {
 #   הגרסה האחרונה ואינו יוצר גרסה, ולכן התיאור הקודם נעלם ברגע הכתיבה
 #   ואינו ניתן לשחזור משום מקום. כאן ``True`` אינו המקרה הגרוע אלא המקרה
 #   היחיד.
+# - **ביטול תזכורת:** מוחק את מסמכי התזכורת של הפתק, בלי היסטוריה. ביטול
+#   שני משאיר את אותו מצב — אין תזכורת — ולכן אידמפוטנטי, גם כשהתשובה
+#   שונה (``cancelled: null`` בפעם השנייה).
 #
-# כלומר הערכים משותפים והנימוק אינו — ולכן הוא כתוב לשניהם ולא לאחד.
+# כלומר הערכים משותפים והנימוק אינו — ולכן הוא כתוב לכל אחד ולא לאחד.
 _UPDATE_IN_PLACE_TOOL = {
     "readOnlyHint": False,
     "destructiveHint": True,
@@ -1597,6 +1625,11 @@ _UPDATE_IN_PLACE_TOOL = {
 #
 # ההבדל אינו סמנטי בלבד: ``idempotentHint`` שגוי מזמין לקוח לנסות שוב
 # אחרי timeout, וניסיון חוזר כאן מכפיל את ההחלפה על גוף שכבר הוחלף.
+#
+# **וגם ``codekeeper_set_note_reminder``**, מאותה סיבה בשני הצירים: קביעה
+# מחליפה את התזכורת הקיימת של הפתק, בלי היסטוריה (``destructiveHint``),
+# וקביעה חוזרת עם ``in_minutes`` נמדדת מעכשיו של **אותה** קריאה, כך שניסיון
+# חוזר אחרי timeout דוחה את התזכורת (``idempotentHint: False``).
 _REPLACE_IN_PLACE_TOOL = {
     "readOnlyHint": False,
     "destructiveHint": True,
@@ -4158,6 +4191,65 @@ def build_mcp(
             is_admin=is_admin_user(user_id),
             expected_unicode_escapes=expected_unicode_escapes,
         )
+
+    # **תזכורת לפתק: שני כלים, ולא אחד עם דגל ביטול** — כדי שלכל אחד יהיו האנוטציות הנכונות לו
+    # (קביעה מחליפה ואינה אידמפוטנטית; ביטול מוחק ואידמפוטנטי — ההערות מעל ``_REPLACE_IN_PLACE_TOOL``
+    # ומעל ``_UPDATE_IN_PLACE_TOOL``), וכדי שלא יהיה צירוף סותר של ביטול עם זמן לדחות. המחיר הוא שם
+    # כלי נוסף בבלוק ה-``instructions`` וב-``tools/list``, ונמדד: הבלוק נשאר בתוך התקרה
+    # (``tests/test_mcp_instructions.py``). **השער הוא של ``codekeeper_get_note``, ומאותו קוד**
+    # (``handlers._readable_note``), לפני כל כתיבה — גם בביטול — ולכן שני הכלים אינם ב-``_ADMIN_TOOLS``.
+    # אין להם גוף טקסט, ולכן אין ``expected_unicode_escapes`` (החריגים ב-``tests/test_mcp_server_build.py``).
+    # התזכורת שנקבעת כאן היא בדיוק המסמך שהוובאפ כותב (``note_reminder_store``), והשולח של הוובאפ
+    # שולח אותה כשמגיע מועדה — לא דרך ``push_events``.
+    @mcp.tool(
+        name="codekeeper_set_note_reminder",
+        description=(
+            "Set a reminder on a sticky note: when it is due, the user gets the same notification as "
+            "for a reminder set in the web app — a push notification if they enabled notifications "
+            "there, and in any case under the bell on the site. Do not promise the user a message on "
+            "their phone. A note has one reminder: setting one replaces the current one, and replaced "
+            "says which (null: there was none). Give the time in exactly one way: in_minutes from now, "
+            "or local_time with time_zone. Never guess a time zone — if you do not know the user's, "
+            "use in_minutes or ask them. A past time, or more than "
+            f"{reminder_time.REMINDER_MAX_DAYS} days ahead, is refused (time_in_past carries the "
+            "server's time). The answer is the reminder as stored: reminder.remind_at in UTC, "
+            "local_time when you passed time_zone, and in_seconds until it is due — check them against "
+            "what you meant. Any note codekeeper_get_note returns can take a reminder, archived ones "
+            "included; any other answers not_found and nothing is written. Cancel with "
+            "codekeeper_cancel_note_reminder. Requires write permission."
+        ),
+        annotations=_REPLACE_IN_PLACE_TOOL,
+    )
+    def set_note_reminder(
+        ctx: Context,
+        note_id: str,
+        # ``StrictInt | None`` — הנימוק בפרמטר של ``codekeeper_edit_file``, ובהערה מעל ``StrictInt``.
+        in_minutes: Annotated[StrictInt | None, Field(description=_REMINDER_IN_MINUTES_DOC)] = None,
+        local_time: Annotated[str | None, Field(description=_REMINDER_LOCAL_TIME_DOC)] = None,
+        time_zone: Annotated[str | None, Field(description=_REMINDER_TIME_ZONE_DOC)] = None,
+    ) -> dict:
+        require_write(ctx)  # reject a read-only token before touching anything
+        user_id = current_user_id(ctx)
+        return handlers.set_note_reminder(
+            backend, user_id, note_id=note_id, in_minutes=in_minutes, local_time=local_time,
+            time_zone=time_zone, is_admin=is_admin_user(user_id),
+        )
+
+    @mcp.tool(
+        name="codekeeper_cancel_note_reminder",
+        description=(
+            "Cancel the reminder on a sticky note, so no notification comes for it. cancelled is the "
+            "reminder that was cancelled, or null when the note had none — then nothing changed, so "
+            "check that you sent the right note_id. A note you cannot read with codekeeper_get_note "
+            "answers not_found and nothing is cancelled. Requires write permission."
+        ),
+        annotations=_UPDATE_IN_PLACE_TOOL,
+    )
+    def cancel_note_reminder(ctx: Context, note_id: str) -> dict:
+        require_write(ctx)  # reject a read-only token before touching anything
+        user_id = current_user_id(ctx)
+        return handlers.cancel_note_reminder(
+            backend, user_id, note_id=note_id, is_admin=is_admin_user(user_id))
 
     # החיפוש **אינו** אדמין: הוא ``user_id``-scoped ולכן יכול להחזיר רק
     # פתקים של הקורא עצמו, ומשתמש רגיל אינו יכול ליצור פתק ריפו מלכתחילה.

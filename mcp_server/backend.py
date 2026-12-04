@@ -81,6 +81,9 @@ from file_versions import is_active_version
 # שרשורי התגובות על פתקים — המודל והכללים, אותו סוג מודול שורש טהור (משותף עם הוובאפ).
 import note_threads
 
+# הכתיבה והביטול של תזכורת פתק — מודול שורש טהור בזמן הייבוא, משותף עם הוובאפ.
+import note_reminder_store
+
 # ``DuplicateKeyError`` נדרש כדי להבחין בין "שם תפוס" לבין תקלה אמיתית.
 # אותה תבנית ייבוא עמיד שבה משתמש ``webapp/sticky_notes_api``: בסביבות
 # בדיקה בלי pymongo, מחלקה מקומית שלא תיזרק לעולם עדיפה על ייבוא שמפיל
@@ -3228,6 +3231,50 @@ class ProductionBackend:
             elif not comment_written:
                 out["resolved_by"] = cls._own_author(doc.get("resolved_by"))
         return out
+
+    # -- תזכורת לפתק -------------------------------------------------------------
+    #
+    # הכתיבה והביטול יושבים ב-``note_reminder_store`` (מודול שורש, משותף עם הוובאפ); כאן רק החיווט
+    # למסד. **השער של הפתק אינו כאן** — הוא ב-``handlers._readable_note``, ורץ לפני כל קריאה למתודות
+    # האלה, ו-``note_id`` שמגיע לכאן הוא המזהה הקנוני (``handlers._clean_note_id``).
+
+    def _reminders_coll(self) -> Any:
+        return self._raw_mongo()[note_reminder_store.NOTE_REMINDERS_COLLECTION]
+
+    def set_note_reminder(
+        self, user_id: int, *, note_id: str, remind_at: _dt.datetime, now: _dt.datetime
+    ) -> dict[str, Any]:
+        """הכתיבה של ``codekeeper_set_note_reminder`` — **אחרי** שהשער של הפתק עבר.
+
+        מסמך הפתק נקרא כאן שוב, גולמי ולפי הבעלות (:meth:`_owned_note_row`), כי שדות הזהות של
+        התזכורת (``file_id``, ``board_id``) נגזרים ממנו ב-``note_reminder_store`` — בדיוק כמו שהראוט
+        של הוובאפ מעביר את המסמך ש-``_ensure_user_owns_note`` קרא. פתק שנמחק בין השער לקריאה הזו
+        הוא ``not_found``; פתק שנמחק אחרי הכתיבה נתפס בבדיקה החוזרת שם, ושום תזכורת לא נשארת.
+
+        כשל של המסד עולה כחריגה של ``note_reminder_store``, שההודעה שלה קבועה ובלי פרטי המסד — כמו
+        כשל של כל כתיבת פתק אחרת כאן, שעולה מהכלי.
+        """
+        from bson import ObjectId  # lazy heavy import
+
+        oid = ObjectId(note_id)
+        row = self._owned_note_row(user_id, oid)
+        if row is None:
+            return {"ok": False, "error": "not_found"}
+        return note_reminder_store.arm_note_reminder(
+            self._reminders_coll(), self._notes_coll(),
+            user_id=int(user_id), note=row, remind_at=remind_at, now=now,
+        )
+
+    def cancel_note_reminder(self, user_id: int, *, note_id: str) -> dict[str, Any]:
+        """הביטול של ``codekeeper_cancel_note_reminder`` — **אחרי** שהשער של הפתק עבר.
+
+        התחום הוא ה-``_id`` של הפתק (``ObjectId`` של המזהה הקנוני, ש-``str`` שלו הוא אותו מזהה) — אותו
+        ``note_id`` שהקביעה שומרת. כשל של המסד עולה כמו שהוא.
+        """
+        from bson import ObjectId  # lazy heavy import
+
+        return note_reminder_store.cancel_note_reminder(
+            self._reminders_coll(), user_id=int(user_id), note_doc_id=ObjectId(note_id))
 
     def pending_note_threads(
         self, user_id: int, *, limit: int, include_repo_notes: bool, preview_chars: int

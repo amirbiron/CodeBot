@@ -69,6 +69,26 @@ def active_reminder_filter() -> Dict[str, Any]:
     }
 
 
+def is_active_reminder(doc: Any) -> bool:
+    """אותו תנאי של :func:`active_reminder_filter`, על מסמך שכבר בזיכרון.
+
+    יש קורא שאינו יכול לשאול את המסד: מי שקיבל מסמך מתוך פעולת כתיבה
+    (``find_one_and_update`` או ``find_one_and_delete`` שמחזירים את המסמך שלפני)
+    ורוצה לדעת אם מה שהוחלף או נמחק היה תזכורת פעילה (``note_reminder_store``).
+    שאילתה נוספת הייתה עונה על מסמך אחר מזה שהכתיבה פגשה.
+
+    **אותה סמנטיקה של מונגו, לא של פייתון:** ``{"ack_at": None}`` תופס גם מסמך
+    שאין בו השדה, ולכן ``doc.get("ack_at") is None``; ו-``status`` חסר אינו
+    מתאים ל-``$in``, ולכן ``None`` אינו ברשימה. ``tests/test_note_reminder_store_mongo.py``
+    משווה את שני התנאים מול מונגו אמיתי, כדי שלא ייפרדו.
+
+    :param doc: המסמך, או ``None`` (אין מסמך — ולכן גם אין תזכורת פעילה).
+    """
+    if not isinstance(doc, dict):
+        return False
+    return doc.get("status") in ACTIVE_REMINDER_STATUSES and doc.get("ack_at") is None
+
+
 def armed_fields(remind_at: datetime, now: datetime) -> Dict[str, Any]:
     """השדות שדורכים תזכורת — קביעה ראשונה או קביעה מחדש, אותה כתיבה.
 
