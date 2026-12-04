@@ -274,8 +274,9 @@ def test_creating_a_thread_answers_from_what_was_stored(api, db):
     assert data["thread_id"] == str(doc["_id"])
     assert data["thread"] == {
         "id": str(doc["_id"]), "number": 1, "status": "open", "comment_count": 1,
-        "awaits_user": False, "resolved_by_label": "", "resolved_at": None,
+        "awaits_user": False, "resolved_by_label": "", "resolved_at": None, "revision": 1,
     }
+    assert doc["revision"] == 1
     assert data["comment"] == {
         "id": stored_comment["id"],
         "author_kind": "user",
@@ -448,6 +449,7 @@ def test_a_thread_is_read_with_labels_initials_and_tones_from_the_server(api, db
     assert res.status_code == 200, res.get_json()
     thread = res.get_json()["thread"]
     assert (thread["number"], thread["comment_count"], thread["awaits_user"]) == (1, 6, True)
+    assert thread["revision"] == api.thread(tid)["revision"] == 6, "הגרסה של המסמך שממנו נקראו התגובות"
     rows = [(c["author_label"], c["author_initials"], c["author_tone"], c["working_on"], c["body"])
             for c in thread["comments"]]
     assert rows == [
@@ -570,6 +572,7 @@ def test_editing_my_comment_answers_with_the_edited_comment_as_stored(api, db):
     assert data["comment"]["edited_at"].endswith("+00:00") and data["comment"]["deleted"] is False
     assert data["thread"]["comment_count"] == 2 and data["thread"]["awaits_user"] is True
     assert (doc["last_at"], doc["last_author_kind"]) == (before["last_at"], before["last_author_kind"])
+    assert data["thread"]["revision"] == doc["revision"] == before["revision"] + 1
 
 
 def test_editing_an_agent_comment_is_403_and_nothing_is_written(api, db):
@@ -596,6 +599,7 @@ def test_deleting_an_agent_comment_removes_it_and_says_so(api, db):
         "comment_deleted", agent_id, True, None)
     assert data["thread"]["comment_count"] == 1 and data["thread"]["awaits_user"] is False
     assert doc["last_author_kind"] == "user"
+    assert data["thread"]["revision"] == doc["revision"] == 3  # יצירה, תשובת הסוכן, והמחיקה
 
 
 def test_deleting_the_only_comment_leaves_deleted_and_the_bubble_counts_zero(api, db):

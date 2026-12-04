@@ -1900,6 +1900,178 @@ def test_an_edit_of_a_comment_deleted_elsewhere_moves_the_text_to_the_reply_box(
         _assert_clean(tp)
 
 
+def test_after_a_delete_and_an_answer_elsewhere_a_write_shows_the_thread_as_stored(
+        wired_mongo, admin_live_server, chromium_executable):
+    """**אותו מספר תגובות אינו אותן תגובות** (ממצא של Codex ב-PR #3769). החלונית נטענה עם [שלי, של סוכן].
+    מחוץ לחלונית — לשונית אחרת מוחקת את תגובת הסוכן, וסוכן עונה תגובה חדשה: שוב שתיים. ואז המשתמש עורך את
+    שלו. כשההתאמה הייתה לפי מספר התגובות, התשובה נראתה תואמת, והחלונית הציגה את התגובה שנמחקה ולא את
+    החדשה. לפי הגרסה — היא עלתה בשלוש ולא באחת — והשרשור נטען מהמסד. ואותו דבר אחרי תשובה מתיבת הכתיבה,
+    המסלול השני של ההתאמה (``_sendThreadAction``)."""
+    db = wired_mongo.get_db()
+    coll = db[nt.NOTE_THREADS_COLLECTION]
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=420, y=240, w=380, h=240)
+        tid = _thread(db, nid, (USER, "שלי", 30), (CC, "של סוכן", 20))
+        mine, theirs = _comment_ids(db, tid)
+        tp.goto(f"/boards/{board}")
+        tp.wait_bubbles(nid, 1)
+        tp.bubble(nid, tid).click()
+        tp.wait_panel(nid, "open", 2)
+
+        assert nt.delete_comment(coll, user_id=USER_ID, note_id=nid, thread_id=tid, comment_id=theirs)["removed"]
+        fresh = nt.add_comment(coll, user_id=USER_ID, note_id=nid, thread_id=tid, author=CC, body="חדשה של סוכן")
+        assert [c["text"] for c in tp.comments(nid)] == ["שלי", "של סוכן"], "בקרה: החלונית עוד לא יודעת"
+
+        tp.comment_action(nid, mine, "edit").click()
+        tp.wait_comments(nid, lambda cs: cs[0]["editor"] is not None, "תיבת העריכה")
+        tp.page.keyboard.press("Control+A")
+        tp.page.keyboard.type("שלי, מתוקנת")
+        tp.comment(nid, mine).get_by_role("button", name="שמירה", exact=True).click()
+
+        _wait_doc(db, tid, lambda d: d["comments"][0]["body"] == "שלי, מתוקנת", "העריכה במסד", tp, nid)
+        comments = tp.wait_comments(nid, lambda cs: [c["id"] for c in cs] == [mine, fresh["comment_id"]],
+                                    "השרשור כפי שבמסד — בלי התגובה שנמחקה, עם החדשה")
+        assert [c["text"] for c in comments] == ["שלי, מתוקנת", "חדשה של סוכן"]
+
+        # המסלול השני: שוב מחיקה ותגובה חדשה מחוץ לחלונית — שוב שתיים — ואז "שליחה" מתיבת הכתיבה.
+        assert nt.delete_comment(coll, user_id=USER_ID, note_id=nid, thread_id=tid,
+                                 comment_id=fresh["comment_id"])["removed"]
+        newer = nt.add_comment(coll, user_id=USER_ID, note_id=nid, thread_id=tid, author=CC, body="ועוד אחת")
+        tp.panel_input(nid).fill("התשובה שלי")
+        tp.panel_button(nid, "שליחה").click()
+
+        doc = _wait_doc(db, tid, lambda d: d["comments"][-1].get("body") == "התשובה שלי", "התשובה במסד", tp, nid)
+        stored_ids = [c["id"] for c in doc["comments"]]
+        assert stored_ids[:2] == [mine, newer["comment_id"]]
+        comments = tp.wait_comments(nid, lambda cs: [c["id"] for c in cs] == stored_ids, "השרשור כפי שבמסד")
+        assert [c["text"] for c in comments] == ["שלי, מתוקנת", "ועוד אחת", "התשובה שלי"]
+        _assert_clean(tp)
+
+
+def test_text_moved_to_the_reply_box_while_a_reply_is_sent_survives_its_success(
+        wired_mongo, admin_live_server, chromium_executable):
+    """**רק מה שנשלח יורד מתיבת הכתיבה** (ממצא בסקירה של PR #3769). התיבה נעולה למשתמש בזמן שליחה, אבל לא
+    לקוד: כאן תשובה באוויר, ובינתיים נשמרת עריכה של תגובה שנמחקה בלשונית אחרת — ``comment_not_found``,
+    השרשור נטען מחדש, ומה שהוקלד בעריכה עובר לתיבה ולטיוטה (``_resumeCommentUi``). עד 4.12.2026 הצלחת
+    התשובה רוקנה את התיבה ואת הטיוטה כולן, והטקסט של העריכה — שהועבר לשם כדי לא להיעלם — נעלם. עכשיו
+    נשאר בדיוק מה שלא נשלח: בתיבה, ובטיוטה (סגירה ופתיחה של החלונית מחזירות אותו)."""
+    db = wired_mongo.get_db()
+    held = []
+
+    def route(r):
+        if urlsplit(r.request.url).hostname != "127.0.0.1":
+            r.abort()
+        elif r.request.method == "POST" and r.request.url.endswith("/comments"):
+            held.append(r)                       # התשובה מחכה עד שהבדיקה משחררת אותה
+        else:
+            r.continue_()
+
+    with threads_page(admin_live_server, chromium_executable, db, route=route) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=420, y=240, w=380, h=260)
+        tid = _thread(db, nid, (USER, "תגובה שתימחק", 30), (CC, "תשובה של סוכן", 20))
+        mine, _theirs = _comment_ids(db, tid)
+        tp.goto(f"/boards/{board}")
+        tp.wait_bubbles(nid, 1)
+        tp.bubble(nid, tid).click()
+        tp.wait_panel(nid, "open", 2)
+        tp.comment_action(nid, mine, "edit").click()
+        tp.wait_comments(nid, lambda cs: cs[0]["editor"] is not None, "תיבת העריכה")
+        tp.page.keyboard.press("Control+A")
+        tp.page.keyboard.type("טיוטת עריכה")
+        tp.panel_input(nid).fill("תשובה ראשונה")
+        assert nt.delete_comment(db[nt.NOTE_THREADS_COLLECTION], user_id=USER_ID, note_id=nid, thread_id=tid,
+                                 comment_id=mine)["removed"] is True
+        tp.panel_button(nid, "שליחה").click()
+        deadline = time.monotonic() + WAIT_S
+        while not held and time.monotonic() < deadline:
+            tp.page.wait_for_timeout(20)
+        assert held, "התשובה לא נשלחה"
+
+        tp.comment(nid, mine).get_by_role("button", name="שמירה", exact=True).click()
+        poll(tp.page, f"""() => {{
+            const box = document.querySelector('.sticky-note[data-note-id="{nid}"] .sticky-thread-composer textarea');
+            return {{ok: !!box && box.value.includes('טיוטת עריכה'), value: box && box.value}};
+        }}""", "טקסט העריכה הועבר לתיבה בזמן שהתשובה באוויר")
+        assert tp.panel(nid)["input"]["value"] == "תשובה ראשונה\n\nטיוטת עריכה", "בקרה: התיבה קיבלה את הטקסט"
+        held.pop().continue_()
+
+        doc = _wait_doc(db, tid, lambda d: d["comments"][-1].get("body") == "תשובה ראשונה", "התשובה במסד", tp, nid)
+        assert [c.get("body") for c in doc["comments"]] == ["תשובה של סוכן", "תשובה ראשונה"]
+        tp.wait_comments(nid, lambda cs: [c["text"] for c in cs] == ["תשובה של סוכן", "תשובה ראשונה"],
+                         "התשובה מוצגת")
+        assert tp.panel(nid)["input"]["value"] == "טיוטת עריכה", "רק מה שנשלח ירד"
+
+        tp.panel_button(nid, "סגירת השרשור").click()
+        poll(tp.page, f"""() => ({{ok: !document.querySelector('.sticky-note[data-note-id="{nid}"] > '
+                + '[data-testid="thread-panel"]')}})""", "החלונית נסגרה")
+        tp.bubble(nid, tid).click()
+        tp.wait_comments(nid, lambda cs: len(cs) == 2, "השרשור נפתח שוב")
+        assert tp.panel(nid)["input"]["value"] == "טיוטת עריכה", "הטיוטה שמרה את מה שלא נשלח"
+        _assert_clean(tp)
+
+
+#: הגובה המינימלי המחושב של שתי התיבות בחלונית, מול מה **שהוצהר** בכלל של כל אחת (CSSOM, לפי הסלקטור).
+#: ``null`` לכלל שלא נמצא — כך גם כלל שנמחק או ששמו השתנה נכשל כאן, ולא עובר בשקט.
+BOX_HEIGHTS_JS = """(nid) => {
+  const declared = (selector) => {
+    for (const sheet of document.styleSheets) {
+      let rules;
+      try { rules = sheet.cssRules; } catch (e) { continue; }
+      for (const rule of rules) {
+        if (rule.selectorText === selector && rule.style.minHeight) return rule.style.minHeight;
+      }
+    }
+    return null;
+  };
+  const p = document.querySelector(`.sticky-note[data-note-id="${nid}"] > [data-testid="thread-panel"]`);
+  const editor = p && p.querySelector('.sticky-thread-edit-input');
+  const composer = p && p.querySelector('.sticky-thread-composer .sticky-thread-input');
+  const narrow = !!p && p.classList.contains('is-narrow');
+  return {
+    narrow,
+    editor: editor ? getComputedStyle(editor).minHeight : null,
+    editorDeclared: declared('.sticky-note .sticky-thread-edit-input'),
+    composer: composer ? getComputedStyle(composer).minHeight : null,
+    composerDeclared: declared(narrow
+      ? '.sticky-note .sticky-thread-panel.is-narrow .sticky-thread-composer .sticky-thread-input'
+      : '.sticky-note .sticky-thread-composer .sticky-thread-input'),
+  };
+}"""
+
+
+@pytest.mark.parametrize("width,narrow", [(380, False), (260, True)], ids=["wide", "narrow"])
+def test_each_box_gets_the_height_its_own_rule_declares(wired_mongo, admin_live_server, chromium_executable,
+                                                        width, narrow):
+    """**לכל תיבה מקום אחד שקובע את הגובה שלה** (H7, "שתי נוסחאות לאותו מימד"). תיבת העריכה נושאת גם את
+    ``sticky-thread-input``, בשביל הרקע, הגבול והפוקוס של תיבת הכתיבה. עד 4.12.2026 הגבהים של תיבת הכתיבה
+    (64, ו-56 בחלונית צרה) ישבו על המחלקה המשותפת, בספציפיות שווה או גבוהה מזו של תיבת העריכה ומאוחר יותר
+    בקובץ — ולכן ה-96 שהוצהר לתיבת העריכה לא חל אף פעם: היא קיבלה 64 בחלונית רחבה ו-56 בצרה (נמדד כאן,
+    על הקוד שלפני התיקון). עכשיו הגבהים של תיבת הכתיבה חלים רק עליה."""
+    db = wired_mongo.get_db()
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=420, y=240, w=width, h=260)
+        tid = _thread(db, nid, (USER, "שלי", 30), (CC, "של סוכן", 20))
+        mine, _theirs = _comment_ids(db, tid)
+        tp.goto(f"/boards/{board}")
+        tp.wait_bubbles(nid, 1)
+        tp.bubble(nid, tid).click()
+        tp.wait_panel(nid, "open", 2)
+        tp.comment_action(nid, mine, "edit").click()
+        tp.wait_comments(nid, lambda cs: cs[0]["editor"] is not None, "תיבת העריכה")
+
+        heights = tp.page.evaluate(BOX_HEIGHTS_JS, nid)
+
+        assert heights["narrow"] is narrow, heights
+        assert heights["editorDeclared"] and heights["composerDeclared"], heights
+        assert heights["editor"] == heights["editorDeclared"], f"תיבת העריכה: {heights}"
+        assert heights["composer"] == heights["composerDeclared"], f"תיבת הכתיבה: {heights}"
+        assert heights["editor"] != heights["composer"], heights
+        _assert_clean(tp)
+
+
 # --- Markdown בתגובות ------------------------------------------------------------------
 #
 # גוף התגובה נבנה במנוע של הפתק, במצב קריאה בלבד (``StickyMdRender.render`` ב-``_buildThreadComments``).

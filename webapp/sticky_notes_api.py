@@ -3624,13 +3624,19 @@ def _thread_summary_out(row: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _thread_state_out(row: Dict[str, Any], *, number: Any, user_name: str) -> Dict[str, Any]:
-    """התקציר, ועוד מי סגר ומתי — מה שהחלונית של שרשור פתוח מציגה בכותרת ובשורת "נפתר"."""
+    """התקציר, ועוד מי סגר ומתי — מה שהחלונית של שרשור פתוח מציגה בכותרת ובשורת "נפתר" — והגרסה.
+
+    ``revision`` (``nt.thread_revision``) היא מה שהלקוח משווה אחרי כתיבה שלו: הגרסה שטען ועוד
+    אחת — הכתיבה שלו הייתה היחידה, ומה שהוא מציג ועוד השינוי שלו הם המצב; אחרת הוא קורא את השרשור
+    שוב. היא רק במצב של שרשור פתוח, ולא בתקצירים שבבועות.
+    """
     out = _thread_summary_out({**row, 'number': number})
     resolved_by = row.get('resolved_by')
     out['resolved_by_label'] = (
         nt.author_label(resolved_by, user_name=user_name) if isinstance(resolved_by, dict) else ''
     )
     out['resolved_at'] = _iso_utc(row.get('resolved_at'))
+    out['revision'] = nt.thread_revision(row)
     return out
 
 
@@ -3763,6 +3769,10 @@ def get_note_thread(note_id: str, thread_id: str):
     **שרשור אחד בכל פעם, ולא כל שרשורי הפתק:** שרשור יכול להגיע ל-
     ``nt.MAX_THREAD_BODY_BYTES``, ומספר השרשורים על פתק אינו מוגבל. התקצירים של כולם (בלי
     תגובות) חוזרים יחד איתו, בשביל המספור והבועות.
+
+    **המצב, התגובות והגרסה — מקריאה אחת** (``nt.load_thread``): הגרסה צריכה לתאר בדיוק את התגובות
+    שהחלונית מציגה, כי הלקוח מסיק ממנה אחרי כתיבה אם מה שהוא מציג עדיין נכון. מהתקצירים נלקח רק
+    המספר.
     """
     try:
         user_id = int(session['user_id'])
@@ -3775,12 +3785,13 @@ def get_note_thread(note_id: str, thread_id: str):
             return _thread_refusal({'error': 'invalid_thread_id'})
         coll = db[nt.NOTE_THREADS_COLLECTION]
         rows = nt.list_threads(coll, user_id=user_id, note_id=nid)
-        row = next((r for r in rows if str(r.get('_id')) == tid), None)
-        if row is None:
+        doc = nt.load_thread(coll, user_id=user_id, note_id=nid, thread_id=tid)
+        if doc is None:
             return _thread_refusal({'error': 'thread_not_found'})
-        comments = nt.load_comments(coll, user_id=user_id, note_id=nid, thread_ids=[tid]).get(tid, [])
+        number = next((r.get('number') for r in rows if str(r.get('_id')) == tid), None)
         user_name = _thread_user_name()
-        thread = _thread_state_out(row, number=row.get('number'), user_name=user_name)
+        thread = _thread_state_out(doc, number=number, user_name=user_name)
+        comments = doc.get('comments') if isinstance(doc.get('comments'), list) else []
         thread['comments'] = [out for out in (_comment_out(c, user_name=user_name) for c in comments) if out]
         return _no_store(jsonify({
             'ok': True,

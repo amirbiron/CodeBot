@@ -200,6 +200,40 @@ def test_the_indexes_are_the_two_the_spec_names_and_only_performance_ones():
     assert all(set(s) == {"keys", "name"} for s in specs)  # בלי unique, TTL או פילטר חלקי
 
 
+def test_revised_adds_one_to_every_shape_of_write_without_touching_the_input():
+    """``_revised`` — המקום היחיד שבו הגרסה עולה — בשלוש הצורות: מסמך חדש, עדכון באופרטורים (גם לצד
+    ``$inc`` קיים), ו-pipeline. מה שנכתב בפועל מול מונגו נבדק ב-``tests/test_note_threads_mongo.py``."""
+    doc = {"status": "open", "comment_count": 1}
+    assert nt._revised(doc) == {"status": "open", "comment_count": 1, "revision": 1}
+    update = {"$set": {"status": "open"}, "$inc": {"comment_count": 1}}
+    assert nt._revised(update) == {"$set": {"status": "open"}, "$inc": {"comment_count": 1, "revision": 1}}
+    assert nt._revised({"$set": {"a": 1}}) == {"$set": {"a": 1}, "$inc": {"revision": 1}}
+    pipeline = [{"$set": {"a": 1}}]
+    assert nt._revised(pipeline) == [
+        {"$set": {"a": 1}},
+        {"$set": {"revision": {"$add": [{"$ifNull": ["$revision", 0]}, 1]}}},
+    ]
+    assert doc == {"status": "open", "comment_count": 1} and update["$inc"] == {"comment_count": 1}
+    assert pipeline == [{"$set": {"a": 1}}]
+
+
+@pytest.mark.parametrize("write", [{}, {"$set": {"a": 1}, "status": "open"}, None, "x", 3])
+def test_revised_refuses_a_shape_it_cannot_revise(write):
+    """מילון ריק, מסמך מעורב באופרטורים (מונגו דוחה את שניהם), או שום דבר שהוא כתיבה — נזרק, ולא
+    נכתב בלי גרסה."""
+    with pytest.raises(ValueError):
+        nt._revised(write)
+
+
+@pytest.mark.parametrize("row,expected", [
+    ({"revision": 7}, 7), ({"revision": 0}, 0), ({}, 0), ({"revision": None}, 0), ({"revision": -2}, 0),
+    ({"revision": True}, 0), ({"revision": "3"}, 0), ({"revision": 2.0}, 0), (None, 0),
+])
+def test_thread_revision_reads_missing_or_malformed_as_zero(row, expected):
+    """מסמך מלפני השדה — אפס, ו-``$inc`` הראשון כותב 1. ערך שאינו שלם אי-שלילי (לא נכתב כאן) — גם אפס."""
+    assert nt.thread_revision(row) == expected
+
+
 def test_importing_the_module_pulls_no_database_or_web_framework():
     """מודול שורש טהור: הוובאפ ושירות ה-MCP מייבאים אותו, ואין בו תופעת לוואי בייבוא."""
     code = (

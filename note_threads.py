@@ -32,12 +32,21 @@
 ``last_author_kind``. **עריכה אינה פעילות:** היא אינה נוגעת ב-``last_at``, ב-
 ``last_author_kind`` ובסטטוס, ולכן אינה מזיזה את סדר השרשורים ואינה משנה למי השרשור מחכה.
 
+**גרסת השרשור** (``revision``, :func:`thread_revision`). כל כתיבה כאן — יצירה, תשובה, סגירה,
+פתיחה מחדש, הסגירה שבהעברה לארכיון, עריכה ומחיקה — מעלה אותה באחת, **באותה פעולה** ובמקום אחד
+(:func:`_revised`). כך מי שקרא שרשור בגרסה N ואחר כך כתב בו יודע מהגרסה שחזרה אם הכתיבה שלו הייתה
+היחידה מאז: N+1 — כן; כל מספר אחר — מישהו כתב בינתיים, ומה שהוא מציג צריך להיקרא מחדש. מספר
+התגובות אינו תשובה לשאלה הזו: עד שנוספו עריכה ומחיקה הרשימה רק גדלה, ושני מספרים שווים פירושם
+אותה רשימה — אבל מחיקה ותשובה מקבילות משאירות את המספר כמו שהיה, ועריכה אינה משנה אותו בכלל.
+מסמך שנכתב לפני שהשדה נוסף נקרא כאפס, ו-``$inc`` על שדה חסר כותב 1, כך שאין צורך במיגרציה.
+``tests/test_note_threads_single_writer.py`` נופל על כתיבה במודול שאינה עוברת ב-:func:`_revised`.
+
 **התחום הוא תמיד המשתמש, ובפעולה על פתק אחד — גם הפתק.** כל שאילתה כאן מסננת ``user_id``,
 וכל מסמך שנכתב נושא אותו. כל מה שפועל על השרשורים של פתק אחד תחום ל-``user_id`` ול-``note_id``
 יחד (:func:`thread_scope`): :func:`create_thread` והקריאה החוזרת אחריה, :func:`add_comment`,
 :func:`resolve_thread`, :func:`reopen_thread`, :func:`edit_comment` ו-:func:`delete_comment`
 (כולל הקריאה שמסווגת למה העדכון לא תפס),
-:func:`resolve_open_threads`, :func:`list_threads`, :func:`load_comments` ו-:func:`delete_note_threads`. זה נכון גם כשיש
+:func:`resolve_open_threads`, :func:`list_threads`, :func:`load_comments`, :func:`load_thread` ו-:func:`delete_note_threads`. זה נכון גם כשיש
 ``_id`` של שרשור: מזהה שרשור של משתמש אחר, או של פתק אחר של אותו משתמש, הוא "לא נמצא".
 **ארבע קריאות עוברות על כמה פתקים, ולכן אינן תחומות לפתק אחד — בכוונה:**
 :func:`open_thread_counts` סופרת בשאילתה אחת את השרשורים הפתוחים בפתקים שהקורא העביר
@@ -109,6 +118,7 @@ __all__ = [
     "list_threads_for_notes",
     "live_comment_count",
     "load_comments",
+    "load_thread",
     "normalize_client_name",
     "note_comment_push_event",
     "note_threads_indexes",
@@ -119,6 +129,7 @@ __all__ = [
     "resolve_open_threads",
     "resolve_thread",
     "stored_comment",
+    "thread_revision",
     "thread_scope",
     "user_author",
     "utf8_encodable",
@@ -201,11 +212,14 @@ _PUSH_TARGET_FIELDS = ("target", "file_name", "file_id", "board_id", "repo_name"
 THREAD_SUMMARY_FIELDS = ("note_id", "status", "comment_count", "deleted_count", "last_author_kind",
                          "created_at")
 
+#: השדה של גרסת השרשור — ראו בראש המודול, :func:`_revised` ו-:func:`thread_revision`.
+_REVISION_FIELD = "revision"
+
 #: מה שתשובה לעריכה או למחיקה של תגובה צריכה מהשרשור, **בלי** התגובות: המצב שהחלונית מציגה
-#: (``_thread_state_out`` בוובאפ) והמונים. התגובה עצמה נוספת להיטלה ב-``$elemMatch`` לפי המזהה
-#: (:func:`_one_comment_projection`), ולכן גם היא נקראת לבד, ולא השרשור כולו.
+#: (``_thread_state_out`` בוובאפ), המונים, והגרסה שהכתיבה השאירה. התגובה עצמה נוספת להיטלה
+#: ב-``$elemMatch`` לפי המזהה (:func:`_one_comment_projection`), ולכן גם היא נקראת לבד, ולא השרשור כולו.
 _COMMENT_CHANGE_FIELDS = ("status", "resolved_by", "resolved_at", "last_author_kind", "last_at",
-                          "comment_count", "deleted_count", "body_bytes")
+                          "comment_count", "deleted_count", "body_bytes", _REVISION_FIELD)
 
 
 # -- גדלים, מזהים וקלט ------------------------------------------------------
@@ -415,6 +429,37 @@ def is_deleted_comment(comment: Any) -> bool:
     return isinstance(comment, Mapping) and comment.get("deleted_at") is not None
 
 
+def _revised(write: Any) -> Any:
+    """מה שנכתב, יחד עם עליית גרסת השרשור באחת — **המקום היחיד** שבו הגרסה עולה.
+
+    שלוש צורות של כתיבה, ולכל אחת הדרך שלה: מסמך חדש (``insert_one``) מקבל ``revision: 1`` —
+    הכתיבה הראשונה, מאפס; עדכון באופרטורים מקבל ``$inc`` על השדה, לצד ``$inc`` שכבר יש בו; ו-pipeline
+    (:func:`_delete_comment_pipeline`) מקבל שלב אחרון שמוסיף אחד לערך שבמסד, ואפס כשהשדה חסר. בכל
+    הצורות העלייה היא חלק מאותה פעולה, ולכן אין רגע שבו השרשור השתנה והגרסה עוד לא.
+
+    צורה אחרת — מילון ריק, או מילון שמערבב שדות ואופרטורים (מונגו דוחה את שניהם) — נזרקת כאן,
+    ולא נכתבת בלי גרסה.
+    """
+    if isinstance(write, list):
+        current = {"$ifNull": [f"${_REVISION_FIELD}", 0]}
+        return [*write, {"$set": {_REVISION_FIELD: {"$add": [current, 1]}}}]
+    if not isinstance(write, Mapping) or not write:
+        raise ValueError("_revised needs a new document, an operator update or a pipeline")
+    operators = [isinstance(key, str) and key.startswith("$") for key in write]
+    if all(operators):
+        return {**write, "$inc": {**(write.get("$inc") or {}), _REVISION_FIELD: 1}}
+    if any(operators):
+        raise ValueError("_revised got a document mixed with update operators")
+    return {**write, _REVISION_FIELD: 1}
+
+
+def thread_revision(row: Any) -> int:
+    """גרסת השרשור — כמה כתיבות עברו עליו (:func:`_revised`). מסמך שנכתב לפני שהשדה נוסף נקרא
+    כאפס, ו-``$inc`` הראשון עליו כותב 1 — כלומר אותה ספירה, בלי מיגרציה."""
+    value = row.get(_REVISION_FIELD) if isinstance(row, Mapping) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
 def _thread_oid(thread_id: Any) -> Any:
     """``ObjectId`` של שרשור מהקלט — או ``None`` כשאינו בצורת מזהה."""
     canonical = parse_thread_id(thread_id)
@@ -477,7 +522,7 @@ def create_thread(
         "created_at": when,
     }
     read_back = _primary(coll)
-    inserted_id = coll.insert_one(doc).inserted_id
+    inserted_id = coll.insert_one(_revised(doc)).inserted_id
     try:
         stored = read_back.find_one({**scope, "_id": inserted_id})
     except PyMongoError:
@@ -623,11 +668,11 @@ def resolve_open_threads(
     when = _now(now)
     result = coll.update_many(
         {**scope, "status": STATUS_OPEN},
-        {"$set": {
+        _revised({"$set": {
             "status": STATUS_RESOLVED,
             "resolved_by": {key: author[key] for key in _AUTHOR_FIELDS},
             "resolved_at": when,
-        }},
+        }}),
     )
     return int(result.modified_count)
 
@@ -697,7 +742,7 @@ def edit_comment(
             cas["body_bytes"] = {"$lte": MAX_THREAD_BODY_BYTES - delta}
         stored = coll.find_one_and_update(
             cas,
-            {"$set": {"comments.$.body": body, "comments.$.edited_at": when}, "$inc": {"body_bytes": delta}},
+            _revised({"$set": {"comments.$.body": body, "comments.$.edited_at": when}, "$inc": {"body_bytes": delta}}),
             projection=projection,
             return_document=ReturnDocument.AFTER,
         )
@@ -758,7 +803,7 @@ def delete_comment(
         cost = body_wire_bytes(old) if isinstance(old, str) else 0
         stored = coll.find_one_and_update(
             {**base, "comments": {"$elemMatch": {"id": cid, "body": old}}},
-            _delete_comment_pipeline(cid, cost, when),
+            _revised(_delete_comment_pipeline(cid, cost, when)),
             projection=projection,
             return_document=ReturnDocument.AFTER,
         )
@@ -870,7 +915,7 @@ def _apply(
     projection = {"comments": {"$slice": -1}} if comment_id is not None else {"comments": 0}
     for _attempt in range(_CAS_ATTEMPTS):
         stored = coll.find_one_and_update(
-            cas, update, projection=projection, return_document=ReturnDocument.AFTER
+            cas, _revised(update), projection=projection, return_document=ReturnDocument.AFTER
         )
         if stored is not None:
             return {"ok": True, "action": action, "thread": stored, "thread_id": str(oid),
@@ -1078,6 +1123,20 @@ def load_comments(
     rows = coll.find({**thread_scope(user_id, note_id), "_id": {"$in": oids}},
                      {"comments": comments, "comment_count": 1})
     return {str(row["_id"]): list(row.get("comments") or []) for row in rows}
+
+
+def load_thread(coll: Any, *, user_id: int, note_id: str, thread_id: Any) -> dict[str, Any] | None:
+    """שרשור אחד עם כל התגובות שלו — **מקריאה אחת** — או ``None`` כשאינו, או כשהמזהה פגום.
+
+    בשביל החלונית בוובאפ: המצב, התגובות והגרסה (:func:`thread_revision`) מגיעים מאותו מסמך
+    באותו רגע, ולכן הגרסה מתארת בדיוק את התגובות שהחלונית מציגה — וזה מה שההתאמה שאחרי כתיבה
+    נשענת עליה. גרסה מקריאה אחת ותגובות מקריאה אחרת היו יכולות לתאר שני רגעים שונים. מסמך שלם
+    ולא היטלה: החלונית צריכה את כולו, והוא חסום ב-:data:`MAX_THREAD_BODY_BYTES`.
+    """
+    oid = _thread_oid(thread_id)
+    if oid is None:
+        return None
+    return coll.find_one({**thread_scope(user_id, note_id), "_id": oid})
 
 
 def display_order(rows: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:

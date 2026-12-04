@@ -5577,16 +5577,10 @@
       }
 
       /**
-       * כמה תגובות ברשימה **שהמשתמש רואה** — בלי "התגובה נמחקה". זה המספר שהשרת שולח כ-``comment_count``
-       * (``nt.live_comment_count``), ולכן מולו בודקים אם מה שמוצג תואם למה שבמסד.
-       */
-      _liveCommentCount(comments){
-        return (comments || []).filter((c) => c && !c.deleted).length;
-      }
-
-      /**
        * מצב שרשור מהשרת (``_thread_state_out``, ועם ``comments`` בקריאת שרשור) ← צורה
        * בטוחה, או ``null``. ``comments`` הוא ``null`` כשהתשובה לא נשאה תגובות (כתיבה).
+       * ``revision`` הוא מספר שלם אי-שלילי, או ``null`` כשהשרת לא שלח כזה — ואז שום כתיבה אינה
+       * נחשבת "היחידה מאז" (``_nextRevision``), והשרשור נטען מחדש.
        */
       _threadStateFromServer(raw){
         const rows = this._threadsFromServer([raw]);
@@ -5594,10 +5588,27 @@
         const t = rows[0];
         t.resolvedBy = typeof raw.resolved_by_label === 'string' ? raw.resolved_by_label : '';
         t.resolvedAt = typeof raw.resolved_at === 'string' ? raw.resolved_at : '';
+        t.revision = Number.isInteger(raw.revision) && raw.revision >= 0 ? raw.revision : null;
         t.comments = Array.isArray(raw.comments)
           ? raw.comments.map((c) => this._commentFromServer(c)).filter(Boolean)
           : null;
         return t;
+      }
+
+      /**
+       * הגרסה שהשרשור הגיע אליה **אם הכתיבה שלנו הייתה היחידה** מאז ש-``thread`` נקרא — או ``null``
+       * כשאין גרסה ידועה. בשרת כל כתיבה מוסיפה אחת לגרסה (``nt.thread_revision``), ולכן גרסה אחרת
+       * בתשובה פירושה שמישהו נוסף כתב בינתיים — לשונית אחרת או סוכן — ומה שמוצג ועוד השינוי שלנו
+       * אינם המצב. מספר התגובות אינו תחליף: מחיקה ותשובה מקבילות משאירות אותו כמו שהיה, ועריכה אינה
+       * משנה אותו בכלל. שרשור חדש מתחיל מאפס, ולכן היצירה שלו היא גרסה 1.
+       *
+       * ``thread`` נקרא **ברגע שהתשובה מגיעה**, ולא כשהבקשה יצאה — אותו ``open.thread`` שממנו נבנית
+       * הרשימה שתוצג. טעינה שהסתיימה בזמן ההמתנה כבר יכולה לכלול את הכתיבה שלנו, ואז הגרסה שלה ועוד
+       * אחת אינה הגרסה בתשובה, והשרשור נטען שוב — במקום שהתגובה שלנו תוצג פעמיים.
+       */
+      _nextRevision(thread, creating){
+        if (creating) return 1;
+        return thread && Number.isInteger(thread.revision) ? thread.revision + 1 : null;
       }
 
       /** רשימת הפתקים חזרה בלי תקצירים (``threads_unavailable``): לא "אין", אלא "לא נטענו". */
@@ -6217,8 +6228,8 @@
        *
        * **מה שמוצג אחרי ההצלחה הוא מה שהשרת החזיר** — מצב השרשור אחרי הכתיבה, התגובה כפי
        * שנשמרה, והתקצירים שנקראו אחריה — ולא מה ששלחנו (K11: קרא את המצב, אל תהדהד את
-       * הבקשה). כשמספר התגובות שהשרת מדווח אינו מה שמוצג — סוכן כתב בינתיים — השרשור
-       * נטען מחדש. ובכשל: הטקסט נשאר בתיבה, וההודעה מוצגת בחלונית.
+       * הבקשה). כשהגרסה בתשובה אינה הגרסה שנטענה ועוד אחת (``_nextRevision``) — מישהו נוסף
+       * כתב בינתיים — השרשור נטען מחדש. ובכשל: הטקסט נשאר בתיבה, וההודעה מוצגת בחלונית.
        *
        * **``busy`` נכבה ב-``finally``** — בקשה שנכשלה או נתקעה אינה משאירה את הכפתורים
        * נעולים (``wait-without-own-deadline``), והתקרה שלה ב-``_apiFetch``.
@@ -6264,28 +6275,36 @@
           if (code === 'thread_not_found' || res.status === 404) this._refreshThreadSummaries(el);
           return;
         }
-        // **הצלחה.** הטיוטה נמחקה — היא כבר בשרת.
-        if (sentBody) st.drafts.delete(draftKey);
+        // **הצלחה.** מה שנשלח כבר בשרת, ויורד מהטיוטה ומהתיבה — **רק הוא** (``_unsentRemainder``): מה
+        // שנכנס אליהן בזמן ההמתנה נשאר. בשרשור חדש שנוצר, והחלונית עדיין שלו, התיבה היא מעכשיו תיבת
+        // התשובה שלו, ולכן היתרה עוברת לטיוטה שלו.
+        if (sentBody) {
+          const created = kind === 'create' && st.open === open && typeof res.data.thread_id === 'string';
+          const rest = this._unsentRemainder(st.drafts.get(draftKey), text);
+          st.drafts.delete(draftKey);
+          if (rest) st.drafts.set(created ? res.data.thread_id : draftKey, rest);
+        }
         const list = this._threadsFromServer(res.data.threads);
         if (list) st.list = list;
         else this._refreshThreadSummaries(el);
         if (st.open === open) {
-          if (sentBody) ui.input.value = '';
+          if (sentBody) ui.input.value = this._unsentRemainder(ui.input.value, text);
           const state = this._threadStateFromServer(res.data.thread);
           const comment = this._commentFromServer(res.data.comment);
           const threadId = typeof res.data.thread_id === 'string' ? res.data.thread_id : open.id;
           if (open.isNew) { open.isNew = false; open.id = threadId; }
-          const before = (open.thread && open.thread.comments) || (kind === 'create' ? [] : null);
+          const creating = kind === 'create';
+          const before = (open.thread && open.thread.comments) || (creating ? [] : null);
           const after = before ? (comment ? before.concat([comment]) : before) : null;
-          // ``comment_count`` של השרת אינו סופר "התגובה נמחקה" — ולכן ההשוואה מול התגובות החיות.
-          if (state && after && state.count === this._liveCommentCount(after)) {
+          const expected = this._nextRevision(open.thread, creating);
+          if (state && after && expected !== null && state.revision === expected) {
             state.comments = after;
             open.thread = state;
             open.phase = 'ready';
             this._renderThreadRow(el);
             this._renderThreadPanel(el);
           } else {
-            // מצב שאינו תואם למה שמוצג (סוכן כתב בינתיים), או שהקריאה החוזרת בשרת נכשלה
+            // מישהו נוסף כתב בינתיים (הגרסה אינה הצפויה), או שהקריאה החוזרת בשרת נכשלה
             // (``thread: null``) — הכתיבה הצליחה, ומה שמוצג נטען מהמסד.
             this._renderThreadRow(el);
             this._loadThread(el, open.id);
@@ -6294,6 +6313,22 @@
           this._renderThreadRow(el);
         }
         this._syncThreadsButton(el);
+      }
+
+      /**
+       * מה שנשאר בתיבה (או בטיוטה) אחרי שהטקסט שנשלח יצא ממנה — **רק מה שנשלח יורד**.
+       *
+       * תיבת הכתיבה נעולה למשתמש בזמן שליחה (``readOnly`` ב-``_renderThreadPanel``), אבל לא לקוד: עריכה
+       * שנשמרת בזמן שתשובה באוויר, ומתגלה שהתגובה שלה נמחקה ממקום אחר, מעבירה את מה שהוקלד בה לתיבה
+       * ולטיוטה (``_resumeCommentUi``) — לפני שהתשובה חוזרת. ריקון מלא של התיבה בהצלחה היה מוחק אותו.
+       * כשהתיבה עדיין מתחילה במה שנשלח, נשאר מה שאחריו, מהתו הראשון שאינו רווח — בלי השורות הריקות
+       * שהפרידו ביניהם (וגם הזחה של שורה ראשונה, שהיא כאן רק המפריד). כשהיא אינה מתחילה בו, אין דרך לדעת
+       * מה מתוכו כבר בשרת, והתיבה נשארת כמו שהיא: טקסט כפול עדיף על טקסט שנמחק.
+       */
+      _unsentRemainder(current, sent){
+        const value = typeof current === 'string' ? current : '';
+        if (!sent || !value.startsWith(sent)) return value;
+        return value.slice(sent.length).replace(/^\s+/, '');
       }
 
       /** טוען מחדש אחרי סירוב (השרשור השתנה), ומשאיר את הודעת הסירוב גלויה. */
@@ -6952,8 +6987,9 @@
 
       /**
        * אחרי עריכה או מחיקה שהצליחו: מה שמוצג נבנה ממה שהשרת החזיר — התגובה שנערכה כפי שנשמרה, או "התגובה
-       * נמחקה" במקום התגובה, או הורדתה — והמצב והתקצירים שנקראו אחרי הכתיבה. כשמספר התגובות שהשרת מדווח
-       * אינו מה שמוצג (סוכן כתב בינתיים), או שהתשובה לא נשאה את מה שצריך, השרשור נטען מחדש מהמסד.
+       * נמחקה" במקום התגובה, או הורדתה — והמצב והתקצירים שנקראו אחרי הכתיבה. כשהגרסה בתשובה אינה הגרסה
+       * שנטענה ועוד אחת (``_nextRevision``: מישהו נוסף כתב בינתיים — מחק, ענה, ערך מלשונית אחרת), או
+       * שהתשובה לא נשאה את מה שצריך, השרשור נטען מחדש מהמסד.
        */
       _applyCommentChange(el, open, data, change){
         const st = this._getEntry(el).threads;
@@ -6976,7 +7012,8 @@
             }
           }
         }
-        if (state && after && state.count === this._liveCommentCount(after)) {
+        const expected = this._nextRevision(open.thread, false);
+        if (state && after && expected !== null && state.revision === expected) {
           state.comments = after;
           open.thread = state;
           open.phase = 'ready';

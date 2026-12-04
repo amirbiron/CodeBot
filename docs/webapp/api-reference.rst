@@ -191,10 +191,10 @@ Endpoints
      - ``{"ok": true, "threads": [{"id": "...", "number": 1, "status": "open", "comment_count": 2, "awaits_user": true}]}``
    * - ``/api/sticky-notes/note/<note_id>/threads/<thread_id>``
      - GET
-     - שרשור אחד עם כל התגובות שלו, ותקצירי כל השרשורים של הפתק. ``edited_at`` — מתי התגובה נערכה (``null`` אם לא); ``deleted: true`` — "התגובה נמחקה", ואז שדות הכותב והגוף ריקים
+     - שרשור אחד עם כל התגובות שלו, ותקצירי כל השרשורים של הפתק. ``edited_at`` — מתי התגובה נערכה (``null`` אם לא); ``deleted: true`` — "התגובה נמחקה", ואז שדות הכותב והגוף ריקים. ``revision`` — גרסת השרשור, שעולה באחת בכל כתיבה; גם ב-``thread`` של כל תשובת כתיבה, והלקוח משווה ביניהן (:ref:`sticky-notes-threads-comment-actions`)
      - ✅
      - -
-     - ``{"ok": true, "thread": {..., "resolved_by_label": "", "resolved_at": null, "comments": [{"id", "author_kind", "author_label", "author_initials", "author_tone", "working_on", "body", "created_at", "edited_at", "deleted"}]}, "threads": [...]}``
+     - ``{"ok": true, "thread": {..., "resolved_by_label": "", "resolved_at": null, "revision": 3, "comments": [{"id", "author_kind", "author_label", "author_initials", "author_tone", "working_on", "body", "created_at", "edited_at", "deleted"}]}, "threads": [...]}``
    * - ``/api/sticky-notes/note/<note_id>/threads``
      - POST
      - שרשור חדש עם התגובה הראשונה שלו (``201``)
