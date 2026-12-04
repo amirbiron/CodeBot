@@ -308,11 +308,13 @@ def test_cancel_of_an_acknowledged_reminder_removes_it_and_answers_null(db):
     assert _docs(db) == []
 
 
-# == קביעה וביטול יחד על אותו פתק — כאילו רצו בזה אחר זה ===================================================
+# == קביעה וביטול יחד על אותו פתק ===================================================================
 #
-# החוזה: ביטול וקביעה שרצים יחד נגמרים באחת משתי התוצאות של הרצה טורית — "קביעה ואז ביטול" או "ביטול
-# ואז קביעה". התוצאה היא שלישייה: מה שהקביעה דיווחה שהחליפה, מה שהביטול דיווח שביטל, ואילו תזכורות
-# נשארו. שתי התוצאות הטוריות **נמדדות** בהרצה טורית אמיתית על אותו מצב התחלתי, ולא נכתבות ביד.
+# החוזה, בפתק שיש לו מסמך אחד או אין לו (המצב הרגיל): ביטול וקביעה שרצים יחד נגמרים באחת משתי התוצאות
+# של הרצה טורית — "קביעה ואז ביטול" או "ביטול ואז קביעה". התוצאה היא שלישייה: מה שהקביעה דיווחה
+# שהחליפה, מה שהביטול דיווח שביטל, ואילו תזכורות נשארו. שתי התוצאות הטוריות **נמדדות** בהרצה טורית
+# אמיתית על אותו מצב התחלתי, ולא נכתבות ביד. כשכבר יש כפול, הסדר הטורי אינו מובטח (ה-docstring של
+# ``cancel_note_reminder``), ומה שכן מובטח שם — מסמך שנוצר באמצע הביטול נשאר — נבדק בטסט האחרון בפרק.
 
 ARM_AT = NOW + timedelta(days=3)
 OLD_AT = NOW + timedelta(hours=6)
@@ -385,7 +387,7 @@ class _CancelWithArmInside:
 
 @pytest.mark.parametrize("with_reminder", [True, False], ids=["one-reminder", "no-reminder"])
 @pytest.mark.parametrize("after", ["snapshot", "first_delete"])
-def test_an_arming_inside_a_cancel_ends_like_one_of_the_two_serial_orders(db, after, with_reminder):
+def test_without_a_duplicate_an_arming_inside_a_cancel_ends_like_a_serial_order(db, after, with_reminder):
     """הקביעה רצה בכל אחת מנקודות השזירה של הביטול. עד התיקון, קביעה אחרי המחיקה הראשונה יצרה מסמך
     חדש, ו-``delete_many`` של הביטול מחק אותו: הקובע קיבל "נקבעה", והתזכורת לא נשארה."""
     expected = _serial_outcomes(db, with_reminder=with_reminder)
@@ -398,7 +400,7 @@ def test_an_arming_inside_a_cancel_ends_like_one_of_the_two_serial_orders(db, af
 
 
 @pytest.mark.parametrize("with_reminder", [True, False], ids=["one-reminder", "no-reminder"])
-def test_a_cancel_and_an_arming_in_parallel_end_like_one_of_the_two_serial_orders(db, with_reminder):
+def test_without_a_duplicate_a_cancel_and_an_arming_in_parallel_end_like_a_serial_order(db, with_reminder):
     """אותו חוזה, בחוטים אמיתיים שמתחילים יחד (``testing.md`` §3), בכמה סבבים."""
     expected = _serial_outcomes(db, with_reminder=with_reminder)
     seen = set()
@@ -424,6 +426,29 @@ def test_a_cancel_and_an_arming_in_parallel_end_like_one_of_the_two_serial_order
         assert outcome in expected, (outcome, expected)
         seen.add(outcome)
     assert seen  # כמה סדרים נראו בפועל תלוי בתזמון; החוזה הוא שאין תוצאה שלישית
+
+
+def test_with_a_duplicate_a_reminder_created_during_the_cancel_survives_it(db):
+    """כשכבר יש כפול, הסדר הטורי אינו מובטח — אבל זה כן: מסמך שנוצר אחרי שהביטול התחיל אינו נמחק בו.
+    המסמך נוצר מיד אחרי המחיקה הראשונה (כמו כותב מקביל), כשהכפול עוד במסד. עד התיקון, ``delete_many``
+    על התחום של הפתק מחק גם אותו. שני המסמכים שהיו לפני הביטול נמחקים."""
+    nid = _start(db, with_reminder=True)
+    db.note_reminders.insert_one({"user_id": USER, "note_id": nid, "status": "pending", "ack_at": None,
+                                  "remind_at": OLD_AT + timedelta(hours=1)})  # הכפול
+    before = {doc["_id"] for doc in db.note_reminders.find({}, {"_id": 1})}
+    created: list = []
+
+    def create_one():
+        created.append(db.note_reminders.insert_one({
+            "user_id": USER, "note_id": nid, "status": "pending", "ack_at": None,
+            "remind_at": ARM_AT}).inserted_id)
+        return {"replaced": None}
+
+    _cancel(db, nid, reminders=_CancelWithArmInside(db.note_reminders, after="first_delete", arm=create_one))
+
+    left = {doc["_id"] for doc in db.note_reminders.find({}, {"_id": 1})}
+    assert len(before) == 2 and created
+    assert left == set(created), "נמחק מסמך שנוצר אחרי שהביטול התחיל, או שנשאר מסמך שהיה לפניו"
 
 
 # == "פעילה" — שני התנאים מסכימים ===============================================================
