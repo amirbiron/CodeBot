@@ -239,6 +239,13 @@ _NOT_A_NOTE_BODY = {
         "צורה (בלי ניקוי, ריקנות על עותק בלי רווחים, סירוב ולא חיתוך) ובתקרה אחרת — "
         "note_threads.comment_body_error; ראו test_the_comment_tool_checks_its_body_in_comment_body_error"
     ),
+    "codekeeper_set_note_reminder": (
+        "כותב תזכורת לאוסף note_reminders ואינו נוגע בגוף הפתק; אין לו גוף טקסט, רק מועד — "
+        "ראו tests/test_note_reminders_mcp.py"
+    ),
+    "codekeeper_cancel_note_reminder": (
+        "מוחק את התזכורת של הפתק מ-note_reminders ואינו נוגע בגוף הפתק — ראו tests/test_note_reminders_mcp.py"
+    ),
 }
 
 
