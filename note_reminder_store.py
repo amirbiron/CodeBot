@@ -19,10 +19,11 @@
 מצהיר על עצמו.
 
 **מה שמוחלף ומה שבוטל נקראים מתוך הכתיבה עצמה.** הקביעה היא ``find_one_and_update`` עם
-``ReturnDocument.BEFORE``, והביטול הוא ``find_one_and_delete``: המסמך שחוזר הוא בדיוק המסמך שהפעולה
-פגשה. קריאה נפרדת לפני הכתיבה הייתה יכולה לדווח על תזכורת שמישהו שינה בינתיים. "הוחלף" ו"בוטל"
-הם רק מסמך שעונה ל-:func:`note_reminder_state.is_active_reminder` — גם תזכורת שמועדה עבר ועוד לא
-אושרה, ולא מסמך שכבר אושר.
+``ReturnDocument.BEFORE``, והביטול מוחק כל מסמך ב-``find_one_and_delete``: המסמך שחוזר הוא בדיוק
+המסמך שהפעולה פגשה. קריאה נפרדת לפני הכתיבה הייתה יכולה לדווח על תזכורת שמישהו שינה בינתיים.
+"הוחלף" ו"בוטל" הם רק מסמך שעונה ל-:func:`note_reminder_state.is_active_reminder` — גם תזכורת שמועדה
+עבר ועוד לא אושרה, ולא מסמך שכבר אושר. **קביעה וביטול שרצים יחד על אותו פתק נגמרים כאילו רצו בזה
+אחר זה**, באחד משני הסדרים — ולכן הביטול מוחק רק את המסמכים שהיו כשהתחיל (:func:`cancel_note_reminder`).
 
 **תזכורת אחת לפתק היא כוונה ולא אכיפה.** ל-``user_note_idx`` אין ``unique``, ושתי קביעות מקבילות
 יכולות להשאיר שני מסמכים לאותו פתק (תור הכתיבה של ה-MCP מסדר רק כותבי MCP, ומול הוובאפ החלון
@@ -202,22 +203,34 @@ def arm_note_reminder(
 
 
 def cancel_note_reminder(reminders: Any, *, user_id: int, note_doc_id: Any) -> dict[str, Any]:
-    """מבטל את התזכורת של הפתק — כל המסמכים שלו, גם כפול משתי קביעות מקבילות.
+    """מבטל את התזכורת של הפתק — כל מסמך שהיה לו כשהביטול התחיל, גם כפול משתי קביעות מקבילות.
 
     :returns: ``{"ok": True, "cancelled": <מסמך>|None}`` — ``cancelled`` הוא התזכורת הפעילה שבוטלה
         (``status``, ``ack_at``, ``remind_at``), או ``None`` כשלא הייתה תזכורת פעילה. ``None`` אינו
         כשל: המצב הסופי הוא מה שביקשו. אבל הוא שם, כדי שקורא ששלח מזהה של פתק אחר יראה שלא בוטל דבר.
 
-    ``find_one_and_delete`` קודם, לפי :data:`_REPRESENTATIVE_SORT`, כדי שהמסמך שחוזר — מה שבוטל —
-    ייקרא באותה פעולה שמחקה אותו, והוא הפעיל אם יש כזה. אחריו ``delete_many`` על אותו תחום, לכפול.
-    כשל של המסד עולה כמו שהוא.
+    **קודם המזהים, ואז מחיקה של כל מזהה בנפרד** — ולא ``delete_many`` על התחום. ביטול וקביעה שרצים
+    יחד על אותו פתק חייבים להיגמר כאילו רצו בזה אחר זה, באחד משני הסדרים. ``delete_many`` על התחום
+    אחרי המחיקה הראשונה שבר את זה: קביעה שהגיעה ביניהן לא מצאה מסמך, יצרה חדש, ודיווחה שנקבעה — ו-
+    ``delete_many`` מחק אותו. הקובע קיבל "נקבעה", הביטול דיווח על התזכורת הישנה, ולא נשארה תזכורת:
+    תוצאה שאף סדר טורי אינו נותן. מזהה של מסמך שנוצר אחרי הצילום אינו ברשימה, ולכן תזכורת כזו
+    נשארת — כמו בסדר "ביטול ואז קביעה". מסמך מהצילום שקביעה עדכנה במקום (אותו ``_id``) נמחק
+    בגרסתו העדכנית, וזה מה ש-``find_one_and_delete`` מחזיר — כמו בסדר "קביעה ואז ביטול".
+
+    הצילום ממוין לפי :data:`_REPRESENTATIVE_SORT`, ומה שמדווח הוא המסמך הראשון בסדר הזה שנמחק והיה
+    פעיל — אותו נציג שהקביעה פוגעת בו. **כשכבר יש כפול** (שתי קביעות מקבילות, ``user_note_idx`` בלי
+    ``unique``) וקביעה רצה באמצע הביטול, אין סדר טורי שמובטח: בלי טרנזקציה אין מחיקה אטומית של כמה
+    מסמכים. מה שכן מובטח גם שם — מסמך שנוצר אחרי שהביטול התחיל אינו נמחק. כשל של המסד עולה כמו שהוא.
     """
     scope = reminder_scope(user_id, note_doc_id)
-    first = reminders.find_one_and_delete(scope, projection=_REPORTED_FIELDS, sort=_REPRESENTATIVE_SORT)
-    if first is not None:
-        # הכפול, אם יש. ``deleted_count`` של אפס הוא המקרה הרגיל ולא כשל — מסמך אחד לפתק.
-        reminders.delete_many(scope)
-    return {"ok": True, "cancelled": first if is_active_reminder(first) else None}
+    snapshot = [doc["_id"] for doc in reminders.find(scope, {"_id": 1}).sort(_REPRESENTATIVE_SORT)]
+    cancelled = None
+    for doc_id in snapshot:
+        # ``None`` — מישהו אחר כבר מחק אותו (ביטול מקביל, או מחיקת הפתק); אין כאן מה לדווח עליו.
+        gone = reminders.find_one_and_delete({**scope, "_id": doc_id}, projection=_REPORTED_FIELDS)
+        if cancelled is None and is_active_reminder(gone):
+            cancelled = gone
+    return {"ok": True, "cancelled": cancelled}
 
 
 def delete_note_reminders(reminders: Any, *, user_id: int, note_doc_id: Any) -> int:

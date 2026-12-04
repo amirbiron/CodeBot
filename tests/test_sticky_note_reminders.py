@@ -77,6 +77,18 @@ class _StubColl:
         self._docs = []
         self.calls = []
 
+    def _with_ids(self):
+        """המסמכים, ולכל אחד ``_id`` — כמו במונגו, שבו אין מסמך בלעדיו.
+
+        הטסטים כאן מכינים מסמכים ב-``_docs.append`` בלי ``_id``, ועד שהביטול צילם מזהים
+        (``note_reminder_store.cancel_note_reminder``) אף מסלול לא קרא אותו. מזהה שנוסף כאן נשאר במסמך.
+        """
+        from bson import ObjectId
+
+        for doc in self._docs:
+            doc.setdefault('_id', ObjectId())
+        return self._docs
+
     def with_options(self, **_kwargs):
         # ``set_note_reminder`` קורא את הפתק שוב מה-primary; לדמה יש עותק אחד בלבד.
         return self
@@ -162,7 +174,7 @@ class _StubColl:
 
     def find_one_and_delete(self, filt, projection=None, sort=None):
         self.calls.append(('find_one_and_delete', filt))
-        matched = self._sorted([d for d in self._docs if _matches(d, filt)], sort)
+        matched = self._sorted([d for d in self._with_ids() if _matches(d, filt)], sort)
         if not matched:
             return None
         doomed = matched[0]
@@ -198,14 +210,18 @@ class _StubColl:
         return R()
 
     def find(self, query, projection=None, *args, **kwargs):
-        filtered = [d for d in self._docs if _matches(d, query)]
+        filtered = [d for d in self._with_ids() if _matches(d, query)]
+        stub = self
 
         class _Cursor:
             def __init__(self, items, projection=None):
                 self._items = list(items)
                 self._projection = projection
             def sort(self, key=None, direction=1, **kw):
-                if key:
+                # שתי הצורות של ``Cursor.sort`` ב-pymongo: מפתח וכיוון, או רשימת זוגות.
+                if isinstance(key, (list, tuple)):
+                    self._items = stub._sorted(self._items, key)
+                elif key:
                     self._items.sort(key=lambda d: d.get(key), reverse=(direction < 0))
                 return self
             def limit(self, n):
@@ -278,6 +294,26 @@ class TestNoteRemindersAPI(unittest.TestCase):
         self.assertEqual(
             [(d['user_id'], d['note_id']) for d in self.db.note_reminders._docs], [(self.user_id, self.note_id)]
         )
+
+    def test_the_future_check_and_the_write_stamp_are_the_same_moment(self):
+        """בדיקת "המועד עתידי" וחותמת הכתיבה נמדדות מאותו רגע. עם שתי קריאות לשעון, מועד שעבר את
+        הבדיקה יכול היה להיות כבר מאחורי ``updated_at`` שנכתב אחריה. השעון כאן מתקדם 20 דקות בכל קריאה,
+        והמועד — חצי שעה אחרי הקריאה הראשונה — נופל בדיוק בין שתי הקריאות של הקוד הישן."""
+        base = datetime(2026, 12, 4, 10, 0, tzinfo=timezone.utc)
+        ticks = iter(range(100))
+
+        class _Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return (base + timedelta(minutes=20 * next(ticks))).astimezone(tz)
+
+        self._login()
+        with mock.patch.object(sticky_mod, 'datetime', _Clock):
+            r = self.client.post(f'/api/sticky-notes/note/{self.note_id}/reminder',
+                                 json={'at': '2026-12-04T10:30', 'tz': 'UTC'})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        [doc] = self.db.note_reminders._docs
+        self.assertLessEqual(doc['updated_at'], doc['remind_at'])
 
     def test_get_reminder_empty(self):
         self._login()

@@ -1399,9 +1399,11 @@ def set_note_reminder(note_id: str):
         dt_utc = _parse_when_to_utc(payload, client_tz)
         if not dt_utc:
             return jsonify({'ok': False, 'error': 'Invalid time'}), 400
-        if dt_utc <= datetime.now(timezone.utc):
-            return jsonify({'ok': False, 'error': 'Time must be in the future'}), 400
+        # רגע אחד לבדיקה ולכתיבה: בשתי קריאות לשעון, מועד שעבר את הבדיקה יכול היה להיות כבר
+        # מאחורי חותמת הכתיבה שנמדדה אחריה.
         now_utc = datetime.now(timezone.utc)
+        if dt_utc <= now_utc:
+            return jsonify({'ok': False, 'error': 'Time must be in the future'}), 400
         # **הכתיבה כולה — שדות הזהות, הדריכה, וה-upsert עם הבדיקה החוזרת שמנקה תזכורת של פתק שנמחק
         # באמצע — עוברת ב-``note_reminder_store``**, אותה פונקציה שכלי ה-MCP קורא לה, כדי שהמסמך יהיה
         # זהה מי שלא יכתוב אותו. ה-docstring שם מסביר את הבדיקה החוזרת ואת הכפול.

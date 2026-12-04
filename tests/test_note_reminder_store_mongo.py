@@ -308,6 +308,124 @@ def test_cancel_of_an_acknowledged_reminder_removes_it_and_answers_null(db):
     assert _docs(db) == []
 
 
+# == קביעה וביטול יחד על אותו פתק — כאילו רצו בזה אחר זה ===================================================
+#
+# החוזה: ביטול וקביעה שרצים יחד נגמרים באחת משתי התוצאות של הרצה טורית — "קביעה ואז ביטול" או "ביטול
+# ואז קביעה". התוצאה היא שלישייה: מה שהקביעה דיווחה שהחליפה, מה שהביטול דיווח שביטל, ואילו תזכורות
+# נשארו. שתי התוצאות הטוריות **נמדדות** בהרצה טורית אמיתית על אותו מצב התחלתי, ולא נכתבות ביד.
+
+ARM_AT = NOW + timedelta(days=3)
+OLD_AT = NOW + timedelta(hours=6)
+
+
+def _outcome(db, armed, cancelled) -> tuple:
+    def at(doc):
+        return None if doc is None else doc["remind_at"]
+
+    left = sorted(doc["remind_at"] for doc in db.note_reminders.find({}, {"remind_at": 1}))
+    return (at(armed["replaced"]), at(cancelled["cancelled"]), tuple(left))
+
+
+def _start(db, *, with_reminder: bool) -> str:
+    db.note_reminders.delete_many({})
+    db.sticky_notes.delete_many({})
+    nid = insert_note(db, USER, board_id=insert_board(db, USER))
+    if with_reminder:
+        _arm(db, nid, OLD_AT)
+    return nid
+
+
+def _cancel(db, nid, reminders=None):
+    return store.cancel_note_reminder(reminders if reminders is not None else db.note_reminders,
+                                      user_id=USER, note_doc_id=ObjectId(nid))
+
+
+def _serial_outcomes(db, *, with_reminder: bool) -> set:
+    nid = _start(db, with_reminder=with_reminder)
+    armed = _arm(db, nid, ARM_AT)
+    arm_then_cancel = _outcome(db, armed, _cancel(db, nid))
+    nid = _start(db, with_reminder=with_reminder)
+    cancelled = _cancel(db, nid)
+    cancel_then_arm = _outcome(db, _arm(db, nid, ARM_AT), cancelled)
+    assert arm_then_cancel != cancel_then_arm, "שני הסדרים חייבים להיבדל, אחרת הטסט אינו מבחין"
+    return {arm_then_cancel, cancel_then_arm}
+
+
+class _CancelWithArmInside:
+    """האוסף האמיתי, וקביעה שרצה **בתוך** הביטול, פעם אחת, ברגע שנבחר: אחרי שהביטול קרא את המסמכים
+    (``after="snapshot"``), או אחרי המחיקה הראשונה שלו (``after="first_delete"``). דטרמיניסטי, בלי
+    ``sleep``. ``find_one_and_delete`` נעטף גם בקוד שאינו קורא ל-``find`` — הקוד שלפני התיקון."""
+
+    def __init__(self, coll, *, after: str, arm):
+        self._coll, self._after, self._arm, self.armed = coll, after, arm, None
+
+    def _fire(self, moment: str) -> None:
+        if moment == self._after and self.armed is None:
+            self.armed = self._arm()
+
+    def find(self, *args, **kwargs):
+        outer, cursor = self, self._coll.find(*args, **kwargs)
+
+        class _Snapshot:
+            def sort(self, spec):
+                docs = list(cursor.sort(spec))  # השאילתה רצה כאן, ולא ב-``find``
+                outer._fire("snapshot")
+                return docs
+
+        return _Snapshot()
+
+    def find_one_and_delete(self, *args, **kwargs):
+        out = self._coll.find_one_and_delete(*args, **kwargs)
+        self._fire("first_delete")
+        return out
+
+    def delete_many(self, *args, **kwargs):
+        return self._coll.delete_many(*args, **kwargs)
+
+
+@pytest.mark.parametrize("with_reminder", [True, False], ids=["one-reminder", "no-reminder"])
+@pytest.mark.parametrize("after", ["snapshot", "first_delete"])
+def test_an_arming_inside_a_cancel_ends_like_one_of_the_two_serial_orders(db, after, with_reminder):
+    """הקביעה רצה בכל אחת מנקודות השזירה של הביטול. עד התיקון, קביעה אחרי המחיקה הראשונה יצרה מסמך
+    חדש, ו-``delete_many`` של הביטול מחק אותו: הקובע קיבל "נקבעה", והתזכורת לא נשארה."""
+    expected = _serial_outcomes(db, with_reminder=with_reminder)
+    nid = _start(db, with_reminder=with_reminder)
+    wrapped = _CancelWithArmInside(db.note_reminders, after=after, arm=lambda: _arm(db, nid, ARM_AT))
+    cancelled = _cancel(db, nid, reminders=wrapped)
+    if wrapped.armed is None:  # בלי מסמכים אין מחיקה — הקביעה רצה אחרי הביטול
+        wrapped.armed = _arm(db, nid, ARM_AT)
+    assert _outcome(db, wrapped.armed, cancelled) in expected
+
+
+@pytest.mark.parametrize("with_reminder", [True, False], ids=["one-reminder", "no-reminder"])
+def test_a_cancel_and_an_arming_in_parallel_end_like_one_of_the_two_serial_orders(db, with_reminder):
+    """אותו חוזה, בחוטים אמיתיים שמתחילים יחד (``testing.md`` §3), בכמה סבבים."""
+    expected = _serial_outcomes(db, with_reminder=with_reminder)
+    seen = set()
+    for _round in range(25):
+        nid = _start(db, with_reminder=with_reminder)
+        barrier = threading.Barrier(2)
+        results: dict = {}
+
+        def arm() -> None:
+            barrier.wait()
+            results["armed"] = _arm(db, nid, ARM_AT)
+
+        def cancel() -> None:
+            barrier.wait()
+            results["cancelled"] = _cancel(db, nid)
+
+        threads = [threading.Thread(target=arm), threading.Thread(target=cancel)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        outcome = _outcome(db, results["armed"], results["cancelled"])
+        assert outcome in expected, (outcome, expected)
+        seen.add(outcome)
+    assert seen  # כמה סדרים נראו בפועל תלוי בתזמון; החוזה הוא שאין תוצאה שלישית
+
+
 # == "פעילה" — שני התנאים מסכימים ===============================================================
 
 
