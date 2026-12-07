@@ -1618,12 +1618,17 @@
     }
 
     /**
-     * האם המשתמש באמצע עבודה על הפתק — עריכה (של התוכן או של השם), שינוי שלא נשמר, או שמירה בדרך.
-     * פתק כזה אינו נבנה מחדש מהשרת ואינו יורד מהמסך; הוא עובר את הפיוס.
+     * האם המשתמש באמצע עבודה על הפתק — עריכה (של התוכן או של השם), שינוי שלא נשמר, שמירה בדרך, או חלון התזכורת
+     * שלו פתוח. פתק כזה אינו נבנה מחדש מהשרת ואינו יורד מהמסך; הוא עובר את הפיוס.
+     *
+     * **חלון התזכורת קשור לאלמנט של הפתק** (``this._openReminder``). פתק שהוצג מהקאש ונבנה מחדש כשהרשימה מהשרת הגיעה
+     * (``loadNotes``) היה מקבל אלמנט ורשומה חדשים, והחלון שנפתח עליו לפני כן היה מתנתק: הקריאה שהוא שלח נזרקת
+     * (``_refreshReminder`` בודק שהרשומה היא אותה רשומה), ועדכון דרך האלמנט החדש אינו מגיע אליו.
      */
     _isTouched(entry){
       if (!entry || !entry.el) return false;
       const id = String(entry.el.dataset.noteId);
+      if (this._openReminder && this._openReminder.el === entry.el) return true;
       if (this._isNoteEditing(entry) || this._hasUnsentEdits(id) || this._isSaveHeld(id)) return true;
       const dirty = this._dirtyFields(entry);
       return dirty.content || dirty.title;
@@ -3638,6 +3643,25 @@
         modal.querySelector('.sticky-reminder-backdrop').addEventListener('click', close);
         modal.querySelector('.sticky-reminder-close').addEventListener('click', close);
         const tz = (Intl && Intl.DateTimeFormat && Intl.DateTimeFormat().resolvedOptions ? (Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Jerusalem') : 'Asia/Jerusalem');
+        // **כתיבה אחת בכל רגע מהחלון** — קביעה מקיצור, שמירה מלוח השנה, וביטול. בלי זה שתי לחיצות מהירות על שני קיצורים
+        // שלחו שתי קביעות, כל אחת עם תשובה ועם "✅ נשמרה" משלה, ותשובה שהגיעה אחרונה — גם אם היא של הכתיבה הראשונה —
+        // קבעה מה ⋮ מציג. בזמן שכתיבה בדרך כל כפתורי הכתיבה כבויים, והם נדלקים ב-``finally`` — גם בכשל ובתקרת הזמן של
+        // ``_apiFetch``, שדרכו עוברות שתי הכתיבות; אחרת בקשה אחת שנתקעה הייתה משביתה את החלון עד שנסגר.
+        let writing = false;
+        const setWriteControls = (off) => {
+          modal.querySelectorAll('.sr-btn, .sr-save, .sr-cancel').forEach((b) => { b.disabled = off; });
+        };
+        const write = async (task) => {
+          if (writing) return undefined;
+          writing = true;
+          setWriteControls(true);
+          try {
+            return await task();
+          } finally {
+            writing = false;
+            setWriteControls(false);
+          }
+        };
         // קביעה שהצליחה — מה שבמסד אחריה (``reminder`` בתשובה) הוא מה ש-⋮ יציג, ורק אחר כך החלון נסגר.
         const afterSet = (answer) => {
           this._adoptReminder(el, answer.reminder, this._nextReadSeq());
@@ -3647,30 +3671,27 @@
         modal.querySelectorAll('.sr-btn').forEach(btn => {
           btn.addEventListener('click', async () => {
             const preset = btn.getAttribute('data-preset');
-            const answer = await this._postReminder(id, { preset, tz });
+            const answer = await write(() => this._postReminder(id, { preset, tz }));
             if (answer) afterSet(answer);
           });
         });
         modal.querySelector('.sr-save').addEventListener('click', async () => {
+          if (writing) return;
           const input = modal.querySelector('.sr-dt');
           const at = input && input.value ? String(input.value) : '';
           if (!at) { alert('בחר תאריך ושעה'); return; }
-          const answer = await this._postReminder(id, { at, tz });
+          const answer = await write(() => this._postReminder(id, { at, tz }));
           if (answer) afterSet(answer);
         });
-        // **"בטל" — אחרי אישור** (הכרעת המשתמש), באותו ``confirm`` של מחיקת פתק (×). הכפתור כבוי כל עוד הבקשה בדרך, ונדלק
-        // שוב ב-``finally`` — גם בכשל ובתקרת הזמן של ``_apiFetch``, אחרת בקשה אחת שנתקעה הייתה משביתה אותו עד שהחלון נסגר.
-        // אחרי ביטול המועד יורד מהחלון, החלון נשאר פתוח, והמיקוד עובר לכפתור הקיצור הראשון: "בטל" עצמו כבר מוסתר.
+        // **"בטל" — אחרי אישור** (הכרעת המשתמש), באותו ``confirm`` של מחיקת פתק (×). אחרי ביטול המועד יורד מהחלון, החלון
+        // נשאר פתוח, והמיקוד עובר לכפתור הקיצור הראשון — **אחרי** שהכפתורים נדלקו שוב (כפתור כבוי אינו מקבל מיקוד), כי
+        // "בטל" עצמו כבר מוסתר.
         const cancelBtn = modal.querySelector('.sr-cancel');
         cancelBtn.addEventListener('click', async () => {
-          if (cancelBtn.disabled) return;
+          if (writing) return;
           if (!confirm('לבטל את התזכורת?')) return;
-          cancelBtn.disabled = true;
-          try {
-            if (await this._cancelReminder(el) && this._openReminder === open) focusFirstChoice(modal);
-          } finally {
-            cancelBtn.disabled = false;
-          }
+          const cancelled = await write(() => this._cancelReminder(el));
+          if (cancelled && this._openReminder === open) focusFirstChoice(modal);
         });
         this._openReminder = open;
         this._renderReminderWhen(modal, el);
@@ -3684,19 +3705,20 @@
     /**
      * ``POST /note/<id>/reminder`` — התשובה כאובייקט כשהקביעה הצליחה, ואחרת ``null`` אחרי ``alert`` עם הסיבה. התשובה
      * נושאת ``reminder``: התזכורת כמו שהיא במסד אחרי הכתיבה (``_reminder_after_write`` בשרת), או בלי השדה כשהקריאה
-     * החוזרת נכשלה — ואז ``_adoptReminder`` מסמן "לא ידוע".
+     * החוזרת נכשלה — ואז ``_adoptReminder`` מסמן "לא ידוע". דרך ``_apiFetch``, שחוסם את ההמתנה בזמן: החלון מחזיק את
+     * כפתורי הכתיבה כבויים עד שהקביעה נגמרת, ו-``fetch`` בלי תקרה היה יכול להשאיר אותם כבויים לתמיד.
      */
     async _postReminder(noteId, payload){
-      try {
-        const r = await fetch(this._reminderUrl(noteId), { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload || {}) });
-        const j = await r.json().catch(()=>null);
-        if (!r.ok || !j || typeof j !== 'object' || j.ok !== true) {
-          alert((j && j.error) ? String(j.error) : 'שגיאה בשמירת התזכורת');
-          return null;
-        }
-        return j;
-      } catch(err){ console.warn('post reminder failed', err); }
-      return null;
+      const res = await this._apiFetch(this._reminderUrl(noteId), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload || {}),
+      }).result;
+      if (!res.ok) {
+        if (res.status === 0) console.warn('sticky notes: setting the reminder failed or timed out', noteId);
+        const error = res.data && typeof res.data.error === 'string' ? res.data.error : '';
+        alert(error || 'שגיאה בשמירת התזכורת');
+        return null;
+      }
+      return res.data;
     }
 
     /** הכתובת של התזכורת של פתק — הקריאה, הקביעה והביטול עוברים בה (``get_note_reminder`` ושכניו בשרת). */
@@ -3715,18 +3737,19 @@
      *
      * נקרא בכל פתיחה של התפריט (``whenShown`` של הפריט) ושל החלון — הכרעת המשתמש: שליפה בפתיחה, ולא שדה שנטען עם
      * הפתקים ונדגם. המחיר הוא שבפתיחה הראשונה של פתק שיש לו תזכורת הפריט מוצג 🔔 ומתחלף ל-⏰ כשהתשובה מגיעה; בפתיחות
-     * הבאות הוא מוצג לפי מה שכבר ידוע, והתשובה רק מאשרת. **בקשה אחת לכל פתק בכל רגע** (``entry.reminderFetch``): פתיחה
-     * של החלון בזמן שהתפריט עוד מחכה מצטרפת לאותה בקשה. פתק שעוד לא נשמר בשרת (``isSavedNoteId``) אינו נשאל — אין לו
-     * תזכורת. **קריאה שנכשלה אינה "אין"**: מה שהיה ידוע נשאר, והכשל נרשם בקונסול. ``_apiFetch`` חוסם את ההמתנה בזמן.
+     * הבאות הוא מוצג לפי מה שכבר ידוע, והתשובה רק מאשרת. **כל פתיחה שואלת מחדש, גם כשקריאה קודמת עוד באוויר**, ולא
+     * מצטרפת אליה: הקריאה ההיא נקראה בשרת לפני הפתיחה, ותזכורת שסוכן קבע או ביטל בינתיים לא הייתה מגיעה בפתיחה הזו. מי
+     * שמכריע בין התשובות הוא המספר שנלקח כשכל קריאה יצאה (``_adoptReminder``) — תשובה של קריאה ישנה שנענתה אחרי חדשה
+     * נזרקת. פתק שעוד לא נשמר בשרת (``isSavedNoteId``) אינו נשאל — אין לו תזכורת. **קריאה שנכשלה אינה "אין"**: מה שהיה
+     * ידוע נשאר, והכשל נרשם בקונסול. ``_apiFetch`` חוסם את ההמתנה בזמן.
      */
     _refreshReminder(el){
       const entry = this._getEntry(el);
       const id = el && el.dataset ? String(el.dataset.noteId || '') : '';
       if (!entry || !isSavedNoteId(id)) return Promise.resolve();
-      if (entry.reminderFetch) return entry.reminderFetch;
       // המספר נלקח **כשהבקשה יוצאת** — כמו ``_nextReadSeq`` של קריאת פתק: ביטול שהסתיים בזמן שהיא באוויר הוא מבט טרי יותר.
       const seq = this._nextReadSeq();
-      const run = (async () => {
+      return (async () => {
         const res = await this._apiFetch(this._reminderUrl(id)).result;
         if (this._destroyed || this._getEntry(el) !== entry) return;
         const data = res && res.data;
@@ -3736,12 +3759,9 @@
         }
         this._adoptReminder(el, data.reminder, seq);
       })()
-        // באג בהחלה אינו "השרת לא ענה" — נרשם בשמו. ו**הבקשה משתחררת בכל מקרה**: בלי זה חריגה אחת הייתה משאירה את
-        // ``entry.reminderFetch`` תלוי, וכל פתיחה הבאה הייתה מצטרפת לבקשה שכבר נגמרה ולא שואלת שוב לעולם.
-        .catch((err) => { console.error('sticky notes: applying the note reminder failed', err); })
-        .then(() => { if (entry.reminderFetch === run) entry.reminderFetch = null; });
-      entry.reminderFetch = run;
-      return run;
+        // באג בהחלה אינו "השרת לא ענה" — נרשם בשמו, ולא יוצא כדחייה שאיש אינו ממתין לה: הקוראים (``whenShown``, פתיחת
+        // החלון) אינם ממתינים להבטחה.
+        .catch((err) => { console.error('sticky notes: applying the note reminder failed', err); });
     }
 
     /**

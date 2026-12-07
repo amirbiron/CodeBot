@@ -5237,38 +5237,59 @@ check('תזכורת בתפריט ⋮: תזכורת שהדף אינו יכול ל
   }
 });
 
-check('תזכורת: בקשה אחת לכל פתק בכל רגע, ופתק שעוד לא נשמר אינו נשאל', async () => {
+check('תזכורת: פתיחה בזמן שקריאה קודמת באוויר שואלת מחדש — שינוי של סוכן בינתיים נראה, והתשובה הישנה נזרקת', async () => {
+  // הקריאה הראשונה נקראה בשרת לפני שסוכן ביטל, והשנייה אחרי. פתיחה שהייתה מצטרפת לראשונה הייתה מציגה ⏰ על פתק שכבר
+  // אין לו תזכורת. שני סדרי הגעה: הישנה אחרונה (נזרקת), והישנה ראשונה (מוחלפת).
+  for (const order of ['old-last', 'old-first']) {
+    const t = await reminderNote();
+    const old = heldAnswer({ ok: true, reminder: reminderIn(HOUR_MS) });
+    const fresh = heldAnswer({ ok: true, reminder: null });
+    t.answerWith(old.answer);
+    const first = t.m._refreshReminder(t.el);
+    t.answerWith(fresh.answer);
+    const second = t.m._refreshReminder(t.el);
+    eq(t.reads().length, 2, `${order}: הפתיחה השנייה שלחה קריאה משלה`);
+    if (order === 'old-last') { fresh.release(); await second; old.release(); await first; }
+    else { old.release(); await first; fresh.release(); await second; }
+    eq(t.m._getEntry(t.el).reminder, null, `${order}: מה שהשרת אמר אחרי הביטול`);
+  }
+});
+
+check('תזכורת: פתק שעוד לא נשמר אינו נשאל', async () => {
   const t = await reminderNote();
-  const first = heldAnswer({ ok: true, reminder: null });
-  t.answerWith(first.answer);
-  const a = t.m._refreshReminder(t.el);
-  const b = t.m._refreshReminder(t.el);
-  eq(a, b, 'פתיחה בזמן שהבקשה באוויר מצטרפת אליה');
-  eq(t.reads().length, 1, 'בקשה אחת');
-  first.release();
-  await settle();
-  t.answerWith(() => jsonResponse({ ok: true, reminder: null }));
-  await t.m._refreshReminder(t.el);
-  eq(t.reads().length, 2, 'אחרי שהסתיימה — בקשה חדשה');
   // פתק שנוצר עכשיו ועוד לא קיבל מזהה מהשרת — רשומה אמיתית במנהל, ולא מזהה שהוחלף על פתק קיים (``_getEntry`` היה
   // מחזיר אז ``null``, והבדיקה הייתה עוברת בלי לגעת בשער).
   t.m._renderNote({ id: 'tmp-1', content: '', position: { x: 0, y: 0 } });
   const unsaved = t.m.notes.get('tmp-1').el;
   eq(!!t.m._getEntry(unsaved), true, 'בקרה: יש לו רשומה');
   await t.m._refreshReminder(unsaved);
-  eq(t.calls.length, 2, 'פתק שלא נשמר אינו נשאל');
+  eq(t.calls.length, 0, 'לא יצאה בקשה');
 });
 
-check('תזכורת: חריגה בהחלה משחררת את הבקשה — הפתיחה הבאה שואלת שוב', async () => {
+check('תזכורת: חריגה בהחלה נרשמת בשמה, ואינה יוצאת כדחייה שאיש אינו ממתין לה', async () => {
   const t = await reminderNote();
   t.answerWith(() => jsonResponse({ ok: true, reminder: null }));
-  const adopt = t.m._adoptReminder;
+  const errors = [];
+  t.sb.console = Object.assign(Object.create(console), { error: (...args) => { errors.push(args.join(' ')); } });
   t.m._adoptReminder = () => { throw new Error('bug in apply'); };
-  await t.m._refreshReminder(t.el);
-  t.m._adoptReminder = adopt;
-  eq(t.m._getEntry(t.el).reminderFetch, null, 'הבקשה שוחררה');
-  await t.m._refreshReminder(t.el);
-  eq(t.reads().length, 2, 'ונשאלה שוב');
+  let rejected = false;
+  await t.m._refreshReminder(t.el).catch(() => { rejected = true; });
+  eq(rejected, false, 'ההבטחה לא נדחתה');
+  eq(errors.some((e) => e.includes('applying the note reminder failed')), true, 'והחריגה נרשמה בשמה');
+});
+
+check('תזכורת: פתק שחלון התזכורת שלו פתוח אינו נבנה מחדש כשהרשימה מהשרת מגיעה', async () => {
+  // הפתק הוצג מהקאש, והחלון נפתח עליו לפני שהרשימה הגיעה. בנייה מחדש הייתה נותנת לו אלמנט ורשומה חדשים, והחלון —
+  // שקשור לאלמנט — היה מתנתק מהעדכונים. הבקרה: בלי חלון, אותו פתק כן נבנה מחדש.
+  for (const withModal of [false, true]) {
+    const t = await reminderNote();
+    const before = t.el;
+    if (withModal) t.m._openReminder = { modal: new FakeEl('div'), el: before };
+    t.answerWith(() => jsonResponse({ ok: true, notes: [{ id: REMINDER_NOTE, content: '', position: { x: 0, y: 0 } }] }));
+    await t.m.loadNotes();
+    const after = t.m.notes.get(REMINDER_NOTE).el;
+    eq(after === before, withModal, withModal ? 'החלון פתוח — אותו אלמנט' : 'בקרה: בלי חלון הפתק נבנה מחדש');
+  }
 });
 
 check('תזכורת: קריאה שיצאה לפני ביטול ונענתה אחריו אינה מחזירה את המועד שבוטל', async () => {

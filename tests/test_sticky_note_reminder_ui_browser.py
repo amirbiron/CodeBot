@@ -40,16 +40,21 @@ NARROW_PHONE = (360, 740)
 TOUCH = {"is_mobile": True, "has_touch": True}
 
 #: ``fetch`` לנתיב התזכורת, מעל המדומה של העמוד. מצב אחד (``window.__reminder``), כמו המסד: ``GET`` קורא אותו, ``POST``
-#: מציב מועד בעוד שעה, ``DELETE`` מוחק. כל קריאה נרשמת ב-``window.__reminderCalls``.
+#: מציב מועד בעוד שעה, ``DELETE`` מוחק. כל קריאה נרשמת ב-``window.__reminderCalls``. ``window.__holdWrites`` עוצר כל
+#: כתיבה עד ``window.__releaseWrites()`` — כתיבה שעוד בדרך.
 REMINDER_FETCH_JS = """(initial) => {
   window.__reminder = initial;
   window.__reminderCalls = [];
+  window.__holdWrites = false;
+  const held = [];
+  window.__releaseWrites = () => { held.splice(0).forEach((go) => go()); };
   const base = window.fetch;
   const resp = (obj) => ({ ok: true, status: 200, json: async () => obj });
   window.fetch = async (url, opts) => {
     const u = String(url); const method = (opts && opts.method) || 'GET';
     if (!/\\/note\\/[^/]+\\/reminder$/.test(u)) return base(url, opts);
     window.__reminderCalls.push(method);
+    if (method !== 'GET' && window.__holdWrites) await new Promise((go) => { held.push(go); });
     if (method === 'DELETE') { window.__reminder = null; return resp({ ok: true, reminder: null }); }
     if (method === 'POST') {
       const at = new Date(Date.now() + 60 * 60 * 1000).toISOString();
@@ -223,6 +228,37 @@ def test_cancel_asks_first_then_the_moment_goes_and_the_menu_shows_the_bell(brow
         _open_menu(np)
         item = _wait_item(np, "🔔")
         assert item["label"] == "קבע תזכורת", item
+        assert np.errors == [], np.errors
+    finally:
+        np.close()
+
+
+def test_one_write_at_a_time_from_the_window(browser):  # noqa: F811
+    """קביעה בדרך: קיצור שני, "שמירה" ו"בטל" אינם שולחים כתיבה נוספת — כל כפתורי הכתיבה כבויים — ויוצאת קביעה אחת
+    עם הודעה אחת. בלי זה שתי לחיצות מהירות שלחו שתי קביעות, והתשובה שהגיעה אחרונה קבעה מה ⋮ מציג."""
+    np = _page(browser, _server(dt.datetime(2099, 12, 4, 7, 12, tzinfo=dt.timezone.utc)))
+    try:
+        _open_menu(np)
+        _wait_item(np, "⏰")
+        _open_modal(np)
+        np.page.wait_for_selector(".sticky-reminder-when:not([hidden])")
+        dialogs = []
+        np.page.on("dialog", lambda d: (dialogs.append(d.message), d.accept()))
+        np.page.evaluate("() => { window.__holdWrites = true; }")
+        np.page.click('.sr-btn[data-preset="1h"]')
+        np.page.wait_for_function("() => window.__reminderCalls.includes('POST')")
+        state = np.page.evaluate("""() => { const m = document.querySelector('.sticky-reminder-modal');
+            m.querySelector('.sr-btn[data-preset="3h"]').click(); m.querySelector('.sr-save').click();
+            m.querySelector('.sr-cancel').click();
+            return { calls: window.__reminderCalls.slice(),
+                     off: [...m.querySelectorAll('.sr-btn, .sr-save, .sr-cancel')].map((b) => b.disabled) }; }""")
+        assert all(state["off"]), state
+        assert state["calls"].count("POST") == 1 and "DELETE" not in state["calls"], state
+        assert dialogs == [], dialogs
+        np.page.evaluate("() => window.__releaseWrites()")
+        np.page.wait_for_selector(".sticky-reminder-modal", state="detached")
+        assert dialogs == ["✅ התזכורת נשמרה"], dialogs
+        assert _calls(np).count("POST") == 1, _calls(np)
         assert np.errors == [], np.errors
     finally:
         np.close()

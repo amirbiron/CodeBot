@@ -1366,17 +1366,31 @@ def _reminder_out(doc: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     }
 
 
-def _reminder_after_write(db: Any, user_id: int, note_doc_id: Any, route: str) -> Tuple[bool, Optional[Dict[str, Any]]]:
+def _primary_reminders(db: Any) -> Any:
+    """``note_reminders`` לקריאה מה-primary — לקריאה החוזרת אחרי קביעה או ביטול (``_reminder_after_write``).
+
+    ``ReadPreference.PRIMARY`` דרך ``Collection.with_options`` (pymongo 4.15.3), כמו הקריאה החוזרת של הפתק ב-
+    ``note_reminder_store.arm_note_reminder``: ה-read preference יכול להגיע מ-``MONGODB_URL``, ומשני שמפגר היה מחזיר את
+    המצב שלפני הכתיבה — ⋮ היה נשאר 🔔 על פתק שזה עתה קיבל תזכורת. **הקורא קושר אותו לפני הכתיבה**, מאותו נימוק שכתוב שם:
+    אוסף בלי ``with_options`` נופל לפני שנכתב דבר, ולא אחריו.
+    """
+    from pymongo import ReadPreference
+
+    return db.note_reminders.with_options(read_preference=ReadPreference.PRIMARY)
+
+
+def _reminder_after_write(reminders: Any, user_id: int, note_doc_id: Any, route: str) -> Tuple[bool, Optional[Dict[str, Any]]]:
     """התזכורת הפעילה כמו שהיא במסד **אחרי** קביעה או ביטול — ``(True, תזכורת|None)``, או ``(False, None)``.
 
-    חלון התזכורת מציג את המועד ואת ⏰ לפי מה שחוזר כאן, ולכן זו קריאה מהמסד ולא הד של הבקשה: ביטול
-    משאיר תזכורת שנקבעה אחרי שהוא התחיל (``cancel_note_reminder``), וקביעה יכולה לפגוש ביטול מקביל.
+    ``reminders`` — האוסף מ-``_primary_reminders``, שנקשר לפני הכתיבה. חלון התזכורת מציג את המועד ואת ⏰ לפי מה שחוזר
+    כאן, ולכן זו קריאה מהמסד ולא הד של הבקשה: ביטול משאיר תזכורת שנקבעה אחרי שהוא התחיל (``cancel_note_reminder``),
+    וקביעה יכולה לפגוש ביטול מקביל.
     **קריאה שנכשלה אינה כשל של הכתיבה** — היא כבר קרתה. ``False`` אומר לקורא להשמיט את ``reminder``
     מהתשובה, והדפדפן מבין מזה "לא ידוע" ולא "אין"; הכשל נרשם בלוג. רק ``PyMongoError``: זה הסיכון
     שהמצב הזה הוצהר בשבילו, ובאג אחר עולה ל-``except`` של הראוט (R10).
     """
     try:
-        return True, _reminder_out(active_note_reminder(db.note_reminders, user_id=user_id, note_doc_id=note_doc_id))
+        return True, _reminder_out(active_note_reminder(reminders, user_id=user_id, note_doc_id=note_doc_id))
     except PyMongoError:
         logger.warning("sticky notes: reading the reminder back after %s failed (note=%s)", route, note_doc_id, exc_info=True)
         return False, None
@@ -1433,6 +1447,7 @@ def set_note_reminder(note_id: str):
         # **הכתיבה כולה — שדות הזהות, הדריכה, וה-upsert עם הבדיקה החוזרת שמנקה תזכורת של פתק שנמחק
         # באמצע — עוברת ב-``note_reminder_store``**, אותה פונקציה שכלי ה-MCP קורא לה, כדי שהמסמך יהיה
         # זהה מי שלא יכתוב אותו. ה-docstring שם מסביר את הבדיקה החוזרת ואת הכפול.
+        reader = _primary_reminders(db)  # לפני הכתיבה — ``_primary_reminders``
         try:
             outcome = arm_note_reminder(
                 db.note_reminders, db.sticky_notes, user_id=user_id, note=note, remind_at=dt_utc, now=now_utc
@@ -1451,9 +1466,11 @@ def set_note_reminder(note_id: str):
         except Exception:
             # fail-open, כמו כל אירוע בקובץ: התזכורת כבר נכתבה, ואירוע שלא יצא אינו סיבה לענות 500.
             pass
-        body: Dict[str, Any] = {'ok': True, 'remind_at': dt_utc.isoformat()}
+        # ``remind_at`` — המועד שביקשנו, באותה צורה של ``reminder.remind_at`` (``_iso_utc_ms``): שני פורמטים לאותו רגע
+        # באותה תשובה, ואחד מהם בשש ספרות שאינן נקראות בכל דפדפן, היו עותק שני שנסחף.
+        body: Dict[str, Any] = {'ok': True, 'remind_at': _iso_utc_ms(dt_utc)}
         # ``reminder`` — מה שבמסד אחרי הכתיבה, ולא ``remind_at`` שביקשנו: לפיו ⏰ בתפריט ⋮.
-        read, reminder = _reminder_after_write(db, user_id, note['_id'], 'set_note_reminder')
+        read, reminder = _reminder_after_write(reader, user_id, note['_id'], 'set_note_reminder')
         if read:
             body['reminder'] = reminder
         return jsonify(body)
@@ -1475,11 +1492,12 @@ def delete_note_reminder(note_id: str):
         # ביטול התזכורת של הפתק מבטל את כולה, גם מסמך כפול משתי קביעות מקבילות (ל-``user_note_idx``
         # אין ``unique``): ``delete_one`` השאיר את הכפול פעיל, והוא היה נורה אחרי שהמשתמש ביטל. אותה
         # פונקציה שכלי הביטול של ה-MCP קורא לה.
+        reader = _primary_reminders(db)  # לפני הכתיבה — ``_primary_reminders``
         cancel_note_reminder(db.note_reminders, user_id=user_id, note_doc_id=note['_id'])
         # הקורא הוא כפתור "בטל" בחלון התזכורת. מה שחוזר אינו מה שבוטל אלא מה שנשאר: ביטול משאיר תזכורת
         # שנקבעה אחרי שהתחיל, והחלון מציג אותה ולא מניח "אין".
         body: Dict[str, Any] = {'ok': True}
-        read, reminder = _reminder_after_write(db, user_id, note['_id'], 'delete_note_reminder')
+        read, reminder = _reminder_after_write(reader, user_id, note['_id'], 'delete_note_reminder')
         if read:
             body['reminder'] = reminder
         return jsonify(body)

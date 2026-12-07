@@ -575,6 +575,47 @@ class TestNoteRemindersAPI(unittest.TestCase):
         [doc] = self.db.note_reminders._docs
         self.assertEqual(r.get_json()['reminder']['remind_at'], '2027-03-20T09:12:00.000+00:00')
         self.assertEqual(r.get_json()['reminder']['id'], str(doc['_id']))
+        # ``remind_at`` הישן באותה תשובה — באותה צורה, ולא שש ספרות של ``isoformat()``.
+        self.assertEqual(r.get_json()['remind_at'], '2027-03-20T09:12:00.000+00:00')
+
+    def test_the_read_back_is_bound_to_the_primary_before_the_write(self):
+        """הקריאה החוזרת אחרי קביעה וביטול — מה-primary (``ReadPreference.PRIMARY``), באוסף שנקשר **לפני** הכתיבה.
+        משני שמפגר היה מחזיר את המצב שלפני הכתיבה (⋮ נשאר 🔔 על פתק שזה עתה קיבל תזכורת); וקשירה אחרי הכתיבה הייתה
+        נכשלת אחריה, ועונה 500 על כתיבה שקרתה."""
+        from pymongo import ReadPreference
+
+        self._login()
+        note_id = self._bare_note()
+        coll = self.db.note_reminders
+        order = []
+
+        class _Primary:
+            def find_one(_self, *args, **kwargs):
+                order.append('primary-read')
+                return coll.find_one(*args, **kwargs)
+
+        def with_options(**kwargs):
+            order.append(('with_options', kwargs.get('read_preference')))
+            return _Primary()
+
+        def recorded(write):
+            def run(*args, **kwargs):
+                order.append('write')
+                return write(*args, **kwargs)
+            return run
+
+        coll.with_options = with_options
+        coll.find_one_and_update = recorded(coll.find_one_and_update)
+        coll.find_one_and_delete = recorded(coll.find_one_and_delete)
+        r = self.client.post(f'/api/sticky-notes/note/{note_id}/reminder', json={'at': '2027-03-20T09:12', 'tz': 'UTC'})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(order, [('with_options', ReadPreference.PRIMARY), 'write', 'primary-read'])
+        self.assertIsNotNone(r.get_json()['reminder'])
+        order.clear()
+        r = self.client.delete(f'/api/sticky-notes/note/{note_id}/reminder')
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(order, [('with_options', ReadPreference.PRIMARY), 'write', 'primary-read'])
+        self.assertIsNone(r.get_json()['reminder'])
 
     def test_set_reminder_reports_a_cancel_that_landed_right_after_it_and_does_not_echo_the_request(self):
         """ביטול מקביל שנחת בין הכתיבה לקריאה: ``reminder`` הוא ``null`` — מה שבמסד — ולא המועד שביקשנו. תשובה שמהדהדת
