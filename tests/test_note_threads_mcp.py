@@ -245,11 +245,20 @@ async def test_a_declared_count_guards_the_comment_body_and_lets_the_text_throug
 
 
 async def test_the_author_is_the_connected_client_not_a_parameter(server, db):
-    """שם הכותב מהחיבור. ארגומנט ``client`` שהסוכן "מוסיף" אינו משנה דבר — אין פרמטר כזה."""
+    """שם הכותב מהחיבור (``client`` ב-``server.call`` הוא ה-``clientInfo`` של החיבור, לא ארגומנט
+    של הכלי). ארגומנט ``author`` שהסוכן "מוסיף" אינו פרמטר, ולכן נדחה כ-``unknown_parameter``
+    לפני שהכלי רץ (#3484) — לא נבלע בשקט, ולא נכתב כלום."""
     note = _board_note(db)
 
+    refused = await server.call("codekeeper_comment_note", client="Gemini", note_id=note,
+                                working_on="בדיקת זהות", body="שלום", author="claude-code")
+
+    assert (refused["ok"], refused["error"], refused["parameters"]) == (
+        False, "unknown_parameter", ["author"]), refused
+    assert server.threads() == []
+
     res = await server.call("codekeeper_comment_note", client="Gemini", note_id=note,
-                            working_on="בדיקת זהות", body="שלום", author="claude-code")
+                            working_on="בדיקת זהות", body="שלום")
 
     assert res.get("ok") is True, res
     (stored,) = server.threads()
