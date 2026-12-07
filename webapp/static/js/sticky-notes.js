@@ -3632,14 +3632,17 @@
           '</div>'
         );
         // **בסגירה המיקוד חוזר ל-⋮ של הפתק** — הכפתור שהוביל לכאן, כי הפריט בתפריט כבר אינו
-        // קיים. אחרת סגירת החלון הייתה מפילה את המיקוד ל-body, בדיוק כמו בפתיחה.
+        // קיים. אחרת סגירת החלון הייתה מפילה את המיקוד ל-body, בדיוק כמו בפתיחה. ``returnFocus: false`` — כשהפתק עצמו
+        // יורד מהמסך (``_removeNoteLocally``), ואין לאן להחזיר אותו. כמאזין ללחיצה הארגומנט הוא האירוע, ולכן המיקוד חוזר.
         const open = { modal, el };
-        const close = () => {
+        const close = (opts) => {
           try { modal.remove(); } catch(_) {}
           if (this._openReminder === open) this._openReminder = null;
+          if (opts && opts.returnFocus === false) return;
           const back = el.querySelector('.sticky-note-more');
           if (back && back.isConnected) back.focus({ preventScroll: true });
         };
+        open.close = close;
         modal.querySelector('.sticky-reminder-backdrop').addEventListener('click', close);
         modal.querySelector('.sticky-reminder-close').addEventListener('click', close);
         const tz = (Intl && Intl.DateTimeFormat && Intl.DateTimeFormat().resolvedOptions ? (Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Jerusalem') : 'Asia/Jerusalem');
@@ -10475,6 +10478,10 @@
       this._teardownNoteSearchOf(this._getEntry(el));
       // וגם של השרשורים — החיישן, מעקב הגודל, וטעינה שבאוויר.
       this._teardownThreadsOf(this._getEntry(el));
+      // **וחלון התזכורת שלו נסגר** (``this._openReminder``): הוא קשור לאלמנט הזה, וחלון שנשאר היה מציג מועד של פתק שכבר
+      // אינו במסך — נמחק, או עבר מהמשטח — וכל לחיצה בו הייתה נגמרת ב"הפתק כבר לא קיים". כתיבה שבדרך מעדכנת אחר כך רשומה
+      // שכבר אינה קיימת, ואינה מודיעה "נשמרה" (``afterSet`` בודק שהחלון שלה עדיין פתוח).
+      if (this._openReminder && this._openReminder.el === el) this._openReminder.close({ returnFocus: false });
       try { el.remove(); } catch(_) {}
       this.notes.delete(id);
       // **מה שנשאר בתור לפתק יוצא איתו.** המסלולים שמורידים פתק שהמשתמש עדיין עובד עליו עוצרים קודם

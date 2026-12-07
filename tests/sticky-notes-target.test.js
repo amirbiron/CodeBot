@@ -5292,13 +5292,20 @@ check('תזכורת: פתק שחלון התזכורת שלו פתוח אינו �
   }
 });
 
-check('תזכורת: פתק שחסר ברשימה מהשרת יורד גם כשחלון התזכורת שלו פתוח', async () => {
-  // נמחק או עבר מהמשטח במקום אחר. החלון אינו "עבודה" שהסרה הייתה מאבדת — השמירה על האלמנט נועדה רק לבנייה מחדש.
+check('תזכורת: פתק שחסר ברשימה מהשרת יורד גם כשחלון התזכורת שלו פתוח — והחלון נסגר איתו', async () => {
+  // נמחק או עבר מהמשטח במקום אחר. החלון אינו "עבודה" שהסרה הייתה מאבדת — השמירה על האלמנט נועדה רק לבנייה מחדש. וחלון
+  // שהיה נשאר היה מציג מועד של פתק שאינו במסך, עם הפניה לאלמנט שהוסר (``_removeNoteLocally``).
   const t = await reminderNote();
-  t.m._openReminder = { modal: new FakeEl('div'), el: t.el };
+  const closed = [];
+  t.m._openReminder = {
+    modal: new FakeEl('div'), el: t.el, close: (opts) => { closed.push(opts); t.m._openReminder = null; },
+  };
   t.answerWith(() => jsonResponse({ ok: true, notes: [] }));
   await t.m.loadNotes();
   eq(t.m.notes.has(REMINDER_NOTE), false, 'הפתק ירד');
+  eq(closed.length, 1, 'חלון התזכורת שלו נסגר');
+  eq(closed[0] && closed[0].returnFocus, false, 'בלי להחזיר מיקוד לפתק שירד');
+  eq(t.m._openReminder, null, 'ואין הפניה שנשארה');
 });
 
 check('תזכורת: קריאה שיצאה לפני ביטול ונענתה אחריו אינה מחזירה את המועד שבוטל', async () => {

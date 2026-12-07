@@ -314,6 +314,23 @@ def test_a_window_reopened_during_a_write_waits_for_it_and_gets_no_stray_alert(b
         np.close()
 
 
+def test_the_window_closes_when_its_note_leaves_the_screen(browser):  # noqa: F811
+    """פתק שירד מהמסך — נמחק או עבר מהמשטח, למשל בדגימה או ברשימה מהשרת — סוגר את חלון התזכורת שלו
+    (``_removeNoteLocally``): חלון שנשאר היה מציג מועד של פתק שאינו במסך, וכל לחיצה בו הייתה נגמרת ב"הפתק כבר לא קיים"."""
+    np = _page(browser, _server(dt.datetime(2099, 12, 4, 7, 12, tzinfo=dt.timezone.utc)))
+    try:
+        _open_menu(np)
+        _wait_item(np, "⏰")
+        _open_modal(np)
+        np.page.wait_for_selector(".sticky-reminder-when:not([hidden])")
+        np.page.evaluate("(nid) => window.__mgr._removeNoteLocally(document.querySelector(`.sticky-note[data-note-id=\"${nid}\"]`))", NID)
+        np.page.wait_for_selector(".sticky-reminder-modal", state="detached")
+        assert np.page.evaluate("() => window.__mgr._openReminder") is None
+        assert np.errors == [], np.errors
+    finally:
+        np.close()
+
+
 def test_a_set_whose_read_back_failed_shows_the_alarm_clock_even_when_every_read_fails(browser):  # noqa: F811
     """"אחרי קביעה, הפריט מוצג עם ⏰" (הכרעת המשתמש) — גם כשתשובת הקביעה אינה נושאת ``reminder`` וכל קריאה אחריה
     נכשלת: ⋮ מציג את ``remind_at`` שהשרת דיווח שכתב, ולא את "אין" שהיה ידוע לפני הקביעה."""
