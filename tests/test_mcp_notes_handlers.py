@@ -1031,6 +1031,36 @@ def test_the_search_limit_is_clamped_and_not_rejected():
         assert b.last_kwargs["limit"] == expected, given
 
 
+def test_the_documented_search_limits_are_the_code_limits():
+    """טבלת הקבועים ב-``docs/mcp-server.rst`` נוקבת בשלושת הקבועים של ``limit``, ובמודול שלהם.
+
+    קובץ RST אינו יכול לגזור דבר (``prose-restates-code-fact``), ולכן הערך המצופה מחושב כאן
+    מהקבועים, באותה צורה שהטבלה כותבת — כמו ``test_the_documented_cap_is_the_code_cap`` על
+    ``MAX_EDIT_PAIRS`` ב-``tests/test_mcp_multi_edit.py``. המודול נבדק כי המשפט שמתחת לטבלה
+    משייך קבוע בלי מודול ל-``repo_handlers.py``, והקבועים האלה אינם שם. תיאור הפרמטר אינו
+    צריך טסט כזה: הוא נבנה מהקבועים עצמם (``server._build_search_notes_limit_doc``).
+
+    מוטציה שמפילה: לשנות קבוע בלי הטבלה, או להפך; או להשמיט מהשורה את ``mcp_server/handlers.py``.
+    """
+    from pathlib import Path
+
+    from mcp_server.handlers import (
+        DEFAULT_NOTE_SEARCH_RESULTS,
+        MAX_NOTE_SEARCH_RESULTS,
+        MIN_NOTE_SEARCH_RESULTS,
+    )
+
+    page = (Path(__file__).resolve().parent.parent / "docs" / "mcp-server.rst").read_text(encoding="utf-8")
+    lines = page.splitlines()
+    row = lines.index(
+        "   * - ``MIN_NOTE_SEARCH_RESULTS`` · ``DEFAULT_NOTE_SEARCH_RESULTS`` · ``MAX_NOTE_SEARCH_RESULTS``"
+    )
+    assert lines[row + 1].strip() == (
+        f"- {MIN_NOTE_SEARCH_RESULTS:,} · {DEFAULT_NOTE_SEARCH_RESULTS:,} · {MAX_NOTE_SEARCH_RESULTS:,}"
+    )
+    assert "``mcp_server/handlers.py``" in lines[row + 2]
+
+
 # -- backend של פתקי ריפו ------------------------------------------------
 
 class _RepoDB:
@@ -1362,6 +1392,72 @@ def test_search_reports_no_truncation_when_the_page_is_not_full():
     out = _search_backend(coll).search_notes(7, query="פתק", limit=5)
 
     assert out["truncated"] is False and out["count"] == 2
+
+
+def test_search_echoes_the_limit_it_ran_with_even_when_nothing_was_cut():
+    """``limit`` בתשובה הוא המספר שהשאילתה רצה איתו, ומופיע גם כשלא נחתך כלום.
+
+    **גם כשלא נחתך כלום**, כי ההד אינו אזהרה על חיתוך אלא עובדה על הבקשה: סוכן שלא שלח
+    ``limit`` צריך לראות את ברירת המחדל גם בתשובה קצרה. ו**המספר של השאילתה**, כי הוא זה
+    שקבע מה חזר — הסנטינל מבקש ממנו שורה אחת יותר.
+
+    מוטציה שמפילה: להסיר את ``"limit"`` מהתשובה, או להחזיר אותו רק כש-``truncated``.
+    """
+    coll = _SearchColl(rows=[_row(i) for i in range(2)])
+    out = _search_backend(coll).search_notes(7, query="פתק", limit=5)
+
+    assert out["limit"] == 5
+    assert coll.cursor.limited_to == out["limit"] + 1
+    assert out["count"] == 2 and out["truncated"] is False
+
+
+async def test_search_notes_answers_with_the_applied_limit_through_the_real_tool(monkeypatch):
+    """דרך ``mcp.call_tool`` — הסכימה, ה-handler וה-backend האמיתיים, מעל אוסף מדומה.
+
+    **``limit`` מעל התקרה אינו מסורב:** הקריאה מצליחה, ו-``limit`` בתשובה הוא התקרה. זה מה
+    שתיאור הפרמטר מבטיח, ושלושת החלקים צריכים להסכים עליו: הסכימה לא דוחה (אין בה
+    ``maximum``), ה-handler מצמיד, וה-backend מחזיר את מה שהשאילתה רצה איתו.
+    ``test_the_search_limit_is_clamped_and_not_rejected`` קורא ל-handler ישירות, ולכן אינו
+    רואה סכימה שמסרבת. ולצידו שלושת המסלולים האחרים: בלי ``limit`` — ברירת המחדל, בתוך
+    הטווח — כמו שנשלח, ומתחת לרצפה — הרצפה.
+
+    מוטציה שמפילה: ``Field(le=...)`` על הפרמטר (הקריאה עם התקרה ועוד עשר מסורבת); להסיר את
+    ``"limit"`` מתשובת ה-backend; או שה-handler ידרוס אותו ב-``limit`` שהלקוח שלח, במקום הערך
+    שה-backend רץ איתו.
+    """
+    import datetime as dt
+    import json
+
+    import mcp_server.server as srv
+    from mcp_server.handlers import (
+        DEFAULT_NOTE_SEARCH_RESULTS,
+        MAX_NOTE_SEARCH_RESULTS,
+        MIN_NOTE_SEARCH_RESULTS,
+    )
+
+    monkeypatch.setattr(srv, "current_user_id", lambda ctx=None: 7)
+    start = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
+    # יותר פתקים תואמים מכל ``limit`` שנבדק, כדי שכל תשובה תהיה מלאה וחתוכה.
+    rows = [
+        _row(0, _id=f"r{i}", title=f"פתק {i}", updated_at=start + dt.timedelta(minutes=i))
+        for i in range(MAX_NOTE_SEARCH_RESULTS + 10)
+    ]
+    coll = _SearchColl(rows=rows)
+    mcp = srv.build_mcp(_search_backend(coll))
+
+    for sent, expected in (
+        ({}, DEFAULT_NOTE_SEARCH_RESULTS),
+        ({"limit": 7}, 7),
+        ({"limit": 0}, MIN_NOTE_SEARCH_RESULTS),
+        ({"limit": MAX_NOTE_SEARCH_RESULTS + 10}, MAX_NOTE_SEARCH_RESULTS),
+    ):
+        (block,) = await mcp.call_tool("codekeeper_search_notes", {"query": "פתק", **sent})
+        out = json.loads(block.text)
+
+        assert out["ok"] is True, (sent, out)
+        assert out["limit"] == expected, sent
+        assert out["count"] == expected and out["truncated"] is True, sent
+        assert coll.cursor.limited_to == expected + 1, sent
 
 
 def test_search_returns_the_freshest_notes_first():

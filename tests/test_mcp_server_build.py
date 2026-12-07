@@ -312,6 +312,54 @@ async def test_the_search_notes_schema_and_description_name_the_archive():
     assert "target=archive" in tool.description and "read it by id" in tool.description
 
 
+def test_the_search_notes_limit_description_takes_its_numbers_from_the_constants(monkeypatch):
+    """ברירת המחדל והטווח שהסוכן קורא על ``limit`` נשתלים מהקבועים, ואינם כתובים כטקסט.
+
+    אותה צורה כמו ``test_the_tool_description_takes_its_ceilings_from_the_constants`` ב-
+    ``tests/test_mcp_file_query.py``: הבנייה רצה מחדש עם קבועים אחרים, כי השוואה לערכים
+    של היום עוברת גם על מספר שנכתב ביד ובמקרה נכון היום. בלי זה, שינוי של
+    ``MAX_NOTE_SEARCH_RESULTS`` משאיר את התיאור מבטיח את התקרה הישנה, והסוויטה ירוקה.
+
+    מוטציה שמפילה: לכתוב אחד המספרים כטקסט קשיח ב-``_build_search_notes_limit_doc``.
+    """
+    from mcp_server import handlers, server
+
+    assert server._SEARCH_NOTES_LIMIT_DOC == server._build_search_notes_limit_doc()
+
+    monkeypatch.setattr(handlers, "MIN_NOTE_SEARCH_RESULTS", 3)
+    monkeypatch.setattr(handlers, "DEFAULT_NOTE_SEARCH_RESULTS", 7)
+    monkeypatch.setattr(handlers, "MAX_NOTE_SEARCH_RESULTS", 123)
+    rebuilt = server._build_search_notes_limit_doc()
+
+    assert "Default 7;" in rebuilt
+    assert "outside 3-123 is clamped, not refused" in rebuilt
+
+
+async def test_the_search_notes_limit_schema_carries_the_description_and_no_ceiling():
+    """``limit`` כפי שהלקוח רואה אותו ב-``tools/list``: התיאור נוסף, ושום דבר אחר לא זז.
+
+    **בלי ``maximum`` / ``minimum``.** תקרה בסכימה הייתה מסרבת ל-``limit`` שמעל התקרה לפני
+    שהכלי רץ, כלומר לפני שה-handler מצמיד — בניגוד לתיאור, שמבטיח הצמדה ולא סירוב. וגם הטיפוס
+    וברירת המחדל נשארים: ``null`` הוא "לא נשלח", וה-handler הוא שבוחר את ברירת המחדל.
+
+    מוטציה שמפילה: ``Field(le=...)`` או ``Field(ge=...)`` על הפרמטר; או להסיר את התיאור.
+    """
+    from mcp_server import handlers, server
+
+    mcp = build_mcp(_FakeBackend())
+    tool = {t.name: t for t in await mcp.list_tools()}["codekeeper_search_notes"]
+    prop = tool.inputSchema["properties"]["limit"]
+
+    assert prop["description"] == server._SEARCH_NOTES_LIMIT_DOC
+    assert f"Default {handlers.DEFAULT_NOTE_SEARCH_RESULTS};" in prop["description"]
+    assert prop["anyOf"] == [{"type": "integer"}, {"type": "null"}]
+    assert prop["default"] is None
+    assert "limit" not in tool.inputSchema.get("required", [])
+    assert not {"maximum", "minimum", "exclusiveMaximum", "exclusiveMinimum"} & set(
+        key for branch in [prop, *prop["anyOf"]] for key in branch
+    )
+
+
 def test_build_app_exposes_healthz_route():
     app = build_app(_FakeBackend(), _FakeStore())
     paths = {getattr(r, "path", None) for r in app.routes}

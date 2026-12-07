@@ -3725,6 +3725,12 @@ class ProductionBackend:
         ``searched_archive`` בתשובה אומר אם פתקי הארכיון נכללו — כמו
         ``searched_content`` לגוף — כדי שקורא שקיבל רשימה בלי פתק שהוא מכיר
         ידע שהארכיון לא נבדק, ולא יסיק שהפתק אינו קיים.
+
+        **``limit`` בתשובה הוא ``want``** — המספר שהשאילתה רצה איתו, ולא מה
+        שהלקוח שלח: ה-handler הצמיד אותו לפני כן (``handlers.search_notes``),
+        ובלי ההד סוכן ששלח יותר מ-``MAX_NOTE_SEARCH_RESULTS`` וקיבל את התקרה עם
+        ``truncated`` לא יודע שבקשתו הוצמדה, ומנסה שוב עם מספר גדול יותר. השדה מופיע בכל תשובה מוצלחת, ולא רק כשהערך
+        הוצמד, כדי שגם מי שלא שלח ``limit`` יראה את ברירת המחדל.
         """
         from sticky_notes_target import note_search_filter
 
@@ -3754,6 +3760,7 @@ class ProductionBackend:
             "query": str(query or ""),
             "searched_content": bool(search_content),
             "searched_archive": include_archived is True,
+            "limit": want,
             "count": len(rows),
             "truncated": truncated,
             "notes": [_as_note_ref(r) for r in rows],

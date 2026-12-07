@@ -2807,7 +2807,10 @@ def create_board_note(
 MAX_REPO_NAME = 100
 
 #: תקרת תוצאות חיפוש. הכלי חוצה שלושה יעדים, ותשובה ארוכה מזו כבר לא
-#: עוזרת לאתר פתק — היא רק דוחפת את השאר מהקשר.
+#: עוזרת לאתר פתק — היא רק דוחפת את השאר מהקשר. ולכן תיאור הפרמטר ``limit``
+#: (``server._build_search_notes_limit_doc``, שנבנה משלושת הקבועים) שולח סוכן
+#: שקיבל ``truncated`` לחפש מחרוזת ספציפית יותר, ולא לבקש יותר תוצאות: אין עמוד הבא.
+MIN_NOTE_SEARCH_RESULTS = 1
 MAX_NOTE_SEARCH_RESULTS = 50
 DEFAULT_NOTE_SEARCH_RESULTS = 20
 
@@ -3905,7 +3908,8 @@ def search_notes(
     התוכן, שמגיע עד ``MAX_NOTE_CONTENT``. בדיקה אחת לשני מרחבים הייתה
     פוסלת חיפושים לגיטימיים בגוף הפתק.
 
-    ``limit`` **נחתך ולא נדחה**: מספר גדול מדי הוא בקשה לרוחב, לא שגיאה.
+    ``limit`` **נחתך ולא נדחה**: מספר גדול מדי הוא בקשה לרוחב, לא שגיאה. מה
+    שנאכף בפועל חוזר בתשובה כ-``limit``, מה-backend שמריץ את השאילתה איתו.
 
     **הארכיון מוסתר בלי ``include_archived``** — בפילטר המשותף
     (``note_search_filter``), כמו בחיפוש של הוובאפ בלי התיבה "כלול ארכיון".
@@ -3954,7 +3958,9 @@ def search_notes(
     return backend.search_notes(
         user_id,
         query=title_needle,
-        limit=_clamp(limit, 1, MAX_NOTE_SEARCH_RESULTS, DEFAULT_NOTE_SEARCH_RESULTS),
+        limit=_clamp(
+            limit, MIN_NOTE_SEARCH_RESULTS, MAX_NOTE_SEARCH_RESULTS, DEFAULT_NOTE_SEARCH_RESULTS
+        ),
         search_content=bool(search_content),
         content_query=content_needle or None,
         include_archived=include_archived is True,

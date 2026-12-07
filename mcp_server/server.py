@@ -1324,6 +1324,39 @@ def _build_query_doc() -> str:
 _QUERY_DOC = _build_query_doc()
 
 
+# תיאור הפרמטר ``limit`` של ``codekeeper_search_notes``.
+#
+# **בלי ``le=`` / ``ge=`` ב-``Field``, בכוונה.** תקרה בסכימה הייתה הופכת ``limit`` שמעל
+# ``MAX_NOTE_SEARCH_RESULTS`` לסירוב של הסכימה, לפני שהכלי רץ ולפני שה-handler מצמיד —
+# בניגוד למה שהתיאור מבטיח. ההצמדה היא המדיניות (``_clamp`` ב-``handlers``), והתיאור הוא המקום היחיד
+# שבו הסוכן רואה את הטווח: בסכימה ברירת המחדל היא ``null`` ("לא נשלח").
+#
+# **מה התיאור אומר, ולמה.** ברירת המחדל והטווח קודם, כי לקוח שמקצר תיאור פרמטר
+# רואה רק את ההתחלה (ההערה ליד ``_SECTION_PARAM_DOC``). אחר כך ההד — ``limit``
+# בתשובה הוא הערך שנאכף (``backend.search_notes``) — כדי שסוכן ששלח יותר מהתקרה וקיבל
+# אותה יידע שבקשתו הוצמדה ולא ינסה שוב עם מספר גדול יותר. הסדר (``updated_at`` יורד)
+# אומר אילו פתקים נשארו בחוץ בתשובה חתוכה, ו"אין עמוד הבא" אומר מה עושים אז:
+# ``truncated`` הוא עובדה (שורת סנטינל ב-backend), ואין לכלי ``offset`` או סמן.
+def _build_search_notes_limit_doc() -> str:
+    """התיאור שהסוכן קורא על ``limit``.
+
+    **פונקציה ולא קבוע, מאותו נימוק שמעל** :func:`_build_query_doc`: המספרים נשתלים
+    מ-``handlers`` ואינם נכתבים כטקסט, ובדיקה יכולה להריץ את הבנייה עם קבועים אחרים
+    ולראות שהטקסט זז.
+    """
+    return (
+        f"How many hits to return. Default {handlers.DEFAULT_NOTE_SEARCH_RESULTS}; a "
+        f"value outside {handlers.MIN_NOTE_SEARCH_RESULTS}-"
+        f"{handlers.MAX_NOTE_SEARCH_RESULTS} is clamped, not refused, and the reply's "
+        "limit is the value applied. Hits come most recently updated first. "
+        "truncated=true means more notes matched than came back — the older ones — "
+        "and there is no next page: search for a more specific string instead."
+    )
+
+
+_SEARCH_NOTES_LIMIT_DOC = _build_search_notes_limit_doc()
+
+
 # תיאורי הפרמטרים ``toc`` ו-``section`` של ``codekeeper_get_file``.
 #
 # **כלל ההתאמה של ``section`` אינו כתוב כאן — יש אליו הפניה** (#3472, YAGNI-002). עד
@@ -4534,7 +4567,7 @@ def build_mcp(
     def search_notes(
         ctx: Context,
         query: str,
-        limit: int | None = None,
+        limit: Annotated[int | None, Field(description=_SEARCH_NOTES_LIMIT_DOC)] = None,
         search_content: bool = False,
         include_archived: bool = False,
     ) -> dict:
