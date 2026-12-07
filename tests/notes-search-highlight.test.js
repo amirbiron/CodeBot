@@ -259,6 +259,16 @@ check('שרשור סגור מסומן "סגור"', () => {
   eq(byClass(box, 'notes-search-thread-snippet')[0].textContent, 'x…', 'נחתך בסוף בלבד');
 });
 
+check('סטטוס שאינו פתוח ואינו סגור אינו מוצג כפתוח', () => {
+  // השרת מחזיר ``null`` על סטטוס שלא נכתב ב-``note_threads`` — "לא ידוע". העמוד אינו ממציא "פתוח".
+  for (const status of [null, 'weird', undefined]) {
+    const box = byClass(renderResult(hit({ thread_match: { thread_id: 't1', status, snippet: 'x' } }), 'x'),
+      'notes-search-thread')[0];
+    eq(box.getAttribute('data-testid'), 'notes-search-thread-unknown', String(status));
+    eq(byClass(box, 'notes-search-thread-label')[0].textContent, 'שרשור', 'בלי טענה על פתוח או סגור');
+  }
+});
+
 check('פתק שנמצא גם בגוף וגם בתגובה מציג את שניהם', () => {
   const li = renderResult(hit({ preview: 'מיגרציה בגוף', thread_match: { thread_id: 't1', status: 'open',
     snippet: 'וגם מיגרציה בתגובה' } }), 'מיגרציה');

@@ -71,8 +71,8 @@ class _Threads:
 
 
 def _row(note_oid, snippet="קטע עם מיגרציה"):
-    return {"_id": str(note_oid), "thread_id": str(THREAD), "status": "resolved", "snippet": snippet,
-            "snippet_cut_start": False, "snippet_cut_end": True}
+    # ``top`` — ה-``output`` של ``$top`` בצינור: מזהה השרשור, הסטטוס, הקטע ושני דגלי החיתוך.
+    return {"_id": str(note_oid), "top": [str(THREAD), "resolved", snippet, False, True]}
 
 
 DOCS = [

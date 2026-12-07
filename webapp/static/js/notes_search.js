@@ -115,20 +115,25 @@
    * **כל שדה נבדק בטיפוס שלו** (U3): ``thread_match`` הוא אובייקט מהשרת, ושדה
    * שאינו בצורה הצפויה פשוט אינו מוצג. ההדגשה בתוך הקטע עוברת דרך
    * ``highlightInto`` כמו התצוגה המקדימה — כלומר דרך ``window.TextHighlight``,
-   * ובלי היסטים מהשרת. ``data-testid`` מתאר את המצב שרונדר (פתוח או סגור),
-   * בשביל טסט הדפדפן, ולא משמש לעיצוב.
+   * ובלי היסטים מהשרת. ``data-testid`` מתאר את המצב שרונדר (פתוח, סגור, או לא
+   * ידוע), בשביל טסט הדפדפן, ולא משמש לעיצוב.
+   *
+   * **שלושה מצבים ולא שניים.** השרת מחזיר ``status: null`` על סטטוס שלא נכתב
+   * ב-``note_threads`` ("לא ידוע", ולא ניחוש של "פתוח"), והעמוד אינו הופך אותו
+   * לפתוח: הוא מוצג "שרשור" — בלי לטעון פתוח או סגור — וה-``data-testid`` שלו
+   * הוא ``unknown``.
    */
   function renderThreadMatch(match, query) {
     if (!match || typeof match !== 'object' || typeof match.snippet !== 'string') { return null; }
-    var resolved = match.status === 'resolved';
+    var state = match.status === 'resolved' ? 'resolved' : (match.status === 'open' ? 'open' : 'unknown');
 
     var box = document.createElement('span');
     box.className = 'notes-search-thread';
-    box.setAttribute('data-testid', resolved ? 'notes-search-thread-resolved' : 'notes-search-thread-open');
+    box.setAttribute('data-testid', 'notes-search-thread-' + state);
 
     var label = document.createElement('span');
     label.className = 'notes-search-thread-label';
-    label.textContent = resolved ? 'שרשור · סגור' : 'שרשור';
+    label.textContent = state === 'resolved' ? 'שרשור · סגור' : 'שרשור';
     box.appendChild(label);
 
     var snippet = document.createElement('span');

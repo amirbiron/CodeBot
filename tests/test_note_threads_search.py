@@ -3,8 +3,8 @@
 **מה כאן ומה לא.** ההתנהגות — מה נמצא, איזה קטע חוזר, ו"התגובה נמחקה" שאינה מפילה — נבדקת מול
 מונגו אמיתי ב-``tests/test_notes_search_threads_mongo.py``: הצינור נשען על ``$let``, ``$filter``,
 ``$regexFind`` ו-``$group``, ומפרש שמחקה אותם היה בודק את המפרש. כאן נבדקים החוזים שאפשר לקרוא
-מהצינור עצמו, ושכל אחד מהם כבר עלה בריפו הזה כתקלה: התחום של המשתמש, הסדר בין ההיטלה למיון
-(שגיאה 292), יחידת החיתוך (H6), ושכללי ההתאמה הם של גוף הפתק.
+מהצינור עצמו, ושכל אחד מהם כבר עלה בריפו הזה כתקלה: התחום של המשתמש, ההיטלה שקודמת לקיבוץ ובלי
+מיון חוסם (שגיאה 292), יחידת החיתוך (H6), ושכללי ההתאמה הם של גוף הפתק.
 """
 
 from __future__ import annotations
@@ -66,27 +66,27 @@ def test_the_matching_rules_are_the_note_body_rules():
         assert found and {(f["regex"], f["options"]) for f in found} == {(re.escape(needle), "i")}, (op, found)
 
 
-def test_the_bodies_drop_right_after_the_match_and_never_reach_the_sort():
+def test_the_bodies_drop_right_after_the_match_and_there_is_no_blocking_sort():
     """``amir-bug-patterns``, ``BY-STACK/mongodb.md`` דפוס 5 ושגיאה 292: ההיטלה צמודה ל-``$match``,
-    והיא **הכללה** — ``comments`` אינו ממשיך, ולכן שום גוף של תגובה אינו נכנס לקלט של ``$sort``
-    או של ``$group``, ואינו מגיע לפייתון. נופל אם ההיטלה תזוז אחרי המיון, או תהפוך להחרגה."""
+    והיא **הכללה** — ``comments`` אינו ממשיך, ולכן שום גוף של תגובה אינו נכנס לקיבוץ, ואינו מגיע
+    לפייתון. ואין ``$sort`` בכלל: מיון לפני הקיבוץ היה מיון חוסם של כל השרשורים התואמים בהיסטוריה
+    של המשתמש, בלי תקרה. נופל אם ההיטלה תזוז, תהפוך להחרגה, או אם יחזור שלב מיון."""
     pipeline = nt.comment_search_pipeline(7, "פתק")
 
-    assert _stages(pipeline) == ["$match", "$project", "$match", "$sort", "$group"]
+    assert _stages(pipeline) == ["$match", "$project", "$match", "$group"]
     projected = pipeline[1]["$project"]
     assert set(projected) == {"_id", "note_id", "status", "hit"}
     assert all(value == 1 for key, value in projected.items() if key != "hit")
 
 
 def test_one_representative_per_note_chosen_by_a_total_order():
-    """פתק אחד, נציג אחד: התגובה התואמת החדשה ביותר, ו-``_id`` של השרשור שובר שוויון — כך שהבחירה
-    קבועה בין קריאות (``unsorted-representative``). נופל אם שובר השוויון יושמט."""
-    pipeline = nt.comment_search_pipeline(7, "פתק")
+    """פתק אחד, נציג אחד, ב-``$top``: התגובה התואמת החדשה ביותר, ו-``_id`` של השרשור שובר שוויון —
+    כך שהבחירה קבועה בין קריאות (``unsorted-representative``). נופל אם שובר השוויון יושמט."""
+    group = nt.comment_search_pipeline(7, "פתק")[3]["$group"]
 
-    assert pipeline[3]["$sort"] == {"hit.comment_at": -1, "_id": -1}
-    group = pipeline[4]["$group"]
     assert group["_id"] == "$note_id"
-    assert all(next(iter(acc)) == "$first" for key, acc in group.items() if key != "_id")
+    assert set(group) == {"_id", "top"}
+    assert group["top"]["$top"]["sortBy"] == {"hit.comment_at": -1, "_id": -1}
 
 
 def test_the_snippet_is_measured_and_cut_in_characters_not_bytes():
@@ -126,12 +126,13 @@ def test_search_comments_keeps_only_canonical_note_ids_and_known_statuses():
     good = "6a8cfe7e35f97a799c443650"
 
     class _Threads:
+        # השורות בצורה של ה-``$group``: ``top`` הוא ה-``output`` של ``$top`` — מערך, בסדר של הצינור.
         def aggregate(self, pipeline):
             return iter([
-                {"_id": good, "thread_id": "t1", "status": "weird", "snippet": "קטע",
-                 "snippet_cut_start": True, "snippet_cut_end": 1},
-                {"_id": good.upper().replace("A", "a", 1), "thread_id": "t2", "status": "open", "snippet": "x"},
-                {"_id": "not-an-id", "thread_id": "t3", "status": "open", "snippet": "x"},
+                {"_id": good, "top": ["t1", "weird", "קטע", True, 1]},
+                {"_id": good.upper().replace("A", "a", 1), "top": ["t2", "open", "x", False, False]},
+                {"_id": "not-an-id", "top": ["t3", "open", "x", False, False]},
+                {"_id": "6a8cfe7e35f97a799c443651", "top": ["t4", "open", "x"]},  # צורה אחרת — מדולגת
             ])
 
     found = nt.search_comments(_Threads(), user_id=7, needle="קטע")

@@ -1206,6 +1206,16 @@ def pending_for_agent(coll: Any, *, user_id: int) -> list[dict[str, Any]]:
 
 # -- חיפוש ---------------------------------------------------------------------
 
+#: הנציג של כל פתק, כפי שהוא יוצא מ-``$top`` ב-:func:`comment_search_pipeline` — מערך, בסדר הזה —
+#: והשם שכל איבר מקבל ב-:func:`search_comments`. מקום אחד לשניהם, כדי שהסדר לא ייפרד מהשמות.
+_TOP_OUTPUT: tuple[tuple[str, str], ...] = (
+    ("thread_id", "$_id"),
+    ("status", "$status"),
+    ("snippet", "$hit.text"),
+    ("snippet_cut_start", "$hit.cut_start"),
+    ("snippet_cut_end", "$hit.cut_end"),
+)
+
 
 def comment_search_pipeline(user_id: int, needle: str) -> list[dict[str, Any]]:
     """הצינור שמחפש בתגובות של משתמש — **בנוי כאן, ונבדק כפי שנשלח** (:func:`search_comments`).
@@ -1224,13 +1234,19 @@ def comment_search_pipeline(user_id: int, needle: str) -> list[dict[str, Any]]:
     2. ``$project`` **צמוד ל-** ``$match``: בוחר בכל שרשור את התגובה התואמת **האחרונה בסדר
        השרשור** (המערך נבנה ב-``$push``, ולכן סדרו הוא סדר התגובות שהשרשור מציג), מחשב ממנה את
        הקטע — ו**הגופים יורדים כאן**. היטלת הכללה: רק המזהה, ``note_id``, הסטטוס והקטע ממשיכים,
-       ולכן גופי התגובות אינם מגיעים לפייתון ואינם נכנסים לקלט של ``$sort`` (שגיאה 292, ו-
+       ולכן גופי התגובות אינם מגיעים לפייתון ואינם נכנסים לקיבוץ (שגיאה 292, ו-
        ``amir-bug-patterns`` ``BY-STACK/mongodb.md`` דפוס 5).
     3. ``$match`` שני, על הקטע: שרשור שה-``$filter`` לא מצא בו תגובה — ה-``$match`` הראשון תופס
        ``comments.body`` גם כשהוא בצורה שהביטוי אינו קורא — אינו פגיעה.
-    4. ``$sort`` ואחריו ``$group`` לפי פתק: **פתק אחד, נציג אחד**. הנציג הוא התגובה התואמת החדשה
-       ביותר מכל השרשורים של הפתק (הכרעת המשתמש), ו-``_id`` של השרשור שובר שוויון, כך שהבחירה
-       קבועה בין קריאות (``unsorted-representative``).
+    4. ``$group`` לפי פתק עם המצבר ``$top``: **פתק אחד, נציג אחד**. הנציג הוא התגובה התואמת
+       החדשה ביותר מכל השרשורים של הפתק (הכרעת המשתמש), ו-``_id`` של השרשור שובר שוויון, כך
+       שהבחירה קבועה בין קריאות (``unsorted-representative``). **``$top`` ולא ``$sort`` ואחריו
+       ``$first``**: ``$sort`` לפני הקיבוץ הוא מיון חוסם של **כל** השרשורים התואמים בכל
+       ההיסטוריה של המשתמש — שאין לו תקרה — ובתקרת המיון בזיכרון של Atlas Flex (32MB) הוא היה
+       נופל, והחיפוש היה חוזר בלי התגובות. ``$top`` בוחר את הנציג בתוך הקיבוץ, לפי ``sortBy``, בלי
+       שלב מיון — ומה שהקיבוץ מחזיק הוא נציג לכל פתק
+       (https://www.mongodb.com/docs/manual/reference/operator/aggregation/top/). ``output`` הוא
+       מערך, בצורה של הדוגמאות בעמוד ההוא; :func:`search_comments` מפרק אותו.
 
     **"התגובה נמחקה" אינה מפילה את החיפוש.** תגובה שנמחקה כשהייתה היחידה בשרשור נשארת במערך בלי
     ``body`` (:func:`is_deleted_comment`), ו-``$regexMatch`` ו-``$regexFind`` דורשים מחרוזת. לכן
@@ -1314,14 +1330,12 @@ def comment_search_pipeline(user_id: int, needle: str) -> list[dict[str, Any]]:
         {"$match": {"user_id": int(user_id), "comments.body": {"$regex": pattern, "$options": "i"}}},
         {"$project": {"_id": 1, "note_id": 1, "status": 1, "hit": hit}},
         {"$match": {"hit": {"$ne": None}}},
-        {"$sort": {"hit.comment_at": -1, "_id": -1}},
         {"$group": {
             "_id": "$note_id",
-            "thread_id": {"$first": "$_id"},
-            "status": {"$first": "$status"},
-            "snippet": {"$first": "$hit.text"},
-            "snippet_cut_start": {"$first": "$hit.cut_start"},
-            "snippet_cut_end": {"$first": "$hit.cut_end"},
+            "top": {"$top": {
+                "sortBy": {"hit.comment_at": -1, "_id": -1},
+                "output": [expr for _name, expr in _TOP_OUTPUT],
+            }},
         }},
     ]
 
@@ -1348,17 +1362,21 @@ def search_comments(coll: Any, *, user_id: int, needle: str) -> dict[str, dict[s
     found: dict[str, dict[str, Any]] = {}
     for row in rows:
         note_id = row.get("_id")
-        snippet = row.get("snippet")
-        if not is_canonical_note_id(note_id) or not isinstance(snippet, str):
+        top = row.get("top")
+        if not is_canonical_note_id(note_id) or not isinstance(top, list) or len(top) != len(_TOP_OUTPUT):
             continue
-        status = row.get("status")
+        hit = dict(zip((name for name, _expr in _TOP_OUTPUT), top))
+        snippet = hit["snippet"]
+        if not isinstance(snippet, str):
+            continue
+        status = hit["status"]
         found[note_id] = {
-            "thread_id": str(row.get("thread_id")),
+            "thread_id": str(hit["thread_id"]),
             # סטטוס שאינו מוכר (לא נכתב כאן) — ``None``, "לא ידוע", ולא ניחוש של "פתוח".
             "status": status if status in _STATUSES else None,
             "snippet": snippet,
-            "snippet_cut_start": row.get("snippet_cut_start") is True,
-            "snippet_cut_end": row.get("snippet_cut_end") is True,
+            "snippet_cut_start": hit["snippet_cut_start"] is True,
+            "snippet_cut_end": hit["snippet_cut_end"] is True,
         }
     return found
 

@@ -35,7 +35,15 @@ import note_threads as nt  # noqa: E402
 USER, OTHER = 7, 8
 WORD = "מיגרציה"
 
-pytestmark = pytest.mark.skipif(not mongo_reachable(), reason="דורש MONGODB_URL עם שרת מונגו נגיש")
+
+@pytest.fixture(scope="module", autouse=True)
+def _mongo_server():
+    """"אין שרת" נבדק פעם אחת למודול, **בהקמה ולא באיסוף** (``claude-md-snippets/testing.md`` §7):
+    ב-``pytestmark`` הבדיקה הייתה פונה לרשת בכל איסוף של הקובץ, גם בהרצה שלא בוחרת אותו. מה נחשב
+    "אין שרת" — ``mongo_reachable``, המשותף לכל קובצי המונגו כאן."""
+    if not mongo_reachable():
+        pytest.skip("דורש MONGODB_URL עם שרת מונגו נגיש")
+
 
 #: גבולות של אינדקס על תאריך כוללים את התאריך המרבי של BSON — בלי ``DATETIME_AUTO`` הפענוח של
 #: תשובת ה-explain זורק ``InvalidBSON`` (כמו ב-``tests/test_note_archive_mongo.py``).
@@ -365,11 +373,11 @@ def _values_of(node: Any, key: str) -> list:
     return []
 
 
-def test_the_threads_search_reads_by_the_user_index_and_sorts_no_comment_bodies(api, db):
+def test_the_threads_search_reads_by_the_user_index_and_sorts_nothing(api, db):
     """על **הצינור שהראוט שלח** ל-``note_threads``: התוכנית נשענת על אינדקס שמתחיל ב-``user_id`` ולא
-    על סריקה של כל האוסף, ו**גופי התגובות אינם נכנסים למיון** — ``totalDataSizeSortedBytesEstimate``
-    קטן בהרבה מסך הגופים (שגיאה 292, ו-``BY-STACK/mongodb.md`` דפוס 5). שישים שרשורים עם תגובה של
-    4,000 תווים בעברית: עם הגופים במיון הוא היה לפחות סך הגופים."""
+    על סריקה של כל האוסף, **ואין בה מיון חוסם** — הנציג של כל פתק נבחר ב-``$top`` בתוך הקיבוץ, ולא
+    ב-``$sort`` של כל השרשורים התואמים בהיסטוריה של המשתמש (שגיאה 292, ותקרת המיון בזיכרון של Flex).
+    והקיבוץ לא נשפך לדיסק. שישים שרשורים עם תגובה של 4,000 תווים בעברית, ושלושים של משתמש אחר."""
     body = ("ח" * 1990 + f" {WORD} " + "ט" * 2000)[: nt.MAX_COMMENT_CHARS]
     for _ in range(60):
         comment(db, board_note(db, content="בלי"), body)
@@ -388,10 +396,8 @@ def test_the_threads_search_reads_by_the_user_index_and_sorts_no_comment_bodies(
     assert "COLLSCAN" not in stages, stages
     assert any(name in (nt.NOTE_THREADS_BY_NOTE_INDEX, nt.NOTE_THREADS_PENDING_INDEX)
                for name in _values_of(explain, "indexName")), stages
-    sorted_bytes = _values_of(explain, "totalDataSizeSortedBytesEstimate")
-    assert sorted_bytes, "אין שלב מיון בתוכנית — הבדיקה אינה מודדת דבר"
-    total_bodies = 60 * len(body.encode("utf-8"))
-    assert max(sorted_bytes) < total_bodies / 4, (sorted_bytes, total_bodies)
+    assert not any("SORT" in str(stage) for stage in stages), stages
+    assert not any(_values_of(explain, "usedDisk")), "הקיבוץ נשפך לדיסק"
 
 
 def _seed_words_with_comments(db) -> None:

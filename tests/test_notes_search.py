@@ -792,8 +792,8 @@ def _oid(n):
 
 
 def _thread_row(note_oid, *, thread=1, status="open", snippet="קטע מהתגובה", cut_start=False, cut_end=True):
-    return {"_id": str(note_oid), "thread_id": str(_oid(50 + thread)), "status": status, "snippet": snippet,
-            "snippet_cut_start": cut_start, "snippet_cut_end": cut_end}
+    # ``top`` — ה-``output`` של ``$top`` בצינור: מזהה השרשור, הסטטוס, הקטע ושני דגלי החיתוך.
+    return {"_id": str(note_oid), "top": [str(_oid(50 + thread)), status, snippet, cut_start, cut_end]}
 
 
 def test_a_note_found_only_in_a_comment_says_so_and_links_to_its_thread(monkeypatch):
