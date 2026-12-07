@@ -79,7 +79,9 @@ PARAMETERS = ("file_id", "file_name", "version")
 
 NOT_FOUND = "not_found"
 MISSING_TARGET = "missing_target"
-UNKNOWN_PARAMETER = "unknown_parameter"
+#: המילה של כלי ה-MCP על ארגומנט שאינו פרמטר שלהם (#3484) — קבוע אחד לשניהם, ולא
+#: מחרוזת שנייה שיכולה להיסחף ממנו.
+UNKNOWN_PARAMETER = handlers.UNKNOWN_PARAMETER
 REPEATED_PARAMETER = "repeated_parameter"
 EMPTY_PARAMETER = "empty_parameter"
 AMBIGUOUS_TARGET = "ambiguous_target"

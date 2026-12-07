@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import difflib
 import functools
 import inspect
 import json
@@ -72,6 +73,7 @@ from .limits import (
 )
 from .analytics import (
     MISSING_CAPABILITY_TOOL_NAME,
+    STALE_SCHEMA_ARGUMENTS,
     attach_shutdown_drain,
     instrument_mcp_server,
 )
@@ -2807,15 +2809,74 @@ def _raw_string_keys(arg_model: type[BaseModel]) -> tuple[frozenset[str], list[s
     return frozenset(keys), refused
 
 
-class _RawStringMetadata(FuncMetadata):
-    """``FuncMetadata`` whose pre-parse hands the string parameters over untouched.
+#: The model settings that change **which name** a field is read by. With none of them set
+#: — the SDK sets none (``ArgModelBase.model_config`` is ``arbitrary_types_allowed`` only,
+#: ``mcp 1.28.1``) — pydantic reads a field by its validation alias when it has one and by
+#: its field name otherwise (``ConfigDict.validate_by_alias`` / ``validate_by_name``,
+#: ``pydantic/config.py``, 2.12.3). A model that sets one of them is refused at
+#: registration rather than guessed at (:func:`_accepted_names`).
+_NAME_SETTINGS = ("validate_by_name", "populate_by_name", "validate_by_alias")
 
+
+def _accepted_names(arg_model: type[BaseModel]) -> tuple[frozenset[str], list[str]]:
+    """The argument names the tool's model **reads** — and what could not be decided (#3484).
+
+    A key outside this set is dropped by validation without a word (``extra`` is
+    pydantic's default ``"ignore"`` on the SDK's ``ArgModelBase``), which is the bug
+    ``AdminAwareFastMCP.call_tool`` refuses. So the set is what validation reads, not
+    what is merely declared: a field's ``validation_alias`` when it has one, its field
+    name otherwise. **Not both.** The SDK renames a parameter that shadows a
+    ``BaseModel`` method (``json`` becomes the field ``field_json``, aliased ``json``),
+    and pydantic then reads ``json`` only: ``field_json`` sent is dropped like any
+    typo (measured, pydantic 2.12.3). :func:`_raw_string_keys` keeps both because
+    ``pre_parse_json`` maps both; here that would let ``field_json`` through and lose it.
+
+    Read from ``arg_model.model_fields``, like :func:`_raw_string_keys`, and refused
+    rather than guessed — the same answer that function gives — for a field whose
+    validation alias is an ``AliasPath`` or ``AliasChoices`` (it reads a path or one of
+    several names, not one name) and for a model that sets any of
+    :data:`_NAME_SETTINGS`. No registered tool has either (checked 2026-12-07).
+    """
+    config = arg_model.model_config
+    settings = [name for name in _NAME_SETTINGS if name in config]
+    if settings:
+        return frozenset(), [f"the model sets {', '.join(settings)}"]
+    names: set[str] = set()
+    refused: list[str] = []
+    for field_name, field_info in arg_model.model_fields.items():
+        alias = field_info.validation_alias
+        if alias is None:
+            names.add(field_name)
+        elif isinstance(alias, str):
+            names.add(alias)
+        else:
+            refused.append(f"{field_name}: validation alias {alias!r}")
+    return frozenset(names), refused
+
+
+class _RawStringMetadata(FuncMetadata):
+    """The tool's argument metadata as ``AdminAwareFastMCP.add_tool`` builds it.
+
+    **Its pre-parse hands the string parameters over untouched** (#3471).
     Everything else is the SDK's: validation, the call, the result conversion,
     and the pre-parse itself for every other key — which is what keeps a list
     sent as JSON text working for ``lines`` and ``items``. The held keys are
     taken out **before** the SDK's pre-parse runs rather than restored after it,
     so a large text argument (a note body, say) is never run through
     ``json.loads`` at all.
+
+    **And it carries the names the tool takes** (#3484): ``accepted_keys``, what
+    validation reads (:func:`_accepted_names`), against which
+    ``AdminAwareFastMCP.call_tool`` refuses a stray argument before the body runs;
+    and ``advertised_names``, the property names of the tool's schema in its order,
+    which that refusal returns as ``allowed``. Both are fixed at registration and
+    neither has a default, so metadata built without them does not exist. A name in
+    ``STALE_SCHEMA_ARGUMENTS`` (``analytics.py``) that the tool does not take is the
+    one kind of foreign key call_tool lets through, and it is dropped here, before validation —
+    by this rule and not by pydantic's default for an unknown key. It is dropped
+    here and not in ``call_tool`` because this runs **below** the PostHog wrapper
+    on ``ToolManager.call_tool``: that wrapper still sees the call as the client sent
+    it, and is what reads ``context`` the day that option is turned back on.
 
     It relies on ``FuncMetadata.call_fn_with_arg_validation`` calling
     ``self.pre_parse_json`` (``mcp 1.28.1``). A release that stops calling it
@@ -2825,8 +2886,12 @@ class _RawStringMetadata(FuncMetadata):
     """
 
     raw_string_keys: frozenset[str] = frozenset()
+    accepted_keys: frozenset[str]
+    advertised_names: tuple[str, ...]
 
     def pre_parse_json(self, data: dict[str, Any]) -> dict[str, Any]:
+        data = {key: value for key, value in data.items()
+                if key in self.accepted_keys or key not in STALE_SCHEMA_ARGUMENTS}
         held = {key: value for key, value in data.items() if key in self.raw_string_keys}
         rest = {key: value for key, value in data.items() if key not in held}
         parsed = super().pre_parse_json(rest)
@@ -2834,10 +2899,101 @@ class _RawStringMetadata(FuncMetadata):
         return parsed
 
 
+#: The longest argument name a refusal repeats back, in characters. **Twice the longest
+#: parameter name of any registered tool** — ``expected_unicode_escapes``, 24 characters,
+#: measured 2026-12-07 over the 38 tools ``build_mcp`` registers — so a misspelling of any
+#: real name, even a long one, is shown. A name is a key
+#: of the arguments object, which is input like any other: without a ceiling a key of
+#: 300,000 characters would travel back whole in the answer and into the log line (the
+#: same ground as ``ref`` in #3626). Past it the name is **counted, not cut**
+#: (``parameters_not_shown``): a cut name is a different name. A test derives the longest
+#: registered name and fails when it outgrows half of this.
+MAX_ECHOED_NAME_CHARS = 48
+#: How many argument names one refusal repeats back. **Twice the most parameters any
+#: registered tool takes** — ``codekeeper_get_file``, 12, measured with the number above —
+#: so a client that misspelled every parameter of the widest tool sees every name. The
+#: rest are counted, the same way and for the same reason; the same test holds this one
+#: to the registered tools.
+MAX_ECHOED_NAMES = 24
+#: The shape of a name a refusal repeats back: an identifier, ASCII only — the shape of
+#: every registered parameter name. Anything else (a space, a newline, a quote, a letter
+#: outside ASCII) is not a misspelled parameter, and is counted like a name too long.
+_ECHOABLE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+#: How close a name must be to one in ``allowed`` to be offered as ``did_you_mean`` —
+#: ``difflib.SequenceMatcher.ratio``, 0 to 1. **Measured, 2026-12-07:** the misspellings
+#: an agent makes sit at 0.78 and above (``secton`` → ``section`` 0.92, ``file_nmae`` →
+#: ``file_name`` 0.89, ``linse`` → ``lines`` 0.80, ``expected_sha256`` →
+#: ``expected_content_sha256`` 0.79), and the neighbours that are not what was meant sit
+#: below 0.75: ``outline`` sent to ``codekeeper_get_file`` is 0.67 from ``lines``, where
+#: the map it meant is ``toc``. difflib's own default, 0.6, would offer that one. A
+#: missing suggestion costs nothing — ``allowed`` is always there; a wrong one sends the
+#: agent to the wrong parameter.
+_SUGGESTION_CUTOFF = 0.75
+_UNKNOWN_PARAMETER_HINT = (
+    "This tool does not take the arguments named in parameters, so the call was refused "
+    "before the tool ran: nothing was read or written, and an argument meant as a check "
+    "(an expected hash or count, say) checked nothing. Send the call again with names "
+    "from allowed only."
+)
+
+
+def _echoable(key: Any) -> bool:
+    """Whether a refusal may repeat this argument name back: a short identifier.
+
+    The type first (U3): the arguments of a ``tools/call`` are a JSON object, so every
+    key is a string there, but :meth:`AdminAwareFastMCP.call_tool` is also called
+    directly. The length before the pattern, so a long key is never scanned.
+    """
+    return (isinstance(key, str) and len(key) <= MAX_ECHOED_NAME_CHARS
+            and _ECHOABLE_NAME.fullmatch(key) is not None)
+
+
+def _unknown_parameter_refusal(
+    name: str, unknown: list[Any], allowed: tuple[str, ...]
+) -> dict[str, Any]:
+    """The ``unknown_parameter`` refusal for a call to ``name`` carrying ``unknown`` (#3484).
+
+    **Names only, never a value** — a value can be a file's content; and a name only in
+    the bounded shape (:func:`_echoable`, :data:`MAX_ECHOED_NAMES`), the rest counted in
+    ``parameters_not_shown``, which is present only when it is not zero. ``did_you_mean``
+    maps a shown name to the closest one in ``allowed`` when one is close enough
+    (:data:`_SUGGESTION_CUTOFF`), and is present only when some name has one. difflib
+    runs on shown names only, so its work is bounded by the same two ceilings.
+
+    Logs one INFO line with the fixed marker ``unknown_parameter_refused``, the tool and
+    the shown names — the same bounded names, never a value. The refusal is decided
+    above the PostHog wrapper, so PostHog never sees it, and this line is how anyone
+    learns after a deploy that a real client is being refused — say, for a name an old
+    tool list still sends, which then belongs in ``STALE_SCHEMA_ARGUMENTS``. Its volume
+    is held by the rate limit: every refusal is charged first, except in the batch
+    branch, which only the admin reaches.
+    """
+    shown = [key for key in unknown if _echoable(key)][:MAX_ECHOED_NAMES]
+    not_shown = len(unknown) - len(shown)
+    refusal: dict[str, Any] = {
+        "ok": False, "error": handlers.UNKNOWN_PARAMETER, "parameters": shown,
+    }
+    suggestions = {}
+    for key in shown:
+        close = difflib.get_close_matches(key, allowed, n=1, cutoff=_SUGGESTION_CUTOFF)
+        if close:
+            suggestions[key] = close[0]
+    if suggestions:
+        refusal["did_you_mean"] = suggestions
+    if not_shown:
+        refusal["parameters_not_shown"] = not_shown
+    refusal["allowed"] = list(allowed)
+    refusal["hint"] = _UNKNOWN_PARAMETER_HINT
+    logger.info("unknown_parameter_refused: %s names=[%s] not_shown=%d",
+                name, ", ".join(shown), not_shown)
+    return refusal
+
+
 class AdminAwareFastMCP(FastMCP):
     """FastMCP that hides the admin-only tools from non-admin tools/list, keeps
-    every tool body off the event loop, and hands a string argument to the tool
-    as it was sent (#3471).
+    every tool body off the event loop, hands a string argument to the tool
+    as it was sent (#3471), and refuses an argument the tool does not take
+    instead of dropping it (#3484).
 
     The SDK's tools/list is static (one ToolManager), but the auth context IS
     available inside the handler, so we filter per request. Fail-closed: any
@@ -2883,6 +3039,12 @@ class AdminAwareFastMCP(FastMCP):
         here, and a duplicate name, which the SDK answers by keeping the tool
         it already has, adds nothing to process. See
         :meth:`_keep_string_arguments_raw`.
+
+        **The same swap fixes the names the tool takes** (#3484): what validation
+        reads, against which :meth:`call_tool` refuses a stray argument, and what the
+        tool's schema advertises, which that refusal names. Built once, here, from
+        the argument model the SDK just built — not derived again on every call, and
+        not a list typed beside the tool.
         """
         serialize = _declares_write(_annotations_of(args, kwargs))
         known = {tool.name for tool in self._tool_manager.list_tools()}
@@ -2923,11 +3085,17 @@ class AdminAwareFastMCP(FastMCP):
     def _keep_string_arguments_raw(self, tool: Tool) -> None:
         """Swap the tool's argument metadata for one that skips the pre-parse on strings.
 
-        Two refusals, both a ``TypeError`` at registration — the same answer
-        :func:`_offload_to_thread` gives an async write tool, because both are
+        The new metadata also carries the names the tool takes (:class:`_RawStringMetadata`,
+        #3484) — read off the same argument model, in the same pass.
+
+        Three refusals, all a ``TypeError`` at registration — the same answer
+        :func:`_offload_to_thread` gives an async write tool, because each is
         a server that would otherwise start and quietly do the wrong thing:
 
         * a parameter :func:`_keeps_raw_string` does not decide;
+        * a field or model whose accepted name :func:`_accepted_names` does not
+          decide — the refusal of a stray argument would otherwise rest on a
+          guess about which names validation reads;
         * metadata that is not exactly ``FuncMetadata``. The swap copies that
           class's fields into :class:`_RawStringMetadata`; a subclass the SDK
           started using would lose its own behaviour in the copy, with nothing
@@ -2959,9 +3127,20 @@ class AdminAwareFastMCP(FastMCP):
                 "JSON text is then still parsed), or extend _keeps_raw_string "
                 "with a test that decides this shape (#3471)."
             )
+        accepted, undecided = _accepted_names(metadata.arg_model)
+        if undecided:
+            self.remove_tool(tool.name)
+            raise TypeError(
+                f"{tool.name!r}: cannot tell which argument name validation reads for "
+                f"{'; '.join(undecided)}. A stray argument is refused against those "
+                "names, so they are not guessed: give the parameter one plain name, or "
+                "extend _accepted_names with a test that decides this shape (#3484)."
+            )
         tool.fn_metadata = _RawStringMetadata(
             **{name: getattr(metadata, name) for name in FuncMetadata.model_fields},
             raw_string_keys=keys,
+            accepted_keys=accepted,
+            advertised_names=tuple(tool.parameters.get("properties") or ()),
         )
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:  # type: ignore[override]
@@ -2989,14 +3168,26 @@ class AdminAwareFastMCP(FastMCP):
           and before the wait for a read thread, and handed to the body through
           :data:`read_batch.ENTERED_AT` — the batch deadline is measured from
           it, because the client's clock started then too.
-        * **The empty list and the item cap are refused before the weighing**,
-          so a request that could never pass hears why (``missing_items``,
-          ``too_many_items``) instead of ``rate_limited`` with a wait that would
-          not help. Only for an admin: anyone else is charged one call and
-          refused by the body's ``require_admin``, without learning the cap of a
-          tool they cannot see.
+        * **The empty list, the item cap and a top-level argument the tool does
+          not take are refused before the weighing**, so a request that could
+          never pass hears why (``missing_items``, ``too_many_items``,
+          ``unknown_parameter`` — the last checked first: the names of a call
+          before the value of one of them) instead of ``rate_limited`` with a
+          wait that would not help. Only for an admin: anyone else is
+          charged one call and refused by the body's ``require_admin``, without
+          learning the cap or the parameters of a tool they cannot see.
         * **The weight is all or nothing** (``RateLimiter.check_rate_limit``): a
           batch that does not fit whole is refused before any of it is read.
+
+        **An argument the tool does not take is refused here, before the body runs**
+        (#3484, :meth:`_refuse_unknown_arguments`) — after the limiter, so a refusal
+        costs a unit like any call and an identity over its budget cannot probe for
+        free; for the batch, in its branch before the weighing, as the list above
+        says. This is the seam that knows the tool, the argument names
+        and the caller, it runs no thread, no write queue and no database read, and
+        it is **above** the PostHog wrapper on ``ToolManager.call_tool``: a refused call
+        is not captured there, so it carries no ``ck_read_mode`` of a read that never
+        happened.
 
         No units come back for items the batch did not read (``unread``). That
         case is rare — the review round that created the tool fits well inside
@@ -3024,6 +3215,9 @@ class AdminAwareFastMCP(FastMCP):
         user_id = self._caller_identity()
         weight = 1
         if entered_at is not None and user_id is not None and is_admin_user(user_id):
+            refused = self._refuse_unknown_arguments(name, arguments, user_id)
+            if refused is not None:
+                return refused
             items = arguments.get("items") if isinstance(arguments, dict) else None
             refusal = read_batch.refuse_items(items, cap=self.batch_item_cap())
             if refusal is not None:
@@ -3033,6 +3227,12 @@ class AdminAwareFastMCP(FastMCP):
             refusal = await self._tool_rate_limiter.admit(user_id, weight=weight)
             if refusal is not None:
                 return _refusal_result(refusal)
+        if entered_at is None:
+            # The batch is screened in its branch above — or, for anyone who is not
+            # the admin, left to the body's ``require_admin``, as every admin tool is.
+            refused = self._refuse_unknown_arguments(name, arguments, user_id)
+            if refused is not None:
+                return refused
         with answer_fit.recording() as fits:
             with answer_fit.attempt() as body:
                 if entered_at is None:
@@ -3050,6 +3250,55 @@ class AdminAwareFastMCP(FastMCP):
         if fits:
             _log_fits(name, arguments, fits)
         return sent
+
+    def _refuse_unknown_arguments(
+        self, name: str, arguments: Any, user_id: int | None
+    ) -> CallToolResult | None:
+        """The ``unknown_parameter`` refusal for an argument the tool does not take, else ``None``.
+
+        Before #3484 such an argument was dropped by validation without a word, and the
+        tool ran as if it had not been sent, answering ``ok: true``: ``secton`` ran
+        ``codekeeper_docs_get_section`` as a map, ``outline=true`` sent to
+        ``codekeeper_get_file`` read the range or the whole file, and a misspelled
+        check (``expected_content_sha256``, ``expected_unicode_escapes``) wrote without
+        checking. A refusal and not a warning beside the answer, and on every tool,
+        because a write tool that ran and then said "this argument was not read" had
+        already written. And a tool answer of our own, not ``extra="forbid"``: a
+        validation error leaves as an exception, its message reaches PostHog as
+        ``$mcp_error_message``, and it carries the head and the tail of the rejected
+        value — a ``content`` under a misspelled name would have shipped a piece of
+        the content.
+
+        A key is unknown when it is neither in the tool's ``accepted_keys`` nor in
+        ``STALE_SCHEMA_ARGUMENTS`` (``analytics.py``), the names a client holding an
+        older tool list still sends. Left alone, each answered as before:
+
+        * **a name that is not registered** — the SDK answers it, and PostHog's virtual
+          ``get_more_tools``, whose real argument is ``context``, keeps working;
+        * **an admin tool, for a caller who is not the admin** (or for no caller — a
+          call outside a request): the body's ``require_admin`` answers ``admin_only``,
+          and ``allowed`` would list the parameters of a tool ``tools/list`` hides from
+          them;
+        * **a tool registered past** :meth:`add_tool`, which carries the SDK's metadata
+          and not :class:`_RawStringMetadata`. That is a static state, not a failure:
+          such a tool also parses its strings as JSON and runs its body on the loop,
+          and ``test_every_registered_tool_carries_the_string_preserving_metadata``
+          is what keeps there being none;
+        * **arguments that are not an object** — the SDK's validation answers them.
+        """
+        tool = self._tool_manager.get_tool(name)
+        if tool is None or not isinstance(arguments, dict):
+            return None
+        if name in _ADMIN_TOOLS and not (user_id is not None and is_admin_user(user_id)):
+            return None
+        metadata = tool.fn_metadata
+        if not isinstance(metadata, _RawStringMetadata):
+            return None
+        unknown = [key for key in arguments
+                   if key not in metadata.accepted_keys and key not in STALE_SCHEMA_ARGUMENTS]
+        if not unknown:
+            return None
+        return _refusal_result(_unknown_parameter_refusal(name, unknown, metadata.advertised_names))
 
     def _within_declared_size(self, name: str, result: Any) -> Any:
         """The last-resort net: a tool never sends more than it declared in ``tools/list``.

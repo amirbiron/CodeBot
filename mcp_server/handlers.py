@@ -97,6 +97,13 @@ StrictLines = Annotated[list[StrictInt], Field(strict=True)]
 # הסכימה ומגיע עם משהו שאינו ``bool``. מי שמוסיף דגל חדש — ``bool`` רגיל, והנימוק
 # כאן ובמוסכמות ב-Handoff ("הערך שהכלי מקבל אינו תמיד הערך שנשלח").
 
+# קריאה שנושאת ארגומנט ששמו אינו פרמטר של הכלי — מסורבת לפני שגוף הכלי רץ (#3484,
+# ``AdminAwareFastMCP.call_tool`` ב-``server.py``). **אותה מילה שראוט ההורדה עונה**
+# על פרמטר שאינו שלו (``mcp_server/downloads.py``, שמייבא אותה מכאן), עם ``allowed``
+# בשניהם: סוכן שפגש אותה במקום אחד מזהה אותה בשני. ומאותה הכרעה של
+# ``CONTEXT_LINES_WITHOUT_QUERY`` שלמטה: פרמטר שהתקבל ונזרק הוא שתיקה.
+UNKNOWN_PARAMETER = "unknown_parameter"
+
 # קודי השגיאה של קריאת טווח. אותם קודים בדיוק בשני הכלים.
 LINE_RANGE_INVALID = "invalid_line_range"
 LINE_RANGE_OUT_OF_BOUNDS = "range_out_of_bounds"

@@ -259,12 +259,14 @@ _ALLOWED_CUSTOM_PROPERTIES: dict[str, frozenset[str]] = {
 #: אותה מוסכמה שכבר קיימת בין ``outline.py`` ל-``backend.py``.
 
 #: **איזה פרמטר קריאה שייך לאיזה כלי, ובאיזה סדר התווית נבחרת.** השאלה אינה "מה
-#: נשלח" אלא "מה הכלי הזה בכלל מקבל": הקולבק מקבל את מילון הארגומנטים **הגולמי**,
-#: לפני ש-pydantic מסלק ממנו מפתחות שאינם בסכימה של הכלי, ולכן מפתח של הכלי האחר
-#: מגיע לכאן ונקרא. ``outline`` קיים רק ב-``codekeeper_get_repo_file``, ו-``toc``,
-#: ``section`` ו-``query`` רק ב-``codekeeper_get_file``, ובלי השיוך הזה קריאה שנושאת
-#: מפתח תועה נספרת בעמודה הלא נכונה — בלי שגיאה, ובלי שמישהו יראה את זה. שתי
-#: העמודות האחרות יוצאות חסרות באותה מידה, וזה בדיוק המדד שהעמודה נבנתה כדי לספק.
+#: נשלח" אלא "מה הכלי הזה בכלל מקבל". ``outline`` קיים רק ב-``codekeeper_get_repo_file``,
+#: ו-``toc``, ``section`` ו-``query`` רק ב-``codekeeper_get_file``. **מפתח תועה של הכלי
+#: האחר כבר אינו מגיע לכאן מכלי רשום** (#3484): ``AdminAwareFastMCP.call_tool`` מסרב לקריאה
+#: כזו (``unknown_parameter``) מעל העטיפה של PostHog, ולכן היא אינה נלכדת בכלל. עד אז
+#: הקולבק קיבל את המילון הגולמי, לפני ש-pydantic סילק ממנו את המפתח, וקריאה כזו הייתה
+#: נספרת בעמודה הלא נכונה בלי השיוך הזה. **השיוך נשאר**, כי הוא קובע את הסדר (למטה), וכי
+#: קריאה שה-``call_tool`` הזה אינו בודק — כלי שנרשם בלי ``add_tool``, או כלי אדמין שנקרא
+#: בידי מי שאינו אדמין — עוד מגיעה לכאן כמו שנשלחה.
 #:
 #: **והסדר של ``codekeeper_get_file`` אינו כתוב כאן — הוא ``FILE_READ_MODES`` של
 #: ``handlers``**, אותו מבנה שממנו הכלי גוזר את הזוגות שהוא דוחה (#3472, SUGG-005).
@@ -360,6 +362,35 @@ def _mode_requested(mode: ReadMode, arguments: dict[str, Any]) -> bool:
 #: עותק שני שנסחף בשקט (``prose-restates-code-fact``).
 MISSING_CAPABILITY_TOOL_NAME = "get_more_tools"
 
+#: **ארגומנטים שכל כלי רשום מקבל וזורק, למרות שאינם בסכימה של אף כלי** (#3484).
+#:
+#: ``AdminAwareFastMCP.call_tool`` (``server.py``) מסרב לקריאה שנושאת ארגומנט ששמו אינו
+#: פרמטר של הכלי — ``unknown_parameter``, לפני שהגוף רץ. השמות כאן הם החריג היחיד, וכל
+#: אחד מהם כאן כי **לקוח אמיתי שולח אותו**: הוא היה פעם בסכימה שהשרת פרסם, ולקוח
+#: מחזיק את רשימת הכלים שקיבל לאורך כל הסשן (נמדד מהאפליקציה, 19.11.2026: רענון של
+#: הרשימה באמצע שיחה לא שינה מה היא שולחת). שם כזה מתקבל בכל כלי רשום, עם PostHog
+#: דלוק וכבוי, ונזרק לפני הוולידציה (``_RawStringMetadata.pre_parse_json``) — הוא אינו
+#: מגיע לגוף.
+#:
+#: **הרשימה כאן, ליד** ``context=False`` **ו-**``enable_conversation_id=False``
+#: **שב-**:func:`instrument_mcp_server`, כי שני השמות האלה נולדים שם: ``posthog.mcp``
+#: מוסיף אותם לסכימה של כל כלי כשהאופציה שלהם דלוקה. מי שמשנה אופציה כזו רואה את
+#: הרשימה.
+#:
+#: * ``context`` — פרמטר חובה בסכימה של כל כלי עד שהאופציה ``context`` כובתה
+#:   (whats-new, 2026-11-15; מוזג ב-#3715). לקוח שמחזיק את הרשימה ההיא ממשיך
+#:   לשלוח אותו, ושני טסטים מקבעים שהקריאה שלו לא נדחית —
+#:   ``test_a_real_instrumented_tool_call_reaches_posthog_with_no_content`` ו-
+#:   ``test_with_posthog_on_every_string_still_arrives_as_sent``.
+#:
+#: ``conversation_id`` **אינו כאן, בהחלטה.** ``enable_conversation_id`` לא הודלק מעולם,
+#: ולכן השם לא הופיע באף סכימה שהשרת פרסם ואין לקוח ששולח אותו. מי שמדליק את
+#: האופציה מוסיף אותו כאן, עם התאריך.
+#:
+#: ופרמטר של כלי ששמו זהה לשם כאן הוא פרמטר של הכלי, ומגיע אליו כרגיל — החריג חל רק
+#: על כלי שאינו מצהיר עליו.
+STALE_SCHEMA_ARGUMENTS = frozenset({"context"})
+
 _TOOL_CALL_METHOD = "tools/call"
 _MCP_PROPERTY_PREFIX = "$mcp_"
 _EXCEPTION_LIST_KEY = "$exception_list"
@@ -447,10 +478,13 @@ def read_mode_properties(
     :data:`_TOOL_READ_MODE_PARAMS`. Two things follow. ``codekeeper_search_code``
     — a different tool with a ``query`` parameter of its own — stays out of this
     column entirely, because it is not in the map. And a call that carries the
-    *other* file tool's parameter is counted by what it really did: this callback
-    reads the raw arguments dictionary, before pydantic drops keys the tool does
-    not declare, so ``codekeeper_get_repo_file`` with a stray ``query`` reaches
-    here carrying a parameter that tool never had.
+    *other* file tool's parameter is counted by what it really did. Since #3484
+    such a call to a registered tool does not reach here at all:
+    ``AdminAwareFastMCP.call_tool`` refuses it as ``unknown_parameter`` above the
+    PostHog wrapper, so it is never captured. The rule stays for what that check
+    leaves alone — an admin tool called by someone who is not the admin, a tool
+    registered past ``add_tool`` — because this callback reads the raw arguments
+    dictionary, before pydantic drops keys the tool does not declare.
 
     Never raises. ``resolve_event_properties`` in the SDK would swallow an
     exception here anyway, but analytics must not depend on someone else's
@@ -698,7 +732,9 @@ def instrument_mcp_server(server: Any) -> bool:
     ``test_a_real_instrumented_tool_call_reaches_posthog_with_no_content``
     (``tests/test_mcp_analytics_privacy.py``) pins both halves: no ``context``
     in the advertised schema, and no ``$mcp_intent`` on a tool call even when a
-    client still sends one.
+    client still sends one. Such a client is not refused for it either: the name
+    is on :data:`STALE_SCHEMA_ARGUMENTS`, which every registered tool accepts and
+    drops (#3484).
 
     What turning it off costs: ``$mcp_intent`` now exists only on
     ``$mcp_missing_capability``. The SDK sets it there from ``get_more_tools``'s

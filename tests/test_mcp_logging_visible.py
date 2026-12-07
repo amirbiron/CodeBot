@@ -229,6 +229,38 @@ def test_a_fitted_answer_is_logged_from_the_worker_thread_by_argument_names_only
     assert "S3CR3T-VALUE" not in output and "1-2" not in line, line
 
 
+_REFUSE_A_STRAY_ARGUMENT = """
+async def refusal_probe():
+    mcp = AdminAwareFastMCP("probe")
+
+    def reader(ctx: Context, section: str = "") -> dict:
+        return {}
+
+    mcp.add_tool(reader, name="probe_read", annotations={"readOnlyHint": True})
+    await mcp.call_tool("probe_read", {"secton": "S3CR3T-VALUE"})
+
+
+asyncio.run(refusal_probe())
+print("REFUSAL-PROBE-DONE", flush=True)
+"""
+
+
+def test_a_refused_stray_argument_is_logged_by_name_only():
+    """#3484: הסירוב של ארגומנט שאינו פרמטר של הכלי נרשם בשורת INFO אחת — בתהליך עצמו.
+
+    הסירוב מוכרע מעל העטיפה של PostHog, ולכן אינו נראה שם, והשורה היא הדרך היחידה לדעת
+    אחרי פריסה שלקוח אמיתי מסורב. שורה שעוברת ב-``caplog`` ולא מודפסת בשירות אינה שורה,
+    ולכן היא נבדקת כאן ולא שם. היא נושאת את הסמן, הכלי והשם — ולא את הערך (K13).
+    """
+    wide = "import os\nos.environ['COLUMNS'] = '1000'\n"
+    output = _run(_PRELUDE.format(repo=REPO), wide, _BUILD_AND_WRITE, _REFUSE_A_STRAY_ARGUMENT)
+    assert "REFUSAL-PROBE-DONE" in output, output
+    lines = [line for line in output.splitlines() if "unknown_parameter_refused" in line]
+    assert len(lines) == 1, output
+    assert "unknown_parameter_refused: probe_read names=[secton] not_shown=0" in lines[0], lines[0]
+    assert "S3CR3T-VALUE" not in output
+
+
 def test_a_line_emitted_before_logging_is_configured_is_lost():
     """The control: the trap that produced the original bug, reproduced.
 
