@@ -87,6 +87,7 @@ from .auth import (
     require_write,
 )
 from .client_identity import connected_client_name
+from .redaction import redact_secrets
 from .downloads import DOWNLOAD_PATH, agent_download_route
 from .primer import agent_primer_route
 from .public_url import public_base_for
@@ -2938,14 +2939,22 @@ _UNKNOWN_PARAMETER_HINT = (
 
 
 def _echoable(key: Any) -> bool:
-    """Whether a refusal may repeat this argument name back: a short identifier.
+    """Whether a refusal may repeat this argument name back: a short identifier, not a secret.
 
     The type first (U3): the arguments of a ``tools/call`` are a JSON object, so every
     key is a string there, but :meth:`AdminAwareFastMCP.call_tool` is also called
     directly. The length before the pattern, so a long key is never scanned.
+
+    **And not shaped like a credential** (K13): an AWS key, a ``ghp_`` or ``ckmcp_``
+    token is an identifier of fewer than :data:`MAX_ECHOED_NAME_CHARS` characters, so
+    the shape alone would put one sent as a key into the log line. The test is the one
+    pattern list the server already redacts with (:func:`~mcp_server.redaction.redact_secrets`,
+    shared with the primer and the PostHog gate) — a name it would change is counted,
+    not shown, and not redacted into ``***REDACTED***``, which is not a name.
     """
     return (isinstance(key, str) and len(key) <= MAX_ECHOED_NAME_CHARS
-            and _ECHOABLE_NAME.fullmatch(key) is not None)
+            and _ECHOABLE_NAME.fullmatch(key) is not None
+            and redact_secrets(key) == key)
 
 
 def _unknown_parameter_refusal(

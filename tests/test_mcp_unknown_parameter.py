@@ -515,6 +515,28 @@ async def test_a_huge_or_odd_key_is_counted_and_never_echoed(monkeypatch, caplog
     assert not [r for r in caplog.records if "answer_size_net" in r.getMessage()]
 
 
+async def test_a_name_shaped_like_a_credential_is_counted_and_never_echoed(monkeypatch, caplog):
+    """טוקן שנשלח כשם של מפתח — בצורת מזהה וקצר מהתקרה — אינו בסירוב ואינו בלוג (K13).
+
+    הצורה לבדה הייתה מעבירה אותו: ``ghp_`` ועשרים תווים, או מפתח AWS, הם מזהה של פחות
+    מ-``MAX_ECHOED_NAME_CHARS`` תווים. הבדיקה היא רשימת הדפוסים שהשרת כבר מסנן בה
+    (``redact_secrets``), והשם נספר ב-``parameters_not_shown``. הטוקנים מורכבים כאן
+    בזמן הריצה, כדי שאף טוקן בצורה אמיתית לא יישב כליטרל בריפו.
+    """
+    refusals = _refusal_log(caplog)
+    mcp = _build(monkeypatch)
+    tokens = ["gh" + "p_" + "x" * 20, "AK" + "IA" + "Q" * 16]
+    assert all(len(token) <= srv.MAX_ECHOED_NAME_CHARS for token in tokens)
+
+    text = _text(await mcp.call_tool("codekeeper_get_file", {"file_name": "a.md", "secton": 1,
+                                                             **dict.fromkeys(tokens, 1)}))
+
+    out = json.loads(text)
+    assert out["parameters"] == ["secton"] and out["parameters_not_shown"] == len(tokens)
+    assert not any(token in text or token in caplog.text for token in tokens)
+    assert refusals() == [f"unknown_parameter_refused: codekeeper_get_file names=[secton] not_shown={len(tokens)}"]
+
+
 async def test_past_the_name_ceiling_names_are_counted(monkeypatch):
     """יותר שמות מ-``MAX_ECHOED_NAMES`` ← הראשונים לפי סדר השליחה, והשאר נספרים."""
     mcp = _build(monkeypatch)
