@@ -431,16 +431,26 @@ def _reset_sticky_notes_index_state_between_tests(_reset_cache_manager_state_bet
 
 @pytest.fixture(autouse=True)
 def _reset_sticky_notes_rate_limits_between_tests() -> None:
-    """מרוקן את מגבלת הקצב של ראוטי הפתקים לפני כל טסט (``reset_rate_limits_for_tests``).
+    """מרוקן את מגבלת הקצב של ראוטי הפתקים לפני כל טסט ואחריו (``reset_rate_limits_for_tests``).
 
     המגבלה חיה בזיכרון התהליך, ולכן בקשות של טסט אחד נספרות במגבלה של הבאים אחריו באותו תהליך —
     גם בקובץ אחר, וגם כשהקובץ לבדו עובר. הנימוק המלא, והתקלה שהביאה לכאן, ליד הפונקציה. **רק מודול
     שכבר יובא**, מאותה סיבה כמו בפיקסצ'ר שמעל: ייבוא לצורך האיפוס היה מושך את Flask לכל טסט בריפו.
+
+    **גם אחרי, ולא רק לפני — כמו בפיקסצ'ר שמעל.** האיפוס שלפני הטסט רץ אחרי ההקמה של פיקסצ'רים
+    ברמת המודול והסשן, ולכן הקמה כזו בין קבצים — וכך גם הסיום שלהם, אחרי הטסט האחרון — הייתה רואה את
+    הבקשות של הטסט הקודם. האיפוס שאחרי סוגר את זה. הוא **אינו** מגן על פיקסצ'רים ברמת הטסט שמסיימים
+    אחרי הטסט: הם מסתיימים לפני הפיקסצ'ר הזה (סדר הפוך להקמה), ולכן רואים את מה שהטסט שלהם השאיר.
     """
-    mod = sys.modules.get("webapp.sticky_notes_api")
-    if mod is not None:
-        mod.reset_rate_limits_for_tests()
+
+    def _reset() -> None:
+        mod = sys.modules.get("webapp.sticky_notes_api")
+        if mod is not None:
+            mod.reset_rate_limits_for_tests()
+
+    _reset()
     yield
+    _reset()
 
 
 @pytest.fixture(autouse=True)
