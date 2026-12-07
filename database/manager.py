@@ -9,6 +9,8 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Protoco
 
 from bson import ObjectId
 
+from file_versions import SEMANTIC_LATEST_VERSION_SORT_BY
+
 try:
     from pymongo import MongoClient, IndexModel, ASCENDING, DESCENDING, TEXT
     from pymongo import monitoring as _pymongo_monitoring
@@ -562,8 +564,9 @@ async def is_latest_active_snippet(
     היסטוריות. בלי הבדיקה הזו כל גרסה הייתה עוברת chunking ו-embedding מלאים
     (קריאות רשת בתשלום), רק כדי שהצינור בחיפוש יזרוק אותה בשלב מאוחר.
 
-    סדר ההשוואה זהה לזה שבצינור החיפוש ובג'וב הניקוי: ``version`` יורד, ואז
-    ``updated_at``, ואז ``_id``. שלושת המקומות חייבים להסכים.
+    סדר ההשוואה הוא ``file_versions.SEMANTIC_LATEST_VERSION_SORT_BY`` — אותו קבוע
+    שצינור החיפוש וג'וב הניקוי קוראים, כי כולם מכריעים על אותם צ'אנקים (רשימת
+    הקוראים — ב-docstring של הקבוע).
 
     בספק — מחזירה ``True``. עדיף לעבד קובץ מיותר מאשר לדלג על קובץ אמיתי.
     """
@@ -582,7 +585,7 @@ async def is_latest_active_snippet(
             doc = files_collection.find_one(
                 {"user_id": user_id, "file_name": file_name, "is_active": True},
                 {"_id": 1},
-                sort=[("version", -1), ("updated_at", -1), ("_id", -1)],
+                sort=list(SEMANTIC_LATEST_VERSION_SORT_BY.items()),
             )
         except Exception:
             return True

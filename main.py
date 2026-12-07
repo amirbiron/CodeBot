@@ -6773,8 +6773,9 @@ async def setup_bot_data(application: Application) -> None:  # noqa: D401
                         )
 
                         summary = await asyncio.to_thread(cleanup_orphan_snippet_chunks)
-                        # ``cleanup_orphan_snippet_chunks`` אינה זורקת: היא מדווחת
-                        # כשל בערך ההחזרה. בלי הבדיקה הזו כל ריצה הייתה נרשמת
+                        # ``cleanup_orphan_snippet_chunks`` מדווחת כשל מסד בערך
+                        # ההחזרה (``ok``/``reason``) ולא בחריגה — ערוצי הכשל
+                        # ב-docstring שלה. בלי הבדיקה הזו כל ריצה הייתה נרשמת
                         # כהצלחה, גם כשה-DB לא היה זמין בכלל.
                         if not summary.get("ok"):
                             raise RuntimeError(

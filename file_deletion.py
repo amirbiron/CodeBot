@@ -35,6 +35,7 @@ from datetime import datetime, timedelta, timezone
 from types import MappingProxyType
 from typing import Any, Iterable, List, Mapping, Sequence, Tuple
 
+from file_versions import SEMANTIC_LATEST_VERSION_SORT_BY
 from ttl_index import is_ttl_index
 
 __all__ = [
@@ -487,9 +488,10 @@ def _trashed_ids_for_names(
     ``update_many`` המסמכים כבר אינם ``is_active: False``. הם נדרשים כדי
     שניקוי הצ'אנקים והסימון לאינדוקס מחדש יקבלו את כל הגרסאות ולא אחת.
 
-    **ממוינים, והראשון הוא הגרסה האחרונה.** הסדר הוא של
-    ``database.manager.is_latest_active_snippet`` — הבעלים של "מי הגרסה
-    האחרונה", ושם גם ה-worker מכריע אם לעבד מסמך. ``restore_files_by_names``
+    **ממוינים, והראשון הוא הגרסה האחרונה.** הסדר הוא
+    ``file_versions.SEMANTIC_LATEST_VERSION_SORT_BY`` — זה שלפיו
+    ``database.manager.is_latest_active_snippet`` מכריע אם ה-worker יעבד
+    מסמך. ``restore_files_by_names``
     מבטיח לקורא שהמזהה הראשון הוא זה שכדאי לסמן; בלי המיון זה היה המסמך
     הראשון בסדר הטבעי — בדרך כלל הגרסה **הישנה**, שה-worker מסיים באפס
     צ'אנקים, והקובץ המשוחזר לא היה חוזר לחיפוש הסמנטי לעולם.
@@ -499,7 +501,7 @@ def _trashed_ids_for_names(
         for doc in collection.find(
             {"user_id": user_id, "file_name": {"$in": list(names)}, "is_active": False},
             {"_id": 1},
-            sort=[("version", -1), ("updated_at", -1), ("_id", -1)],
+            sort=list(SEMANTIC_LATEST_VERSION_SORT_BY.items()),
         )
     ]
 

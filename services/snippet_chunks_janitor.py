@@ -18,13 +18,37 @@
 
 הגדרת "יתום" זהה לכלל שהחיפוש אוכף (``search_engine._build_hybrid_search_pipeline``):
 צ'אנק שייך לקובץ רק אם הקובץ קיים, פעיל, **והוא הגרסה האחרונה** של
-``(user_id, file_name)`` לפי ``version`` יורד ואז ``updated_at`` ואז ``_id``.
+``(user_id, file_name)`` לפי ``file_versions.SEMANTIC_LATEST_VERSION_SORT_BY`` —
+אותו קבוע שהחיפוש קורא, כך ששתי ההגדרות אינן יכולות להיסחף.
+
+מה עוצר מחיקה של הכול
+---------------------
+הג'וב מוחק עותק (צ'אנקים) לפי מה שהמקור (``code_snippets``) כבר לא מכיר, ולכן
+קריאה של המקור שלא מתארת את העולם הנכון היא בדיוק מה שמוחק צ'אנקים חיים
+(``amir-bug-patterns`` ``bugbot-rules/one-way-sync-orphans.md``). ההגנות:
+
+- **קריאה שנכשלה** בכל שלב שלפני המחיקה עוצרת את הריצה בלי למחוק כלום.
+- **כל הקריאות מה-primary, במפורש** (``ReadPreference.PRIMARY``, כמו
+  ``Repository.find_version_by_id``): ``readPreference`` בכתובת החיבור היה יכול
+  להפנות אותן למשני שמפגר, שבו גרסה שנשמרה זה עתה עדיין חסרה.
+- **חפיפה:** כשיש צ'אנקים ואף אחד מהקבצים שהם מצביעים עליהם לא נמצא, הקריאה
+  כנראה הגיעה למסד או לאוסף הלא נכונים — לא מוחקים כלום, והריצה מסומנת כשל.
+- **קובץ פעיל שהשאילתה של הגרסה האחרונה לא החזירה** אינו נמחק, אלא נספר
+  (``quarantined_latest_missing``). היעדרו מהתשובה אינו ראיה שהצ'אנקים שלו
+  יתומים.
+- **מה שנמחק נספר לפי קריאה חוזרת,** ולא לפי מה שהמחיקה החזירה. אצווה שנכשלה,
+  או שנשארו בה צ'אנקים, נספרת ונרשמת, והמעבר ממשיך לשאר האצוות.
 """
 
 from __future__ import annotations
 
 import logging
 from typing import Any, Dict, Iterable, List, Tuple
+
+from pymongo import ReadPreference
+from pymongo.errors import PyMongoError
+
+from file_versions import SEMANTIC_LATEST_VERSION_SORT_BY
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +78,15 @@ def _get_collection(raw_db, name: str):
         return getattr(raw_db, name, None)
 
 
+def _from_primary(collection):
+    """האוסף, עם קריאות מה-primary במפורש (``Collection.with_options``, pymongo 4.15.3).
+
+    בלי עטיפה ב-``try``: אוסף שאין לו ``with_options`` הוא באג או דמה חסרה, והוא
+    צריך ליפול — לא להפוך בשקט לקריאה בלי ההגנה (``RECURRING-PATTERNS.md`` R10).
+    """
+    return collection.with_options(read_preference=ReadPreference.PRIMARY)
+
+
 def _batched(items: List[Any], size: int) -> Iterable[List[Any]]:
     for start in range(0, len(items), size):
         yield items[start:start + size]
@@ -77,6 +110,88 @@ def _is_object_id(value: Any) -> bool:
     return isinstance(value, ObjectId)
 
 
+def _latest_version_pipeline(user_id: Any, file_names: List[str]) -> List[Dict[str, Any]]:
+    """הצינור שבוחר, לכל קובץ של **משתמש אחד**, את המזהה של הגרסה הפעילה האחרונה.
+
+    השלבים, וסדרם אינו קוסמטי:
+
+    1. ``$match`` — שוויון על ``user_id`` ועל ``is_active``, ו-``$in`` על השמות. זו
+       התחילית של ``idx_snippets_latest_version`` (``user_id, is_active, file_name,
+       version↓``), ולכן הקריאה היא ``IXSCAN`` ולא סריקת אוסף.
+    2. ``$project`` **צמוד ל-** ``$match``, היטלת הכללה: רק שם הקובץ, המשתמש ושדות
+       המיון ממשיכים (ו-``_id``, שנכלל תמיד). גוף הקוד אינו נכנס לקיבוץ
+       (``amir-bug-patterns`` ``BY-STACK/mongodb.md`` דפוס 5).
+    3. ``$group`` עם המצבר ``$top``: לכל קובץ נשמר בזיכרון מזהה אחד, הראשון לפי
+       ``SEMANTIC_LATEST_VERSION_SORT_BY`` (https://www.mongodb.com/docs/manual/reference/operator/aggregation/top/).
+
+    **``$top`` ולא ``$sort`` ואחריו ``$first`` — וזו הייתה התקלה.** הצינור הקודם
+    מיין לפני הקיבוץ את כל הגרסאות הפעילות של עד 500 קבצים, עם גוף הקוד, ו-
+    ``$in`` על רשימת המשתמשים שלף גם קבצים של משתמשים אחרים באותו שם. אף אינדקס
+    אינו נותן את הסדר הזה (``updated_at`` ו-``_id`` אינם בו), ולכן כל תוכנית
+    מועמדת דרשה מיון חוסם על המסמכים המלאים. ב-Atlas Flex התקרה למיון כזה היא
+    32MB, ו-``allowDiskUse`` אינו נתמך שם
+    (https://www.mongodb.com/docs/atlas/reference/flex-limitations/): ב-7.12.2026 הריצה
+    נפלה בשגיאה 292 (``QueryExceededMemoryLimitNoDiskUseAllowed``, "error while
+    multiplanner was selecting best plan"), ולא ניקתה כלום. שוחזר
+    מקומית באותו יום מול MongoDB 8.0.16 עם האינדקסים של הפרודקשן ותקרת מיון מוקטנת:
+    הצינור הקודם נפל באותה שגיאה, וזה רץ בלי שלב ``SORT`` ב-``explain``. ``$top``
+    בוחר אותה גרסה ש-``find_one`` עם ``sort=`` של אותו קבוע בוחר — כלומר זו של
+    ``database.manager.is_latest_active_snippet`` — גם כש-``version`` או
+    ``updated_at`` חסרים או ``None``. שלושתם — התקציב, התוכנית וההסכמה — מקובעים
+    ב-``tests/test_snippet_chunks_janitor_mongo.py``.
+
+    אותה צורה כבר רצה ב-``note_threads.comment_search_pipeline`` וב-
+    ``Repository._iter_latest_by_name``. בלי ``allowDiskUse``: הקיבוץ מחזיק לכל היותר
+    רשומה קטנה אחת לכל שם במנה, ו-Flex מתעלם מהדגל ממילא.
+    """
+    keep: Dict[str, int] = {"user_id": 1, "file_name": 1}
+    keep.update({field: 1 for field in SEMANTIC_LATEST_VERSION_SORT_BY if field != "_id"})
+    return [
+        {"$match": {
+            "user_id": user_id,
+            "is_active": True,
+            "file_name": {"$in": list(file_names)},
+        }},
+        {"$project": keep},
+        {"$group": {
+            "_id": {"user_id": "$user_id", "file_name": "$file_name"},
+            "latest": {"$top": {
+                "sortBy": dict(SEMANTIC_LATEST_VERSION_SORT_BY),
+                "output": "$_id",
+            }},
+        }},
+    ]
+
+
+def _latest_versions(
+    files: Any,
+    wanted: Iterable[Tuple[Any, str]],
+    batch_size: int,
+) -> Dict[Tuple[Any, str], Any]:
+    """``(user_id, file_name)`` ← המזהה של הגרסה הפעילה האחרונה, לכל זוג ב-``wanted``.
+
+    **שאילתה לכל משתמש, ולא לכל קובץ:** השמות של כל משתמש נשלחים במנות של
+    ``batch_size``, ולכן מספר השאילתות הוא סכום המנות של המשתמשים שיש להם צ'אנקים.
+    פיצול לפי משתמש הוא מה שהופך את ``user_id`` לשוויון בצינור
+    (:func:`_latest_version_pipeline`).
+
+    ערוץ הכשל: ``PyMongoError`` עולה, גם באמצע איטרציה על התוצאות — הקורא עוצר
+    ולא ממשיך עם מפה חלקית. זוג שהשאילתה לא החזירה פשוט אינו במפה, והקורא
+    מחליט מה לעשות בו.
+    """
+    names_by_user: Dict[Any, set] = {}
+    for user_id, file_name in wanted:
+        names_by_user.setdefault(user_id, set()).add(file_name)
+
+    latest: Dict[Tuple[Any, str], Any] = {}
+    for user_id, names in names_by_user.items():
+        for batch in _batched(sorted(names), batch_size):
+            for row in files.aggregate(_latest_version_pipeline(user_id, batch)):
+                key = (row or {}).get("_id") or {}
+                latest[(key.get("user_id"), str(key.get("file_name")))] = row.get("latest")
+    return latest
+
+
 def cleanup_orphan_snippet_chunks(
     *,
     batch_size: int = DEFAULT_BATCH_SIZE,
@@ -86,9 +201,16 @@ def cleanup_orphan_snippet_chunks(
 
     Returns:
         dict עם ``chunk_groups`` (כמה זוגות ``userId+snippetId`` נבדקו),
-        ``orphan_snippets``, ``deleted_chunks``, ``skipped_non_objectid``,
-        ו-``ok`` שמסמן אם הריצה הושלמה. ``ok=False`` פירושו שהריצה נעצרה
-        מוקדם (אין DB / שגיאה) — ולא שאין מה לנקות.
+        ``orphan_snippets``, ``deleted_chunks`` (לפי ספירה לפני המחיקה ואחריה),
+        ``skipped_non_objectid``, ``ownership_mismatch``,
+        ``quarantined_no_file_name``, ``quarantined_latest_missing``,
+        ``delete_failed_batches``, ``undeleted_chunks``, ו-``ok`` שמסמן אם הריצה
+        הושלמה. ``ok=False`` פירושו שהריצה נעצרה מוקדם או שהמחיקה לא הושלמה, עם
+        הסיבה ב-``reason`` — ולא שאין מה לנקות.
+
+    ערוצי הכשל: כשל של המסד (``PyMongoError``) בשלב הגרסה האחרונה ובמחיקה, וכל
+    כשל בשלבי הקיבוץ והשליפה, מדווחים ב-``ok=False``. חריגה אחרת בשלבים האלה היא
+    באג, והיא עולה.
     """
     summary: Dict[str, Any] = {
         "ok": False,
@@ -98,6 +220,9 @@ def cleanup_orphan_snippet_chunks(
         "skipped_non_objectid": 0,
         "ownership_mismatch": 0,
         "quarantined_no_file_name": 0,
+        "quarantined_latest_missing": 0,
+        "delete_failed_batches": 0,
+        "undeleted_chunks": 0,
         "dry_run": bool(dry_run),
     }
 
@@ -111,6 +236,8 @@ def cleanup_orphan_snippet_chunks(
     if chunks is None or files is None:
         summary["reason"] = "missing_collection"
         return summary
+    chunks = _from_primary(chunks)
+    files = _from_primary(files)
 
     # --- 1. אילו (userId, snippetId) מיוצגים בכלל בצ'אנקים ------------------
     group_pipeline = [
@@ -170,8 +297,25 @@ def cleanup_orphan_snippet_chunks(
         summary["reason"] = "lookup_failed"
         return summary
 
+    # חפיפה: יש צ'אנקים, ואף אחד מהקבצים שלהם לא נמצא. זה לא "הכול יתום" — זו
+    # קריאה שכנראה לא מתארת את העותק הזה (מסד או אוסף אחר). לא מוחקים כלום, וכל
+    # ריצה כזו נכשלת ברעש, גם במחיר שבמקרה הנדיר שבו כל הקבצים באמת נעלמו
+    # הצ'אנקים יישארו.
+    if not existing:
+        logger.warning(
+            "snippet_chunks janitor: none of the %s chunk groups points at an existing snippet; nothing deleted",
+            len(pairs),
+        )
+        emit_event(
+            "snippet_chunks_cleanup_error",
+            severity="warn",
+            stage="overlap",
+            chunk_groups=len(pairs),
+        )
+        summary["reason"] = "no_overlap"
+        return summary
+
     # --- 3. מי הגרסה הפעילה האחרונה לכל (user_id, file_name) ---------------
-    # אותו סדר בדיוק שהצינור בחיפוש משתמש בו, כדי ששתי ההגדרות לא ייסחפו.
     wanted: List[Tuple[Any, str]] = []
     for doc in existing.values():
         if not bool(doc.get("is_active", False)):
@@ -183,32 +327,9 @@ def cleanup_orphan_snippet_chunks(
 
     latest: Dict[Tuple[Any, str], Any] = {}
     if wanted:
-        user_ids = list({u for u, _f in wanted})
-        file_names = list({f for _u, f in wanted})
         try:
-            for batch in _batched(file_names, batch_size):
-                rows = files.aggregate([
-                    {"$match": {
-                        "is_active": True,
-                        "user_id": {"$in": user_ids},
-                        "file_name": {"$in": batch},
-                    }},
-                    {"$sort": {
-                        "user_id": 1,
-                        "file_name": 1,
-                        "version": -1,
-                        "updated_at": -1,
-                        "_id": -1,
-                    }},
-                    {"$group": {
-                        "_id": {"user_id": "$user_id", "file_name": "$file_name"},
-                        "latest": {"$first": "$_id"},
-                    }},
-                ])
-                for row in rows:
-                    key = (row or {}).get("_id") or {}
-                    latest[(key.get("user_id"), str(key.get("file_name")))] = row.get("latest")
-        except Exception as exc:
+            latest = _latest_versions(files, wanted, batch_size)
+        except PyMongoError as exc:
             logger.warning("snippet_chunks janitor: latest-version scan failed: %s", exc)
             emit_event(
                 "snippet_chunks_cleanup_error", severity="warn", stage="latest", error=str(exc)
@@ -247,11 +368,25 @@ def cleanup_orphan_snippet_chunks(
             summary["quarantined_no_file_name"] += 1
         else:
             key = (doc.get("user_id"), str(doc.get("file_name")))
-            keep = latest.get(key) == snippet_id
+            if key not in latest:
+                # המסמך היה פעיל בשלב 2, והשאילתה של שלב 3 לא החזירה אף גרסה
+                # פעילה בשמו. זה יכול להיות קובץ שנזרק לסל בין השלבים — ואז הוא
+                # יתנקה בריצה הבאה — וזה יכול להיות קריאה שלא תיארה אותו (שם
+                # שנשמר בטיפוס אחר, באג בפיצול). היעדר המפתח אינו ראיה, ולכן
+                # שומרים ומדווחים, כמו ברשומה בלי שם.
+                keep = True
+                summary["quarantined_latest_missing"] += 1
+            else:
+                keep = latest[key] == snippet_id
         if not keep:
             orphans_by_user.setdefault(user_id, []).append(snippet_id)
 
     summary["orphan_snippets"] = sum(len(v) for v in orphans_by_user.values())
+    if summary["quarantined_latest_missing"]:
+        logger.warning(
+            "snippet_chunks janitor: %s active snippets were missing from the latest-version scan and were kept",
+            summary["quarantined_latest_missing"],
+        )
     if not orphans_by_user or dry_run:
         summary["ok"] = True
         return summary
@@ -259,12 +394,19 @@ def cleanup_orphan_snippet_chunks(
     # --- 5. מחיקה --------------------------------------------------------
     # תמיד עם ``userId`` וגם ``snippetId``: זה מה שהאינדקס
     # ``snippet_chunks_user_snippet_idx`` משרת, וזה גם מונע מחיקה חוצת-משתמשים.
+    #
+    # מה שנמחק נספר לפי המצב: ספירה לפני המחיקה ואחריה, על אותו מסנן, ולא לפי
+    # ``deleted_count`` שהמחיקה החזירה (``CRITICAL-PATTERNS.md`` K11). אצווה
+    # שנכשלה, או שנשארו בה צ'אנקים, נספרת ונרשמת, והמעבר ממשיך לשאר האצוות.
     deleted = 0
     for user_id, ids in orphans_by_user.items():
         for batch in _batched(ids, batch_size):
+            query = {"userId": user_id, "snippetId": {"$in": batch}}
             try:
-                result = chunks.delete_many({"userId": user_id, "snippetId": {"$in": batch}})
-            except Exception as exc:
+                before = chunks.count_documents(query)
+                chunks.delete_many(query)
+                after = chunks.count_documents(query)
+            except PyMongoError as exc:
                 logger.warning("snippet_chunks janitor: delete failed: %s", exc)
                 emit_event(
                     "snippet_chunks_cleanup_error",
@@ -272,12 +414,26 @@ def cleanup_orphan_snippet_chunks(
                     stage="delete",
                     error=str(exc),
                 )
-                summary["deleted_chunks"] = deleted
-                summary["reason"] = "delete_failed"
-                return summary
-            deleted += int(getattr(result, "deleted_count", 0) or 0)
+                summary["delete_failed_batches"] += 1
+                continue
+            deleted += max(0, before - after)
+            if after:
+                logger.warning(
+                    "snippet_chunks janitor: %s orphan chunks were still there after the delete", after
+                )
+                emit_event(
+                    "snippet_chunks_cleanup_error",
+                    severity="warn",
+                    stage="delete_verify",
+                    remaining=after,
+                )
+                summary["delete_failed_batches"] += 1
+                summary["undeleted_chunks"] += after
 
     summary["deleted_chunks"] = deleted
+    if summary["delete_failed_batches"]:
+        summary["reason"] = "delete_failed"
+        return summary
     summary["ok"] = True
 
     emit_event(
@@ -288,6 +444,7 @@ def cleanup_orphan_snippet_chunks(
         skipped_non_objectid=summary["skipped_non_objectid"],
         ownership_mismatch=summary["ownership_mismatch"],
         quarantined_no_file_name=summary["quarantined_no_file_name"],
+        quarantined_latest_missing=summary["quarantined_latest_missing"],
     )
     if summary["skipped_non_objectid"]:
         # לא מוחקים אותם, אבל גם לא בולעים: מישהו צריך להסתכל.
