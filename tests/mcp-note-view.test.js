@@ -953,7 +953,7 @@ function openEditorAt(host, index, fresh = editNote()) {
 }
 
 function savedAnswer(content, sha = SHA2) {
-  return toolAnswer({ ok: true, note: { ...editNote().note, content, content_sha256: sha }, content_changed: false });
+  return toolAnswer({ ok: true, note: { ...editNote().note, content, content_sha256: sha }, stored_as_sent: true });
 }
 
 console.log('\nעריכה — מתי מוצעת');

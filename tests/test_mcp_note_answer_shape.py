@@ -178,7 +178,7 @@ def server(monkeypatch, store):
 
 
 async def test_a_write_answer_carries_the_hash_and_the_place_but_not_the_body(server):
-    """הגוף אינו חוזר בתשובת כתיבה של כלי שהמודל רואה — ``content_sha256`` ו-``content_changed``
+    """הגוף אינו חוזר בתשובת כתיבה של כלי שהמודל רואה — ``content_sha256`` ו-``stored_as_sent``
     כבר אומרים אם מה שנשמר הוא מה שנשלח, והגוף נקרא בחזרה ב-``codekeeper_get_note``. התשובה עדיין
     אומרת איפה הפתק יושב: הלוח, הריפו והנתיב, או השורה בקובץ. כל כתיבה נבדקת מיד אחריה, מול האוסף
     ומול קריאה חוזרת."""
@@ -190,7 +190,7 @@ async def test_a_write_answer_carries_the_hash_and_the_place_but_not_the_body(se
     async def check(tool: str, arguments: dict, body: str, place: dict) -> None:
         res = await server.ok(tool, **arguments)
         note = res["note"]
-        assert res["content_changed"] is False and ObjectId.is_valid(note["id"]), (tool, res)
+        assert res["stored_as_sent"] is True and ObjectId.is_valid(note["id"]), (tool, res)
         assert note["content_sha256"] == _sha(body), (tool, res)
         assert {key: note.get(key) for key in place} == place, (tool, note)
         assert "content" not in note, (tool, note)
@@ -228,7 +228,7 @@ class _RewritingNotes(_NotesColl):
 
 
 async def test_a_body_stored_differently_comes_back_as_a_diff_and_not_as_the_body(server, store):
-    """גם כשמה שנשמר שונה ממה שנשלח הגוף אינו חוזר: ``content_changed: true`` ו-``content_diff``
+    """גם כשמה שנשמר שונה ממה שנשלח הגוף אינו חוזר: ``stored_as_sent: false`` ו-``content_diff``
     אומרים איפה, וה-hash הוא של מה שנשמר. כך נשאר חוזה אחד לקבצים ולפתקים (``_content_verdict``)."""
     board = await server.board()
     store.raw.c["sticky_notes"] = _RewritingNotes()
@@ -237,7 +237,7 @@ async def test_a_body_stored_differently_comes_back_as_a_diff_and_not_as_the_bod
     updated = await server.ok("codekeeper_update_note", note_id=created["note"]["id"], content="xyz")
 
     for res, stored in ((created, "ABC"), (updated, "XYZ")):
-        assert res["content_changed"] is True and res["content_diff"]["line"] == 1, res
+        assert res["stored_as_sent"] is False and res["content_diff"]["line"] == 1, res
         assert res["note"]["content_sha256"] == _sha(stored) and res["note"]["board_id"] == board
         assert "content" not in res["note"], res
 
@@ -258,7 +258,7 @@ async def test_the_view_save_answer_carries_what_the_page_reads(server):
     assert (note["id"], note["content"], note["content_sha256"], note["title"]) == (
         note_id, "אחרי", _sha("אחרי"), "שם"), saved
     assert note["color"] == "#ffeddb" and "color_id" not in note, note
-    assert saved["content_changed"] is False
+    assert saved["stored_as_sent"] is True
 
 
 async def test_show_note_paints_by_a_hex_colour_and_get_note_names_the_palette_colour(server):
@@ -278,7 +278,7 @@ async def test_show_note_paints_by_a_hex_colour_and_get_note_names_the_palette_c
 
 
 async def test_a_write_that_leaves_the_body_carries_the_hash_and_the_field_it_wrote(server):
-    """צבע, מזעור, שורה: אין גוף שהכלי התכוון לשמור, ולכן אין ``content_changed`` — רק ה-hash, ומה
+    """צבע, מזעור, שורה: אין גוף שהכלי התכוון לשמור, ולכן אין ``stored_as_sent`` — רק ה-hash, ומה
     שהקריאה כתבה. מצב ממשק (``is_minimized``) חוזר כאן כי הקריאה כתבה אותו."""
     board = await server.board()
     note_id = (await server.ok("codekeeper_create_board_note", board_id=board, content="גוף"))["note"]["id"]
@@ -288,27 +288,36 @@ async def test_a_write_that_leaves_the_body_carries_the_hash_and_the_field_it_wr
 
     for res in (colour, minimized):
         assert res["note"]["content_sha256"] == _sha("גוף") and res["note"]["board_id"] == board
-        assert "content_changed" not in res and "content" not in res["note"], res
+        assert "stored_as_sent" not in res and "content" not in res["note"], res
     assert colour["note"]["color_id"] == "pink_light" and "is_minimized" not in colour["note"]
     assert minimized["note"]["is_minimized"] is True
 
 
-async def test_a_create_whose_read_back_fails_has_only_the_id_and_a_null_verdict(server, monkeypatch):
-    """הכתיבה קרתה, ולכן ``ok: true``; ``note`` נושא רק ``id`` ו-``content_changed`` הוא ``null`` — כמו
-    היום. ``ok: false`` היה שולח את הסוכן ליצור פתק שני."""
+@pytest.mark.parametrize("tool", ["codekeeper_create_board_note", "codekeeper_create_note",
+                                  "codekeeper_create_repo_note"])
+async def test_a_create_whose_read_back_fails_has_only_the_id_and_a_null_verdict(server, monkeypatch, tool):
+    """הכתיבה קרתה, ולכן ``ok: true``; ``note`` נושא רק ``id`` ו-``stored_as_sent`` הוא ``null``.
+    ``ok: false`` היה שולח את הסוכן ליצור פתק שני. בשלושת כלי היצירה — ורק ביצירה: בעדכון המסמך חוזר
+    מהכתיבה עצמה, ואין קריאה חוזרת שיכולה להיכשל."""
     from pymongo.errors import AutoReconnect
 
     board = await server.board()
+    await server.ok("codekeeper_save_file", file_name="a.md", code="# a\nb\n")
+    arguments = {
+        "codekeeper_create_board_note": {"board_id": board},
+        "codekeeper_create_note": {"file_name": "a.md", "line": 1},
+        "codekeeper_create_repo_note": {"repo_name": "repo", "repo_path": "a.py"},
+    }[tool]
     coll = server.notes()
 
     def failing_find_one(q=None, *a, **k):
         raise AutoReconnect("the primary went away")
 
     monkeypatch.setattr(coll, "with_options", lambda **kw: SimpleNamespace(find_one=failing_find_one))
-    res = await server.call("codekeeper_create_board_note", board_id=board, content="גוף")
+    res = await server.call(tool, content="גוף", **arguments)
 
     (doc,) = coll.docs
-    assert res == {"ok": True, "note": {"id": str(doc["_id"])}, "content_changed": None}
+    assert res == {"ok": True, "note": {"id": str(doc["_id"])}, "stored_as_sent": None}
 
 
 # == 2. שדות שאין להם משמעות לסוכן =================================================

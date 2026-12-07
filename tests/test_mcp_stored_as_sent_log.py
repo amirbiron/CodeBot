@@ -81,9 +81,9 @@ changed = backend.save_file(5, file_name=FILE_NAME, code=sent, programming_langu
                             description="lose-rlm", tool="codekeeper_edit_file")
 unread = backend.save_file(5, file_name=FILE_NAME, code=sent, programming_language="markdown",
                            description="read-back-fails", tool="codekeeper_append_file")
-assert equal["content_changed"] is False, equal
-assert changed["content_changed"] is True, changed
-assert unread["content_changed"] is None, unread
+assert equal["stored_as_sent"] is True, equal
+assert changed["stored_as_sent"] is False, changed
+assert unread["stored_as_sent"] is None, unread
 print("PROBE-DONE", flush=True)
 """
 
@@ -127,7 +127,7 @@ class _Manager:
 
 res = ProductionBackend(db_manager=_Manager()).save_file(
     5, file_name="k13.md", code="x\\n", programming_language="markdown", tool="codekeeper_save_file")
-assert res["content_changed"] is None, res
+assert res["stored_as_sent"] is None, res
 print("PROBE-DONE", flush=True)
 """
 

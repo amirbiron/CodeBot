@@ -138,7 +138,7 @@ def test_create_board_note_stores_exactly_what_was_sent(mcp, store, case):
     sent = CASES[case]
     res = _call(mcp, "codekeeper_create_board_note", board_id=_board(mcp), content=sent)
 
-    assert res.get("ok") is True and res["content_changed"] is False, res
+    assert res.get("ok") is True and res["stored_as_sent"] is True, res
     assert _stored(store, res["note"]["id"]) == sent
     # תשובת הכתיבה אינה נושאת את הגוף (``backend._note_write_answer``): ה-hash הוא מה שמאמת
     # אותה, והגוף עצמו נקרא בחזרה מהכלי שקורא פתק.
@@ -155,7 +155,7 @@ def test_update_note_stores_exactly_what_was_sent_and_get_note_returns_it(mcp, s
 
     res = _call(mcp, "codekeeper_update_note", note_id=note_id, content=sent)
 
-    assert res.get("ok") is True and res["content_changed"] is False, res
+    assert res.get("ok") is True and res["stored_as_sent"] is True, res
     assert _stored(store, note_id) == sent
     read = _call(mcp, "codekeeper_get_note", note_id=note_id)
     assert read["note"]["content"] == sent
@@ -173,7 +173,7 @@ def test_note_str_replace_writes_new_string_as_sent_and_leaves_the_rest(mcp, sto
 
     res = _call(mcp, "codekeeper_note_str_replace", note_id=note_id, old_string="MARK", new_string=sent)
 
-    assert res.get("ok") is True and res["content_changed"] is False, res
+    assert res.get("ok") is True and res["stored_as_sent"] is True, res
     assert _stored(store, note_id) == untouched + "\n" + sent
     assert res["note"]["content_sha256"] == _sha(untouched + "\n" + sent)
 
@@ -337,7 +337,7 @@ def test_the_comment_tool_checks_its_body_in_comment_body_error(monkeypatch, adm
 # השער של escape של יוניקוד בכלי הפתקים — ``expected_unicode_escapes`` (#3692)
 #
 # לכלי הפתקים אין מסלול קובץ, ולכן השער הוא ההגנה היחידה שלהם — והמקרה שפתח את כל הנושא
-# היה פתק: ``codekeeper_note_str_replace`` שמר תו בלתי-נראה עם ``content_changed: false``.
+# היה פתק: ``codekeeper_note_str_replace`` שמר תו בלתי-נראה, והתשובה אמרה שנשמר בדיוק מה שהגיע.
 # כאן: מה שנשמר, דרך ``call_tool`` מעל ``ProductionBackend`` והדמה. מה שמשותף לשמונת כלי
 # הכתיבה (התיאור, סירוב שאינו נוגע ב-backend, ערך פגום) — ב-``tests/test_mcp_multi_edit.py``.
 # ---------------------------------------------------------------------------
@@ -404,7 +404,7 @@ def test_a_note_write_whose_escape_arrived_as_its_character_is_refused_and_write
     """escape אחד הוצהר, והכלי קיבל את התו: ``unicode_escapes_mismatch``, ושום דבר לא נכתב.
 
     ביצירה — לא נוצר פתק; בעדכון — הגוף לא השתנה, ואין גרסה בהיסטוריה. בלי השער אותה קריאה
-    נשמרת עם ``content_changed: false`` — הכלי שמר בדיוק מה שהגיע (המקרה שפתח את הנושא).
+    נשמרת עם ``stored_as_sent: true`` — הכלי שמר בדיוק מה שהגיע (המקרה שפתח את הנושא).
 
     **המוטציות שחייבות להפיל אותו — ביטול הספירה בכלי אחד, והבדיקה אחרי הכתיבה:** בשתיהן
     הפתק נכתב.
@@ -427,7 +427,7 @@ def test_a_note_write_whose_escapes_arrived_as_text_passes_and_saves_the_text(ad
 
     res = _call(admin_mcp, tool, **arguments(text), expected_unicode_escapes=2)
 
-    assert res.get("ok") is True and res["content_changed"] is False, res
+    assert res.get("ok") is True and res["stored_as_sent"] is True, res
     assert _stored(store, stored_in(res)) == text
     assert res["note"]["content_sha256"] == _sha(text)
 

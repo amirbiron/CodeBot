@@ -994,8 +994,8 @@ def _load_upload(
     ולכן אין מצב שבו שניהם ``None`` או ששניהם קיימים.
 
     **השלמות נבדקת כאן, ברגע שהטקסט חוזר מהאחסון — לפני כל החלטה שנשענת עליו.**
-    ``content_changed`` משווה את הטקסט שנשלף למה שנכתב, ולכן אינו רואה טקסט שהשתבש
-    באחסון הזמני: שניהם כבר משובשים. כאן ה-hash של מה שנשלף מושווה לזה שחושב
+    ``stored_as_sent`` משווה את הטקסט שנשלף למה שנכתב, ולכן נשאר ``true`` גם על טקסט
+    שהשתבש באחסון הזמני: שניהם כבר משובשים. כאן ה-hash של מה שנשלף מושווה לזה שחושב
     כשההעלאה הגיעה (:func:`_upload_integrity_problem`). הבדיקה הייתה קודם רק לפני
     המחיקה, אחרי השערים של הכלי, ושם טקסט משובש קיבל מהם תשובה על טקסט שלא נשלח
     (``code_too_large`` על אורך שאינו של ההעלאה, ``file_exists``, ``conflict``),
@@ -1103,7 +1103,7 @@ def _over_the_description_ceiling(refusal: dict[str, int]) -> str:
 def _description_not_saved(refusal: dict[str, int]) -> dict[str, Any]:
     """מה ש-``codekeeper_save_file`` מוסיף כשהתיאור ארוך מהתקרה: הקובץ נשמר, התיאור לא.
 
-    **סימון ולא סירוב**, באותה תבנית של ``content_changed``: הכתיבה קרתה, ו-``ok:
+    **סימון ולא סירוב**, באותה תבנית של ``stored_as_sent``: הכתיבה קרתה, ו-``ok:
     false`` היה שולח את הסוכן לשלוח שוב את כל התוכן — עד ``MAX_CODE_SIZE`` תווים —
     בגלל מטא-דאטה, ולהתנגש ב-``file_exists`` על הקובץ שכבר נשמר. ולכן גם ההפניה היא
     לכלי שמעדכן תיאור בלבד, ולא לשמירה חוזרת.
@@ -1129,13 +1129,13 @@ def _saved_description(res: dict[str, Any], sent: str) -> dict[str, Any]:
 
     **קרא את המצב, אל תהדהד את הבקשה** (K11 ב-``amir-bug-patterns``): ה-backend קרא
     את המסמך שנכתב לפי ה-``_id`` שה-insert החזיר, ו-``file.description`` הוא מה
-    שנשמר בפועל. ``content_changed: null`` הוא הסימן שהקריאה החוזרת לא הצליחה
-    (``ProductionBackend.save_file``) — ואז גם על התיאור אין מה לומר, ו-``null``
-    כאן הוא אותו "לא ידוע", ולא ``true`` שנגזר מהבקשה. ``false`` כאן — בלי שדות
-    התקרה — פירושו שמה שנקרא חזרה אינו מה שנשלח: עדכון תיאור מקביל שנחת בין
+    שנשמר בפועל. ``stored_as_sent: null`` (:data:`STORED_AS_SENT`) הוא הסימן שהקריאה
+    החוזרת לא הצליחה (``ProductionBackend.save_file``) — ואז גם על התיאור אין מה לומר,
+    ו-``null`` כאן הוא אותו "לא ידוע", ולא ``true`` שנגזר מהבקשה. ``false`` כאן — בלי
+    שדות התקרה — פירושו שמה שנקרא חזרה אינו מה שנשלח: עדכון תיאור מקביל שנחת בין
     הכתיבה לקריאה, או שכבה בדרך שמשנה אותו; ``file.description`` אומר מה כן נשמר.
     """
-    if res.get("content_changed") is None:
+    if res.get(STORED_AS_SENT) is None:
         return {"description_saved": None}
     stored = (res.get("file") or {}).get("description")
     return {"description_saved": stored == sent}
@@ -1394,7 +1394,7 @@ def _resave_edited(
     the resulting body.
 
     ``new_code`` הוא מה שהכלי **מתכוון** לשמור, וה-backend משווה אליו את מה שנשמר
-    בפועל (``content_changed``). ``tool`` הוא שם הכלי בשורת הלוג כשהשניים שונים.
+    בפועל (``stored_as_sent``). ``tool`` הוא שם הכלי בשורת הלוג כשהשניים שונים.
 
     ``consume`` — שער החד-פעמיות של ``upload_id`` (:func:`_consume_upload`): רץ
     אחרי בדיקת התקרה ולפני השמירה, כך שהעלאה שהתוצאה שלה גדולה מדי אינה נשרפת.
@@ -1428,9 +1428,43 @@ def _resave_edited(
     return res
 
 
-#: מה שתשובת השמירה אומרת על **מה שנשמר**, ועובר כמות שהוא לתשובה של כל כלי
-#: עריכה, לצד ``file`` (שנושא את ``content_sha256``).
-_SAVE_VERIFICATION_FIELDS = ("content_changed", "content_diff")
+#: שם השדה בתשובת כתיבה שאומר אם **מה שנשמר זהה למה שהכלי התכוון לשמור**: ``true`` — זהה;
+#: ``false`` — שונה, ולצידו ``content_diff``; ``null`` — הקריאה החוזרת נכשלה. את ``true`` ו-``false``
+#: מכריע ``backend._content_verdict``, ואת ``null`` כותבים שני הקוראים שאין להם מסמך שנקרא חזרה
+#: (``ProductionBackend.save_file`` ו-``ProductionBackend._created_note_answer``). השדה מופיע רק
+#: כשהקריאה כתבה גוף.
+#:
+#: **עד דצמבר 2026 השם היה ``content_changed``, בקוטביות הפוכה** — ``false`` היה התוצאה הטובה
+#: (``docs/whats-new/2026-12.rst``). השם ההוא נקרא באופן טבעי כ"האם התוכן השתנה בעקבות הפעולה", ולפי
+#: הקריאה הזו ``false`` ביצירה של פתק נראה כמו "התוכן לא נכתב": כך קרא אותו סוכן בפועל, והציע לתקן.
+#: סוכן שמבין "לא נכתב" כותב שוב — פתק שני, או ``codekeeper_note_str_replace`` חוזר, שאינו
+#: אידמפוטנטי. השם מגיע צמוד לערך בכל תשובה, והתיאור של הכלי לא, ולכן השם הוא שאומר מה פירוש הערך.
+#:
+#: **השם מבטיח יותר ממה שההשוואה בודקת:** "as sent" הוא מה שהכלי **קיבל** (ובעריכה ובהוספה — מה
+#: שהכלי בנה ממנו), ולא מה שהסוכן שלח. שינוי שקרה בדרך אל הכלי — escape של יוניקוד שהלקוח הפך לתו —
+#: נשאר ``true``. לכן משפט הגבול ``_WRITE_HASH_SCOPE_DOC`` ב-``server.py`` יושב בכל תיאור שנושא את
+#: השם, ותיאורי הפרמטרים שמזכירים את המקרה של ה-escape אומרים שהשדה נשאר ``true`` גם אז.
+#:
+#: **הקבוע הוא המקור היחיד של השם:** ה-backend כותב לפיו, :func:`_save_verification` מעביר לפיו,
+#: ותיאורי הכלים ב-``server.py`` נבנים ממנו. שם שנכתב שוב ביד ברשימה של "העבר אם קיים" לא היה זורק
+#: שגיאה כשהשם משתנה — השדה היה פשוט נעלם מהתשובה.
+STORED_AS_SENT = "stored_as_sent"
+
+#: מה שתשובת השמירה אומרת על **מה שנשמר**, ועובר כמות שהוא לתשובה של כל כלי שבונה את
+#: התשובה שלו ביד ולא מעביר את תשובת ה-backend כמו שהיא — לצד ``file`` או ``note``, שנושאים את
+#: ``content_sha256``.
+_SAVE_VERIFICATION_FIELDS = (STORED_AS_SENT, "content_diff")
+
+
+def _save_verification(res: dict[str, Any]) -> dict[str, Any]:
+    """השדות של :data:`_SAVE_VERIFICATION_FIELDS` שתשובת הכתיבה **נשאה** — ולא יותר.
+
+    העוזר היחיד שמעביר אותם, לכלי הקבצים (:func:`_resaved_answer`) ולכלי הפתקים שבונים את
+    התשובה ביד, כדי שרשימת השמות לא תיכתב שוב בכל כלי. מפתח שתשובת הכתיבה לא החזירה לא
+    מומצא כאן: ``None`` שמופיע בלי שה-backend אמר אותו היה נקרא "לא הצלחנו לאמת", והיעדר
+    השדה אומר שהקריאה לא כתבה גוף.
+    """
+    return {key: res[key] for key in _SAVE_VERIFICATION_FIELDS if key in res}
 
 
 def _resaved_answer(res: dict[str, Any], **fields: Any) -> dict[str, Any]:
@@ -1438,13 +1472,10 @@ def _resaved_answer(res: dict[str, Any], **fields: Any) -> dict[str, Any]:
 
     עוזר אחד לכל הכלים שעוברים ב-:func:`_resave_edited`, כי התשובה שלהם נבנית
     ביד ולא מועברת כמו שהיא: שדה שיתווסף לתשובת השמירה היה מגיע אחרת רק לכלי
-    שמישהו זכר לעדכן. מפתח שתשובת השמירה לא החזירה לא מומצא כאן — ``None``
-    שמופיע בלי שה-backend אמר אותו היה נקרא "לא הצלחנו לאמת".
+    שמישהו זכר לעדכן. מה שהשמירה אימתה עובר ב-:func:`_save_verification`.
     """
     answer: dict[str, Any] = {"ok": True, **fields, "file": res.get("file")}
-    for key in _SAVE_VERIFICATION_FIELDS:
-        if key in res:
-            answer[key] = res[key]
+    answer.update(_save_verification(res))
     return answer
 
 
@@ -1545,7 +1576,7 @@ def _changed_since_read(doc: dict[str, Any], expected: str | None) -> dict[str, 
 # ``old_string``, כדי למצוא אותו בקובץ. יש לקוחות שהופכים אותו לתו לפני שהקריאה יוצאת:
 # נמדד באפליקציית Claude (13–14.11.2026) על כל escape של תו שאינו תו בקרה, ובסשן Claude
 # Code (14.11.2026) לפעמים כן ולפעמים לא, מקריאה לקריאה. ב-``new_string`` הכלי מקבל את
-# התו, שומר את התו, ו-``content_changed`` הוא ``false`` — הוא משווה את מה שהכלי **קיבל**
+# התו, שומר את התו, ו-``stored_as_sent`` הוא ``true`` — הוא משווה את מה שהכלי **קיבל**
 # למה שנשמר. ב-``old_string`` הכלי מחפש את התו במקום את הטקסט: בדרך כלל ``no_match``,
 # אבל כשהתו קיים בקובץ, ההחלפה נעשית במקום הלא נכון, בלי שום סימן. המקום היחיד שיודע
 # מה הגיע הוא השרת, ברגע הקריאה ולפני השמירה: הסוכן מצהיר כמה escapes כאלה יש בשתי
@@ -1576,7 +1607,7 @@ def _changed_since_read(doc: dict[str, Any], expected: str | None) -> dict[str, 
 # #3692 התבנית מצאה את הרצף שמתחיל בלוכסן השני: נמדד מהאפליקציה (19.11.2026), על שם קובץ
 # שאינו קיים, ש-``new_string`` עם שני לוכסנים, ``u`` וארבע ספרות, והצהרה על 1, עבר את השער
 # והגיע ל-``not_found`` — על קובץ קיים היו נשמרים שבעה תווים במקום שישה, עם
-# ``content_changed: false``. וזה העיקוף הטבעי של סוכן שסורב ("אכפיל את הלוכסן"), שתיאור
+# ``stored_as_sent: true``. וזה העיקוף הטבעי של סוכן שסורב ("אכפיל את הלוכסן"), שתיאור
 # ``edits_upload_id`` אף מלמד שבקובץ כותבים שני לוכסנים. הזוגיות היא גם מה שבסכנת המרה:
 # צורה עם שני לוכסנים הגיעה כמו שהיא בכל המדידות; שלושה לוכסנים לא נמדדו, והזוגיות מכריעה
 # (לוכסן כטקסט ואחריו escape). השינוי רק מצמצם פרמטר שכבר פרוס: מה שעבר בטעות מסורב.
@@ -2940,7 +2971,7 @@ def _write_note_body(
     3. ``conflict`` מקבל ``hint`` — הפתק השתנה בין הקריאה לכתיבה.
 
     התשובה היא של ``backend.update_note`` כמו שהיא — ``ok``, ``note`` מהמסמך שהכתיבה השאירה,
-    ``content_changed`` — או הסירוב. ``for_note_view`` — **חובה ובלי ברירת מחדל**, כדי שכל קורא
+    ``stored_as_sent`` — או הסירוב. ``for_note_view`` — **חובה ובלי ברירת מחדל**, כדי שכל קורא
     יחליט: ``True`` רק בשמירה מהתצוגה, שהתשובה שלה חוזרת לדף ונושאת את הגוף
     (``backend._note_write_answer``); ``False`` בכלי שהמודל רואה, שהתשובה שלו בלי הגוף.
     """
@@ -3041,10 +3072,10 @@ def note_str_replace(
     res = _write_note_body(backend, user_id, nid, current_body=body, new_body=new_body, for_note_view=False)
     if not res.get("ok"):
         return res
-    # ``content_changed`` (ו-``content_diff`` כשהוא נדלק) עוברים כמו שה-backend
+    # ``stored_as_sent`` (ו-``content_diff`` כשהוא ``false``) עוברים כמו שה-backend
     # מדד אותם על המסמך שהכתיבה השאירה — ראו ``ProductionBackend.update_note``.
     out = {"ok": True, "replacements": occurrences, "note": res.get("note")}
-    out.update({k: res[k] for k in ("content_changed", "content_diff") if k in res})
+    out.update(_save_verification(res))
     return out
 
 
@@ -3379,7 +3410,7 @@ def save_note_from_view(
     if not res.get("ok"):
         return res
     out: dict[str, Any] = {"ok": True, "note": res.get("note")}
-    out.update({k: res[k] for k in ("content_changed", "content_diff") if k in res})
+    out.update(_save_verification(res))
     return out
 
 

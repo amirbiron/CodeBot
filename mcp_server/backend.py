@@ -30,6 +30,7 @@ from .handlers import (
     NOT_MARKDOWN,
     QUERY_RESULTS_DEFAULT,
     SECTIONS_UNAVAILABLE_HINT,
+    STORED_AS_SENT,
     TOO_LARGE_FOR_SECTIONS,
     apply_line_range,
     count_lines,
@@ -847,7 +848,7 @@ def _unverified_saved_file(inserted_id: Any, *, file_name: str, version: Any) ->
 
     הכתיבה קרתה (יש ``_id``), אבל אין בידינו את מה שנשמר. hash שהיה נבנה כאן
     היה חייב לבוא מהקלט, וזה בדיוק ה-hash שתמיד "תקין" — הכשל שהשדה בא לתפוס.
-    לכן ``content_changed`` הוא ``null`` והשדות הם רק מה שידוע בלי לקרוא: המזהה
+    לכן ``stored_as_sent`` הוא ``null`` והשדות הם רק מה שידוע בלי לקרוא: המזהה
     שה-insert החזיר, השם, ומספר הגרסה ש-``Repository`` קבע וכתב.
 
     נקרא רק מ-:meth:`ProductionBackend.save_file` — וזה נאכף באותו טסט של :func:`_file_meta`.
@@ -946,14 +947,15 @@ def _content_diff(intended: str, stored: str) -> dict[str, Any]:
 
 
 def _content_verdict(intended: str, stored: str, *, op: str, where: str) -> dict[str, Any]:
-    """``content_changed`` של תשובת כתיבה, ו-``content_diff`` כשהגוף שנשמר שונה.
+    """``stored_as_sent`` של תשובת כתיבה, ו-``content_diff`` כשהגוף שנשמר שונה.
 
     **המקום היחיד שמכריע את זה, לקבצים ולפתקים** (``save_file`` ו-
-    :func:`_note_write_answer`), כדי שהחוזה לא ייסחף בין שני סוגי הכתיבה.
+    :func:`_note_write_answer`), כדי שהחוזה לא ייסחף בין שני סוגי הכתיבה. שם השדה
+    הוא ``handlers.STORED_AS_SENT``, ושם גם למה הוא נקרא כך ומה היה שמו עד דצמבר 2026.
 
     ``stored`` הוא הגוף כפי שנקרא מהמסד אחרי הכתיבה, ו-``intended`` הוא מה
-    שהכלי התכוון לשמור. כשהם זהים תו-בתו — ``content_changed: false``. אחרת
-    ``true``, עם :func:`_content_diff` ושורת ``WARNING`` אחת בלי תוכן. בלי
+    שהכלי התכוון לשמור. כשהם זהים תו-בתו — ``stored_as_sent: true``. אחרת
+    ``false``, עם :func:`_content_diff` ושורת ``WARNING`` אחת בלי תוכן. בלי
     השורה אף אחד חוץ מהסוכן לא יודע שהרשת תפסה משהו: PostHog רושם תשובה מגוף
     כלי כהצלחה, ו-``$mcp_response`` נחסם בשער הפרטיות (``mcp_server/analytics.py``).
 
@@ -962,7 +964,7 @@ def _content_verdict(intended: str, stored: str, *, op: str, where: str) -> dict
     כאן: הוא של הקורא, כשאין מסמך שנקרא חזרה.
     """
     if stored == intended:
-        return {"content_changed": False}
+        return {STORED_AS_SENT: True}
     diff = _content_diff(intended, stored)
     # בלי code points ובלי תוכן — רק מספרים ומיקום. השמות הם המפתחות של
     # ``content_diff``, כדי שמי שקורא את הלוג ומי שקורא את התשובה ידברו באותן מילים.
@@ -974,7 +976,7 @@ def _content_verdict(intended: str, stored: str, *, op: str, where: str) -> dict
         diff["intended_bytes"], diff["stored_bytes"],
         diff["intended_total_bytes"], diff["stored_total_bytes"],
     )
-    return {"content_changed": True, "content_diff": diff}
+    return {STORED_AS_SENT: False, "content_diff": diff}
 
 
 def _strip_heavy(value: Any) -> Any:
@@ -1019,7 +1021,7 @@ def _as_note(
     """הצורה המלאה של פתק לתשובת MCP — **ממה שחוזר**, לפי :data:`_NOTE_FIELDS`.
 
     ``body`` — האם ``content`` חוזר. בקריאה כן; בתשובת כתיבה לסוכן לא: הוא שלח את הגוף בעצמו,
-    ו-``content_sha256`` עם ``content_changed`` כבר אומרים אם מה שנשמר הוא מה ששלח.
+    ו-``content_sha256`` עם ``stored_as_sent`` כבר אומרים אם מה שנשמר הוא מה ששלח.
     ``target_inside`` — האם שדות היעד של הלוח והריפו חוזרים בתוך ``note``. ``False`` כשהתשובה
     כבר נושאת את היעד מחוץ לו (``target`` של ``get_note``, ראש הרשימה), ``True`` בתשובת כתיבה,
     שאין בה ``target`` חיצוני. ``color_hex`` — :func:`_note_color_fields`. ``sent`` — שמות
@@ -1110,7 +1112,7 @@ def _note_write_answer(
 
     **אותו חוזה של קבצים** (``save_file``, שמחזיר ``_file_meta`` — מטא-דאטה בלי התוכן): ``note``
     הוא :func:`_as_note_hashed` של המסמך ששמור **בלי הגוף**, עם ``content_sha256`` ושדות היעד,
-    ו-``content_changed`` (ו-``content_diff``) באים מ-:func:`_content_verdict`, אותה פונקציה
+    ו-``stored_as_sent`` (ו-``content_diff``) באים מ-:func:`_content_verdict`, אותה פונקציה
     שקבצים עוברים בה. גם כשמה שנשמר שונה ממה שנשלח הגוף אינו חוזר — ``content_diff`` אומר איפה,
     ו-``codekeeper_get_note`` קורא את הפתק כולו. המצב השלישי, ``null``, נבנה אצל הקורא כשאין
     מסמך שנקרא חזרה. **הגוף עדיין נקרא מהמסד ונבדק** — ממנו ה-hash וההכרעה; רק התשובה קטנה.
@@ -1121,7 +1123,7 @@ def _note_write_answer(
     ``handlers.save_note_from_view`` מדליק אותו — דגל פנימי, לא פרמטר של כלי.
 
     כשהכתיבה **כתבה** גוף והמסמך שחזר ממנה נושא גוף שאינו מחרוזת —
-    ``TypeError``: הכתיבה שלנו שמה שם מחרוזת, ו-``content_changed`` היה מכסה על
+    ``TypeError``: הכתיבה שלנו שמה שם מחרוזת, ו-``stored_as_sent: false`` היה מכסה על
     חוזה שנשבר.
     """
     note = _as_note_hashed(
@@ -1691,13 +1693,13 @@ class ProductionBackend:
         שלושה מצבים, וכולם ``ok: true`` — הכתיבה קרתה, וכשל שהיה גורם לסוכן לנסות
         שוב היה יוצר גרסה כפולה:
 
-        - ``content_changed: false`` — מה שנשמר זהה למה שהכלי התכוון לשמור.
-        - ``content_changed: true`` — עם ``content_diff`` (:func:`_content_diff`) ושורת
+        - ``stored_as_sent: true`` — מה שנשמר זהה למה שהכלי התכוון לשמור.
+        - ``stored_as_sent: false`` — עם ``content_diff`` (:func:`_content_diff`) ושורת
           ``WARNING`` אחת בלי תוכן, שתיהן מ-:func:`_content_verdict`, המקום שמכריע את זה
           גם לפתקים. בלי השורה אף אחד חוץ מהסוכן לא יודע שהרשת תפסה
           משהו: PostHog רושם תשובה מגוף כלי כהצלחה, ו-``$mcp_response`` נחסם בשער
           הפרטיות (``mcp_server/analytics.py``).
-        - ``content_changed: null`` — הקריאה החוזרת נכשלה בשגיאת מסד, או לא מצאה את
+        - ``stored_as_sent: null`` — הקריאה החוזרת נכשלה בשגיאת מסד, או לא מצאה את
           המסמך. ``file`` מינימלי בלי hash (:func:`_unverified_saved_file`) ושורת
           ``WARNING``. חריגה שאינה של המסד היא באג, ועולה הלאה.
           **אין נפילה לחישוב hash מהקלט** — זה ה-hash שתמיד "תקין".
@@ -1742,7 +1744,7 @@ class ProductionBackend:
             # ``with_options`` הייתה אחרת מדווחת ``null`` על כל שמירה, וטסט שבודק
             # רק ``ok`` היה עובר עליה. ``exc_info`` נבדק מול pymongo 4.15.3 — לא
             # סיסמה מכתובת החיבור ולא ערכי הסינון — ומקובע בטסט על הסיסמה ב-
-            # ``tests/test_mcp_content_changed_log.py``.
+            # ``tests/test_mcp_stored_as_sent_log.py``.
             logger.warning(
                 "mcp write %s: could not read back the saved version (_id=%s version=%s)",
                 tool, inserted_id, version, exc_info=True,
@@ -1759,7 +1761,7 @@ class ProductionBackend:
                 "ok": True,
                 "created": created,
                 "file": _unverified_saved_file(inserted_id, file_name=file_name, version=version),
-                "content_changed": None,
+                STORED_AS_SENT: None,
             }
         out = _full(stored)
         answer: dict[str, Any] = {"ok": True, "created": created, "file": _file_meta(out)}
@@ -2337,11 +2339,11 @@ class ProductionBackend:
         ולא את המסמך. זו אותה קריאה חוזרת של ``save_file`` בקבצים: לפי ``_id``
         ו-``user_id``, מה-primary. כתיבה מקבילה לאותו פתק, בחלון שבין ה-insert
         לקריאה, אפשרית רק ממי שכבר קיבל את המזהה שלו מרשימה. ואם היא בכל זאת
-        קרתה, ``content_changed: true`` מתאר נכון את מה שיושב במסד.
+        קרתה, ``stored_as_sent: false`` מתאר נכון את מה שיושב במסד.
 
         **כשהקריאה החוזרת נכשלת בשגיאת מסד, או לא מוצאת את הפתק,** הכתיבה
         עדיין קרתה, ולכן ``ok: true`` — סוכן שהיה מקבל ``ok: false`` היה יוצר
-        פתק שני. ``note`` נושא אז רק ``id``, ``content_changed`` הוא ``null``,
+        פתק שני. ``note`` נושא אז רק ``id``, ``stored_as_sent`` הוא ``null``,
         ונרשמת שורת ``WARNING``. **אין hash מהקלט** — hash כזה תמיד "תקין".
         חריגה שאינה של המסד היא באג ועולה הלאה.
         """
@@ -2363,7 +2365,7 @@ class ProductionBackend:
                     op, inserted_id,
                 )
         if stored is None:
-            return {"ok": True, "note": {"id": str(inserted_id)}, "content_changed": None}
+            return {"ok": True, "note": {"id": str(inserted_id)}, STORED_AS_SENT: None}
         return _note_write_answer(stored, intended=note["content"], op=op, sent=sent)
 
     def _related_file_ids(self, user_id: int, file_name: str) -> list[str]:
@@ -3829,7 +3831,7 @@ class ProductionBackend:
 
         **התשובה מתארת את מה שנשמר** (:func:`_note_write_answer`): ``note`` נבנה
         מהמסמך שהכתיבה עצמה החזירה, עם ``note.content_sha256`` ובלי הגוף. וכשהעדכון כתב
-        גוף, גם ``content_changed`` — השוואה בין הגוף ששמור לבין
+        גוף, גם ``stored_as_sent`` — השוואה בין הגוף ששמור לבין
         ``fields["content"]``. השדות שב-``fields`` הם מה שהקריאה כתבה, ולכן מצב ממשק שנשלח
         (``is_minimized``) חוזר. ``for_note_view`` — :func:`_note_write_answer`.
 

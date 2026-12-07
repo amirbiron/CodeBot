@@ -951,7 +951,7 @@ def test_save_file_takes_the_content_from_an_upload_and_uses_it_up(store, backen
     upload_id = _create(backend, text)
 
     saved = call("codekeeper_save_file", file_name="report.md", upload_id=upload_id, description="d")
-    assert saved["ok"] is True and saved["content_changed"] is False, saved
+    assert saved["ok"] is True and saved["stored_as_sent"] is True, saved
     assert _stored_code(store, saved["file"]["id"]) == text
     assert saved["file"]["content_sha256"] == hashlib.sha256(text.encode("utf-8")).hexdigest()
     assert store.uploads.docs == []
@@ -1081,7 +1081,7 @@ def test_append_file_takes_the_text_from_an_upload(store, backend, call):
     assert call("codekeeper_save_file", file_name="log.md", code="head")["ok"] is True
     upload_id = _create(backend, "tail\n")
     res = call("codekeeper_append_file", file_name="log.md", upload_id=upload_id)
-    assert res["ok"] is True and res["appended_chars"] == len("tail\n") and res["content_changed"] is False
+    assert res["ok"] is True and res["appended_chars"] == len("tail\n") and res["stored_as_sent"] is True
     assert _stored_code(store, res["file"]["id"]) == "head\ntail\n"
     assert store.uploads.docs == []
 
@@ -1146,7 +1146,7 @@ def test_upload_save_and_read_agree_on_one_hash_and_one_push(store, backend, cal
 
     שלושה hash-ים שווים — של ``hashlib`` על הבתים ששלחנו, בתשובת ההעלאה, ו-
     ``file.content_sha256`` בשמירה ובקריאה — מסמך אחד ב-``push_events``, ו-
-    ``content_changed`` שקרי.
+    ``stored_as_sent: true``.
     """
     raw = "# handoff\n﻿שורה‏\r\nסוף \U0001F600\n".encode("utf-8")
     with TestClient(app_in_mode("pat", backend, tokens=TOKENS)) as client:
@@ -1158,7 +1158,7 @@ def test_upload_save_and_read_agree_on_one_hash_and_one_push(store, backend, cal
     local = hashlib.sha256(raw).hexdigest()
     assert uploaded["content_sha256"] == local
     assert saved["file"]["content_sha256"] == local == read["file"]["content_sha256"]
-    assert saved["content_changed"] is False
+    assert saved["stored_as_sent"] is True
     assert read["file"]["code"].encode("utf-8") == raw
     assert len(store.raw["push_events"].docs) == 1
 
@@ -1170,7 +1170,7 @@ def test_what_the_upload_id_description_says_about_the_hash_is_what_the_tool_ret
     בשמירה הקובץ הוא ההעלאה, ולכן ``file.content_sha256`` שווה ל-``content_sha256`` של
     ההעלאה. בהוספה ``file.content_sha256`` הוא של הקובץ כולו אחרי ההוספה — כאן ה-hash של
     ``"head" + "\\n" + text``, מחושב בטסט — ומה שמראה שהטקסט נכנס בשלמותו הוא
-    ``content_changed: false``. התיאור היה משותף לשני הכלים והבטיח את הראשון גם בהוספה:
+    ``stored_as_sent: true``. התיאור היה משותף לשני הכלים והבטיח את הראשון גם בהוספה:
     סוכן שבודק לפיו מסיק שההוספה נכשלה, מעלה שוב, ומוסיף את הטקסט פעמיים.
 
     מקרה השמירה הוא הבקרה ועובר גם על הקוד שלפני התיקון; מקרה ההוספה נפל עליו.
@@ -1187,19 +1187,19 @@ def test_what_the_upload_id_description_says_about_the_hash_is_what_the_tool_ret
     text = "tail ‏ \U0001F600\n"
     created = backend.create_upload(USER_A, text=text, size_bytes=len(text.encode("utf-8")))
     res = call(tool, file_name="log.md", upload_id=created["upload_id"])
-    assert res["ok"] is True and res["content_changed"] is False, res
+    assert res["ok"] is True and res["stored_as_sent"] is True, res
 
     whole = text if seed is None else seed + "\n" + text
     assert res["file"]["content_sha256"] == hashlib.sha256(whole.encode("utf-8")).hexdigest()
     promises_the_upload_hash = "which file.content_sha256 matches" in doc
     assert promises_the_upload_hash == (res["file"]["content_sha256"] == created["content_sha256"]), doc
     if seed is not None:
-        assert "whole file" in doc and "content_changed: false" in doc, doc
+        assert "whole file" in doc and "stored_as_sent: true" in doc, doc
 
 
 #: איך העלאה שמורה יכולה לא להתאים ל-hash שחושב כשהגיעה. הראשונה היא הטקסט שהשתבש
-#: באחסון הזמני — הרגל שאף hash אחר אינו רואה: ``content_changed`` משווה את מה
-#: שנשלף למה שנכתב, ושניהם כבר משובשים. השאר הן ה-hash השמור עצמו, בכל צורה שאינה
+#: באחסון הזמני — הרגל שאף hash אחר אינו רואה: ``stored_as_sent`` משווה את מה
+#: שנשלף למה שנכתב, ושניהם כבר משובשים, ולכן הוא נשאר ``true``. השאר הן ה-hash השמור עצמו, בכל צורה שאינה
 #: 64 ספרות הקס של הטקסט.
 _CORRUPTIONS = {
     "text_changed_in_storage": lambda doc: doc.update(text=doc["text"].replace("tail", "tall")),
@@ -1226,7 +1226,7 @@ def test_an_upload_that_does_not_match_its_hash_writes_nothing_and_is_gone(
 ):
     """``upload_corrupted``: שום גרסה, שום התראה, וההעלאה עצמה נמחקת — בכל כלי שמקבל העלאה.
 
-    לפני הבדיקה הטקסט המשובש נשמר בשקט: ``content_changed`` היה ``false``, כי מה
+    לפני הבדיקה הטקסט המשובש נשמר בשקט: ``stored_as_sent`` היה ``true``, כי מה
     שנכתב שווה למה שנשלף. ב-``codekeeper_multi_edit_file`` ההעלאה היא רשימת הזוגות,
     והשיבוש הופך אותה לרשימה תקינה אחרת — שהייתה מוחלת.
     """
@@ -1447,7 +1447,7 @@ def test_without_upload_id_the_upload_storage_is_not_touched(store, call, monkey
             )[1],
         )
     res = call(tool, file_name="log.md", **{param: inline})
-    assert res["ok"] is True and res["content_changed"] is False, res
+    assert res["ok"] is True and res["stored_as_sent"] is True, res
     assert touched == []
     assert not [key for key in res if key.startswith("upload")], res
 
@@ -1549,7 +1549,7 @@ def test_the_server_is_deterministic_for_each_form_edits_can_arrive_in(store, ba
     הבעיה: איזו צורה הלקוח שלח, ולמה המודל התכוון, הטסט הזה אינו רואה ואינו יכול
     לראות. לכן אין כאן שום ניחוש לתקן, ו-``edits_upload_id`` הוא הדרך שאינה תלויה בזה.
 
-    ``content_changed`` הוא ``false`` בשלושתן, גם בזו שכתבה תו בלתי-נראה במקום הטקסט:
+    ``stored_as_sent`` הוא ``true`` בשלושתן, גם בזו שכתבה תו בלתי-נראה במקום הטקסט:
     הוא משווה את מה שהכלי **קיבל** למה שנשמר.
 
     מקבע התנהגות קיימת, ולכן עובר גם על הקוד שלפני ``edits_upload_id`` — בכוונה. הוא
@@ -1566,7 +1566,7 @@ def test_the_server_is_deterministic_for_each_form_edits_can_arrive_in(store, ba
     expected = "a " + _REACHES_THE_TOOL[form] + " b"
     assert _stored_code(store, res["file"]["id"]) == expected
     assert res["file"]["content_sha256"] == hashlib.sha256(expected.encode("utf-8")).hexdigest()
-    assert res["content_changed"] is False
+    assert res["stored_as_sent"] is True
 
 
 #: אותן שלוש צורות של ``edits`` על החוט, כשהזוג מצהיר ``expected_unicode_escapes: 1`` —
@@ -1586,7 +1586,7 @@ def test_a_declared_count_refuses_the_form_that_would_have_written_the_character
 
     בשתי הצורות שבהן ששת התווים מגיעים לכלי — הכתיבה עוברת. בשלישית, שבה שני הפענוחים
     אוכלים את ה-escape והכלי מקבל את התו, התשובה היא ``unicode_escapes_mismatch`` ושום דבר
-    לא נכתב. בלי ההצהרה אותה צורה נכתבת, עם ``content_changed: false`` — זה מה ש-
+    לא נכתב. בלי ההצהרה אותה צורה נכתבת, עם ``stored_as_sent: true`` — זה מה ש-
     ``test_the_server_is_deterministic_for_each_form_edits_can_arrive_in`` מקבע שמעל.
 
     השרת עדיין אינו יודע איזו צורה הלקוח שלח ולמה המודל התכוון; ההצהרה היא מה שאומר לו
@@ -1715,7 +1715,7 @@ def test_pairs_uploaded_as_a_file_are_decoded_exactly_once(store, backend, call,
     assert reached_apply_edit == [_ESCAPE_AS_TEXT, _RLM]
     assert _stored_code(store, res["file"]["id"]) == expected
     assert res["file"]["content_sha256"] == hashlib.sha256(expected.encode("utf-8")).hexdigest()
-    assert res["content_changed"] is False
+    assert res["stored_as_sent"] is True
     assert store.uploads.docs == []
     assert not [key for key in res if key.startswith("upload")], res
 
@@ -1849,7 +1849,7 @@ def test_a_refusal_before_the_gate_leaves_the_upload_for_the_next_call(store, ba
     assert len(store.code_snippets.docs) == 1 and len(store.uploads.docs) == 1
 
     res = call(MULTI_EDIT, file_name="log.md", edits_upload_id=upload_id, expected_content_sha256=current)
-    assert res["ok"] is True and res["content_changed"] is False, res
+    assert res["ok"] is True and res["stored_as_sent"] is True, res
     assert _stored_code(store, res["file"]["id"]) == "tail\n"
     assert store.uploads.docs == []
 
@@ -2159,7 +2159,7 @@ def test_a_declared_count_checks_an_uploaded_text_and_a_refusal_keeps_the_upload
     holds_the_text = _create(backend, "x " + _ESCAPE_AS_TEXT + "\n")
     passed = call(tool, file_name=target, upload_id=holds_the_text, expected_unicode_escapes=1)
 
-    assert passed["ok"] is True and passed["content_changed"] is False, passed
+    assert passed["ok"] is True and passed["stored_as_sent"] is True, passed
     assert _stored_code(store, passed["file"]["id"]).endswith("x " + _ESCAPE_AS_TEXT + "\n")
     assert [d["upload_id"] for d in store.uploads.docs] == [holds_the_character]
 

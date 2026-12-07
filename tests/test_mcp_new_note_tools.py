@@ -480,7 +480,7 @@ def test_old_and_new_string_are_used_as_sent_like_edit_file():
 
 
 def test_the_write_verdict_of_the_backend_reaches_the_agent():
-    """``content_changed`` ו-``content_diff`` עוברים כמו שה-backend מדד אותם.
+    """``stored_as_sent`` ו-``content_diff`` עוברים כמו שה-backend מדד אותם.
 
     ה-handler אינו מחשב אותם: הם מהמסמך שהכתיבה השאירה (``ProductionBackend.update_note``).
     """
@@ -489,14 +489,14 @@ def test_the_write_verdict_of_the_backend_reaches_the_agent():
         get_note={"ok": True, "note": {"id": _OID, "content": "alpha"}},
         update_note={
             "ok": True, "note": {"id": _OID, "content": "beta", "content_sha256": "h"},
-            "content_changed": True, "content_diff": diff,
+            "stored_as_sent": False, "content_diff": diff,
         },
     )
     res = handlers.note_str_replace(b, 7, note_id=_OID, old_string="alpha", new_string="beta")
     assert res == {
         "ok": True, "replacements": 1,
         "note": {"id": _OID, "content": "beta", "content_sha256": "h"},
-        "content_changed": True, "content_diff": diff,
+        "stored_as_sent": False, "content_diff": diff,
     }
 
 
