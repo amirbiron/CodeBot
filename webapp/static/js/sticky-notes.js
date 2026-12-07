@@ -1603,7 +1603,12 @@
         }
         fresh.forEach((n) => {
           const entry = n && n.id != null ? this.notes.get(String(n.id)) : null;
-          if (entry && this._isTouched(entry)) {
+          // **וגם פתק שחלון התזכורת שלו פתוח** (``this._openReminder``) עובר את הפיוס ולא נבנה מחדש: החלון קשור לאלמנט
+          // של הפתק, ובנייה מחדש הייתה נותנת לו אלמנט ורשומה חדשים — הקריאה שהחלון שלח נזרקת (``_refreshReminder`` בודק
+          // שהרשומה היא אותה רשומה), ועדכון דרך האלמנט החדש אינו מגיע אליו. רק כאן, ולא ב-``_isTouched``: פתק שחסר ברשימה
+          // יורד כרגיל — בחלון אין עבודה של המשתמש שהסרה הייתה מאבדת.
+          const reminderWindowOn = !!entry && !!this._openReminder && this._openReminder.el === entry.el;
+          if (entry && (this._isTouched(entry) || reminderWindowOn)) {
             this._reconcileServerNote(n, 'poll', seq);
             return;
           }
@@ -1618,17 +1623,12 @@
     }
 
     /**
-     * האם המשתמש באמצע עבודה על הפתק — עריכה (של התוכן או של השם), שינוי שלא נשמר, שמירה בדרך, או חלון התזכורת
-     * שלו פתוח. פתק כזה אינו נבנה מחדש מהשרת ואינו יורד מהמסך; הוא עובר את הפיוס.
-     *
-     * **חלון התזכורת קשור לאלמנט של הפתק** (``this._openReminder``). פתק שהוצג מהקאש ונבנה מחדש כשהרשימה מהשרת הגיעה
-     * (``loadNotes``) היה מקבל אלמנט ורשומה חדשים, והחלון שנפתח עליו לפני כן היה מתנתק: הקריאה שהוא שלח נזרקת
-     * (``_refreshReminder`` בודק שהרשומה היא אותה רשומה), ועדכון דרך האלמנט החדש אינו מגיע אליו.
+     * האם המשתמש באמצע עבודה על הפתק — עריכה (של התוכן או של השם), שינוי שלא נשמר, או שמירה בדרך.
+     * פתק כזה אינו נבנה מחדש מהשרת ואינו יורד מהמסך; הוא עובר את הפיוס.
      */
     _isTouched(entry){
       if (!entry || !entry.el) return false;
       const id = String(entry.el.dataset.noteId);
-      if (this._openReminder && this._openReminder.el === entry.el) return true;
       if (this._isNoteEditing(entry) || this._hasUnsentEdits(id) || this._isSaveHeld(id)) return true;
       const dirty = this._dirtyFields(entry);
       return dirty.content || dirty.title;
@@ -3643,31 +3643,34 @@
         modal.querySelector('.sticky-reminder-backdrop').addEventListener('click', close);
         modal.querySelector('.sticky-reminder-close').addEventListener('click', close);
         const tz = (Intl && Intl.DateTimeFormat && Intl.DateTimeFormat().resolvedOptions ? (Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Jerusalem') : 'Asia/Jerusalem');
-        // **כתיבה אחת בכל רגע מהחלון** — קביעה מקיצור, שמירה מלוח השנה, וביטול. בלי זה שתי לחיצות מהירות על שני קיצורים
+        // **כתיבה אחת בכל רגע לכל פתק** — קביעה מקיצור, שמירה מלוח השנה, וביטול. בלי זה שתי לחיצות מהירות על שני קיצורים
         // שלחו שתי קביעות, כל אחת עם תשובה ועם "✅ נשמרה" משלה, ותשובה שהגיעה אחרונה — גם אם היא של הכתיבה הראשונה —
         // קבעה מה ⋮ מציג. בזמן שכתיבה בדרך כל כפתורי הכתיבה כבויים, והם נדלקים ב-``finally`` — גם בכשל ובתקרת הזמן של
-        // ``_apiFetch``, שדרכו עוברות שתי הכתיבות; אחרת בקשה אחת שנתקעה הייתה משביתה את החלון עד שנסגר.
-        let writing = false;
-        const setWriteControls = (off) => {
-          modal.querySelectorAll('.sr-btn, .sr-save, .sr-cancel').forEach((b) => { b.disabled = off; });
-        };
+        // ``_apiFetch``, שדרכו עוברות שתי הכתיבות; אחרת בקשה אחת שנתקעה הייתה משביתה אותם עד שהחלון נסגר. **הנעילה שייכת
+        // לפתק, ולא לחלון** (``entry.reminderWriting``): חלון שנסגר בזמן שכתיבה בדרך ונפתח מחדש לאותו פתק מקבל את
+        // הכפתורים כבויים עד שהיא נגמרת (``_syncReminderWriteControls``) — נעילה של החלון הייתה נעלמת איתו, והחלון החדש
+        // היה שולח כתיבה שנייה במקביל לראשונה.
+        const busy = () => { const e = this._getEntry(el); return !!(e && e.reminderWriting); };
         const write = async (task) => {
-          if (writing) return undefined;
-          writing = true;
-          setWriteControls(true);
+          const entry = this._getEntry(el);
+          if (!entry || entry.reminderWriting) return undefined;
+          entry.reminderWriting = true;
+          this._syncReminderWriteControls(el);
           try {
             return await task();
           } finally {
-            writing = false;
-            setWriteControls(false);
+            entry.reminderWriting = false;
+            this._syncReminderWriteControls(el);
           }
         };
         // קביעה שהצליחה — מה שבמסד אחריה (``reminder`` בתשובה) הוא מה ש-⋮ יציג, ורק אחר כך החלון נסגר.
         // קביעה שנכשלה (``null``) — ובמיוחד כזו שהתשובה עליה לא הגיעה — עוברת באותו מסלול: ``_afterReminderWrite``. מה
-        // שהשרת דיווח שכתב — ``remind_at`` בתשובת ההצלחה — מוצג בינתיים כשהתשובה אינה נושאת ``reminder``.
+        // שהשרת דיווח שכתב — ``remind_at`` בתשובת ההצלחה — מוצג בינתיים כשהתשובה אינה נושאת ``reminder``. **המצב של הפתק
+        // מתעדכן תמיד, אבל רק החלון שממנו נשלחה הקביעה, ורק אם הוא עדיין פתוח, נסגר ומודיע "נשמרה"**: חלון שנסגר בינתיים
+        // — ואולי נפתח חלון חדש לאותו פתק — אינו מקבל סגירה והודעה של כתיבה שלא נשלחה ממנו.
         const afterSet = (answer) => {
           this._afterReminderWrite(el, answer, answer ? { remind_at: answer.remind_at } : undefined);
-          if (!answer) return;
+          if (!answer || this._openReminder !== open) return;
           close();
           alert('✅ התזכורת נשמרה');
         };
@@ -3679,7 +3682,7 @@
           });
         });
         modal.querySelector('.sr-save').addEventListener('click', async () => {
-          if (writing) return;
+          if (busy()) return;
           const input = modal.querySelector('.sr-dt');
           const at = input && input.value ? String(input.value) : '';
           if (!at) { alert('בחר תאריך ושעה'); return; }
@@ -3691,13 +3694,14 @@
         // "בטל" עצמו כבר מוסתר.
         const cancelBtn = modal.querySelector('.sr-cancel');
         cancelBtn.addEventListener('click', async () => {
-          if (writing) return;
+          if (busy()) return;
           if (!confirm('לבטל את התזכורת?')) return;
           const cancelled = await write(() => this._cancelReminder(el));
           if (cancelled && this._openReminder === open) focusFirstChoice(modal);
         });
         this._openReminder = open;
         this._renderReminderWhen(modal, el);
+        this._syncReminderWriteControls(el);
         this._dialogHost().appendChild(modal);
         focusFirstChoice(modal);
         // המועד שבחלון מהשרת, גם אם התפריט שאל רגע לפני: החלון יכול להישאר פתוח, ומה שידוע עליו מוצג עד שהתשובה מגיעה.
@@ -3722,6 +3726,19 @@
         return null;
       }
       return res.data;
+    }
+
+    /**
+     * כפתורי הכתיבה בחלון התזכורת הפתוח של הפתק — הקיצורים, "שמירה" ו"בטל" — כבויים כל עוד כתיבה של הפתק בדרך
+     * (``entry.reminderWriting``), ונדלקים כשהיא נגמרת. נקרא כשכתיבה מתחילה ונגמרת, וכשחלון נפתח — גם חלון שנפתח מחדש בזמן
+     * שכתיבה מחלון קודם עוד בדרך.
+     */
+    _syncReminderWriteControls(el){
+      const open = this._openReminder;
+      if (!open || open.el !== el) return;
+      const entry = this._getEntry(el);
+      const off = !!(entry && entry.reminderWriting);
+      open.modal.querySelectorAll('.sr-btn, .sr-save, .sr-cancel').forEach((b) => { b.disabled = off; });
     }
 
     /** הכתובת של התזכורת של פתק — הקריאה, הקביעה והביטול עוברים בה (``get_note_reminder`` ושכניו בשרת). */

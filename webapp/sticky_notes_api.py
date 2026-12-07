@@ -1367,12 +1367,15 @@ def _reminder_out(doc: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
 
 
 def _primary_reminders(db: Any) -> Any:
-    """``note_reminders`` לקריאה מה-primary — לקריאה החוזרת אחרי קביעה או ביטול (``_reminder_after_write``).
+    """``note_reminders`` לקריאה מה-primary — לכל קריאה שהממשק מציג לפיה ⏰ או 🔔: הקריאה החוזרת אחרי קביעה או ביטול
+    (``_reminder_after_write``), וגם ``get_note_reminder``.
 
     ``ReadPreference.PRIMARY`` דרך ``Collection.with_options`` (pymongo 4.15.3), כמו הקריאה החוזרת של הפתק ב-
     ``note_reminder_store.arm_note_reminder``: ה-read preference יכול להגיע מ-``MONGODB_URL``, ומשני שמפגר היה מחזיר את
-    המצב שלפני הכתיבה — ⋮ היה נשאר 🔔 על פתק שזה עתה קיבל תזכורת. **הקורא קושר אותו לפני הכתיבה**, מאותו נימוק שכתוב שם:
-    אוסף בלי ``with_options`` נופל לפני שנכתב דבר, ולא אחריו.
+    המצב שלפני הכתיבה — ⋮ היה נשאר 🔔 על פתק שזה עתה קיבל תזכורת. **גם ה-GET הוא קריאה אחרי כתיבה:** ⋮ שואל אותו בפתיחה
+    שאחרי קביעה של המשתמש, ו-``_afterReminderWrite`` בדפדפן שואל אותו מיד אחרי כתיבה שהתשובה עליה אינה נושאת מצב — והמספר
+    שלו חדש מזה של התשובה, ולכן מצב ישן ממשני היה גובר על המצב הנכון. **בכתיבה, הקורא קושר אותו לפני הכתיבה**, מאותו נימוק
+    שכתוב ב-``arm_note_reminder``: אוסף בלי ``with_options`` נופל לפני שנכתב דבר, ולא אחריו.
     """
     from pymongo import ReadPreference
 
@@ -1414,7 +1417,7 @@ def get_note_reminder(note_id: str):
         note = _ensure_user_owns_note(db, user_id, note_id)
         if not note:
             return jsonify({'ok': False, 'error': 'Note not found'}), 404
-        r = active_note_reminder(db.note_reminders, user_id=user_id, note_doc_id=note['_id'])
+        r = active_note_reminder(_primary_reminders(db), user_id=user_id, note_doc_id=note['_id'])
         return _no_store(jsonify({'ok': True, 'reminder': _reminder_out(r)}))
     except Exception:
         return _failed('get_note_reminder')

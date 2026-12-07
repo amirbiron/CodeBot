@@ -566,17 +566,49 @@ class TestNoteRemindersAPI(unittest.TestCase):
             r = self.client.get(f'/api/sticky-notes/note/{note_id}/reminder')
         self.assertEqual(r.status_code, 500)
 
+    #: מועד לקביעה מהבדיקות — רחוק מספיק כדי להישאר עתידי (הראוט דוחה מועד שעבר, ואין לו תקרה קדימה), והצורה שלו
+    #: בתשובה (``_iso_utc_ms``).
+    FAR_AT = '2099-03-20T09:12'
+    FAR_AT_ISO = '2099-03-20T09:12:00.000+00:00'
+
     def test_set_reminder_answers_the_reminder_as_stored(self):
         """``reminder`` בתשובת הקביעה — לפיו ⏰ בתפריט ⋮ — הוא התזכורת כמו שהיא במסד אחרי הכתיבה."""
         self._login()
         note_id = self._bare_note()
-        r = self.client.post(f'/api/sticky-notes/note/{note_id}/reminder', json={'at': '2027-03-20T09:12', 'tz': 'UTC'})
+        r = self.client.post(f'/api/sticky-notes/note/{note_id}/reminder', json={'at': self.FAR_AT, 'tz': 'UTC'})
         self.assertEqual(r.status_code, 200, r.get_json())
         [doc] = self.db.note_reminders._docs
-        self.assertEqual(r.get_json()['reminder']['remind_at'], '2027-03-20T09:12:00.000+00:00')
+        self.assertEqual(r.get_json()['reminder']['remind_at'], self.FAR_AT_ISO)
         self.assertEqual(r.get_json()['reminder']['id'], str(doc['_id']))
         # ``remind_at`` הישן באותה תשובה — באותה צורה, ולא שש ספרות של ``isoformat()``.
-        self.assertEqual(r.get_json()['remind_at'], '2027-03-20T09:12:00.000+00:00')
+        self.assertEqual(r.get_json()['remind_at'], self.FAR_AT_ISO)
+
+    def test_get_reminder_reads_from_the_primary(self):
+        """⋮ שואל את ה-GET גם מיד אחרי כתיבה (פתיחה שאחרי קביעה, ``_afterReminderWrite``), והמספר שלו חדש מזה של
+        התשובה — ולכן מצב ישן ממשני שמפגר היה גובר על המצב הנכון. הקריאה מה-primary (``_primary_reminders``)."""
+        from pymongo import ReadPreference
+
+        self._login()
+        note_id = self._bare_note()
+        self._reminder_for(note_id, self.user_id)
+        coll = self.db.note_reminders
+        read = coll.find_one
+        seen = []
+
+        class _Primary:
+            def find_one(_self, *args, **kwargs):
+                seen.append('primary-read')
+                return read(*args, **kwargs)
+
+        def with_options(**kwargs):
+            seen.append(kwargs.get('read_preference'))
+            return _Primary()
+
+        coll.with_options = with_options
+        r = self.client.get(f'/api/sticky-notes/note/{note_id}/reminder')
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(seen, [ReadPreference.PRIMARY, 'primary-read'])
+        self.assertIsNotNone(r.get_json()['reminder'])
 
     def test_the_read_back_is_bound_to_the_primary_before_the_write(self):
         """הקריאה החוזרת אחרי קביעה וביטול — מה-primary (``ReadPreference.PRIMARY``), באוסף שנקשר **לפני** הכתיבה.
@@ -607,7 +639,7 @@ class TestNoteRemindersAPI(unittest.TestCase):
         coll.with_options = with_options
         coll.find_one_and_update = recorded(coll.find_one_and_update)
         coll.find_one_and_delete = recorded(coll.find_one_and_delete)
-        r = self.client.post(f'/api/sticky-notes/note/{note_id}/reminder', json={'at': '2027-03-20T09:12', 'tz': 'UTC'})
+        r = self.client.post(f'/api/sticky-notes/note/{note_id}/reminder', json={'at': self.FAR_AT, 'tz': 'UTC'})
         self.assertEqual(r.status_code, 200, r.get_json())
         self.assertEqual(order, [('with_options', ReadPreference.PRIMARY), 'write', 'primary-read'])
         self.assertIsNotNone(r.get_json()['reminder'])
@@ -630,7 +662,7 @@ class TestNoteRemindersAPI(unittest.TestCase):
             return read(*args, **kwargs)
 
         coll.find_one = cancel_then_read
-        r = self.client.post(f'/api/sticky-notes/note/{note_id}/reminder', json={'at': '2027-03-20T09:12', 'tz': 'UTC'})
+        r = self.client.post(f'/api/sticky-notes/note/{note_id}/reminder', json={'at': self.FAR_AT, 'tz': 'UTC'})
         self.assertEqual(r.status_code, 200, r.get_json())
         self.assertIn('reminder', r.get_json())
         self.assertIsNone(r.get_json()['reminder'])
@@ -669,7 +701,7 @@ class TestNoteRemindersAPI(unittest.TestCase):
         self._login()
         note_id = self._bare_note()
         self._reminder_for(note_id, self.user_id)
-        later = datetime(2027, 3, 20, 9, 12, tzinfo=timezone.utc)
+        later = datetime(2099, 3, 20, 9, 12, tzinfo=timezone.utc)
         coll = self.db.note_reminders
         delete = coll.find_one_and_delete
 
@@ -681,7 +713,7 @@ class TestNoteRemindersAPI(unittest.TestCase):
         coll.find_one_and_delete = delete_then_someone_sets
         r = self.client.delete(f'/api/sticky-notes/note/{note_id}/reminder')
         self.assertEqual(r.status_code, 200, r.get_json())
-        self.assertEqual(r.get_json()['reminder']['remind_at'], '2027-03-20T09:12:00.000+00:00')
+        self.assertEqual(r.get_json()['reminder']['remind_at'], self.FAR_AT_ISO)
 
     def test_cancel_whose_read_back_failed_still_answers_ok_without_reminder(self):
         self._login()

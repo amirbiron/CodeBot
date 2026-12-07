@@ -5292,6 +5292,15 @@ check('תזכורת: פתק שחלון התזכורת שלו פתוח אינו �
   }
 });
 
+check('תזכורת: פתק שחסר ברשימה מהשרת יורד גם כשחלון התזכורת שלו פתוח', async () => {
+  // נמחק או עבר מהמשטח במקום אחר. החלון אינו "עבודה" שהסרה הייתה מאבדת — השמירה על האלמנט נועדה רק לבנייה מחדש.
+  const t = await reminderNote();
+  t.m._openReminder = { modal: new FakeEl('div'), el: t.el };
+  t.answerWith(() => jsonResponse({ ok: true, notes: [] }));
+  await t.m.loadNotes();
+  eq(t.m.notes.has(REMINDER_NOTE), false, 'הפתק ירד');
+});
+
 check('תזכורת: קריאה שיצאה לפני ביטול ונענתה אחריו אינה מחזירה את המועד שבוטל', async () => {
   const t = await reminderNote();
   const soon = reminderIn(HOUR_MS);
@@ -5348,11 +5357,13 @@ check('תזכורת: קביעה שהצליחה בלי ``reminder``, וגם הש�
   await settle();
   eq(t.m._hasUpcomingReminder(t.el), true, '⏰ — גם כשהשאלה החוזרת נכשלה');
   eq(t.item().textContent, '⏰', 'והתפריט הפתוח מציג אותו');
-  // כתיבה שנכשלה אינה דיווח על כתיבה: מה שהיה ידוע נשאר.
-  t.m._adoptReminder(t.el, null, t.m._nextReadSeq());
+  // כתיבה שנכשלה אינה דיווח על כתיבה: מה שהיה ידוע — ה-⏰ מהשלב הקודם — נשאר, והשאלה החוזרת (שנכשלת) אינה מזיזה אותו.
+  const reads2 = t.reads().length;
   t.m._afterReminderWrite(t.el, null, undefined);
+  eq(t.reads().length, reads2 + 1, 'גם אחרי כתיבה שנכשלה השרת נשאל');
   await settle();
-  eq(t.m._hasUpcomingReminder(t.el), false, 'קביעה שנכשלה — מה שהיה ידוע (אין)');
+  eq(t.m._hasUpcomingReminder(t.el), true, 'קביעה שנכשלה — ⏰ שהיה ידוע נשאר');
+  eq(t.item().textContent, '⏰', 'והתפריט עדיין מציג אותו');
 });
 
 check('תזכורת: "בטל" שנכשל — הודעה, והשרת נשאל שוב; המצב זז רק לפי התשובה שלו', async () => {

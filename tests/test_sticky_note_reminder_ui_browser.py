@@ -279,6 +279,41 @@ def test_one_write_at_a_time_from_the_window(browser):  # noqa: F811
         np.close()
 
 
+def test_a_window_reopened_during_a_write_waits_for_it_and_gets_no_stray_alert(browser):  # noqa: F811
+    """הנעילה שייכת לפתק ולא לחלון: חלון שנסגר בזמן שקביעה בדרך ונפתח מחדש לאותו פתק מקבל את כפתורי הכתיבה כבויים —
+    בלי זה הוא היה שולח קביעה שנייה במקביל לראשונה — והם נדלקים כשהיא נגמרת. והקביעה מהחלון שנסגר אינה מקפיצה "נשמרה"
+    מעל החלון החדש ואינה סוגרת אותו; המועד שלה כן מופיע בו."""
+    np = _page(browser, _server(dt.datetime(2099, 12, 4, 7, 12, tzinfo=dt.timezone.utc)))
+    try:
+        _open_menu(np)
+        _wait_item(np, "⏰")
+        _open_modal(np)
+        dialogs = []
+        np.page.on("dialog", lambda d: (dialogs.append(d.message), d.accept()))
+        np.page.evaluate("() => { window.__holdWrites = true; }")
+        np.page.click('.sr-btn[data-preset="1h"]')
+        np.page.wait_for_function("() => window.__reminderCalls.includes('POST')")
+        np.page.click(".sticky-reminder-close")
+        np.page.wait_for_selector(".sticky-reminder-modal", state="detached")
+        _open_menu(np)
+        _open_modal(np)
+        state = np.page.evaluate("""() => { const m = document.querySelector('.sticky-reminder-modal');
+            m.querySelector('.sr-btn[data-preset="3h"]').click();
+            return { off: [...m.querySelectorAll('.sr-btn, .sr-save, .sr-cancel')].map((b) => b.disabled),
+                     posts: window.__reminderCalls.filter((c) => c === 'POST').length }; }""")
+        assert all(state["off"]) and state["posts"] == 1, state
+        np.page.evaluate("() => window.__releaseWrites()")
+        np.page.wait_for_function(
+            "() => [...document.querySelectorAll('.sticky-reminder-modal .sr-btn')].every((b) => !b.disabled)")
+        np.page.wait_for_selector(".sticky-reminder-when:not([hidden])")
+        assert dialogs == [], dialogs
+        assert np.page.evaluate(MODAL_JS) is not None, "החלון החדש נשאר פתוח"
+        assert _calls(np).count("POST") == 1, _calls(np)
+        assert np.errors == [], np.errors
+    finally:
+        np.close()
+
+
 def test_a_set_whose_read_back_failed_shows_the_alarm_clock_even_when_every_read_fails(browser):  # noqa: F811
     """"אחרי קביעה, הפריט מוצג עם ⏰" (הכרעת המשתמש) — גם כשתשובת הקביעה אינה נושאת ``reminder`` וכל קריאה אחריה
     נכשלת: ⋮ מציג את ``remind_at`` שהשרת דיווח שכתב, ולא את "אין" שהיה ידוע לפני הקביעה."""
