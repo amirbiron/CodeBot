@@ -5313,24 +5313,47 @@ check('תזכורת: "בטל" — מה שהחלון מציג אחריו הוא �
   t.answerWith((url, opts) => ((opts && opts.method) === 'DELETE'
     ? jsonResponse({ ok: true, reminder: reminderIn(5 * HOUR_MS) })
     : jsonResponse({ ok: true, reminder: null })));
+  await settle();
+  const readsAfterOpen = t.reads().length;
   eq(await t.m._cancelReminder(t.el), true, 'ok');
   eq(t.calls.filter((c) => c.method === 'DELETE').length, 1, 'DELETE אחד');
   eq(t.m._hasUpcomingReminder(t.el), true, 'תזכורת שנקבעה בזמן הביטול נשארה — ⏰');
   eq(t.item().textContent, '⏰', 'והתפריט הפתוח מציג אותה');
-  t.answerWith(() => jsonResponse({ ok: true }));
-  eq(await t.m._cancelReminder(t.el), true, 'ok, בלי ``reminder`` (הקריאה החוזרת נכשלה בשרת)');
-  eq(t.m._getEntry(t.el).reminder, undefined, '"לא ידוע"');
+  eq(t.reads().length, readsAfterOpen, 'התשובה נשאה את המצב — השרת אינו נשאל שוב');
+  // תשובת הצלחה בלי ``reminder`` (הקריאה החוזרת בשרת נכשלה): מה שהיה ידוע נשאר עד שהשרת עונה, ולא "לא ידוע" שדורס
+  // אותו — והשרת נשאל מיד, והתשובה שלו מכריעה.
+  const read = heldAnswer({ ok: true, reminder: null });
+  t.answerWith((url, opts) => ((opts && opts.method) === 'DELETE' ? jsonResponse({ ok: true }) : read.answer()));
+  eq(await t.m._cancelReminder(t.el), true, 'ok, בלי ``reminder``');
+  eq(t.m._hasUpcomingReminder(t.el), true, 'עד שהשרת עונה — מה שהיה ידוע');
+  eq(t.reads().length, readsAfterOpen + 1, 'והשרת נשאל מיד');
+  read.release();
+  await settle();
+  eq(t.m._getEntry(t.el).reminder, null, 'התשובה שלו מכריעה');
   eq(t.item().textContent, '🔔', 'ולכן 🔔');
 });
 
-check('תזכורת: "בטל" שנכשל — הודעה, והמצב לא זז', async () => {
+check('תזכורת: "בטל" שנכשל — הודעה, והשרת נשאל שוב; המצב זז רק לפי התשובה שלו', async () => {
+  // בקשה שהתשובה עליה לא הגיעה (רשת, תקרת הזמן) — אין לדעת אם הביטול נחת. בלי השאלה החוזרת החלון היה ממשיך להציג
+  // מועד של תזכורת שכבר בוטלה בשרת.
   const t = await reminderNote();
-  for (const [status, message] of [[500, 'ביטול התזכורת נכשל. נסו שוב.'], [404, 'הפתק כבר לא קיים.']]) {
-    t.m._adoptReminder(t.el, reminderIn(HOUR_MS), t.m._nextReadSeq());
-    t.answerWith(() => jsonResponse({ ok: false, error: 'x' }, status));
-    eq(await t.m._cancelReminder(t.el), false, `${status} — false`);
-    eq(t.alerts[t.alerts.length - 1], message, `${status} — ההודעה`);
-    eq(t.m._hasUpcomingReminder(t.el), true, `${status} — התזכורת עדיין מוצגת`);
+  const still = reminderIn(HOUR_MS);
+  const stillThere = () => jsonResponse({ ok: true, reminder: still });
+  const gone = () => jsonResponse({ ok: true, reminder: null });
+  for (const [what, del, read, message, upcoming] of [
+    ['500', () => jsonResponse({ ok: false, error: 'x' }, 500), stillThere, 'ביטול התזכורת נכשל. נסו שוב.', true],
+    ['404', () => jsonResponse({ ok: false, error: 'x' }, 404), () => jsonResponse({ ok: false }, 404),
+     'הפתק כבר לא קיים.', true],
+    ['תשובה שלא הגיעה, והביטול נחת', async () => { throw new Error('offline'); }, gone, 'ביטול התזכורת נכשל. נסו שוב.', false],
+  ]) {
+    t.m._adoptReminder(t.el, still, t.m._nextReadSeq());
+    const reads = t.reads().length;
+    t.answerWith((url, opts) => ((opts && opts.method) === 'DELETE' ? del() : read()));
+    eq(await t.m._cancelReminder(t.el), false, `${what} — false`);
+    eq(t.alerts[t.alerts.length - 1], message, `${what} — ההודעה`);
+    eq(t.reads().length, reads + 1, `${what} — השרת נשאל שוב`);
+    await settle();
+    eq(t.m._hasUpcomingReminder(t.el), upcoming, `${what} — לפי מה שהשרת ענה`);
   }
 });
 

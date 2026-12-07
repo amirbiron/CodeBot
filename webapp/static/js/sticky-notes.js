@@ -3663,8 +3663,10 @@
           }
         };
         // קביעה שהצליחה — מה שבמסד אחריה (``reminder`` בתשובה) הוא מה ש-⋮ יציג, ורק אחר כך החלון נסגר.
+        // קביעה שנכשלה (``null``) — ובמיוחד כזו שהתשובה עליה לא הגיעה — עוברת באותו מסלול: ``_afterReminderWrite``.
         const afterSet = (answer) => {
-          this._adoptReminder(el, answer.reminder, this._nextReadSeq());
+          this._afterReminderWrite(el, answer);
+          if (!answer) return;
           close();
           alert('✅ התזכורת נשמרה');
         };
@@ -3672,7 +3674,7 @@
           btn.addEventListener('click', async () => {
             const preset = btn.getAttribute('data-preset');
             const answer = await write(() => this._postReminder(id, { preset, tz }));
-            if (answer) afterSet(answer);
+            if (answer !== undefined) afterSet(answer);
           });
         });
         modal.querySelector('.sr-save').addEventListener('click', async () => {
@@ -3681,7 +3683,7 @@
           const at = input && input.value ? String(input.value) : '';
           if (!at) { alert('בחר תאריך ושעה'); return; }
           const answer = await write(() => this._postReminder(id, { at, tz }));
-          if (answer) afterSet(answer);
+          if (answer !== undefined) afterSet(answer);
         });
         // **"בטל" — אחרי אישור** (הכרעת המשתמש), באותו ``confirm`` של מחיקת פתק (×). אחרי ביטול המועד יורד מהחלון, החלון
         // נשאר פתוח, והמיקוד עובר לכפתור הקיצור הראשון — **אחרי** שהכפתורים נדלקו שוב (כפתור כבוי אינו מקבל מיקוד), כי
@@ -3705,7 +3707,7 @@
     /**
      * ``POST /note/<id>/reminder`` — התשובה כאובייקט כשהקביעה הצליחה, ואחרת ``null`` אחרי ``alert`` עם הסיבה. התשובה
      * נושאת ``reminder``: התזכורת כמו שהיא במסד אחרי הכתיבה (``_reminder_after_write`` בשרת), או בלי השדה כשהקריאה
-     * החוזרת נכשלה — ואז ``_adoptReminder`` מסמן "לא ידוע". דרך ``_apiFetch``, שחוסם את ההמתנה בזמן: החלון מחזיק את
+     * החוזרת נכשלה — ואז ``_afterReminderWrite`` שואל את השרת שוב. דרך ``_apiFetch``, שחוסם את ההמתנה בזמן: החלון מחזיק את
      * כפתורי הכתיבה כבויים עד שהקביעה נגמרת, ו-``fetch`` בלי תקרה היה יכול להשאיר אותם כבויים לתמיד.
      */
     async _postReminder(noteId, payload){
@@ -3766,8 +3768,8 @@
 
     /**
      * **מצב תזכורת שהגיע מהשרת** — מהקריאה (``_refreshReminder``) או מתשובה של קביעה או ביטול — נכנס ל-``entry.reminder``,
-     * ו-⋮ הפתוח וחלון התזכורת הפתוח מתעדכנים. ``raw`` עובר ``normalizeReminder``; ``undefined`` (תשובת כתיבה בלי השדה,
-     * כי הקריאה החוזרת בשרת נכשלה) הוא "לא ידוע". **תשובה ישנה נזרקת:** ``seq`` הוא המספר שנלקח כשהקריאה יצאה, ותשובת
+     * ו-⋮ הפתוח וחלון התזכורת הפתוח מתעדכנים. ``raw`` עובר ``normalizeReminder``, וערך שאינו נקרא הוא "לא ידוע". תשובת
+     * כתיבה בלי ``reminder`` אינה מגיעה לכאן — ``_afterReminderWrite`` שואל במקומה את השרת. **תשובה ישנה נזרקת:** ``seq`` הוא המספר שנלקח כשהקריאה יצאה, ותשובת
      * כתיבה מקבלת מספר חדש כשהיא מגיעה (מבט טרי, כמו ``_markServerObserved``) — כך קריאה שיצאה לפני ביטול ונענתה אחריו
      * אינה מחזירה לחלון את המועד שבוטל.
      */
@@ -3807,6 +3809,7 @@
      * ``DELETE /note/<id>/reminder`` — ``true`` כשהביטול הצליח. דרך ``_noteActionRequest``, שחוסם את ההמתנה בזמן. מה
      * שהחלון מציג אחריו הוא ``reminder`` מהתשובה — מה שנשאר במסד, ולא "אין" שהונח: תזכורת שנקבעה אחרי שהביטול התחיל
      * נשארת (``cancel_note_reminder``). כשל — ``alert``, כמו כשל הקביעה באותו חלון: טוסט היה נפתח מאחורי הרקע של החלון.
+     * ובכשל, ובתשובה בלי ``reminder``, השרת נשאל שוב (``_afterReminderWrite``): ביטול שהתשובה עליו לא הגיעה יכול היה לנחות.
      */
     async _cancelReminder(el){
       const id = el && el.dataset ? String(el.dataset.noteId || '') : '';
@@ -3814,10 +3817,28 @@
       const answer = await this._noteActionRequest(this._reminderUrl(id), { method: 'DELETE' });
       if (!answer.ok) {
         alert(answer.status === 404 ? 'הפתק כבר לא קיים.' : 'ביטול התזכורת נכשל. נסו שוב.');
+        this._afterReminderWrite(el, answer);
         return false;
       }
-      this._adoptReminder(el, answer.reminder, this._nextReadSeq());
+      this._afterReminderWrite(el, answer);
       return true;
+    }
+
+    /**
+     * **מה שהדף מציג אחרי כתיבה של תזכורת — קביעה או ביטול.** תשובה שנושאת ``reminder`` היא המצב במסד אחרי הכתיבה
+     * (``_reminder_after_write`` בשרת), והיא נקלטת עם מספר חדש — מבט טרי, כמו ``_markServerObserved``. **כל השאר אינו
+     * מצב:** תשובת הצלחה בלי השדה (הקריאה החוזרת בשרת נכשלה), או כתיבה שנכשלה — ובמיוחד כזו שהתשובה עליה לא הגיעה (רשת,
+     * תקרת הזמן), שאין לדעת אם נכתבה. הדף אינו מנחש — לא "אין", לא מה שביקש, ולא "לא ידוע" שדורס מצב: מה שהיה ידוע נשאר,
+     * כמו בקריאה שנכשלה (``_refreshReminder``), **והשרת נשאל מיד**. התשובה לשאלה הזו מכריעה, כי המספר שלה חדש מכל מה שיצא
+     * לפניה. כך ביטול שנחת בשרת והתשובה עליו אבדה אינו משאיר את המועד בחלון, וקביעה שהקריאה החוזרת שלה נכשלה אינה מציגה 🔔
+     * על פתק שזה עתה קיבל תזכורת. ``answer`` — התשובה כאובייקט (``_noteActionRequest``, ``_postReminder``), או ``null``.
+     */
+    _afterReminderWrite(el, answer){
+      if (answer && answer.ok === true && 'reminder' in answer) {
+        this._adoptReminder(el, answer.reminder, this._nextReadSeq());
+        return;
+      }
+      this._refreshReminder(el);
     }
 
     // ---------------------------------------------------------------- ארכיון

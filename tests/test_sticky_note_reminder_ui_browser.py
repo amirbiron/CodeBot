@@ -91,6 +91,11 @@ ITEM_JS = """(nid) => { const b = document.querySelector(
 
 FOCUS_JS = "() => document.activeElement ? document.activeElement.className : null"
 
+#: האם מצב התזכורת של הפתק ידוע — תשובה נקלטה (``_adoptReminder``), ולא רק נשלחה.
+KNOWN_JS = "(nid) => { const e = window.__mgr.notes.get(nid); return !!e && e.reminder !== undefined; }"
+#: המספר של התשובה האחרונה שנקלטה לפתק — עולה עם כל קליטה.
+SEQ_JS = "(nid) => window.__mgr.notes.get(nid).reminderSeq || 0"
+
 
 def _server(when: dt.datetime) -> dict:
     """תזכורת כמו ש-``_reminder_out`` שולח — המועד דרך ``_iso_utc_ms`` של הראוט."""
@@ -182,18 +187,24 @@ def test_the_order_holds_when_the_host_is_left_to_right(browser):  # noqa: F811
 def test_a_reminder_that_is_due_or_absent_shows_the_bell_and_no_moment(browser):  # noqa: F811
     """מועד שעבר — גם בלי אישור — ובלי תזכורת: 🔔 "קבע תזכורת", והאזור מוסתר באמת (``display: none``), למרות
     ה-``display:flex`` של הכלל שלו."""
+    # **מחכים שהתשובה נקלטה, ולא רק שהבקשה יצאה:** לפני התשובה המצב "לא ידוע", ו-🔔 והאזור המוסתר הם גם ברירת המחדל —
+    # בדיקה שמחכה לבקשה בלבד הייתה עוברת גם כשמועד שעבר מוצג אחר כך כ-⏰. הקליטה נקראת מהרשומה של הפתק: ``reminder``
+    # שאינו ``undefined`` (``_adoptReminder``), ו-``reminderSeq`` שעולה עם כל תשובה שנקלטה.
     past = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=5)
     for reminder in (_server(past), None):
         np = _page(browser, reminder)
         try:
             _open_menu(np)
-            np.page.wait_for_function("() => window.__reminderCalls.length >= 1")
-            item = _wait_item(np, "🔔")
-            assert item["label"] == "קבע תזכורת", item
+            np.page.wait_for_function(KNOWN_JS, arg=NID)
+            item = np.page.evaluate(ITEM_JS, NID)
+            assert item["text"] == "🔔" and item["label"] == "קבע תזכורת", item
+            seq = np.page.evaluate(SEQ_JS, NID)
             _open_modal(np)
-            np.page.wait_for_function("() => window.__reminderCalls.length >= 2")
             m = np.page.evaluate(MODAL_JS)
-            assert m["hidden"] and m["display"] == "none" and m["when"]["width"] == 0, m
+            assert m["hidden"] and m["display"] == "none" and m["when"]["width"] == 0, f"מהמצב הידוע: {m}"
+            np.page.wait_for_function(f"([nid, seq]) => ({SEQ_JS})(nid) > seq", arg=[NID, seq])
+            m = np.page.evaluate(MODAL_JS)
+            assert m["hidden"] and m["display"] == "none", f"ואחרי התשובה לקריאה של החלון: {m}"
         finally:
             np.close()
 
