@@ -104,6 +104,8 @@ def test_a_partial_deletion_is_logged_to_the_run_before_it_is_marked_failed(clea
         "Deleted 7 chunks from 3 orphan snippets (10 groups scanned); "
         "delete_failed_batches=1, reason=delete_failed"
     )
+    # והסיכום המלא נשמר גם כרשומה מובנית עם ההרצה.
+    assert entry["details"] == summary
 
 
 def test_a_successful_run_logs_the_same_line_at_info(cleanup_job, monkeypatch):

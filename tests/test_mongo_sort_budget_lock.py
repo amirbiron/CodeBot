@@ -15,6 +15,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+# הנעילה היא ``fcntl.flock`` — Unix בלבד. בלעדיו אין מה לבדוק כאן, והעזר עצמו נכשל בקול.
+pytest.importorskip("fcntl")
+
 ORIGINAL = 33_554_432
 
 CHILD = r"""

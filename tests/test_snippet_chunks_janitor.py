@@ -711,6 +711,40 @@ def test_a_file_restored_after_the_scan_keeps_its_chunks(monkeypatch):
     assert sorted(str(d["snippetId"]) for d in chunks.docs) == sorted([str(LIVE)] * 3 + [str(TRASHED)] * 4)
 
 
+class _FilesRestoringAForeignSnippet(_Files):
+    """סניפט של משתמש 9, שבסל בזמן הסיווג, משוחזר מיד אחרי שלב 3."""
+
+    def __init__(self, docs, restored_id):
+        super().__init__(docs)
+        self.restored_id = restored_id
+
+    def aggregate(self, pipeline, **kwargs):
+        rows = super().aggregate(pipeline, **kwargs)
+        for doc in self.docs:
+            if doc["_id"] == self.restored_id:
+                doc["is_active"] = True
+        return rows
+
+
+def test_a_restored_snippet_of_another_user_does_not_save_a_mismatched_chunk(monkeypatch):
+    """צ'אנק של 7 שמצביע על סניפט של 9 נמחק גם כשהסניפט פעיל (K12). שחזור של הסניפט בזמן הריצה אינו
+    מכשיר אותו: הבדיקה החוזרת שואלת "פעיל **ושייך למשתמש של הצ'אנקים**", ולא רק "פעיל"."""
+    foreign = ObjectId()
+    docs = [
+        {"_id": foreign, "user_id": 9, "file_name": "secret.py", "is_active": False, "version": 1},
+        {"_id": LIVE, "user_id": 7, "file_name": "a.py", "is_active": True, "version": 1},
+    ]
+    chunks = _Chunks([{"userId": 7, "snippetId": foreign}] * 3 + [{"userId": 7, "snippetId": LIVE}])
+    files = _FilesRestoringAForeignSnippet(docs, foreign)
+    monkeypatch.setattr(janitor, "_get_raw_db", lambda: _DB(chunks, files))
+
+    report = janitor.cleanup_orphan_snippet_chunks()
+
+    assert report["ok"] is True
+    assert report["kept_reactivated"] == 0
+    assert [d["snippetId"] for d in chunks.docs] == [LIVE]
+
+
 class _FilesFirstRecheckFails(_Files):
     """הבדיקה החוזרת הראשונה נכשלת בכשל מסד; הבאות עוברות."""
 
@@ -831,6 +865,21 @@ def test_a_batch_whose_recount_failed_is_reported_as_uncounted(monkeypatch):
 
 
 # --- מסד no-op ודדליין ----------------------------------------------------
+
+
+class _RealDatabaseNamedNoopDb(_DB):
+    name = "noop_db"
+
+
+def test_a_real_database_that_happens_to_be_named_noop_db_is_cleaned(world, monkeypatch):
+    """הזיהוי של מסד ה-no-op הוא לפי טיפוס (``services.db_provider.is_noop_db``), ולא לפי השם —
+    ``"noop_db"`` הוא גם שם חוקי למסד אמיתי, וניקוי שלו לא אמור להיעצר כ-``no_db``."""
+    chunks, files = world
+    monkeypatch.setattr(janitor, "_get_raw_db", lambda: _RealDatabaseNamedNoopDb(chunks, files))
+
+    report = janitor.cleanup_orphan_snippet_chunks()
+
+    assert report["ok"] is True and report["orphan_snippets"] == 3
 
 
 def test_the_noop_database_is_reported_as_no_db(monkeypatch):

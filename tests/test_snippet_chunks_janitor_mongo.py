@@ -183,45 +183,60 @@ def test_the_latest_version_scan_reads_by_the_index_and_sorts_nothing(flex_db):
         assert not any(_values_of(explain, "usedDisk")), "הקיבוץ נשפך לדיסק"
 
 
-def test_the_janitor_keeps_the_version_the_worker_and_the_search_would_pick(flex_db):
+#: תרחישי שבירת התיקו, כל אחד מבודד מקרה אחד. הצורות נכנסות בסדר הרשימה, ולכן ה-``_id`` עולה איתו;
+#: ``winner`` הוא האינדקס של הצורה שחייבת לנצח. המנצח הנכון מוצב כך ששובר שוויון שגוי — או מועמד
+#: עם שדה חסר שנפל מהשאילתה — היה בוחר אחרת.
+_TIE_SCENARIOS = {
+    # ``version`` קיים מנצח ``null`` וחסר, גם כש-``updated_at`` שלהם מאוחר יותר.
+    "a version beats null and missing versions": (
+        [{"version": None, "updated_at": T0 + timedelta(days=30)},
+         {"updated_at": T0 + timedelta(days=30)},
+         {"version": 1, "updated_at": T0}], 2),
+    # באותו ``version``: ``updated_at`` קיים מנצח ``null`` וחסר — והוא נכנס ראשון, כלומר ה-``_id`` הקטן.
+    "an updated_at beats null and missing at the same version": (
+        [{"version": 2, "updated_at": T0}, {"version": 2}, {"version": 2, "updated_at": None}], 0),
+    # ``null`` וחסר שווים במיון (``$top`` ממיר חסר ל-``null``): ה-``_id`` מכריע — בשני הסדרים.
+    "null and missing updated_at tie, and _id decides (missing last)": (
+        [{"version": 2, "updated_at": None}, {"version": 2}], 1),
+    "null and missing updated_at tie, and _id decides (null last)": (
+        [{"version": 2}, {"version": 2, "updated_at": None}], 1),
+    # ``version`` ``null`` וחסר שווים: ``updated_at`` מכריע — בשני הסדרים.
+    "null and missing versions tie, and updated_at decides (later first)": (
+        [{"version": None, "updated_at": T0 + timedelta(days=1)}, {"updated_at": T0}], 0),
+    "null and missing versions tie, and updated_at decides (later last)": (
+        [{"updated_at": T0}, {"version": None, "updated_at": T0 + timedelta(days=1)}], 1),
+    # בלי ``version`` ובלי ``updated_at`` בכלל: רק ה-``_id``.
+    "nothing but the _id": ([{}, {}, {}], 2),
+}
+
+
+@pytest.mark.parametrize("scenario", sorted(_TIE_SCENARIOS))
+def test_the_janitor_keeps_the_version_the_worker_and_the_search_would_pick(flex_db, scenario):
     """הג'וב (``$top`` בתוך ``$group``) והצד שמאנדקס — ``is_latest_active_snippet``, ``find_one`` עם
-    ``sort=`` — חייבים לבחור אותה גרסה, גם כש-``version`` או ``updated_at`` חסרים או ``None``.
-    אחרת הג'וב מוחק את הצ'אנקים של הגרסה שה-worker אינדקס, או משאיר את של גרסה שהחיפוש זורק.
-    ``$top`` ממיר שדה חסר ל-``null`` (תיעוד ``$top``), ו-``$sort`` ממיין חסר ו-``null`` יחד — הטסט
-    הזה הוא מה שמוודא, מול השרת, שזה אותו סדר בדיוק."""
+    ``sort=`` של אותו קבוע — חייבים לבחור אותה גרסה, גם כש-``version`` או ``updated_at`` חסרים או
+    ``None``. אחרת הג'וב מוחק את הצ'אנקים של הגרסה שה-worker אינדקס. כל תרחיש בודק מנצח מפורש
+    **וגם** את ההסכמה עם ``find_one``: מנצח מפורש בלבד היה עובר על שני צדדים שטועים באותו אופן,
+    והסכמה בלבד — על שניהם מוציאים מועמד עם שדה חסר."""
     from file_versions import SEMANTIC_LATEST_VERSION_SORT_BY
 
     db, _sent = flex_db
-    docs = []
-    shapes = [
-        {"version": 2, "updated_at": T0},
-        {"version": 2},                               # updated_at חסר
-        {"version": 2, "updated_at": None},
-        {"version": None, "updated_at": T0 + timedelta(days=9)},
-        {"updated_at": T0 + timedelta(days=9)},       # version חסר
-        {"version": 1, "updated_at": T0 + timedelta(days=30)},
-    ]
-    for f in range(len(shapes)):
-        # כל קובץ מקבל סדר אחר של אותן צורות, כדי שכל זוג ייפגש פעם כשובר שוויון.
-        rotated = shapes[f:] + shapes[:f]
-        for shape in rotated:
-            docs.append({"_id": ObjectId(), "user_id": 7, "file_name": f"m{f}.py", "is_active": True, **shape})
+    shapes, winner = _TIE_SCENARIOS[scenario]
+    docs = [{"_id": ObjectId(), "user_id": 7, "file_name": "tie.py", "is_active": True, **shape} for shape in shapes]
     db.code_snippets.insert_many(docs)
     db.snippet_chunks.insert_many([{"userId": 7, "snippetId": d["_id"]} for d in docs])
 
-    expected = {
-        db.code_snippets.find_one(
-            {"user_id": 7, "file_name": f"m{f}.py", "is_active": True},
-            {"_id": 1},
-            sort=list(SEMANTIC_LATEST_VERSION_SORT_BY.items()),
-        )["_id"]
-        for f in range(len(shapes))
-    }
+    oracle = db.code_snippets.find_one(
+        {"user_id": 7, "file_name": "tie.py", "is_active": True},
+        {"_id": 1},
+        sort=list(SEMANTIC_LATEST_VERSION_SORT_BY.items()),
+    )["_id"]
 
     report = janitor.cleanup_orphan_snippet_chunks()
 
     assert report["ok"] is True, report
-    assert {d["snippetId"] for d in db.snippet_chunks.find({}, {"snippetId": 1})} == expected
+    remaining = {d["snippetId"] for d in db.snippet_chunks.find({}, {"snippetId": 1})}
+    assert remaining == {docs[winner]["_id"]}, scenario
+    assert oracle == docs[winner]["_id"], f"find_one disagrees: {scenario}"
 
 
 def test_a_run_past_its_deadline_fails_as_a_database_failure_and_deletes_nothing(flex_db):

@@ -89,6 +89,15 @@ class _NoOpDB:
         return "noop_db"
 
 
+def is_noop_db(db: Any) -> bool:
+    """האם ``db`` הוא מסד ה-no-op ש-:func:`get_db` מחזיר כשאין חיבור — לפי **טיפוס**, ולא לפי שם.
+
+    ``_NoOpDB.name`` הוא ``"noop_db"``, אבל זה גם שם חוקי לגמרי למסד אמיתי, ולכן השוואה של שם
+    הייתה מזהה מסד כזה כאילו אין חיבור. מי שמקבל את המסד מ-:func:`get_db` שואל כאן.
+    """
+    return isinstance(db, _NoOpDB)
+
+
 _CLIENT: Optional[Any] = None
 _DB: Optional[Any] = None
 _LOCK = threading.Lock()

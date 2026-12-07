@@ -6779,11 +6779,13 @@ async def setup_bot_data(application: Application) -> None:  # noqa: D401
                         # השורה הזו המספרים היו הולכים לאיבוד. ``fail_run`` שומר את
                         # ההרצה עם הלוגים שלה (``services/job_tracker.py``). שדות האבחון
                         # בתוך ההודעה (``describe_summary``), כי ההודעה היא מה שמסך
-                        # הג'ובים וה-API של ההרצה מציגים.
+                        # הג'ובים וה-API של ההרצה מציגים; והסיכום המלא גם כ-``details``,
+                        # כרשומה מובנית שנשמרת עם ההרצה.
                         tracker.add_log(
                             run.run_id,
                             "info" if summary.get("ok") else "warning",
                             describe_summary(summary),
+                            details=dict(summary),
                         )
                         # ``cleanup_orphan_snippet_chunks`` מדווחת כשל מסד בערך
                         # ההחזרה (``ok``/``reason``) ולא בחריגה — ערוצי הכשל

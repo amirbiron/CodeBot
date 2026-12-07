@@ -91,11 +91,13 @@ def _is_noop_db(raw_db: Any) -> bool:
     """האם זה מסד ה-no-op ש-``services.db_provider.get_db`` מחזיר כשהחיבור נכשל בעלייה.
 
     אותו אובייקט נשאר עד הפעלה מחדש, ולאוספים שלו אין ``aggregate`` ולא ``with_options``. זו
-    תקלת מסד ולא באג, ולכן היא ``reason: no_db``. הזיהוי לפי ``name`` הוא המוסכמה שכבר בריפו
-    (``main.py`` ו-``scripts/migrate_reminder_acked_status.py``): גם ``_NoOpDB`` שב-
-    ``services/db_provider.py`` וגם ``NoOpDB`` שב-``database/manager.py`` מחזירים את השם הזה.
+    תקלת מסד ולא באג, ולכן היא ``reason: no_db``. ``_get_raw_db`` מקבל את המסד מ-``get_db``
+    בלבד (דרך ``get_raw_db_best_effort``), ולכן השאלה היא של המודול ההוא — לפי טיפוס, כי
+    ``"noop_db"`` הוא גם שם חוקי למסד אמיתי (``services.db_provider.is_noop_db``).
     """
-    return getattr(raw_db, "name", None) == "noop_db"
+    from services.db_provider import is_noop_db
+
+    return is_noop_db(raw_db)
 
 
 def _get_collection(raw_db, name: str):
@@ -202,8 +204,8 @@ def _latest_versions(
 
     **מנה של זוגות, ולא של משתמש:** הזוגות נשלחים במנות של ``batch_size``, ובתוך מנה הם
     מקובצים לענף לכל משתמש (:func:`_latest_version_pipeline`). כך מספר השאילתות הוא
-    ``ceil(זוגות / batch_size)`` — לא גדל עם מספר המשתמשים — ו-``user_id`` נשאר
-    שוויון בכל ענף.
+    ``ceil(זוגות / batch_size)`` — נגזר ממספר הזוגות ולא ממספר המשתמשים: משתמש נוסף עם קובץ
+    אחד מוסיף זוג אחד, ולא שאילתה — ו-``user_id`` נשאר שוויון בכל ענף.
 
     ערוץ הכשל: ``PyMongoError`` עולה, גם באמצע איטרציה על התוצאות — הקורא עוצר
     ולא ממשיך עם מפה חלקית. זוג שהשאילתה לא החזירה פשוט אינו במפה, והקורא
@@ -488,7 +490,9 @@ def _run_stages(
     # צ'אנקים: קובץ שהיה בסל בשלב 2 ושוחזר מאז מסומן לאינדוקס מחדש, וה-worker כותב לו
     # צ'אנקים חדשים — שהמחיקה הייתה מוחקת, ומשאירה קובץ חי בלי שום צ'אנק, שלא חוזר לבד
     # (``one-way-sync-orphans``, "גיל הרשימה"). לכן מזהי ``recheck`` שבאצווה נקראים שוב מה-primary,
-    # ומי שפעיל עכשיו יוצא מהמחיקה (``kept_reactivated``) — הריצה הבאה תסווג אותו מחדש. נשאר
+    # ומי שפעיל עכשיו **ושייך למשתמש של הצ'אנקים** יוצא מהמחיקה (``kept_reactivated``) — הריצה
+    # הבאה תסווג אותו מחדש. ``user_id`` בשאילתה כי צ'אנק שמצביע על סניפט של משתמש אחר נמחק
+    # גם כשהסניפט פעיל (K12, שלב 4): שחזור של הסניפט אינו מכשיר אותו. נשאר
     # חלון של אלפיות שנייה בין הבדיקה למחיקה; שחזור **וגם** אינדוקס מחדש בתוכו אינם מעשיים.
     #
     # מה שנמחק נספר לפי המצב: ספירה לפני המחיקה ואחריה, על אותו מסנן, ולא לפי
@@ -504,7 +508,9 @@ def _run_stages(
                 if recheck_ids:
                     revived = {
                         doc["_id"]
-                        for doc in files.find({"_id": {"$in": recheck_ids}, "is_active": True}, {"_id": 1})
+                        for doc in files.find(
+                            {"_id": {"$in": recheck_ids}, "is_active": True, "user_id": user_id}, {"_id": 1}
+                        )
                         if isinstance(doc, dict) and doc.get("_id") is not None
                     }
                     if revived:
