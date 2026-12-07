@@ -79,6 +79,7 @@ CodeKeeper - תיעוד API
    mcp-server
    mcp-server-state
    mcp-server-retrieval
+   mcp-server-apps
    repository-integrations
    security
    monitoring
