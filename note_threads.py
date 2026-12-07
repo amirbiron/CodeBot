@@ -48,18 +48,21 @@
 (כולל הקריאה שמסווגת למה העדכון לא תפס),
 :func:`resolve_open_threads`, :func:`list_threads`, :func:`load_comments`, :func:`load_thread` ו-:func:`delete_note_threads`. זה נכון גם כשיש
 ``_id`` של שרשור: מזהה שרשור של משתמש אחר, או של פתק אחר של אותו משתמש, הוא "לא נמצא".
-**ארבע קריאות עוברות על כמה פתקים, ולכן אינן תחומות לפתק אחד — בכוונה:**
+**הקריאות שעוברות על כמה פתקים אינן תחומות לפתק אחד — בכוונה:**
 :func:`open_thread_counts` סופרת בשאילתה אחת את השרשורים הפתוחים בפתקים שהקורא העביר
 (``note_id`` מתוך הרשימה שלו), :func:`list_threads_for_notes` מחזירה בשאילתה אחת את תקצירי
 השרשורים של הפתקים שהקורא העביר (הבועות ברשימת הפתקים בוובאפ), :func:`comments_by_ref`
-שולפת תגובות לפי מזהה בשביל שולח הפוש, ו-:func:`pending_for_agent` עוברת על כל הפתקים של
-המשתמש, בשביל שורת הפריימר.
+שולפת תגובות לפי מזהה בשביל שולח הפוש, :func:`pending_for_agent` עוברת על כל הפתקים של
+המשתמש, בשביל שורת הפריימר, ו-:func:`search_comments` מחפשת בתגובות של כל הפתקים של המשתמש,
+בשביל החיפוש בפתקים.
 
 **ההרשאה עצמה אינה כאן**, אלא אצל הקורא. בפעולה על פתק אחד היא נבדקת **לפני** הקריאה
 לפונקציה כאן: הפתק שייך לקורא, ופתק ריפו פתוח רק לאדמין — ב-MCP זה השער המשותף של
 ``codekeeper_get_note`` ו-``codekeeper_comment_note`` (``mcp_server/handlers.py``). בשורת
 הפריימר היא חלה על התוצאה: ``pending_note_threads`` (``mcp_server/backend.py``) משאירה מתוך
-:func:`pending_for_agent` רק פתקים ש-``codekeeper_get_note`` היה מחזיר לקורא. ``user_id``
+:func:`pending_for_agent` רק פתקים ש-``codekeeper_get_note`` היה מחזיר לקורא. ובחיפוש היא חלה
+על התוצאה של :func:`search_comments`, לפני שאילתת הפתקים שעליה חלה התקרה:
+``ProductionBackend.search_notes`` מוריד ממנה פתק ריפו למי שאינו אדמין. ``user_id``
 מגיע תמיד מהזהות המאומתת של הקורא (ב-MCP — הטוקן), ולעולם לא מארגומנט שהלקוח שלח.
 
 **מחיקת פתק.** מחיקת פתק בוובאפ היא מחיקה קשה (``delete_one``), ואין לפתקים סל מחזור,
@@ -81,12 +84,14 @@ from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping
 
 from file_dates import as_utc
-from sticky_notes_target import canonical_title_text
+from sticky_notes_target import NOTE_SEARCH_PREVIEW_CHARS, canonical_title_text, note_search_needle_error
 
 __all__ = [
     "AGENT_CLIENT_LABELS",
     "AUTHOR_AGENT",
     "AUTHOR_USER",
+    "COMMENT_SNIPPET_CHARS",
+    "COMMENT_SNIPPET_LEAD_CHARS",
     "MAX_CLIENT_NAME_CHARS",
     "MAX_COMMENTS_PER_THREAD",
     "MAX_COMMENT_CHARS",
@@ -106,6 +111,7 @@ __all__ = [
     "awaits_user",
     "body_wire_bytes",
     "comment_body_error",
+    "comment_search_pipeline",
     "comments_by_ref",
     "create_thread",
     "delete_comment",
@@ -128,6 +134,7 @@ __all__ = [
     "reopen_thread",
     "resolve_open_threads",
     "resolve_thread",
+    "search_comments",
     "stored_comment",
     "thread_revision",
     "thread_scope",
@@ -166,6 +173,18 @@ MAX_CLIENT_NAME_CHARS = 64
 #: נכנס בתשובה אחת, וזה מעוגן בטסט שבונה את השרשור הגרוע ביותר ומודד אותו כפי שהוא נשלח.
 #: שרשור שהגיע לתקרה עונה ``thread_too_long``, וממשיכים בשרשור חדש על אותו פתק.
 MAX_THREAD_BODY_BYTES = 160_000
+
+#: כמה **תווים** מתגובה מוצגים בתוצאת חיפוש שנמצאה בשרשור (:func:`search_comments`).
+#:
+#: **אותו מספר של התצוגה המקדימה של גוף הפתק, ובכוונה** — הכרעת המשתמש (דצמבר 2026): הקטע
+#: מהתגובה והתצוגה המקדימה של הגוף הם שני חלונות טקסט באותה תוצאה, ושני גדלים שונים היו
+#: נראים כמו טעות. לכן זה הקבוע ההוא ולא מספר שמוקלד שוב: מי שמשנה את אורך התצוגה המקדימה
+#: משנה את שניהם. תווים ולא בייטים, מאותה סיבה של התצוגה המקדימה (H6).
+COMMENT_SNIPPET_CHARS = NOTE_SEARCH_PREVIEW_CHARS
+
+#: כמה תווים לכל היותר מוצגים **לפני** ההתאמה, כדי שיהיה הקשר. כשההתאמה ארוכה, ההקשר מתקצר
+#: קודם, כדי שההתאמה כולה תיכנס בקטע (ראו :func:`comment_search_pipeline`).
+COMMENT_SNIPPET_LEAD_CHARS = 50
 
 STATUS_OPEN = "open"
 STATUS_RESOLVED = "resolved"
@@ -1183,6 +1202,196 @@ def pending_for_agent(coll: Any, *, user_id: int) -> list[dict[str, Any]]:
         {"note_id": 1, "last_at": 1},
     ).sort([("last_at", -1), ("_id", -1)])
     return [{"note_id": row.get("note_id"), "last_at": row.get("last_at")} for row in rows]
+
+
+# -- חיפוש ---------------------------------------------------------------------
+
+#: הנציג של כל פתק, כפי שהוא יוצא מ-``$top`` ב-:func:`comment_search_pipeline` — מערך, בסדר הזה —
+#: והשם שכל איבר מקבל ב-:func:`search_comments`. מקום אחד לשניהם, כדי שהסדר לא ייפרד מהשמות.
+_TOP_OUTPUT: tuple[tuple[str, str], ...] = (
+    ("thread_id", "$_id"),
+    ("status", "$status"),
+    ("snippet", "$hit.text"),
+    ("snippet_cut_start", "$hit.cut_start"),
+    ("snippet_cut_end", "$hit.cut_end"),
+)
+
+
+def comment_search_pipeline(user_id: int, needle: str) -> list[dict[str, Any]]:
+    """הצינור שמחפש בתגובות של משתמש — **בנוי כאן, ונבדק כפי שנשלח** (:func:`search_comments`).
+
+    **כללי ההתאמה הם של גוף הפתק** (``sticky_notes_target.note_search_filter``, ענף ``content``):
+    דפוס ליטרלי (``re.escape``), בלי רישיות (``i``), בלי נרמול ניקוד. גוף תגובה נשמר בדיוק כפי
+    שנשלח (:func:`comment_body_error`), כמו גוף פתק, ולכן ``needle`` הוא מחט **התוכן** — השאילתה
+    אחרי ``strip`` בלבד — ולא מחט השם הקנונית. כלל שונה בגוף ובתגובות היה שני חיפושים שמתחזים
+    לאחד. מחרוזת ריקה, או כזו שאי אפשר להפוך ל-``$regex`` (``note_search_needle_error``), מעלה
+    ``ValueError`` — שגיאת קורא, כמו בפילטר של הפתקים.
+
+    השלבים, וסדרם אינו קוסמטי:
+
+    1. ``$match`` — ``user_id`` ורג'קס על ``comments.body``. אין אינדקס שעוזר לרג'קס על גוף, ולכן
+       השרשורים של המשתמש נסרקים (דרך תחילית ``user_id`` של האינדקסים כאן).
+    2. ``$project`` **צמוד ל-** ``$match``: בוחר בכל שרשור את התגובה התואמת **החדשה ביותר לפי
+       ``created_at``** (ובשוויון — המאוחרת בסדר השרשור), מחשב ממנה את הקטע — ו**הגופים יורדים
+       כאן**. ``$reduce`` על ``created_at`` ולא ``$last`` של המערך: לאוסף שני כותבים, הוובאפ וה-MCP,
+       וכל אחד חותם ``created_at`` מהשעון שלו, כך שסדר ה-``$push`` יכול להיפרד מסדר הזמנים — ואז
+       ``$last`` היה בוחר תגובה ישנה יותר, בניגוד להכרעה "התגובה התואמת החדשה ביותר", שגם הבחירה בין
+       השרשורים (שלב 4) נעשית לפיה. היטלת הכללה: רק המזהה, ``note_id``, הסטטוס והקטע ממשיכים,
+       ולכן גופי התגובות אינם מגיעים לפייתון ואינם נכנסים לקיבוץ (שגיאה 292, ו-
+       ``amir-bug-patterns`` ``BY-STACK/mongodb.md`` דפוס 5).
+    3. ``$match`` שני, על הקטע: שרשור שה-``$filter`` לא מצא בו תגובה — ה-``$match`` הראשון תופס
+       ``comments.body`` גם כשהוא בצורה שהביטוי אינו קורא — אינו פגיעה.
+    4. ``$group`` לפי פתק עם המצבר ``$top``: **פתק אחד, נציג אחד**. הנציג הוא התגובה התואמת
+       החדשה ביותר מכל השרשורים של הפתק (הכרעת המשתמש), ו-``_id`` של השרשור שובר שוויון, כך
+       שהבחירה קבועה בין קריאות (``unsorted-representative``). **``$top`` ולא ``$sort`` ואחריו
+       ``$first``**: ``$sort`` לפני הקיבוץ הוא מיון חוסם של **כל** השרשורים התואמים בכל
+       ההיסטוריה של המשתמש — שאין לו תקרה — ובתקרת המיון בזיכרון של Atlas Flex (32MB) הוא היה
+       נופל, והחיפוש היה חוזר בלי התגובות. ``$top`` בוחר את הנציג בתוך הקיבוץ, לפי ``sortBy``, בלי
+       שלב מיון — ומה שהקיבוץ מחזיק הוא נציג לכל פתק
+       (https://www.mongodb.com/docs/manual/reference/operator/aggregation/top/). ``output`` הוא
+       מערך, בצורה של הדוגמאות בעמוד ההוא; :func:`search_comments` מפרק אותו.
+
+    **"התגובה נמחקה" אינה מפילה את החיפוש.** תגובה שנמחקה כשהייתה היחידה בשרשור נשארת במערך בלי
+    ``body`` (:func:`is_deleted_comment`), ו-``$regexMatch`` ו-``$regexFind`` דורשים מחרוזת. לכן
+    הגוף עובר ``$type`` ולא ``$ifNull``: ``$type`` מחליף גם ``null``, גם שדה חסר וגם ערך שאינו
+    מחרוזת במחרוזת ריקה, שאינה תואמת אף מחט. בלי ההגנה, תגובה מחוקה אחת בשרשור שיש בו התאמה
+    הייתה מפילה את כל החיפוש של המשתמש.
+
+    **הקטע: המיקום והחיתוך באותה יחידה, ובאותו כלל רישיות.** המיקום הוא ``idx`` של
+    ``$regexFind`` — אינדקס **תווים** (נקודות קוד), לא בייטים
+    (https://www.mongodb.com/docs/manual/reference/operator/aggregation/regexFind/, ונמדד ב-
+    ``amir-bug-patterns`` H6) — והחיתוך ``$substrCP``, באותה יחידה. ``$regexFind`` מקבל אותו דפוס
+    ואותה אפשרות ``i`` של ההתאמה, ולכן הוא מוצא את ההתאמה שבגללה התגובה נבחרה, ולא קטע שהמילה
+    אינה בו. הקטע מתחיל עד :data:`COMMENT_SNIPPET_LEAD_CHARS` תווים לפני ההתאמה, ואורכו
+    :data:`COMMENT_SNIPPET_CHARS`; כשההתאמה ארוכה, ההקשר שלפניה מתקצר, כך שההתאמה כולה בתוך הקטע
+    כל עוד היא נכנסת באורכו. התאמה ארוכה מהקטע — הקטע מתחיל בה ומחזיק את תחילתה.
+    ``snippet_cut_start`` ו-``snippet_cut_end`` אומרים אם הקטע נחתך בתחילתו או בסופו. **ההדגשה
+    בתוך הקטע נעשית בלקוח**, כמו בתצוגה המקדימה של הגוף: לא עובר שום היסט בין השרת, מונגו ו-JS.
+
+    **החיתוך הקודם בריפו** הוא קטע הקוד בחיפוש הקבצים (``webapp/app.py``, ``snippet_preview``),
+    באותה יחידה. הוא לא משותף, כי החוזה אחר: שם השרת שולח גם טווח הדגשה (``highlight_ranges``)
+    והחלון קבוע, וכאן במכוון לא עובר שום היסט, והחלון מתכווץ כדי שההתאמה תיכנס.
+    """
+    if not isinstance(needle, str) or not needle:
+        raise ValueError("comment_search_pipeline: the needle must be a non-empty string")
+    if note_search_needle_error(needle):
+        raise ValueError(
+            "comment_search_pipeline: a needle that cannot become a $regex reached the builder "
+            "(check it with note_search_needle_error first)"
+        )
+    pattern = re.escape(needle)
+    width = COMMENT_SNIPPET_CHARS
+    lead = COMMENT_SNIPPET_LEAD_CHARS
+
+    def as_text(expr: Any) -> dict[str, Any]:
+        # מחרוזת, או ריקה — לכל דבר אחר: חסר, ``null`` ("התגובה נמחקה"), או ערך שאינו מחרוזת.
+        return {"$cond": [{"$eq": [{"$type": expr}, "string"]}, expr, ""]}
+
+    comments = {"$cond": [{"$isArray": "$comments"}, "$comments", []]}
+    matching = {"$filter": {
+        "input": comments,
+        "as": "c",
+        "cond": {"$regexMatch": {"input": as_text("$$c.body"), "regex": pattern, "options": "i"}},
+    }}
+    # ``start`` = max(0, idx − min(lead, max(0, width − אורך ההתאמה))): ההקשר שלפני ההתאמה מתקצר
+    # כשההתאמה ארוכה, ולכן ``start + width >= idx + אורך ההתאמה`` כל עוד ההתאמה נכנסת ב-``width``.
+    start = {"$max": [0, {"$subtract": ["$$idx", {"$min": [
+        lead, {"$max": [0, {"$subtract": [width, "$$match_len"]}]},
+    ]}]}]}
+    snippet = {"$let": {
+        "vars": {"found": {"$regexFind": {"input": "$$body", "regex": pattern, "options": "i"}}},
+        "in": {"$let": {
+            "vars": {
+                "idx": {"$ifNull": ["$$found.idx", 0]},
+                "match_len": {"$strLenCP": {"$ifNull": ["$$found.match", ""]}},
+            },
+            "in": {"$let": {
+                "vars": {"start": start},
+                "in": {
+                    "text": {"$substrCP": ["$$body", "$$start", width]},
+                    "cut_start": {"$gt": ["$$start", 0]},
+                    "cut_end": {"$lt": [{"$add": ["$$start", width]}, {"$strLenCP": "$$body"}]},
+                },
+            }},
+        }},
+    }}
+    # התגובה התואמת החדשה ביותר לפי ``created_at``; ``$gte`` — בשוויון, המאוחרת בסדר השרשור.
+    newest = {"$reduce": {
+        "input": "$$matches",
+        "initialValue": None,
+        "in": {"$cond": [
+            {"$or": [{"$eq": ["$$value", None]}, {"$gte": ["$$this.created_at", "$$value.created_at"]}]},
+            "$$this",
+            "$$value",
+        ]},
+    }}
+    hit = {"$let": {
+        "vars": {"matches": matching},
+        "in": {"$cond": [
+            {"$gt": [{"$size": "$$matches"}, 0]},
+            {"$let": {
+                "vars": {"chosen": newest},
+                "in": {"$let": {
+                    "vars": {"body": as_text("$$chosen.body")},
+                    "in": {"$mergeObjects": [{"comment_at": "$$chosen.created_at"}, snippet]},
+                }},
+            }},
+            None,
+        ]},
+    }}
+    return [
+        {"$match": {"user_id": int(user_id), "comments.body": {"$regex": pattern, "$options": "i"}}},
+        {"$project": {"_id": 1, "note_id": 1, "status": 1, "hit": hit}},
+        {"$match": {"hit": {"$ne": None}}},
+        {"$group": {
+            "_id": "$note_id",
+            "top": {"$top": {
+                "sortBy": {"hit.comment_at": -1, "_id": -1},
+                "output": [expr for _name, expr in _TOP_OUTPUT],
+            }},
+        }},
+    ]
+
+
+def search_comments(coll: Any, *, user_id: int, needle: str) -> dict[str, dict[str, Any]]:
+    """הפתקים של המשתמש שיש להם תגובה שתואמת ל-``needle`` — ``note_id`` ← הפגיעה בשרשור.
+
+    **לב החיפוש בתגובות, לשני הצרכנים**: החיפוש בוובאפ (``webapp/sticky_notes_api.search_notes``)
+    ו-``codekeeper_search_notes`` (``ProductionBackend.search_notes``) קוראים לכאן, ואז מעבירים את
+    המזהים לפילטר המשותף של הפתקים (``note_search_filter``, ``comment_note_ids``). ההצלבה עם אוסף
+    הפתקים קורית שם, ולכן שרשור יתום (הפתק נמחק), פתק בארכיון כשהארכיון לא נכלל, ופתק בצבע אחר
+    אינם תופסים מקום בתקרה של החיפוש — והתקרה נספרת על פתקים ולא על תגובות.
+
+    לכל פתק פגיעה אחת (הנציג — :func:`comment_search_pipeline`): ``thread_id`` (מזהה השרשור, כמו
+    ``str(ObjectId)``), ``status`` (:data:`STATUS_OPEN` או :data:`STATUS_RESOLVED`, ו-``None`` על ערך
+    שלא נכתב כאן — שרשורים סגורים נכללים, כי החלטה נרשמת הרבה פעמים דווקא בשרשור שנסגר), ``snippet`` (הקטע מהתגובה, עד
+    :data:`COMMENT_SNIPPET_CHARS` תווים), ``snippet_cut_start`` ו-``snippet_cut_end``.
+
+    **תחומה למשתמש בלבד** — :func:`pending_for_agent` היא התקדים. ההרשאה של פתק ריפו חלה על
+    התוצאה, אצל הקורא (ראו בראש המודול). שורה ש-``note_id`` שלה אינו בצורה הקנונית מדולגת: היא לא
+    נכתבה כאן, ואף פתק לא יימצא לפיה. כשל של המסד עולה לקורא, שמחליט מה "לא ידוע" אצלו.
+    """
+    rows = coll.aggregate(comment_search_pipeline(user_id, needle))
+    found: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        note_id = row.get("_id")
+        top = row.get("top")
+        if not is_canonical_note_id(note_id) or not isinstance(top, list) or len(top) != len(_TOP_OUTPUT):
+            continue
+        hit = dict(zip((name for name, _expr in _TOP_OUTPUT), top))
+        snippet = hit["snippet"]
+        if not isinstance(snippet, str):
+            continue
+        status = hit["status"]
+        found[note_id] = {
+            "thread_id": str(hit["thread_id"]),
+            # סטטוס שאינו מוכר (לא נכתב כאן) — ``None``, "לא ידוע", ולא ניחוש של "פתוח".
+            "status": status if status in _STATUSES else None,
+            "snippet": snippet,
+            "snippet_cut_start": hit["snippet_cut_start"] is True,
+            "snippet_cut_end": hit["snippet_cut_end"] is True,
+        }
+    return found
 
 
 # -- התראה ---------------------------------------------------------------------

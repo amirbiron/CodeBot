@@ -4548,6 +4548,8 @@ def build_mcp(
 
     # החיפוש **אינו** אדמין: הוא ``user_id``-scoped ולכן יכול להחזיר רק
     # פתקים של הקורא עצמו, ומשתמש רגיל אינו יכול ליצור פתק ריפו מלכתחילה.
+    # ``is_admin`` עובר בכל זאת, כי פגיעה בתגובה נושאת תוכן (הקטע), והוא יוצא
+    # רק על פתק ש-``codekeeper_get_note`` היה מחזיר — פתק ריפו לאדמין בלבד.
     @mcp.tool(
         name="codekeeper_search_notes",
         description=(
@@ -4558,9 +4560,13 @@ def build_mcp(
             "user moved to the archive are left out unless include_archived=true. Each hit says "
             "where the note sits, with exactly the arguments the matching list tool needs "
             "(file_name, board_id, or repo_name + repo_path) and carries the note's id — read "
-            "the note itself with codekeeper_get_note; hits never carry content. An archived "
-            "hit says target=archive and has no list tool: it left its board or file, so read "
-            "it by id."
+            "the note itself with codekeeper_get_note; hits carry no body. With "
+            "search_content=true thread comments are searched too: a hit matched in a comment "
+            "carries thread_match (thread_id, status, a short snippet), even when the body "
+            "matched too — read the thread with codekeeper_get_note, part=\"threads\", "
+            "thread_id. searched_threads=false: comments were not searched. An archived hit "
+            "says target=archive and has no list tool: it left its board or file, so read it "
+            "by id."
         ),
         annotations=_READ_ONLY_TOOL,
     )
@@ -4571,10 +4577,12 @@ def build_mcp(
         search_content: bool = False,
         include_archived: bool = False,
     ) -> dict:
+        user_id = current_user_id(ctx)
         return handlers.search_notes(
             backend,
-            current_user_id(ctx),
+            user_id,
             query=query,
+            is_admin=is_admin_user(user_id),
             limit=limit,
             search_content=search_content,
             include_archived=include_archived,

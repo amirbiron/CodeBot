@@ -24,5 +24,5 @@ def profiled(db):
     finally:
         db.command("profile", 0)
         entries.extend(db["system.profile"].find(
-            {}, {"ns": 1, "op": 1, "command": 1, "keysExamined": 1, "docsExamined": 1},
+            {}, {"ns": 1, "op": 1, "command": 1, "keysExamined": 1, "docsExamined": 1, "planSummary": 1},
         ))

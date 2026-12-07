@@ -1,5 +1,6 @@
 'use strict';
-// בדיקות ל-``highlightInto`` שב-``webapp/static/js/notes_search.js``.
+// בדיקות ל-``highlightInto`` שב-``webapp/static/js/notes_search.js`` — ולשורת התוצאה שנבנית בעזרתו:
+// הרמז "המילה מופיעה בהמשך הפתק", בלוק ה"שרשור" עם הקטע מהתגובה, ושורת הסיכום.
 //
 // **הפונקציה נטענת מהמקור, ולא משוכפלת כאן.** הקובץ הוא IIFE שנתלה על
 // אלמנטים בעמוד, ולכן הוא מורץ בתוך sandbox של ``vm`` עם DOM מינימלי —
@@ -40,10 +41,29 @@ function eq(actual, expected, msg) {
 // ---------------------------------------------------------------------------
 
 class Node {
-  constructor(tag) { this.tagName = tag; this.children = []; this.className = ''; }
+  constructor(tag) {
+    this.tagName = tag; this.children = []; this.className = ''; this.attrs = {};
+    // מה ש-``renderResult`` נוגע בו מעבר לצמתים: מחלקה נוספת, תכונה וגוון. רק הקריאות האלה, ולא DOM שלם.
+    this.classList = { add: (c) => { this.className = (this.className + ' ' + c).trim(); } };
+    this.style = { setProperty: () => {} };
+  }
   appendChild(c) { this.children.push(c); return c; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
   set textContent(v) { this.children = [{ tagName: '#text', text: String(v) }]; }
   get textContent() { return this.children.map(c => c.tagName === '#text' ? c.text : c.textContent).join(''); }
+}
+
+/** כל הצאצאים (בעומק) שהמחלקה שלהם כוללת את ``cls``. */
+function byClass(node, cls) {
+  const out = [];
+  (function walk(n) {
+    for (const c of n.children || []) {
+      if (c.tagName !== '#text' && String(c.className).split(' ').includes(cls)) { out.push(c); }
+      walk(c);
+    }
+  })(node);
+  return out;
 }
 
 function makeDocument() {
@@ -82,7 +102,8 @@ function loadHighlight({ withModule = true } = {}) {
   // בדיוק כפי שהוא — רק עטוף.
   const wrapped = SRC.replace(
     'if (!form || !input || !list) { return; }',
-    'if (!form || !input || !list) { __exported = { highlightInto: highlightInto, searchQuery: searchQuery }; return; }'
+    'if (!form || !input || !list) { __exported = { highlightInto: highlightInto, searchQuery: searchQuery,'
+    + ' renderResult: renderResult, summaryText: summaryText }; return; }'
   );
   if (wrapped === SRC) { throw new Error('נקודת החילוץ לא נמצאה — הקובץ השתנה'); }
   vm.createContext(sandbox);
@@ -192,6 +213,89 @@ check('"כלול ארכיון" נכנס ל-query רק כשהתיבה מסומנ�
   eq(searchQuery('פתק', '', false), 'q=' + encodeURIComponent('פתק'), 'בלי תיבה ובלי צבע');
   eq(searchQuery('פתק', '', true), 'q=' + encodeURIComponent('פתק') + '&include_archived=1', 'עם התיבה');
   eq(searchQuery('a&b', 'blue_light', true), 'q=a%26b&color=blue_light&include_archived=1', 'עם צבע, והמחט מקודדת');
+});
+
+// ---------------------------------------------------------------------------
+// שורת התוצאה — הרמז, ה"שרשור" והסיכום
+// ---------------------------------------------------------------------------
+
+const { renderResult, summaryText } = loaded.__exported;
+
+function hit(over) {
+  return Object.assign({ id: 'n1', url: '/note/n1', title: '', preview: 'תחילת הגוף', preview_truncated: true,
+    body_match: false, thread_match: null, color: '', target: 'board' }, over);
+}
+
+check('הרמז "המילה מופיעה בהמשך הפתק" רק כשהגוף באמת תאם', () => {
+  // פתק שנמצא רק בתגובה מגיע בלי שום הדגשה בשם ובתצוגה המקדימה — בדיוק כמו פתק שהמילה בו אחרי
+  // 200 התווים. רק השרת יודע להבדיל, ו-``body_match`` הוא התשובה שלו.
+  eq(byClass(renderResult(hit({ body_match: true }), 'מיגרציה'), 'notes-search-hint').length, 1, 'הגוף תאם');
+  eq(byClass(renderResult(hit({ body_match: false }), 'מיגרציה'), 'notes-search-hint').length, 0, 'נמצא רק בתגובה');
+  eq(byClass(renderResult(hit({ body_match: 'true' }), 'מיגרציה'), 'notes-search-hint').length, 0, 'רק true מהשרת');
+  // וכשהמילה כבר מודגשת בתצוגה המקדימה — אין צורך ברמז.
+  eq(byClass(renderResult(hit({ body_match: true, preview: 'מיגרציה כאן' }), 'מיגרציה'), 'notes-search-hint').length,
+    0, 'המילה גלויה');
+});
+
+check('"שרשור" עם הקטע המודגש בתחתית התוצאה', () => {
+  const li = renderResult(hit({ thread_match: { thread_id: 't1', status: 'open', snippet: 'הוחלט על מיגרציה',
+    snippet_cut_start: true, snippet_cut_end: false } }), 'מיגרציה');
+  const body = byClass(li, 'notes-search-body')[0];
+  const last = body.children[body.children.length - 1];
+  eq(last.className, 'notes-search-thread', 'הבלוק אחרון בתוצאה');
+  eq(last.getAttribute('data-testid'), 'notes-search-thread-open', 'המצב שרונדר');
+  eq(byClass(last, 'notes-search-thread-label')[0].textContent, 'שרשור', 'התווית');
+  const snippet = byClass(last, 'notes-search-thread-snippet')[0];
+  eq(snippet.textContent, '…הוחלט על מיגרציה', 'נחתך בהתחלה בלבד');
+  eq(snippet.children.filter(c => c.tagName === 'MARK').map(c => c.textContent), ['מיגרציה'], 'ההדגשה בקטע');
+});
+
+check('שרשור סגור מסומן "סגור"', () => {
+  const li = renderResult(hit({ thread_match: { thread_id: 't1', status: 'resolved', snippet: 'x',
+    snippet_cut_start: false, snippet_cut_end: true } }), 'x');
+  const box = byClass(li, 'notes-search-thread')[0];
+  eq(box.getAttribute('data-testid'), 'notes-search-thread-resolved', 'המצב');
+  eq(byClass(box, 'notes-search-thread-label')[0].textContent, 'שרשור · סגור', 'התווית');
+  eq(byClass(box, 'notes-search-thread-snippet')[0].textContent, 'x…', 'נחתך בסוף בלבד');
+});
+
+check('סטטוס שאינו פתוח ואינו סגור אינו מוצג כפתוח', () => {
+  // השרת מחזיר ``null`` על סטטוס שלא נכתב ב-``note_threads`` — "לא ידוע". העמוד אינו ממציא "פתוח".
+  for (const status of [null, 'weird', undefined]) {
+    const box = byClass(renderResult(hit({ thread_match: { thread_id: 't1', status, snippet: 'x' } }), 'x'),
+      'notes-search-thread')[0];
+    eq(box.getAttribute('data-testid'), 'notes-search-thread-unknown', String(status));
+    eq(byClass(box, 'notes-search-thread-label')[0].textContent, 'שרשור', 'בלי טענה על פתוח או סגור');
+  }
+});
+
+check('פתק שנמצא גם בגוף וגם בתגובה מציג את שניהם', () => {
+  const li = renderResult(hit({ preview: 'מיגרציה בגוף', thread_match: { thread_id: 't1', status: 'open',
+    snippet: 'וגם מיגרציה בתגובה' } }), 'מיגרציה');
+  eq(byClass(li, 'notes-search-preview')[0].textContent, 'מיגרציה בגוף…', 'התצוגה המקדימה כרגיל');
+  eq(byClass(li, 'notes-search-thread').length, 1, 'והשרשור מתחתיה');
+});
+
+check('thread_match שאינו בצורה הצפויה אינו מוצג', () => {
+  // U3: ערך מהשרת נבדק בטיפוס שלו. ``null`` הוא "לא נמצא בתגובה"; כל צורה אחרת — לא מוצגת, ולא נופלת.
+  for (const bad of [null, 'שרשור', 7, {}, { snippet: 5 }, []]) {
+    eq(byClass(renderResult(hit({ thread_match: bad }), 'x'), 'notes-search-thread').length, 0, JSON.stringify(bad));
+  }
+});
+
+check('הקישור של התוצאה הוא מה שהשרת בנה, כולל השרשור', () => {
+  const li = renderResult(hit({ url: '/note/n1?thread=t1', thread_match: { thread_id: 't1', status: 'open',
+    snippet: 'x' } }), 'x');
+  eq(li.children[0].href, '/note/n1?thread=t1', 'href');
+});
+
+check('שורת הסיכום אומרת כשהתגובות שבשרשורים לא נבדקו', () => {
+  eq(summaryText({}, 2), 'נמצאו 2 פתקים.', 'המצב התקין');
+  eq(summaryText({ truncated: true }, 30), 'מוצגים 30 פתקים ראשונים — יש עוד.', 'חתוך');
+  const note = 'לא ניתן היה לחפש הפעם בתגובות שבשרשורים, ולכן התוצאות לפי השם והגוף בלבד.';
+  eq(summaryText({ threads_unavailable: true }, 2), 'נמצאו 2 פתקים. ' + note, 'עם תוצאות');
+  eq(summaryText({ threads_unavailable: true }, 0), 'לא נמצאו פתקים. ' + note, 'ובלי תוצאות — שם זה הכי חשוב');
+  eq(summaryText({ threads_unavailable: 'true' }, 2), 'נמצאו 2 פתקים.', 'רק true מהשרת');
 });
 
 console.log(`${passed} עברו, ${failed} נכשלו`);

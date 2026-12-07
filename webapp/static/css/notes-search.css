@@ -230,7 +230,8 @@
 }
 
 .notes-search-hint,
-.notes-search-meta {
+.notes-search-meta,
+.notes-search-thread {
   font-size: 0.82rem;
   /* **צבע שנגזר מהטקסט הראשי, ולא טוקן נפרד — וזה נמדד.**
 
@@ -263,6 +264,34 @@
      וההיררכיה ממילא מגיעה מגודל הגופן ולא מהעמעום. */
   color: var(--text-primary);
   opacity: 0.88;
+}
+
+/* "שרשור" — הקטע מתגובה בשרשור שבה נמצאה ההתאמה, בתחתית התוצאה. הצבע והגודל מגיעים מהכלל
+   המשותף שמעל (``--text-primary`` בשקיפות 0.88, שנמדדה שם על שלוש הערכות): זו שורה שמסבירה
+   למה הפתק ברשימה, בדיוק כמו הרמז. הקו בצד הוא ``border-inline-start`` ולא ``border-right`` —
+   תכונה לוגית, שנוחתת בצד הנכון ב-RTL וגם בעמוד LTR, בלי עותק ל-``[dir]``. */
+.notes-search-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin-block-start: 0.15rem;
+  padding-inline-start: 0.55rem;
+  border-inline-start: 2px solid var(--card-border);
+}
+
+.notes-search-thread-label {
+  font-weight: 700;
+}
+
+.notes-search-thread-snippet {
+  line-height: 1.5;
+  /* שלוש שורות ואז חיתוך, כמו התצוגה המקדימה ומאותה סיבה: 200 תווים בנייד דוחקים את התוצאה
+     הבאה מתחת לקפל. */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .notes-search-mark {

@@ -856,13 +856,13 @@ class _RepoNotesBackend:
         }))
         return {"ok": True, "note": {"id": "n1", "repo_name": repo_name, "repo_path": repo_path}}
 
-    def search_notes(self, user_id, *, query, limit, search_content=False, content_query=None,
+    def search_notes(self, user_id, *, query, limit, is_admin, search_content=False, content_query=None,
                      include_archived=False):
         # ה-fake מקליט **את כל** מה שה-backend האמיתי מקבל. השמטת ארגומנט
         # מההקלטה הופכת כל בדיקה עליו ל-KeyError, ומוטציה שמפסיקה להעביר
         # אותו ב-handler לבלתי-נתפסת.
         self.calls.append(("search", user_id, {
-            "query": query, "limit": limit,
+            "query": query, "limit": limit, "is_admin": is_admin,
             "search_content": search_content, "content_query": content_query,
             "include_archived": include_archived,
         }))
@@ -971,7 +971,7 @@ def test_create_repo_note_normalizes_title_color_and_mode():
 def test_an_empty_query_never_reaches_the_backend():
     b = _RepoNotesBackend()
     for q in ("", "   ", None, ["a"]):
-        assert handlers.search_notes(b, 7, query=q)["error"] == "empty_query"
+        assert handlers.search_notes(b, 7, is_admin=False, query=q)["error"] == "empty_query"
     assert b.calls == []
 
 
@@ -989,7 +989,7 @@ def test_a_query_longer_than_any_possible_title_is_rejected():
     from sticky_notes_target import MAX_NOTE_TITLE
 
     b = _RepoNotesBackend()
-    res = handlers.search_notes(b, 7, query="א" * (MAX_NOTE_TITLE + 1))
+    res = handlers.search_notes(b, 7, is_admin=False, query="א" * (MAX_NOTE_TITLE + 1))
 
     assert res == {"ok": False, "error": "query_too_long", "max": MAX_NOTE_TITLE}
     assert b.calls == []
@@ -998,7 +998,7 @@ def test_a_query_longer_than_any_possible_title_is_rejected():
 def test_the_query_is_canonicalized_like_a_stored_title():
     """שם נשמר מכווץ לשורה אחת; שאילתה שאינה עוברת אותו נרמול לא תתפוס אותו."""
     b = _RepoNotesBackend()
-    handlers.search_notes(b, 7, query="  5   PR \n ")
+    handlers.search_notes(b, 7, is_admin=False, query="  5   PR \n ")
 
     assert b.last_kwargs["query"] == "5 PR"
     assert b.last_kwargs["search_content"] is False
@@ -1011,7 +1011,7 @@ def test_content_search_forwards_the_flag_and_both_needles():
     (כמו שהתוכן נשמר). מחט אחת לשניהם הייתה שוברת בדיוק אחד מהם.
     """
     b = _RepoNotesBackend()
-    handlers.search_notes(b, 7, query="  5   PR \n ", search_content=True)
+    handlers.search_notes(b, 7, is_admin=False, query="  5   PR \n ", search_content=True)
 
     assert b.last_kwargs["search_content"] is True
     assert b.last_kwargs["query"] == "5 PR"
@@ -1027,7 +1027,7 @@ def test_the_search_limit_is_clamped_and_not_rejected():
         (9999, MAX_NOTE_SEARCH_RESULTS), (0, 1), (-5, 1),
         (None, DEFAULT_NOTE_SEARCH_RESULTS), ("שלוש", DEFAULT_NOTE_SEARCH_RESULTS), (7, 7),
     ):
-        handlers.search_notes(b, 7, query="a", limit=given)
+        handlers.search_notes(b, 7, is_admin=False, query="a", limit=given)
         assert b.last_kwargs["limit"] == expected, given
 
 
@@ -1315,12 +1315,25 @@ class _SnippetColl:
         return [d for d in self.docs if str(d["_id"]) in wanted]
 
 
+class _NoThreadHits:
+    """אוסף ``note_threads`` שאין בו התאמה — מה שה-backend רואה כשאף תגובה לא תאמה.
+
+    החיפוש בתגובות רץ רק עם ``search_content``; בטסטים כאן הוא אינו הנושא, ולכן אין פגיעות. הוא
+    נבדק עם פגיעות ב-``tests/test_mcp_search_threads.py``, ומול מונגו אמיתי ב-
+    ``tests/test_notes_search_threads_mongo.py``.
+    """
+
+    def aggregate(self, pipeline):
+        return iter(())
+
+
 def _search_backend(coll):
     from mcp_server.backend import ProductionBackend
 
     b = ProductionBackend.__new__(ProductionBackend)
     b._notes_idx_done = True
-    b._raw_mongo = lambda: {"sticky_notes": coll}
+    threads = _NoThreadHits()
+    b._raw_mongo = lambda: {"sticky_notes": coll, "note_threads": threads}
     return b
 
 
@@ -1341,7 +1354,7 @@ def test_search_never_asks_the_database_for_note_content():
     נופלת אם הפרויקציה תוסר — ואז ``content`` נשלף לכל פגיעה.
     """
     coll = _SearchColl()
-    _search_backend(coll).search_notes(7, query="פתק", limit=10)
+    _search_backend(coll).search_notes(7, query="פתק", limit=10, is_admin=False)
 
     assert coll.projection is not None
     assert "content" not in coll.projection
@@ -1350,7 +1363,7 @@ def test_search_never_asks_the_database_for_note_content():
 
 def test_search_is_scoped_to_the_caller_and_escaped():
     coll = _SearchColl()
-    _search_backend(coll).search_notes(7, query="a.py", limit=10)
+    _search_backend(coll).search_notes(7, query="a.py", limit=10, is_admin=False)
 
     assert coll.query["user_id"] == 7
     assert coll.query["title"]["$regex"] == "a\\.py"   # הנקודה מנוטרלת
@@ -1367,7 +1380,7 @@ def test_a_content_query_with_a_nul_never_reaches_the_database():
     coll = _SearchColl()
     with _pytest.raises(ValueError):
         _search_backend(coll).search_notes(
-            7, query="ok", limit=10, search_content=True, content_query="a\x00b"
+            7, query="ok", limit=10, search_content=True, content_query="a\x00b", is_admin=False
         )
     assert coll.query is None
 
@@ -1379,7 +1392,7 @@ def test_search_asks_for_one_row_beyond_the_limit():
     נופלת אם ה-``+ 1`` יוסר.
     """
     coll = _SearchColl(rows=[_row(i) for i in range(10)])
-    out = _search_backend(coll).search_notes(7, query="פתק", limit=3)
+    out = _search_backend(coll).search_notes(7, query="פתק", limit=3, is_admin=False)
 
     assert coll.cursor.limited_to == 4
     assert out["truncated"] is True
@@ -1389,7 +1402,7 @@ def test_search_asks_for_one_row_beyond_the_limit():
 
 def test_search_reports_no_truncation_when_the_page_is_not_full():
     coll = _SearchColl(rows=[_row(i) for i in range(2)])
-    out = _search_backend(coll).search_notes(7, query="פתק", limit=5)
+    out = _search_backend(coll).search_notes(7, query="פתק", limit=5, is_admin=False)
 
     assert out["truncated"] is False and out["count"] == 2
 
@@ -1404,7 +1417,7 @@ def test_search_echoes_the_limit_it_ran_with_even_when_nothing_was_cut():
     מוטציה שמפילה: להסיר את ``"limit"`` מהתשובה, או להחזיר אותו רק כש-``truncated``.
     """
     coll = _SearchColl(rows=[_row(i) for i in range(2)])
-    out = _search_backend(coll).search_notes(7, query="פתק", limit=5)
+    out = _search_backend(coll).search_notes(7, query="פתק", limit=5, is_admin=False)
 
     assert out["limit"] == 5
     assert coll.cursor.limited_to == out["limit"] + 1
@@ -1462,7 +1475,7 @@ async def test_search_notes_answers_with_the_applied_limit_through_the_real_tool
 
 def test_search_returns_the_freshest_notes_first():
     coll = _SearchColl(rows=[_row(i) for i in range(3)])
-    _search_backend(coll).search_notes(7, query="פתק", limit=10)
+    _search_backend(coll).search_notes(7, query="פתק", limit=10, is_admin=False)
 
     assert coll.cursor.sorted_by == ("updated_at", -1)
 
@@ -1476,7 +1489,7 @@ def test_every_hit_says_where_the_note_sits():
         _row(1, board_id="b1"),
         _row(2, repo_name="CodeBot", repo_path="a.py"),
     ])
-    notes = _search_backend(coll).search_notes(7, query="פתק", limit=10)["notes"]
+    notes = _search_backend(coll).search_notes(7, query="פתק", limit=10, is_admin=False)["notes"]
     by_target = {n["target"]: n for n in notes}
 
     assert by_target["file"]["file_name"] == "a.md"
@@ -1487,7 +1500,7 @@ def test_every_hit_says_where_the_note_sits():
 
 def test_a_hit_carries_no_content_and_no_preview():
     coll = _SearchColl(rows=[_row(0, board_id="b1", content="סוד")])
-    note = _search_backend(coll).search_notes(7, query="פתק", limit=10)["notes"][0]
+    note = _search_backend(coll).search_notes(7, query="פתק", limit=10, is_admin=False)["notes"][0]
 
     assert "content" not in note and "preview" not in note
     assert set(note) == {"id", "title", "target", "board_id", "updated_at"}
@@ -1496,7 +1509,7 @@ def test_a_hit_carries_no_content_and_no_preview():
 def test_one_malformed_row_does_not_kill_the_whole_result():
     """פתק legacy בלי יעד מסומן ``unknown`` — ולא מפיל את התוצאה."""
     coll = _SearchColl(rows=[_row(0), _row(1, board_id="b1")])
-    notes = _search_backend(coll).search_notes(7, query="פתק", limit=10)["notes"]
+    notes = _search_backend(coll).search_notes(7, query="פתק", limit=10, is_admin=False)["notes"]
 
     assert {n["target"] for n in notes} == {"unknown", "board"}
 
@@ -1695,7 +1708,7 @@ def test_a_legacy_file_hit_gets_its_navigation_field_filled_in():
         ]),
     }
 
-    note = b.search_notes(7, query="פתק", limit=10)["notes"][0]
+    note = b.search_notes(7, query="פתק", limit=10, is_admin=False)["notes"][0]
 
     assert note["file_name"] == "old.py"
     assert note["file_id"] == "6a8cfe7e35f97a799c443650"
@@ -1712,7 +1725,7 @@ def test_the_backfill_is_one_query_not_one_per_hit():
     b = _search_backend(coll)
     b._raw_mongo = lambda: {"sticky_notes": coll, "code_snippets": snips}
 
-    b.search_notes(7, query="פתק", limit=10)
+    b.search_notes(7, query="פתק", limit=10, is_admin=False)
 
     assert len(snips.queries) == 1
     assert {str(o) for o in snips.queries[0]["_id"]["$in"]} == set(ids)
@@ -1726,7 +1739,7 @@ def test_the_backfill_does_not_run_when_nothing_is_missing():
     b = _search_backend(coll)
     b._raw_mongo = lambda: {"sticky_notes": coll, "code_snippets": snips}
 
-    b.search_notes(7, query="פתק", limit=10)
+    b.search_notes(7, query="פתק", limit=10, is_admin=False)
 
     assert snips.queries == []
 
@@ -1743,7 +1756,7 @@ def test_a_failed_backfill_degrades_and_does_not_kill_the_search():
     b = _search_backend(coll)
     b._raw_mongo = lambda: {"sticky_notes": coll, "code_snippets": _Boom()}
 
-    out = b.search_notes(7, query="פתק", limit=10)
+    out = b.search_notes(7, query="פתק", limit=10, is_admin=False)
 
     assert out["ok"] is True and out["count"] == 1
     assert "file_name" not in out["notes"][0]
@@ -1766,7 +1779,7 @@ def test_every_note_on_the_same_legacy_file_gets_the_name():
         "code_snippets": _SnippetColl([{"_id": fid, "file_name": "old.py"}]),
     }
 
-    notes = b.search_notes(7, query="פתק", limit=10)["notes"]
+    notes = b.search_notes(7, query="פתק", limit=10, is_admin=False)["notes"]
 
     assert len(notes) == 3
     assert [n.get("file_name") for n in notes] == ["old.py"] * 3
@@ -2856,7 +2869,7 @@ def test_only_true_brings_the_archive_into_the_search(given, forwarded):
     """ה-handler נקרא גם ישירות, בלי pydantic של הכלי באמצע, ולכן רק ``True`` עובר הלאה:
     ``"false"`` הוא אמת לפי ``bool()``, והיה חושף את הארכיון דווקא כשביקשו שלא."""
     b = _RepoNotesBackend()
-    handlers.search_notes(b, 7, query="x", include_archived=given)
+    handlers.search_notes(b, 7, is_admin=False, query="x", include_archived=given)
 
     assert b.last_kwargs["include_archived"] is forwarded
 
@@ -2864,10 +2877,10 @@ def test_only_true_brings_the_archive_into_the_search(given, forwarded):
 def test_without_the_archive_flag_the_search_sends_what_it_sent_before():
     """תוספתיות: קריאה בלי הפרמטר — ``include_archived`` כבוי, וכל השאר כמו קודם."""
     b = _RepoNotesBackend()
-    handlers.search_notes(b, 7, query="x")
+    handlers.search_notes(b, 7, is_admin=False, query="x")
 
-    assert b.last_kwargs == {"query": "x", "limit": b.last_kwargs["limit"], "search_content": False,
-                             "content_query": None, "include_archived": False}
+    assert b.last_kwargs == {"query": "x", "limit": b.last_kwargs["limit"], "is_admin": False,
+                             "search_content": False, "content_query": None, "include_archived": False}
 
 
 def test_the_notes_collection_builds_the_index_of_the_search_without_the_archive():

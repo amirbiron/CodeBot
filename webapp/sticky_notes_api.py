@@ -4050,7 +4050,7 @@ _SEARCH_HIT_PROJECTION: Dict[str, int] = {
     for field in (
         "title", "color", "updated_at",
         *(name for names in TARGET_FIELDS.values() for name in names),
-        "preview", "preview_truncated", "_title_hit",
+        "preview", "preview_truncated", "body_match", "_title_hit",
     )
 }
 
@@ -4062,6 +4062,7 @@ def build_note_search_pipeline(
     color_id: Optional[str],
     limit: int,
     include_archived: bool = False,
+    comment_note_ids: Optional[List[str]] = None,
 ) -> List[Dict[str, Any]]:
     """הצינור שמחפש פתקים — **בנוי כאן, ונבדק כפי שנשלח**.
 
@@ -4071,9 +4072,14 @@ def build_note_search_pipeline(
     1. ``$match`` — הפילטר המשותף עם ה-MCP
        (:func:`~sticky_notes_target.note_search_filter`). **אותה פונקציה
        ולא העתק**: שני חיפושי פתקים שמתאימים אחרת הם שני מוצרים שמתחזים
-       לאחד. גם הסתרת הארכיון (``include_archived``) קורית שם.
-    2. ``$addFields`` — הדירוג והתצוגה המקדימה, שניהם **לפני** שהגוף יורד,
-       כי שניהם נגזרים ממנו.
+       לאחד. גם הסתרת הארכיון (``include_archived``) קורית שם, וגם הענף של
+       הפתקים שנמצאו בתגובות (``comment_note_ids`` — מה ש-
+       ``note_threads.search_comments`` מצא, ראו :func:`search_notes`).
+    2. ``$addFields`` — הדירוג, התצוגה המקדימה ו-``body_match``, כולם **לפני**
+       שהגוף יורד, כי כולם נגזרים ממנו. ``body_match`` אומר אם **הגוף** תאם:
+       פתק יכול להיכנס בזכות השם או בזכות תגובה בלבד, והלקוח, שרואה רק את
+       התצוגה המקדימה, אינו יכול לדעת את זה — והרמז "המילה מופיעה בהמשך הפתק"
+       מוצג לפיו (``notes_search.js``).
     3. ``$project`` **בהכללה** (:data:`_SEARCH_HIT_PROJECTION`) — רק מה
        שהתשובה צריכה ממשיך ל-``$sort``. בסדר ההפוך — מיון ואז היטלה — מונגו
        החזירה בפרודקשן שגיאה 292 (``QueryExceededMemoryLimitNoDiskUseAllowed``)
@@ -4087,7 +4093,10 @@ def build_note_search_pipeline(
        תוצאה. זה ``amir-bug-patterns``, ``BY-STACK/mongodb.md`` דפוס 5,
        שנותן את הפונקציה הזו כדוגמה. נעול ב-``tests/test_note_archive_mongo.py``.
     4. ``$sort`` — כותרת לפני גוף, ובתוך כל קבוצה לפי עדכון אחרון.
-       ‏``false < true`` בסדר ה-BSON, ולכן ``-1`` מעלה את פגיעות הכותרת.
+       ‏``false < true`` בסדר ה-BSON, ולכן ``-1`` מעלה את פגיעות הכותרת. פתק
+       שנמצא רק בתגובה מתמיין עם פגיעות הגוף, לפי ``updated_at`` של הפתק
+       (הכרעת המשתמש) — תגובה אינה מעדכנת אותו, ולכן פתק ישן עם תגובה טרייה
+       יופיע נמוך, וזה ידוע ומקובל.
     5. ``$limit`` עם **שורת סנטינל** (``limit + 1``), כמו ב-MCP: שורה
        נוספת שחזרה היא ראיה שיש עוד, ולא ניחוש מתוך ספירה ששווה לתקרה.
     6. ``$unset`` — שדה העזר של הדירוג אינו חלק מהתשובה.
@@ -4114,6 +4123,7 @@ def build_note_search_pipeline(
             content_needle=needle,
             color_id=color_id,
             include_archived=include_archived,
+            comment_note_ids=comment_note_ids,
         )},
         {"$addFields": {
             "_title_hit": {"$regexMatch": {
@@ -4124,6 +4134,9 @@ def build_note_search_pipeline(
                 "regex": pattern,
                 "options": "i",
             }},
+            # אותו דפוס, אותה אפשרות ואותו גוף של ענף ה-``content`` בפילטר — ולכן
+            # ``true`` כאן הוא בדיוק "הפתק נמצא בזכות הגוף".
+            "body_match": {"$regexMatch": {"input": body, "regex": pattern, "options": "i"}},
             "preview": {"$substrCP": [body, 0, NOTE_SEARCH_PREVIEW_CHARS]},
             "preview_truncated": {"$gt": [{"$strLenCP": body}, NOTE_SEARCH_PREVIEW_CHARS]},
         }},
@@ -4134,24 +4147,50 @@ def build_note_search_pipeline(
     ]
 
 
-def _as_search_hit(doc: Dict[str, Any]) -> Dict[str, Any]:
+def _as_search_hit(doc: Dict[str, Any], thread_hit: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """שורת תוצאה — זהות, תצוגה מקדימה, ו**לעולם לא הגוף**.
 
     ``url`` מצביע על ``/note/<id>`` ואינו מורכב כאן משדות היעד.
     ‏``webapp/boards_ui.note_permalink`` הוא הבונה היחיד של קישור לפתק,
     והוא מכיר את שלושת הסוגים — כולל רביעי שיתווסף. צרכן שמרכיב URL בעצמו
     הוא בדיוק מה שהפונקציה ההיא נכתבה כדי לבטל.
+
+    **פגיעה בשרשור** — ``thread_hit`` הוא מה ש-``note_threads.search_comments``
+    החזיר על הפתק, או ``None``. כשיש, השורה נושאת ``thread_match``: מזהה השרשור,
+    הסטטוס שלו (``resolved`` מוצג "סגור"), הקטע מהתגובה, והאם הקטע נחתך בתחילתו
+    או בסופו — **גם כשהגוף תאם**, ואז הלקוח מציג את שניהם. והקישור נושא את
+    השרשור (``?thread=``), שהקישור הקבוע מעביר ליעד, כדי שהפתק ייפתח עם השרשור
+    פתוח. בלי ``thread_hit`` — ``thread_match: null``.
     """
     from sticky_notes_target import note_target_ref
 
     note_id = str(doc.get('_id'))
     updated = doc.get('updated_at')
+    thread_match = None
+    url = f'/note/{note_id}'
+    if thread_hit:
+        # ``parse_thread_id`` — ההגדרה האחת של צורת מזהה שרשור, שגם ``note_permalink`` בודק לפיה
+        # לפני שהוא מעביר אותו הלאה. המזהה בא מהמסד (``str(ObjectId)``), ולכן הוא hex ממילא, וה-URL
+        # נבנה ממנו בלי קידוד; מזהה בצורה אחרת לא היה נכתב על ידי ``note_threads``, והקישור נשאר
+        # לפתק בלבד.
+        thread_id = nt.parse_thread_id(thread_hit.get('thread_id'))
+        thread_match = {
+            'thread_id': thread_id,
+            'status': thread_hit.get('status'),
+            'snippet': str(thread_hit.get('snippet') or ''),
+            'snippet_cut_start': thread_hit.get('snippet_cut_start') is True,
+            'snippet_cut_end': thread_hit.get('snippet_cut_end') is True,
+        }
+        if thread_id:
+            url = f'{url}?thread={thread_id}'
     hit = {
         'id': note_id,
-        'url': f'/note/{note_id}',
+        'url': url,
         'title': str(doc.get('title', '') or ''),
         'preview': _coerce_content_from_doc(doc.get('preview', '')),
         'preview_truncated': bool(doc.get('preview_truncated')),
+        'body_match': doc.get('body_match') is True,
+        'thread_match': thread_match,
         'color': note_color_hex(doc.get('color')),
         'color_id': note_color_id(doc.get('color')),
         'updated_at': updated.isoformat() if isinstance(updated, datetime) else None,
@@ -4165,12 +4204,29 @@ def _as_search_hit(doc: Dict[str, Any]) -> Dict[str, Any]:
 @notes_rate_limit('search', 60)
 @traced("sticky_notes.search")
 def search_notes():
-    """חיפוש בפתקים של המשתמש — בשם ובגוף, חוצה את שלושת היעדים.
+    """חיפוש בפתקים של המשתמש — בשם, בגוף ובתגובות שבשרשורים, חוצה את היעדים.
 
     **אותה התאמה כמו ב-MCP.** שניהם עוברים דרך
-    :func:`~sticky_notes_target.note_search_filter`, ולכן חיפוש של אותה
-    מילה בעמוד ובסוכן מחזיר את אותה קבוצת פתקים. מה שנבדל הוא רק מה שכל
-    צרכן **מציג**: ה-MCP מחזיר הפניות בלבד, והעמוד מוסיף תצוגה מקדימה.
+    :func:`~sticky_notes_target.note_search_filter`, ושניהם מחפשים בתגובות דרך
+    ``note_threads.search_comments``, ולכן חיפוש של אותה מילה בעמוד ובסוכן
+    (עם ``search_content=true``) מחזיר את אותה קבוצת פתקים. מה שנבדל הוא מה שכל
+    צרכן **מציג**: ה-MCP מחזיר הפניות — ועל פגיעה בשרשור גם את מזהה השרשור ואת
+    הקטע מהתגובה — והעמוד מוסיף תצוגה מקדימה של הגוף, ו-``body_match``. **חריג
+    אחד:** פתק ריפו שנמצא רק בזכות תגובה חוזר כאן לבעליו, וב-MCP רק לאדמין, כי
+    שם הקטע יוצא רק על פתק ש-``codekeeper_get_note`` מחזיר לקורא
+    (``ProductionBackend._readable_thread_hits``). כאן אין שער כזה, והסינון הוא
+    ``user_id``.
+
+    **התגובות בשרשורים — תמיד, בלי פקד** (הכרעת המשתמש): תגובה היא חלק מהדיון
+    על הפתק, ולכן היא רלוונטית כברירת מחדל. החיפוש בהן רץ **לפני** שאילתת
+    הפתקים, כי מה שנמצא שם נכנס לפילטר שלה כענף נוסף, וכך התקרה וה-``truncated``
+    נספרים על פתקים. **כשל של המסד בחיפוש בתגובות אינו מפיל את החיפוש**
+    (הכרעת המשתמש): הפתקים חוזרים לפי השם והגוף, והתשובה נושאת
+    ``threads_unavailable`` — כמו ברשימות הפתקים — והעמוד אומר שהתגובות לא נבדקו.
+    בלי הסימון, פתק שנמצא רק בתגובה היה נעלם בלי שום סימן
+    (``silent-fallback-to-worse-path``). רק ``PyMongoError`` נתפס, והכשל נרשם
+    בלוג: זה הסיכון שהמצב הזה הוצהר בשבילו, ובאג אחר עולה ל-``except`` של הראוט
+    (R10).
 
     **הרשאות: הפתקים של המשתמש, כל שלושת הסוגים** — בדיוק כמו
     ``codekeeper_search_notes``, שאינו מגודר לאדמין (הגידור שם חל על
@@ -4238,8 +4294,17 @@ def search_notes():
 
         limit = _search_limit(request.args.get('limit'))
         db = get_db()
+        # מחט התוכן — התגובה נשמרת כמו שנשלחה, כמו גוף פתק (``nt.comment_body_error``).
+        threads_unavailable = False
+        try:
+            thread_hits = nt.search_comments(db[nt.NOTE_THREADS_COLLECTION], user_id=user_id, needle=needle)
+        except PyMongoError:
+            logger.warning("sticky notes: searching the thread comments failed", exc_info=True)
+            thread_hits = {}
+            threads_unavailable = True
         pipeline = build_note_search_pipeline(
             user_id, needle, color_id=color_id, limit=limit, include_archived=include_archived,
+            comment_note_ids=list(thread_hits),
         )
         cursor = db.sticky_notes.aggregate(pipeline)
         rows = list(cursor) if cursor is not None else []
@@ -4248,15 +4313,21 @@ def search_notes():
         if truncated:
             rows = rows[:limit]
 
-        resp = jsonify({
+        payload: Dict[str, Any] = {
             'ok': True,
             'query': needle,
             'color_id': color_id or '',
             'include_archived': include_archived,
             'count': len(rows),
             'truncated': truncated,
-            'results': [_as_search_hit(doc) for doc in rows if isinstance(doc, dict)],
-        })
+            'results': [
+                _as_search_hit(doc, thread_hits.get(str(doc.get('_id'))))
+                for doc in rows if isinstance(doc, dict)
+            ],
+        }
+        if threads_unavailable:
+            payload['threads_unavailable'] = True
+        resp = jsonify(payload)
         try:
             resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate'
         except Exception:

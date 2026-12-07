@@ -233,7 +233,9 @@ async def test_the_note_tool_descriptions_close_the_read_edit_loop():
     בתיאורים ולא ביכולת. ``search_notes`` שלח לקרוא "בכלי הרשימה" — לוח של
     18 פתקים בכ-65,000 תווים כדי להגיע לפתק אחד — ו-``note_str_replace``
     אמר ``conflict`` בלי לומר מה לקרוא כדי לנסות שוב. ההחלטה שפגיעת חיפוש
-    לעולם אינה נושאת תוכן **נשארת**, ולכן גם היא נאכפת כאן.
+    אינה נושאת את **גוף** הפתק **נשארת**, ולכן גם היא נאכפת כאן. החריגה
+    המכוונת היחידה היא הקטע מתגובה בשרשור (``thread_match``, דצמבר 2026), והתיאור
+    אומר איך ממשיכים ממנה: ``codekeeper_get_note`` עם ``part="threads"``.
     """
     mcp = build_mcp(_FakeBackend())
     by_name = {t.name: t for t in mcp._tool_manager.list_tools()}
@@ -244,7 +246,8 @@ async def test_the_note_tool_descriptions_close_the_read_edit_loop():
     # חיפוש ← קריאה: את הפתק קוראים ב-get_note, לא בכלי הרשימה.
     search = desc("codekeeper_search_notes")
     assert "codekeeper_get_note;" in search
-    assert "hits never carry content" in search
+    assert "hits carry no body" in search
+    assert "thread_match" in search and 'part="threads"' in search
     assert "read the note itself with that tool" not in search
 
     # עריכה ← conflict ← get_note ← ניסיון חוזר, בסדר הזה. ``get_note`` מוזכר

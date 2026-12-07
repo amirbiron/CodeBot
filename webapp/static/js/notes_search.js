@@ -27,10 +27,12 @@
   var archive = document.getElementById('noteSearchArchive');
   var msg = document.getElementById('noteSearchMsg');
   var list = document.getElementById('noteSearchResults');
-  if (!form || !input || !list) { return; }
 
   // ``target`` הוא סוג היעד מ-``note_target_ref`` בשרת — ארבעת הסוגים ועוד ``unknown``.
   // פתק בארכיון נפתח בעמוד הארכיון (``hit.url`` הוא הקישור הקבוע ``/note/<id>``).
+  // **לפני היציאה המוקדמת שמתחת**, כמו כל קבוע ש-``renderResult`` קורא: הבדיקה
+  // (``tests/notes-search-highlight.test.js``) טוענת את הקובץ בלי העמוד ומושכת את הפונקציות
+  // מנקודת היציאה, ו-``var`` שמוגדר אחריה הוא ``undefined`` שם.
   var TARGET_LABELS = {
     board: 'לוח',
     file: 'קובץ',
@@ -38,6 +40,8 @@
     archive: 'ארכיון',
     unknown: 'לא ידוע'
   };
+
+  if (!form || !input || !list) { return; }
 
   var warnedNoHighlighter = false;
 
@@ -100,6 +104,47 @@
     return qs;
   }
 
+  /**
+   * "שרשור" בתחתית התוצאה, עם הקטע מהתגובה שבו נמצאה ההתאמה — או ``null``
+   * כשהפתק לא נמצא בתגובה.
+   *
+   * **בלי הקטע לא ברור למה הפתק ברשימה**, כי בגוף שלו המילה לא מופיעה. פתק
+   * שנמצא גם בגוף וגם בתגובה מציג את שניהם: התצוגה המקדימה כרגיל, וזה מתחתיה.
+   * שרשור שנסגר נכלל, עם "סגור" — החלטה נרשמת הרבה פעמים דווקא בשרשור שנסגר.
+   *
+   * **כל שדה נבדק בטיפוס שלו** (U3): ``thread_match`` הוא אובייקט מהשרת, ושדה
+   * שאינו בצורה הצפויה פשוט אינו מוצג. ההדגשה בתוך הקטע עוברת דרך
+   * ``highlightInto`` כמו התצוגה המקדימה — כלומר דרך ``window.TextHighlight``,
+   * ובלי היסטים מהשרת. ``data-testid`` מתאר את המצב שרונדר (פתוח, סגור, או לא
+   * ידוע), בשביל טסט הדפדפן, ולא משמש לעיצוב.
+   *
+   * **שלושה מצבים ולא שניים.** השרת מחזיר ``status: null`` על סטטוס שלא נכתב
+   * ב-``note_threads`` ("לא ידוע", ולא ניחוש של "פתוח"), והעמוד אינו הופך אותו
+   * לפתוח: הוא מוצג "שרשור" — בלי לטעון פתוח או סגור — וה-``data-testid`` שלו
+   * הוא ``unknown``.
+   */
+  function renderThreadMatch(match, query) {
+    if (!match || typeof match !== 'object' || typeof match.snippet !== 'string') { return null; }
+    var state = match.status === 'resolved' ? 'resolved' : (match.status === 'open' ? 'open' : 'unknown');
+
+    var box = document.createElement('span');
+    box.className = 'notes-search-thread';
+    box.setAttribute('data-testid', 'notes-search-thread-' + state);
+
+    var label = document.createElement('span');
+    label.className = 'notes-search-thread-label';
+    label.textContent = state === 'resolved' ? 'שרשור · סגור' : 'שרשור';
+    box.appendChild(label);
+
+    var snippet = document.createElement('span');
+    snippet.className = 'notes-search-thread-snippet';
+    if (match.snippet_cut_start === true) { snippet.appendChild(document.createTextNode('…')); }
+    highlightInto(snippet, match.snippet, query);
+    if (match.snippet_cut_end === true) { snippet.appendChild(document.createTextNode('…')); }
+    box.appendChild(snippet);
+    return box;
+  }
+
   function renderResult(hit, query) {
     var li = document.createElement('li');
     li.className = 'notes-search-result';
@@ -150,7 +195,11 @@
     // המקדימה, ולכן פתק שנמצא בזכות מילה שיושבת אחרי 200 התווים הראשונים
     // היה מוצג בלי שום סימן למה הוא ברשימה. הספירה מגיעה ממה שבאמת סומן
     // בשני המקומות, ולא מניחוש.
-    if (titleHits === 0 && previewHits === 0) {
+    //
+    // **ורק כשהגוף באמת תאם** — ``body_match`` מהשרת. פתק נמצא גם בזכות תגובה
+    // בשרשור, ואז המילה אינה בגוף בכלל; העמוד רואה רק 200 תווים ואינו יכול לדעת
+    // את זה בעצמו. ``=== true`` ולא אמת כלשהי: זה ערך מהשרת (U3).
+    if (hit.body_match === true && titleHits === 0 && previewHits === 0) {
       var hint = document.createElement('span');
       hint.className = 'notes-search-hint';
       hint.textContent = 'המילה מופיעה בהמשך הפתק';
@@ -168,16 +217,42 @@
     else if (detail) meta.appendChild(document.createTextNode(String(detail)));
     body.appendChild(meta);
 
+    var thread = renderThreadMatch(hit.thread_match, query);
+    if (thread) { body.appendChild(thread); }
+
     link.appendChild(body);
     li.appendChild(link);
     return li;
+  }
+
+  /**
+   * שורת הסיכום מעל התוצאות — כמה נמצאו, ו**אם התגובות שבשרשורים לא נבדקו**.
+   *
+   * ``threads_unavailable`` מהשרת אומר שהחיפוש בתגובות לא הצליח. התוצאות עדיין
+   * מוצגות — לפי השם והגוף — ובלי המשפט הזה פתק שנמצא רק בתגובה היה נעלם בלי
+   * שום סימן (הכרעת המשתמש: תוצאות בלי השרשורים, עם הודעה). ``=== true`` ולא אמת
+   * כלשהי: זה ערך מהשרת (U3).
+   */
+  function summaryText(data, count) {
+    var text;
+    if (!count) {
+      text = 'לא נמצאו פתקים.';
+    } else if (data && data.truncated) {
+      text = 'מוצגים ' + count + ' פתקים ראשונים — יש עוד.';
+    } else {
+      text = 'נמצאו ' + count + ' פתקים.';
+    }
+    if (data && data.threads_unavailable === true) {
+      text += ' לא ניתן היה לחפש הפעם בתגובות שבשרשורים, ולכן התוצאות לפי השם והגוף בלבד.';
+    }
+    return text;
   }
 
   function render(data, query) {
     list.textContent = '';
     var results = (data && data.results) || [];
     if (!results.length) {
-      setMessage('לא נמצאו פתקים.', false);
+      setMessage(summaryText(data, 0), false);
       return;
     }
     var frag = document.createDocumentFragment();
@@ -185,12 +260,7 @@
       frag.appendChild(renderResult(results[i], query));
     }
     list.appendChild(frag);
-    setMessage(
-      data.truncated
-        ? ('מוצגים ' + results.length + ' פתקים ראשונים — יש עוד.')
-        : ('נמצאו ' + results.length + ' פתקים.'),
-      false
-    );
+    setMessage(summaryText(data, results.length), false);
   }
 
   var inFlight = null;
