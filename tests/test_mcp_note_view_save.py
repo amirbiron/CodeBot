@@ -142,7 +142,7 @@ async def test_a_save_on_the_hash_the_view_received_writes_the_body_as_sent_and_
 
     res = await server.call(TOOL, note_id=note_id, content=sent, expected_content_sha256=sha256)
 
-    assert res.get("ok") is True and res["content_changed"] is False, res
+    assert res.get("ok") is True and res["stored_as_sent"] is True, res
     assert server.stored(note_id) == sent
     assert res["note"]["content"] == sent and res["note"]["content_sha256"] == _sha(sent)
     assert server.versions(note_id) == ["לפני"]

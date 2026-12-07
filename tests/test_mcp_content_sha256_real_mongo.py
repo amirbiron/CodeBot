@@ -16,7 +16,7 @@
 **ואותה מטריצה עוברת גם בהעלאה** — ``PUT /api/agent/upload`` ואז ``codekeeper_save_file``
 עם ``upload_id``: הטקסט עובר שם פעמיים דרך BSON, באוסף ההעלאות ובאוסף הקבצים, ושלושה
 hash-ים — של הבתים, של תשובת ההעלאה ושל הקובץ — חייבים להיות אחד. **וגם בהוספה
-מהעלאה**, שבה ``file.content_sha256`` הוא של הקובץ כולו, ו-``content_changed: false``
+מהעלאה**, שבה ``file.content_sha256`` הוא של הקובץ כולו, ו-``stored_as_sent: true``
 הוא מה שמראה שהטקסט נכנס בשלמותו. לידה ההצהרה על אינדקסי ההעלאות מול ``mongod``
 אמיתי, ``delete_one`` אמיתי כשער החד-פעמיות, והעלאה שהשתנתה באוסף האמיתי — הטקסט
 או ה-hash שנשמר איתה — שנענית ``upload_corrupted``.
@@ -151,7 +151,7 @@ def test_what_was_sent_what_is_stored_and_what_get_file_returns_are_one_string(m
     sent = CASES[case]
     file_name = f"rt_{case}.txt"
     saved = _call(mcp, "codekeeper_save_file", file_name=file_name, code=sent)
-    assert saved["ok"] is True and saved["content_changed"] is False, saved
+    assert saved["ok"] is True and saved["stored_as_sent"] is True, saved
 
     stored = mongo_db.code_snippets.find_one({"_id": ObjectId(saved["file"]["id"])})["code"]
     read = _call(mcp, "codekeeper_get_file", file_name=file_name)["file"]
@@ -180,7 +180,7 @@ def test_multi_edit_through_bson_stores_exactly_the_text_it_meant(mcp, mongo_db,
         {"old_string": sent, "new_string": sent + "|" + sent},
         {"old_string": "|", "new_string": "<>"},
     ])
-    assert res["ok"] is True and res["content_changed"] is False, res
+    assert res["ok"] is True and res["stored_as_sent"] is True, res
     assert res["edits_applied"] == 2 and res["replacements"] == 2
 
     stored = mongo_db.code_snippets.find_one({"_id": ObjectId(res["file"]["id"])})["code"]
@@ -272,7 +272,7 @@ def test_an_upload_through_bson_is_saved_as_the_bytes_that_were_sent(mcp, mongo_
     file_name = f"up_{case}.txt"
 
     saved = _call(mcp, "codekeeper_save_file", file_name=file_name, upload_id=uploaded["upload_id"])
-    assert saved["ok"] is True and saved["content_changed"] is False, saved
+    assert saved["ok"] is True and saved["stored_as_sent"] is True, saved
     stored = mongo_db.code_snippets.find_one({"_id": ObjectId(saved["file"]["id"])})["code"]
     read = _call(mcp, "codekeeper_get_file", file_name=file_name)["file"]
 
@@ -301,7 +301,7 @@ def test_upload_save_and_download_through_bson_return_the_bytes_that_were_upload
     uploaded = _upload(mongo_db, raw)
     file_name = f"loop_{case}.txt"
     saved = _call(mcp, "codekeeper_save_file", file_name=file_name, upload_id=uploaded["upload_id"])
-    assert saved["ok"] is True and saved["content_changed"] is False, saved
+    assert saved["ok"] is True and saved["stored_as_sent"] is True, saved
 
     by_id = _download(mongo_db, file_id=saved["file"]["id"])
     by_name = _download(mongo_db, file_name=file_name)
@@ -315,9 +315,9 @@ def test_upload_save_and_download_through_bson_return_the_bytes_that_were_upload
 
 
 @pytest.mark.parametrize("case", sorted(CASES))
-def test_an_upload_appended_through_bson_is_the_whole_file_hash_with_content_changed_false(mcp, mongo_db, case):
+def test_an_upload_appended_through_bson_is_the_whole_file_hash_with_stored_as_sent_true(mcp, mongo_db, case):
     """הוספה מהעלאה: ``file.content_sha256`` הוא של הקובץ כולו — הקודם, ירידת שורה,
-    והטקסט שהועלה, מחושב כאן — ולא של ההעלאה; ``content_changed: false`` הוא מה שמראה
+    והטקסט שהועלה, מחושב כאן — ולא של ההעלאה; ``stored_as_sent: true`` הוא מה שמראה
     שהטקסט נכנס בשלמותו. אותה מטריצה של תווים קשים, כי הטקסט עובר פעמיים דרך BSON."""
     from bson import ObjectId
 
@@ -327,7 +327,7 @@ def test_an_upload_appended_through_bson_is_the_whole_file_hash_with_content_cha
     uploaded = _upload(mongo_db, sent.encode("utf-8"))
 
     appended = _call(mcp, "codekeeper_append_file", file_name=file_name, upload_id=uploaded["upload_id"])
-    assert appended["ok"] is True and appended["content_changed"] is False, appended
+    assert appended["ok"] is True and appended["stored_as_sent"] is True, appended
     whole = "head" + "\n" + sent
     assert mongo_db.code_snippets.find_one({"_id": ObjectId(appended["file"]["id"])})["code"] == whole
     assert appended["file"]["content_sha256"] == hashlib.sha256(whole.encode("utf-8")).hexdigest()

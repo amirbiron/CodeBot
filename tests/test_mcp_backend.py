@@ -174,7 +174,7 @@ def test_save_file_creates_new_file():
     assert "code" not in f  # Smart Projection: never echo the body back
     # the hash of what was read back, and it matches what was meant to be saved
     assert f["content_sha256"] == hashlib.sha256(b"print(1)\nprint(2)").hexdigest()
-    assert out["content_changed"] is False and "content_diff" not in out
+    assert out["stored_as_sent"] is True and "content_diff" not in out
     # the real CodeSnippet reached the DB with the expected fields
     assert dbm.saved.user_id == 7 and dbm.saved.code == "print(1)\nprint(2)"
     assert dbm.saved.programming_language == "python" and dbm.saved.description == "hi"

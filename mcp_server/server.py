@@ -619,18 +619,21 @@ _GET_FILE_SHA256_DOC = (
 )
 
 # כלי הכתיבה חולקים משפט אחד: ה-hash הוא של מה שנקרא **חזרה** מהאחסון,
-# ו-``content_changed`` משווה אותו למה שהכלי התכוון לשמור. המשפט האחרון הוא
-# הגבול של הבדיקה: ה-SDK ממיר ארגומנטים לפני שגוף הכלי רץ, ולכן שינוי שקרה
-# בדרך אל הכלי אינו נראה בה. **שתי בדיקות רואות אותו**, והמשפט נוקב בשתיהן: hash
-# שהסוכן חישב בעצמו, ו-``expected_unicode_escapes`` — שהיה גם היחיד שרואה escape של
+# ו-``stored_as_sent`` (``handlers.STORED_AS_SENT``) משווה אותו למה שהכלי התכוון לשמור.
+# המשפט מגדיר את שלושת הערכים, ולא רק את שני החריגים: השם אומר מה פירוש ``true``, אבל
+# ``false`` בלי הגדרה הוא בדיוק מה שנקרא הפוך בשם הקודם (ההערה מעל הקבוע). המשפט האחרון הוא
+# הגבול של הבדיקה, ועם השם הנוכחי הוא חשוב יותר ולא פחות — "as sent" הוא מה שהכלי קיבל:
+# ה-SDK ממיר ארגומנטים לפני שגוף הכלי רץ, ולכן שינוי שקרה בדרך אל הכלי אינו נראה בה.
+# **שתי בדיקות רואות אותו**, והמשפט נוקב בשתיהן: hash שהסוכן חישב בעצמו, ו-``expected_unicode_escapes`` — שהיה גם היחיד שרואה escape של
 # יוניקוד שהומר, כי קובץ מקומי שנכתב באותו לקוח עבר אותה המרה, וה-hash שלו מסכים עם
 # זה שנשמר (ההערה מעל ``UNICODE_ESCAPE_RE`` ב-``handlers.py``). עד #3692 המשפט נגמר ב-
 # "the only check of what reached the tool", וזה כבר לא נכון בשום כלי שנושא אותו: כל
 # כלי שכותב קובץ או גוף של פתק נושא את השער (``handlers.UNICODE_ESCAPES_COUNTED``). וזה
 # גם **הגילוי** של הפרמטר, לסוכן שקורא רק את תיאור הכלי. ``codekeeper_comment_note``
 # נושא את המשפט הזה בלי הפתיח על ``content_sha256`` — ה-hash שלו הוא ``comment.body_sha256``.
-# קצר בכוונה: ``codekeeper_multi_edit_file`` יושב קרוב לתקרת תיאור כלי
-# (``_TOOL_DESCRIPTION_MAX_CHARS`` ב-``tests/test_mcp_server_build.py``).
+# קצר בכוונה, וגם ``_WRITE_SHA256_DOC`` שמתחת: ``codekeeper_multi_edit_file`` יושב קרוב לתקרת
+# תיאור כלי (``_TOOL_DESCRIPTION_MAX_CHARS`` ב-``tests/test_mcp_server_build.py``), ולכן המשפט
+# שמגדיר את שלושת הערכים לא ארוך מהמשפט שקדם לו והגדיר רק שניים.
 _WRITE_HASH_SCOPE_DOC = (
     "That covers only tool-to-storage; what reached the tool is checked by your own hash "
     "and by expected_unicode_escapes."
@@ -638,9 +641,9 @@ _WRITE_HASH_SCOPE_DOC = (
 _WRITE_SHA256_DOC = (
     " file.content_sha256 is the SHA-256 hex of the exact UTF-8 bytes of the "
     "version as read back from storage: " + _CONTENT_SHA256_CHECK + ". "
-    "content_changed is true when that differs from what this tool meant to "
-    "save (content_diff says where), null when it could not be read back (file "
-    "then carries no hash). " + _WRITE_HASH_SCOPE_DOC
+    f"{handlers.STORED_AS_SENT} is true if that is what this tool meant to save, false if not "
+    "(content_diff says where), null if it could not be read back (file then carries no "
+    "hash). " + _WRITE_HASH_SCOPE_DOC
 )
 
 # אותו חוזה בכלי הפתקים (``_note_write_answer`` ב-``backend.py``): משפט אחד לכל כלי
@@ -651,10 +654,10 @@ _WRITE_SHA256_DOC = (
 _NOTE_WRITE_SHA256_DOC = (
     " The answer carries the note without its body (codekeeper_get_note reads it)."
     " note.content_sha256 is the SHA-256 hex of the exact UTF-8 bytes of the body as "
-    "stored: " + _CONTENT_SHA256_CHECK + ". When the call wrote a body, content_changed "
-    "is true if the stored body differs from what this tool meant to save (content_diff "
-    "says where), null if a new note could not be read back (note then carries only its "
-    "id). " + _WRITE_HASH_SCOPE_DOC
+    "stored: " + _CONTENT_SHA256_CHECK + ". When the call wrote a body, "
+    f"{handlers.STORED_AS_SENT} is true if the stored body is what this tool meant to save, "
+    "false if not (content_diff says where), null if a new note could not be read back "
+    "(note then carries only its id). " + _WRITE_HASH_SCOPE_DOC
 )
 _GET_NOTE_SHA256_DOC = (
     " note.content_sha256 is the SHA-256 hex of the exact UTF-8 bytes of content: "
@@ -745,7 +748,7 @@ _UPLOAD_ID_TOOL_DOC = (
 # מה ה-``content_sha256`` שבתשובת ההעלאה אומר אחרי הכתיבה — **לכל כלי בנפרד**. בשמירה
 # הקובץ הוא ההעלאה, ולכן ``file.content_sha256`` שווה לו. בהוספה ``file.content_sha256``
 # הוא של הקובץ כולו אחרי ההוספה, ומה שמראה שהטקסט נכנס בשלמותו הוא
-# ``content_changed: false``: הוא משווה את הטקסט שנשלף מההעלאה למה שנכתב, אחרי
+# ``stored_as_sent: true``: הוא משווה את הטקסט שנשלף מההעלאה למה שנכתב, אחרי
 # ש-``_load_upload`` ב-``handlers.py`` וידא שמה שנשלף הוא מה שהגיע. בגרסה הראשונה
 # (#3502) המשפט היה משותף והבטיח את הראשון גם בהוספה — וסוכן שבודק לפיו היה מסיק
 # שההוספה נכשלה, מעלה שוב, ומוסיף את הטקסט פעמיים. כל אחד מהמשפטים נבדק מול מה שהכלי
@@ -753,7 +756,7 @@ _UPLOAD_ID_TOOL_DOC = (
 _UPLOAD_HASH_AFTER_SAVE = "and content_sha256, which file.content_sha256 matches after the save."
 _UPLOAD_HASH_AFTER_APPEND = (
     "and content_sha256 of the uploaded text. After the append file.content_sha256 is the hash of "
-    "the whole file; content_changed: false is what shows the text went in whole."
+    f"the whole file; {handlers.STORED_AS_SENT}: true is what shows the text went in whole."
 )
 
 
@@ -871,8 +874,8 @@ def _edits_upload_id_param_doc(upload_url: str) -> str:
 #   נתיב. מגיע לפרמטר מחרוזת ברמה העליונה כמו שנשלח, ולכן ``codekeeper_edit_file``,
 #   בלי תנאי.
 # * **escape של יוניקוד שנועד להיות טקסט** — לוכסן, ``u`` וארבע ספרות הקס. הוא יכול
-#   להפוך לתו **לפני שכלי כלשהו רואה אותו**, בכל ארגומנט, ו-``content_changed`` אינו
-#   רואה זאת: הוא משווה את מה שהכלי קיבל למה שנשמר. נמדד באפליקציית Claude
+#   להפוך לתו **לפני שכלי כלשהו רואה אותו**, בכל ארגומנט, ו-``stored_as_sent`` נשאר
+#   ``true`` גם אז: הוא משווה את מה שהכלי קיבל למה שנשמר. נמדד באפליקציית Claude
 #   (13–14.11.2026): כל escape של תו שאינו תו בקרה מפוענח (``u0041``, ``u00E9``,
 #   ``u05D0``, ``u200B``, ``u200F``); ``u0009``, ``u000A``, לוכסן ואחריו ``n`` ושני
 #   לוכסנים — לא. ונמדד בסשן Claude Code (14.11.2026) שזה **משתנה מקריאה לקריאה**:
@@ -925,8 +928,8 @@ _NEW_STRING_PARAM_DOC = (
     "The replacement, saved as it reached the tool; a Unicode escape meant as text may not "
     f"reach it as text. {_OTHER_BACKSLASHES_DOC[0].upper()}{_OTHER_BACKSLASHES_DOC[1:]} "
     f"arrive as sent. But {_UNICODE_ESCAPE_AS_TEXT_DOC} {_UNICODE_ESCAPE_HAZARD_DOC} — "
-    "old_string too — and content_changed does not show it: it compares what the tool "
-    f"received. {_WITH_UPLOAD_DOC}send the edit by edits_upload_id of "
+    f"old_string too — and {handlers.STORED_AS_SENT} stays true even then: it compares what "
+    f"the tool received. {_WITH_UPLOAD_DOC}send the edit by edits_upload_id of "
     "codekeeper_multi_edit_file instead: only a file is safe in every client. Without "
     f"them, pass expected_unicode_escapes: {_UNICODE_ESCAPE_GATE_DOC}."
 )
@@ -961,7 +964,8 @@ _EXPECTED_UNICODE_ESCAPES_PARAM_DOC = (
     "escape and "
     "another that gained one, and that happens only when an escape is written to get a "
     "character. A client can turn such an escape into its character before the tool sees "
-    "it, and content_changed does not show that: it compares what the tool received. A "
+    f"it, and {handlers.STORED_AS_SENT} stays true even then: it compares what the tool "
+    "received. A "
     f"different total is refused as {handlers.UNICODE_ESCAPES_MISMATCH}, before the file is "
     "read, with expected, received, and received_in_old_string and received_in_new_string "
     "to show which string changed (numbers only). If the number is right, send the same "

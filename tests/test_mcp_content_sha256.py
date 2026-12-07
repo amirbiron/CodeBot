@@ -1,4 +1,4 @@
-"""‏``content_sha256`` ו-``content_changed`` — רשת הביטחון על התוכן, דרך ממשק ה-MCP.
+"""‏``content_sha256`` ו-``stored_as_sent`` — רשת הביטחון על התוכן, דרך ממשק ה-MCP.
 
 **הבדיקות עוברות דרך ``mcp.call_tool``** על שרת MCP אמיתי (``build_mcp``), מעל
 ``ProductionBackend``, ``DatabaseManager`` ו-``Repository`` אמיתיים, עם ``config.py``
@@ -13,7 +13,7 @@ hash שמחושב מהקלט, וזה בדיוק הכשל שהשדה בא לתפ�
 
 1. **התאמה** — כל כלי כתיבה וכל מצב של ``get_file`` מחזירים את ה-hash של מה שבאוסף;
    וגם כשהתוכן הגיע בהעלאה (``upload_id``) ולא inline.
-2. **הרשת תופסת (T2)** — שכבה שמשנה את התוכן בדרך לאוסף מדליקה ``content_changed``,
+2. **הרשת תופסת (T2)** — שכבה שמשנה את התוכן בדרך לאוסף מחזירה ``stored_as_sent: false``,
    עם סיכום מדויק, וה-hash הוא של מה שנשמר ולא של מה שנשלח.
 3. **הקריאה החוזרת** — לפי ``_id`` ולא לפי שם, לא מהקאש, רק של המשתמש, מה-primary,
    ו-``null`` כשהיא נכשלת במסד (ורק אז).
@@ -167,7 +167,7 @@ def test_every_write_tool_returns_the_hash_of_what_the_collection_holds(mcp, sto
     stored = _stored_by_id(store, res["file"]["id"])["code"]
     assert stored == intended
     assert res["file"]["content_sha256"] == _sha(stored)
-    assert res["content_changed"] is False and "content_diff" not in res
+    assert res["stored_as_sent"] is True and "content_diff" not in res
     assert "code" not in res["file"]  # Smart Projection: התוכן לא חוזר בתשובת כתיבה
 
 
@@ -203,8 +203,8 @@ def test_content_that_looks_like_json_reaches_the_tool_as_it_was_sent(mcp, store
     final = _stored_by_id(store, multi["file"]["id"])["code"]
     assert final == text + "?\n" + text
     assert multi["file"]["content_sha256"] == _sha(final)
-    assert saved["content_changed"] is edited["content_changed"] is False
-    assert appended["content_changed"] is multi["content_changed"] is False
+    assert saved["stored_as_sent"] is edited["stored_as_sent"] is True
+    assert appended["stored_as_sent"] is multi["stored_as_sent"] is True
 
 
 @pytest.mark.parametrize("case", sorted(CASES))
@@ -242,7 +242,7 @@ def test_content_that_came_by_upload_is_stored_as_the_bytes_that_were_sent(mcp, 
     stored = _stored_by_id(store, res["file"]["id"])["code"]
     assert stored == intended
     assert res["file"]["content_sha256"] == _sha(stored)
-    assert res["content_changed"] is False and "content_diff" not in res
+    assert res["stored_as_sent"] is True and "content_diff" not in res
     if tool == "codekeeper_save_file":
         assert res["file"]["content_sha256"] == uploaded["content_sha256"]
 
@@ -359,7 +359,7 @@ def _lose_the_first_rlm_on_the_way(monkeypatch, collection):
 @pytest.mark.parametrize("tool", ["codekeeper_save_file", "codekeeper_edit_file",
                                   "codekeeper_multi_edit_file", "codekeeper_append_file"])
 def test_a_layer_that_changes_the_content_on_the_way_is_reported(mcp, store, monkeypatch, tool):
-    """הטסט שמוכיח שהרשת תופסת: ``content_changed``, סיכום מדויק, ו-hash של מה שנשמר.
+    """הטסט שמוכיח שהרשת תופסת: ``stored_as_sent: false``, סיכום מדויק, ו-hash של מה שנשמר.
 
     הצפי מחושב מהמחרוזות ביד (המיקום של ה-RLM), ולא מאותה פונקציה.
 
@@ -400,7 +400,7 @@ def test_a_layer_that_changes_the_content_on_the_way_is_reported(mcp, store, mon
     before = intended[:intended.index(RLM)]
 
     assert res["ok"] is True
-    assert res["content_changed"] is True
+    assert res["stored_as_sent"] is False
     assert res["content_diff"] == {
         "line": before.count("\n") + 1,
         "offset_bytes": len(before.encode("utf-8")),
@@ -482,8 +482,8 @@ def test_the_read_back_is_this_writes_document_even_when_another_version_lands_f
         mcp, store, monkeypatch):
     """בוט ששומר גרסה משלו בין ה-insert לקריאה החוזרת — והתשובה עדיין על מה שהכלי כתב.
 
-    קריאה "של האחרונה" הייתה מחזירה את התוכן של הבוט, ו-``content_changed`` היה
-    נדלק על שינוי שהכלי לא עשה. הסדר נבנה בתוך ``insert_one``, ולכן הוא דטרמיניסטי.
+    קריאה "של האחרונה" הייתה מחזירה את התוכן של הבוט, ו-``stored_as_sent`` היה
+    ``false`` על שינוי שהכלי לא עשה. הסדר נבנה בתוך ``insert_one``, ולכן הוא דטרמיניסטי.
 
     מוטציה שמפילה: קריאה חוזרת לפי שם (``_latest_fresh(dbm, user_id, file_name)``)
     במקום ``find_version_by_id``.
@@ -500,7 +500,7 @@ def test_the_read_back_is_this_writes_document_even_when_another_version_lands_f
     monkeypatch.setattr(store.code_snippets, "insert_one", insert_then_the_bot_saves)
     res = _call(mcp, "codekeeper_append_file", file_name=NAME, content="תוספת\n")
 
-    assert res["ok"] is True and res["content_changed"] is False
+    assert res["ok"] is True and res["stored_as_sent"] is True
     assert res["file"]["version"] == 2
     assert res["file"]["content_sha256"] == _sha(base + "תוספת\n")
     assert latest(store.code_snippets, USER, NAME)["code"] == "הגרסה של הבוט\n", "הנחת המקרה"
@@ -536,7 +536,7 @@ def test_the_read_back_does_not_come_from_a_stale_cache(mcp, store, monkeypatch)
     stored = _stored_by_id(store, res["file"]["id"])["code"]
     assert stored == newer + "שורה נוספת\n"
     assert res["file"]["content_sha256"] == _sha(stored)
-    assert res["content_changed"] is False
+    assert res["stored_as_sent"] is True
     # והקאש עדיין ישן: את התשובה נתן האוסף, לא הוא.
     assert dbm.get_latest_version(USER, NAME)["code"] == old
 
@@ -565,15 +565,33 @@ def _the_read_back(query) -> bool:
     return isinstance(query, dict) and set(query) == {"_id", "user_id"}
 
 
+#: מה שכל כלי כתיבה של קבצים שולח במקרה של הקריאה החוזרת שנכשלה, ומה שהוא אמור לשמור. בכלי העריכה
+#: הקובץ ``# בסיס\n`` כבר שמור לפני הקריאה.
+_NULL_CASE_CALLS = {
+    "codekeeper_save_file": ({"code": "תוכן\n"}, "תוכן\n"),
+    "codekeeper_edit_file": ({"old_string": "בסיס", "new_string": "תוכן"}, "# תוכן\n"),
+    "codekeeper_multi_edit_file": ({"edits": [{"old_string": "בסיס", "new_string": "תוכן"}]}, "# תוכן\n"),
+    "codekeeper_append_file": ({"content": "תוכן\n"}, "# בסיס\nתוכן\n"),
+}
+
+
+@pytest.mark.parametrize("tool", sorted(_NULL_CASE_CALLS))
 @pytest.mark.parametrize("failure", ["database_error", "not_found"])
-def test_a_read_back_that_fails_reports_null_and_no_hash(mcp, store, monkeypatch, failure):
+def test_a_read_back_that_fails_reports_null_and_no_hash(mcp, store, monkeypatch, failure, tool):
     """הכתיבה קרתה, ולכן ``ok: true`` — אבל אין בידינו את מה שנשמר.
 
-    ``content_changed: null``, ``file`` מינימלי **בלי hash**, ולא hash מהקלט. ``ok:
+    ``stored_as_sent: null``, ``file`` מינימלי **בלי hash**, ולא hash מהקלט. ``ok:
     false`` כאן היה שולח סוכן לנסות שוב — וליצור גרסה כפולה.
+
+    **בארבעת כלי הכתיבה, ולא רק בשמירה:** כלי העריכה בונים את התשובה שלהם ביד אחרי השמירה
+    (``handlers._resaved_answer``), ושדה שלא עובר שם פשוט נעלם מהתשובה, בלי שגיאה — ``null`` היה
+    הופך להיעדר השדה, שפירושו "הקריאה לא כתבה גוף".
     """
     from pymongo.errors import AutoReconnect
 
+    arguments, expected = _NULL_CASE_CALLS[tool]
+    if tool != "codekeeper_save_file":
+        assert _call(mcp, "codekeeper_save_file", file_name=NAME, code="# בסיס\n")["ok"] is True
     real_find_one = store.code_snippets.find_one
 
     def find_one(query=None, *args, **kwargs):
@@ -584,12 +602,14 @@ def test_a_read_back_that_fails_reports_null_and_no_hash(mcp, store, monkeypatch
         return real_find_one(query, *args, **kwargs)
 
     monkeypatch.setattr(store.code_snippets, "find_one", find_one)
-    res = _call(mcp, "codekeeper_save_file", file_name=NAME, code="תוכן\n")
+    res = _call(mcp, tool, file_name=NAME, **arguments)
 
     stored = latest(store.code_snippets, USER, NAME)
-    assert stored["code"] == "תוכן\n", "הנחת המקרה: הכתיבה עצמה קרתה"
-    assert res["ok"] is True and res["created"] is True
-    assert res["content_changed"] is None and "content_diff" not in res
+    assert stored["code"] == expected, "הנחת המקרה: הכתיבה עצמה קרתה"
+    assert res["ok"] is True, res
+    if tool == "codekeeper_save_file":
+        assert res["created"] is True, res
+    assert res["stored_as_sent"] is None and "content_diff" not in res, res
     assert res["file"] == {"id": str(stored["_id"]), "file_name": NAME, "version": stored["version"]}
 
 
@@ -884,6 +904,6 @@ def test_the_formula_in_the_tool_descriptions_is_what_the_server_computes(monkey
         assert srv._CONTENT_SHA256_CHECK in tools[name], name
     for name in ("codekeeper_save_file", "codekeeper_edit_file", "codekeeper_multi_edit_file",
                  "codekeeper_append_file"):
-        assert "content_changed" in tools[name], name
+        assert "stored_as_sent" in tools[name], name
     assert "version=N" in tools["codekeeper_list_versions"]
     assert "lines=[1, 1]" in tools["codekeeper_list_versions"]

@@ -2338,7 +2338,7 @@ def test_the_read_edit_loop_keeps_entities_exactly_as_typed():
     expected = 'say &quot;bye&quot; &amp; — keep: a &lt; b'
     assert res["ok"] is True and res["replacements"] == 1, res
     assert coll.inserted[0]["content"] == expected      # המצב, לא ערך ההחזרה
-    assert res["content_changed"] is False
+    assert res["stored_as_sent"] is True
     # תשובת הכתיבה בלי הגוף: ה-hash מאמת אותה, והגוף נקרא בחזרה למטה.
     assert "content" not in res["note"]
     assert res["note"]["content_sha256"] == hashlib.sha256(expected.encode("utf-8")).hexdigest()
@@ -2354,14 +2354,14 @@ def test_the_read_edit_loop_keeps_entities_exactly_as_typed():
 # תשובת הכתיבה של פתק — ממה שנשמר, לא ממה שביקשו לשמור
 #
 # אותו חוזה של ``save_file`` בקבצים: ``note.content_sha256`` מהגוף ששמור, ו-
-# ``content_changed`` שמשווה אותו למה שהכלי התכוון לשמור. בעדכון — מהמסמך ש-
+# ``stored_as_sent`` שמשווה אותו למה שהכלי התכוון לשמור. בעדכון — מהמסמך ש-
 # ``find_one_and_update`` החזיר; ביצירה — מקריאה חוזרת לפי ה-``_id``. עד אוקטובר
 # 2026 התשובה הייתה הד של הבקשה (``_as_note({**note, **updates})``), ולכן שכבה
 # ששינתה את הגוף בדרך — כמו ``html.unescape`` — לא נראתה בה.
 #
 # שורת ה-``WARNING`` נבדקת כאן ב-``caplog``, כלומר שהרשומה נוצרת, עם המספרים ובלי
 # התוכן. שהיא גם מגיעה לפלט של השירות נבדק בתהליך נקי ב-
-# ``tests/test_mcp_content_changed_log.py`` — אותה פונקציה, ``_content_verdict``.
+# ``tests/test_mcp_stored_as_sent_log.py`` — אותה פונקציה, ``_content_verdict``.
 
 
 def _sha(text):
@@ -2455,7 +2455,7 @@ def _create_board_note(b, content):
 
 
 def test_a_create_answers_from_the_read_back_with_the_hash_of_the_stored_body(monkeypatch):
-    """ההצלחה התקינה: ``content_changed: false``, וה-hash של מה שבאוסף.
+    """ההצלחה התקינה: ``stored_as_sent: true``, וה-hash של מה שבאוסף.
 
     והקריאה החוזרת מבקשת את ה-primary — אחרת משני שעוד לא ראה את הכתיבה היה עונה "לא נמצא".
     """
@@ -2467,7 +2467,7 @@ def test_a_create_answers_from_the_read_back_with_the_hash_of_the_stored_body(mo
 
     res = _create_board_note(b, sent)
 
-    assert res["ok"] is True and res["content_changed"] is False, res
+    assert res["ok"] is True and res["stored_as_sent"] is True, res
     assert "content_diff" not in res
     assert coll.inserted[0]["content"] == sent
     # בלי הגוף, ועם ה-hash של מה שבאוסף ועם המקום שבו הפתק יושב (``_note_write_answer``).
@@ -2494,7 +2494,7 @@ def test_a_layer_that_changes_the_body_on_create_is_reported_not_echoed(monkeypa
 
     stored = coll.inserted[0]["content"]
     assert stored == "a & b"
-    assert res["ok"] is True and res["content_changed"] is True, res
+    assert res["ok"] is True and res["stored_as_sent"] is False, res
     # גם כשמה שנשמר שונה הגוף אינו חוזר: ``content_diff`` אומר איפה, וה-hash הוא של מה שנשמר.
     assert "content" not in res["note"]
     assert res["note"]["content_sha256"] == _sha(stored)
@@ -2510,7 +2510,7 @@ def test_a_layer_that_changes_the_body_on_create_is_reported_not_echoed(monkeypa
 
 
 @pytest.mark.parametrize("found", ["db_error", "nothing"])
-def test_a_create_whose_read_back_fails_is_still_ok_with_content_changed_null(monkeypatch, caplog, found):
+def test_a_create_whose_read_back_fails_is_still_ok_with_stored_as_sent_null(monkeypatch, caplog, found):
     """הכתיבה קרתה, ולכן ``ok: true`` — ``ok: false`` היה גורם לסוכן ליצור פתק שני.
 
     ``note`` נושא רק ``id``, בלי hash: hash מהקלט הוא ה-hash שתמיד "תקין".
@@ -2526,7 +2526,7 @@ def test_a_create_whose_read_back_fails_is_still_ok_with_content_changed_null(mo
         res = _create_board_note(b, "שלום")
 
     assert len(coll.inserted) == 1
-    assert res == {"ok": True, "note": {"id": str(coll.inserted[0]["_id"])}, "content_changed": None}
+    assert res == {"ok": True, "note": {"id": str(coll.inserted[0]["_id"])}, "stored_as_sent": None}
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1, [r.getMessage() for r in warnings]
     expected = "could not read back" if found == "db_error" else "was not found on read-back"
@@ -2557,7 +2557,7 @@ def test_an_update_answers_from_the_document_the_write_returned(monkeypatch):
     """``find_one_and_update`` עם ``ReturnDocument.AFTER`` — המצב שהכתיבה **הזו** השאירה.
 
     הוובאפ כותב לאותו פתק מיד אחרי. קריאה נפרדת אחרי הכתיבה הייתה רואה את הגוף שלו,
-    ומדווחת ``content_changed: true`` על שינוי שהכלי לא עשה.
+    ומדווחת ``stored_as_sent: false`` על שינוי שהכלי לא עשה.
     """
     coll = _LateWriterColl(late_body="the web app's body")
     coll.inserted.append(_stored_note("old", board_id=_VALID_BOARD))
@@ -2566,7 +2566,7 @@ def test_an_update_answers_from_the_document_the_write_returned(monkeypatch):
     res = b.update_note(7, note_id=_NOTE_OID, fields={"content": "new &amp; body"})
 
     assert coll.inserted[0]["content"] == "the web app's body"  # הכתיבה המאוחרת נחתה
-    assert res["ok"] is True and res["content_changed"] is False, res
+    assert res["ok"] is True and res["stored_as_sent"] is True, res
     # ה-hash הוא של הגוף שהכתיבה **הזו** השאירה, ולא של הגוף של הוובאפ. הגוף עצמו אינו בתשובה.
     assert "content" not in res["note"]
     assert res["note"]["content_sha256"] == _sha("new &amp; body")
@@ -2580,14 +2580,14 @@ def test_a_layer_that_changes_the_body_on_update_is_reported(monkeypatch):
     res = b.update_note(7, note_id=_NOTE_OID, fields={"content": "x &lt;y&gt;"})
 
     assert coll.inserted[0]["content"] == "x <y>"
-    assert res["ok"] is True and res["content_changed"] is True, res
+    assert res["ok"] is True and res["stored_as_sent"] is False, res
     assert "content" not in res["note"]
     assert res["note"]["content_sha256"] == _sha("x <y>")
     assert res["content_diff"]["offset_bytes"] == 2
 
 
 def test_an_update_that_writes_no_body_has_a_hash_and_no_verdict(monkeypatch):
-    """צבע בלבד: אין גוף שהכלי התכוון לשמור, ולכן אין ``content_changed`` — רק ה-hash."""
+    """צבע בלבד: אין גוף שהכלי התכוון לשמור, ולכן אין ``stored_as_sent`` — רק ה-hash."""
     coll = _NoteColl()
     coll.inserted.append(_stored_note("body &amp;", board_id=_VALID_BOARD))
     b = _note_backend(_NoteDb(coll))
@@ -2595,13 +2595,13 @@ def test_an_update_that_writes_no_body_has_a_hash_and_no_verdict(monkeypatch):
     res = b.update_note(7, note_id=_NOTE_OID, fields={"color": "pink_light"})
 
     assert res["ok"] is True, res
-    assert "content_changed" not in res and "content_diff" not in res
+    assert "stored_as_sent" not in res and "content_diff" not in res
     assert res["note"]["content_sha256"] == _sha("body &amp;")
     assert coll.inserted[0]["color"] == "pink_light"
 
 
 def test_an_update_whose_written_body_comes_back_as_no_string_raises(monkeypatch):
-    """הכתיבה שלנו שמה שם מחרוזת. מסמך שחזר ממנה בלי מחרוזת הוא חוזה שנשבר, לא ``content_changed``."""
+    """הכתיבה שלנו שמה שם מחרוזת. מסמך שחזר ממנה בלי מחרוזת הוא חוזה שנשבר, לא ``stored_as_sent: false``."""
     coll = _LayerColl(lambda text: None)
     coll.inserted.append(_stored_note("old", board_id=_VALID_BOARD))
     b = _note_backend(_NoteDb(coll))
@@ -2622,7 +2622,7 @@ def test_the_expected_content_gate_compares_the_stored_body_only(monkeypatch):
     assert coll.inserted[0]["content"] == "say &quot;hi&quot;"
 
     stored = b.update_note(7, note_id=_NOTE_OID, fields={"content": "x"}, expected_content="say &quot;hi&quot;")
-    assert stored["ok"] is True and stored["content_changed"] is False, stored
+    assert stored["ok"] is True and stored["stored_as_sent"] is True, stored
     assert coll.inserted[0]["content"] == "x"
 
 

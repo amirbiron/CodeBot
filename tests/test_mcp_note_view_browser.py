@@ -1321,7 +1321,7 @@ function serverSave(a) {
     return answer({ok: false, error: 'conflict', hint: 'the note changed since the view received it'});
   }
   window.externalEdit(a.content);
-  return answer({ok: true, note: server.note, content_changed: false});
+  return answer({ok: true, note: server.note, stored_as_sent: true});
 }
 window.releaseSave = () => {
   const held = window.heldSave;

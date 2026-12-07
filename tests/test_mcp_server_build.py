@@ -979,7 +979,10 @@ def test_no_tool_or_parameter_description_carries_a_unicode_escape_or_an_invisib
 
     found = []
     for tool in mcp._tool_manager.list_tools():
-        texts = {"description": tool.description or ""}
+        # מפתח שאינו יכול להיות שם של פרמטר. עד דצמבר 2026 המפתח היה ``"description"``, ול-
+        # ``codekeeper_save_file`` ול-``codekeeper_update_file_description`` יש פרמטר בשם הזה: תיאור
+        # הפרמטר דרס את תיאור הכלי, ותיאור שני הכלים לא נסרק כלל.
+        texts = {"(tool)": tool.description or ""}
         for name, spec in (tool.parameters.get("properties") or {}).items():
             texts[name] = spec.get("description") or ""
             # תיאור של שדה בתוך פריט של רשימה — ``edits`` נושא את הסכימה של הזוג.

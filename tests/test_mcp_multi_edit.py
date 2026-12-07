@@ -174,7 +174,7 @@ def test_a_batch_that_applies_is_one_version_one_notification_and_one_step_of_de
     assert res["edits_applied"] == 3 and res["replacements"] == 3
     assert stored["code"] == "ALPHA\nBETA\nGAMMA\n"
     assert res["file"]["content_sha256"] == _sha(stored["code"])
-    assert res["content_changed"] is False
+    assert res["stored_as_sent"] is True
     assert len(_versions(store)) == count + 1 and int(stored["version"]) == version + 1
     assert _push_count(store) == pushes + 1
     assert stored["description"] == "מסמך מסירה"
@@ -797,7 +797,7 @@ def test_escapes_that_arrived_as_text_pass_the_declared_count(mcp, store, tool):
 def test_an_escape_that_arrived_as_its_character_is_refused_and_nothing_is_written(mcp, store, tool):
     """הסוכן הצהיר על escape אחד, והכלי קיבל את התו: ``unicode_escapes_mismatch``, ושום דבר לא נכתב.
 
-    זה המקרה שבגללו השער קיים. בלי ההצהרה הקריאה הזו נשמרת, עם ``content_changed: false``
+    זה המקרה שבגללו השער קיים. בלי ההצהרה הקריאה הזו נשמרת, עם ``stored_as_sent: true``
     — הכלי שמר בדיוק את מה שהגיע אליו, והטקסט שהסוכן התכוון אליו אינו בקובץ.
 
     בסירוב מספרים ו-``hint``, ולעולם לא טקסט מהמחרוזות: מה שהוצהר, הסכום שהגיע, וכמה
@@ -960,7 +960,7 @@ def test_an_old_string_whose_escape_became_a_character_found_in_the_file_is_refu
     אחר. שלושה חלקים:
 
     1. **החשיפה, בלי ההצהרה** (בקובץ נפרד, כדי לא לגעת בזה שנבדק): ההחלפה נעשית על האות,
-       ומצליחה — ``ok: true``, ``content_changed: false`` — והטקסט שהסוכן רצה להחליף נשאר
+       ומצליחה — ``ok: true``, ``stored_as_sent: true`` — והטקסט שהסוכן רצה להחליף נשאר
        במקומו. מקבע התנהגות קיימת, ולכן עובר גם על הקוד שלפני השער.
     2. **עם ההצהרה, אחרי המרה:** ``unicode_escapes_mismatch``. ``received_in_old_string: 0``
        אומר איזו מחרוזת הומרה, ושום דבר לא נכתב.
@@ -974,7 +974,7 @@ def test_an_old_string_whose_escape_became_a_character_found_in_the_file_is_refu
     exposed = "exposed.md"
     assert _call(mcp, "codekeeper_save_file", file_name=exposed, code=_LETTER_AND_ESCAPE)["ok"] is True
     unguarded = _call(mcp, tool, file_name=exposed, **_gate_arguments(tool, "replaced", old_string="Q"))
-    assert unguarded["ok"] is True and unguarded["content_changed"] is False, unguarded
+    assert unguarded["ok"] is True and unguarded["stored_as_sent"] is True, unguarded
     wrong_place = latest(store.code_snippets, USER, exposed)["code"]
     assert "replaced marks the spot" in wrong_place and _ESCAPE_OF_Q in wrong_place
 
@@ -1067,7 +1067,7 @@ def test_what_a_total_cannot_see_is_written(mcp, store, case):
     res = _call(mcp, "codekeeper_edit_file", file_name=NAME, old_string=old_string, new_string=new_string,
                 expected_unicode_escapes=declared)
 
-    assert res["ok"] is True and res["content_changed"] is False, res
+    assert res["ok"] is True and res["stored_as_sent"] is True, res
 
 
 def test_the_first_pair_that_does_not_match_is_the_one_reported(mcp, store):
@@ -1488,7 +1488,7 @@ def test_a_file_write_whose_escapes_arrived_as_text_passes_and_saves_the_text(mc
 
     res = _call(mcp, tool, **_eight_arguments(tool, text), expected_unicode_escapes=2)
 
-    assert res["ok"] is True and res["content_changed"] is False, res
+    assert res["ok"] is True and res["stored_as_sent"] is True, res
     stored = _file_written(store, tool, text)
     assert stored == (text if tool == "codekeeper_save_file" else "alpha\n" + text)
     assert res["file"]["content_sha256"] == _sha(stored)

@@ -134,7 +134,7 @@ def _tool(client, token: str, name: str, **arguments) -> dict:
 
 def _save(client, file_name: str, code: str, token: str = WRITE_A) -> dict:
     saved = _tool(client, token, "codekeeper_save_file", file_name=file_name, code=code)
-    assert saved["ok"] is True and saved["content_changed"] is False, saved
+    assert saved["ok"] is True and saved["stored_as_sent"] is True, saved
     return saved["file"]
 
 

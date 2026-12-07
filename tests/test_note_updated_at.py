@@ -199,7 +199,7 @@ def test_an_mcp_update_with_the_same_content_does_not_write(mcp):
 
     answer = backend.update_note(USER, note_id=oid, fields={"content": "גוף הפתק"})
 
-    assert answer["ok"] is True and answer["content_changed"] is False
+    assert answer["ok"] is True and answer["stored_as_sent"] is True
     assert [c for c in coll.calls if c[0] == "find_one_and_update"] == []
 
 
@@ -208,7 +208,7 @@ def test_an_mcp_update_that_edits_the_content_moves_updated_at(mcp):
 
     answer = backend.update_note(USER, note_id=oid, fields={"content": "גוף חדש"})
 
-    assert answer["ok"] is True and answer["content_changed"] is False
+    assert answer["ok"] is True and answer["stored_as_sent"] is True
     assert coll.docs[0]["content"] == "גוף חדש" and coll.docs[0]["updated_at"] > NOW
 
 

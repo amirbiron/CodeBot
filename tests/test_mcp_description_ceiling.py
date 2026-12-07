@@ -210,7 +210,7 @@ def test_save_file_without_a_description_says_nothing_about_one(mcp, store, desc
 def test_a_failed_read_back_leaves_description_saved_unknown(mcp, store, monkeypatch):
     """הקריאה החוזרת נכשלה — ``description_saved: null``, ולא ``true`` מהבקשה.
 
-    אותו "לא ידוע" של ``content_changed: null``: הכתיבה קרתה, אבל אין בידינו את מה
+    אותו "לא ידוע" של ``stored_as_sent: null``: הכתיבה קרתה, אבל אין בידינו את מה
     שנשמר, ותשובה שאומרת "נשמר" על סמך מה שביקשנו היא הד של הבקשה (K11).
     """
     from pymongo.errors import AutoReconnect
@@ -226,7 +226,7 @@ def test_a_failed_read_back_leaves_description_saved_unknown(mcp, store, monkeyp
     res = _call(mcp, "codekeeper_save_file", file_name=NAME, code="# גוף\n", description="קצר")
 
     assert latest(store.code_snippets, USER, NAME)["description"] == "קצר", "הנחת המקרה: נכתב"
-    assert res["ok"] is True and res["content_changed"] is None, res
+    assert res["ok"] is True and res["stored_as_sent"] is None, res
     assert res["description_saved"] is None, res
 
 
