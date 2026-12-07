@@ -102,10 +102,10 @@ class _StubColl:
 
     # basic CRUD mocks
     def find_one(self, query, projection=None, *args, sort=None, **kwargs):
-        docs = [d for d in self._docs if _matches(d, query)]
-        if sort:
-            for key, direction in reversed(list(sort)):
-                docs.sort(key=lambda d: d.get(key), reverse=(direction < 0))
+        # אותו מיון של שאר הפעולות כאן (``_sorted``, ``null`` לפני תאריך): ``active_note_reminder`` ממיינת
+        # לפי ``ack_at`` ואז ``remind_at``, ומיון פייתוני רגיל זרק ``TypeError`` על שני ``None``. ומזהים כמו
+        # במונגו (``_with_ids``) — הראוט מחזיר את ``_id`` של התזכורת.
+        docs = self._sorted([d for d in self._with_ids() if _matches(d, query)], sort)
         return _project(docs[0], projection) if docs else None
 
     def count_documents(self, query, *args, **kwargs):
@@ -530,7 +530,133 @@ class TestNoteRemindersAPI(unittest.TestCase):
             })
         r = self.client.get(f'/api/sticky-notes/note/{note_id}/reminder')
         self.assertEqual(r.status_code, 200, r.get_json())
-        self.assertEqual(r.get_json()['reminder']['remind_at'], soon.isoformat())
+        self.assertEqual(r.get_json()['reminder']['remind_at'], soon.isoformat(timespec='milliseconds'))
+
+    # --- הקריאה (``note_reminder_store.active_note_reminder``), ומה שחוזר אחרי קביעה וביטול ---
+
+    def _active(self, note_id, when):
+        self.db.note_reminders._docs.append({
+            'user_id': self.user_id, 'note_id': note_id, 'status': 'pending', 'ack_at': None, 'remind_at': when,
+        })
+
+    def test_get_reminder_answers_utc_with_exactly_three_fraction_digits(self):
+        """מועד נאיבי מהמסד (לקוח שאינו ``tz_aware``), עם מיקרו-שניות, יוצא עם ``+00:00`` ועם בדיוק שלוש ספרות אחרי
+        הנקודה. בלי היסט הדפדפן היה קורא את השעה כמקומית (R7). ושש ספרות — מה ש-``isoformat()`` כתב עד היום — אינן
+        הפורמט ש-``Date.parse`` חייב לקרוא בכל מנוע (ECMA-262, Date Time String Format): המועד בחלון התזכורת היה
+        תלוי בפענוח של הדפדפן. ומועד שעבר ועוד לא אושר עדיין חוזר — "פעילה" היא הגדרה אחת; ⏰ רק לעתיד הוא כלל תצוגה."""
+        self._login()
+        note_id = self._bare_note()
+        self._active(note_id, datetime(2026, 12, 4, 9, 12, 0, 123456))
+        r = self.client.get(f'/api/sticky-notes/note/{note_id}/reminder')
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json()['reminder']['remind_at'], '2026-12-04T09:12:00.123+00:00')
+        self.assertIn('no-store', r.headers.get('Cache-Control', ''))
+
+    def test_get_reminder_that_could_not_be_read_is_a_server_error_not_null(self):
+        """שאילתה שנכשלה עונה 500, ולא ``reminder: null``: "אין תזכורת" על מסד שלא נקרא היה מציג 🔔 על פתק שיש לו."""
+        self._login()
+        note_id = self._bare_note()
+        self._reminder_for(note_id, self.user_id)
+
+        def _boom(*args, **kwargs):
+            raise sticky_mod.PyMongoError('mongo is down')
+
+        self.db.note_reminders.find_one = _boom
+        with self.assertLogs('webapp.sticky_notes_api', level='ERROR'):
+            r = self.client.get(f'/api/sticky-notes/note/{note_id}/reminder')
+        self.assertEqual(r.status_code, 500)
+
+    def test_set_reminder_answers_the_reminder_as_stored(self):
+        """``reminder`` בתשובת הקביעה — לפיו ⏰ בתפריט ⋮ — הוא התזכורת כמו שהיא במסד אחרי הכתיבה."""
+        self._login()
+        note_id = self._bare_note()
+        r = self.client.post(f'/api/sticky-notes/note/{note_id}/reminder', json={'at': '2027-03-20T09:12', 'tz': 'UTC'})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        [doc] = self.db.note_reminders._docs
+        self.assertEqual(r.get_json()['reminder']['remind_at'], '2027-03-20T09:12:00.000+00:00')
+        self.assertEqual(r.get_json()['reminder']['id'], str(doc['_id']))
+
+    def test_set_reminder_reports_a_cancel_that_landed_right_after_it_and_does_not_echo_the_request(self):
+        """ביטול מקביל שנחת בין הכתיבה לקריאה: ``reminder`` הוא ``null`` — מה שבמסד — ולא המועד שביקשנו. תשובה שמהדהדת
+        את הבקשה הייתה מציגה ⏰ על פתק בלי תזכורת (K11)."""
+        self._login()
+        note_id = self._bare_note()
+        coll = self.db.note_reminders
+        read = coll.find_one
+
+        def cancel_then_read(*args, **kwargs):
+            coll._docs.clear()
+            return read(*args, **kwargs)
+
+        coll.find_one = cancel_then_read
+        r = self.client.post(f'/api/sticky-notes/note/{note_id}/reminder', json={'at': '2027-03-20T09:12', 'tz': 'UTC'})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertIn('reminder', r.get_json())
+        self.assertIsNone(r.get_json()['reminder'])
+
+    def test_set_reminder_whose_read_back_failed_still_answers_ok_without_reminder(self):
+        """הכתיבה קרתה, ולכן קריאה חוזרת שנכשלה אינה כשל: ``ok`` בלי ``reminder`` — "לא ידוע" בדפדפן, ולא "אין" —
+        ועקבה בלוג."""
+        self._login()
+        note_id = self._bare_note()
+
+        def _boom(*args, **kwargs):
+            raise sticky_mod.PyMongoError('mongo is down')
+
+        self.db.note_reminders.find_one = _boom
+        with self.assertLogs('webapp.sticky_notes_api', level='WARNING') as cm:
+            r = self.client.post(f'/api/sticky-notes/note/{note_id}/reminder', json={'preset': '1h', 'tz': 'UTC'})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertTrue(r.get_json()['ok'])
+        self.assertNotIn('reminder', r.get_json())
+        self.assertEqual(len(self.db.note_reminders._docs), 1, 'התזכורת נכתבה')
+        self.assertTrue(any('reading the reminder back after set_note_reminder' in m for m in cm.output), cm.output)
+
+    def test_cancel_answers_what_is_left(self):
+        self._login()
+        note_id = self._bare_note()
+        self._reminder_for(note_id, self.user_id)
+        r = self.client.delete(f'/api/sticky-notes/note/{note_id}/reminder')
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertIn('reminder', r.get_json())
+        self.assertIsNone(r.get_json()['reminder'])
+        self.assertEqual(self.db.note_reminders._docs, [])
+
+    def test_cancel_answers_a_reminder_that_was_set_while_it_ran(self):
+        """הביטול מוחק רק את מה שהיה כשהתחיל (``cancel_note_reminder``), ולכן תזכורת שנקבעה באמצע נשארת — והתשובה מציגה
+        אותה. "בטל" בחלון התזכורת היה מוריד את המועד מהמסך על תזכורת שעוד תירה."""
+        self._login()
+        note_id = self._bare_note()
+        self._reminder_for(note_id, self.user_id)
+        later = datetime(2027, 3, 20, 9, 12, tzinfo=timezone.utc)
+        coll = self.db.note_reminders
+        delete = coll.find_one_and_delete
+
+        def delete_then_someone_sets(*args, **kwargs):
+            gone = delete(*args, **kwargs)
+            self._active(note_id, later)
+            return gone
+
+        coll.find_one_and_delete = delete_then_someone_sets
+        r = self.client.delete(f'/api/sticky-notes/note/{note_id}/reminder')
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json()['reminder']['remind_at'], '2027-03-20T09:12:00.000+00:00')
+
+    def test_cancel_whose_read_back_failed_still_answers_ok_without_reminder(self):
+        self._login()
+        note_id = self._bare_note()
+        self._reminder_for(note_id, self.user_id)
+
+        def _boom(*args, **kwargs):
+            raise sticky_mod.PyMongoError('mongo is down')
+
+        self.db.note_reminders.find_one = _boom
+        with self.assertLogs('webapp.sticky_notes_api', level='WARNING') as cm:
+            r = self.client.delete(f'/api/sticky-notes/note/{note_id}/reminder')
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertNotIn('reminder', r.get_json())
+        self.assertEqual(self.db.note_reminders._docs, [], 'הביטול קרה')
+        self.assertTrue(any('reading the reminder back after delete_note_reminder' in m for m in cm.output), cm.output)
 
     # --- מחזור החיים: ack סוגר את שני השדות ---
 
