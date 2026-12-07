@@ -30,6 +30,7 @@ from services import code_service as code_processor
 from config import config
 from database import db
 from database.repository import HEAVY_FIELDS_EXCLUDE_PROJECTION
+from file_versions import SEMANTIC_LATEST_VERSION_SORT_BY
 from services.embedding_service import get_embedding_service
 from services.semantic_embedding_settings import get_embedding_settings_cached
 
@@ -505,7 +506,7 @@ def _build_hybrid_search_pipeline(
                             }
                         }
                     },
-                    {"$sort": {"version": -1, "updated_at": -1, "_id": -1}},
+                    {"$sort": dict(SEMANTIC_LATEST_VERSION_SORT_BY)},
                     {"$limit": 1},
                     {"$project": {"_id": 1}},
                 ],

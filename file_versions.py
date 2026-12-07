@@ -4,7 +4,7 @@
 
 המודול טהור בכוונה — ``typing`` ותו לא, בלי Flask ובלי מסד. אותה תבנית של ``file_dates`` ו-``file_description``, ומאותה סיבה: ייבוא מ-``database.repository`` ברמת המודול מפיל את ``import webapp.app`` בסביבה בלי ``MONGODB_URL``, ולכן קבוע שיושב שם היה מחייב בוובאפ ``try/except`` עם עותק fallback — כלומר שני עותקים של הכלל, בדיוק מה שהמודול הזה בא למנוע.
 
-⚠️ **לא כל הקוד בוחר כך.** יש מקומות ששוברים שוויון לפי ``updated_at`` לפני ``_id`` (למשל ``database.manager.is_latest_active_snippet`` וצינור החיפוש ב-``search_engine.py``), ויש צינורות ב-``database/repository.py`` שלוקחים ``$first`` אחרי מיון לפי ``version`` בלבד, בלי שובר שוויון — וכך גם ``Repository._fetch_latest_version``, הקריאה לפי שם, שממיינת לפי ``version`` בלבד. בשתי גרסאות עם אותו ``version`` הם יכולים לבחור גרסה אחרת מזו שכאן. הם לא אוחדו עם הכלל הזה: איחוד משנה את מה שהם מחזירים, וזה שינוי נפרד.
+⚠️ **לא כל הקוד בוחר כך.** האינדקס הסמנטי שובר שוויון לפי ``updated_at`` לפני ``_id`` (:data:`SEMANTIC_LATEST_VERSION_SORT_BY` למטה, ושם רשימת הקוראים שלו). באותו סדר ממיינים גם ``CollectionsManager._fetch_regular_file`` ו-``_save_shared_document_to_user`` ב-``webapp/collections_api.py``, בעותק משלהם ולא מהקבוע: הם אינם מכריעים על האינדקס, ואם הכלל שלהם צריך להיות זה או זה שכאן — שאלה נפרדת. ויש צינורות ב-``database/repository.py`` שלוקחים ``$first`` אחרי מיון לפי ``version`` בלבד, בלי שובר שוויון — וכך גם ``Repository._fetch_latest_version``, הקריאה לפי שם, שממיינת לפי ``version`` בלבד. בשתי גרסאות עם אותו ``version`` הם יכולים לבחור גרסה אחרת מזו שכאן. הם לא אוחדו עם הכלל הזה: איחוד משנה את מה שהם מחזירים, וזה שינוי נפרד.
 """
 from __future__ import annotations
 
@@ -24,3 +24,7 @@ def is_active_version(doc: Mapping[str, Any]) -> bool:
 
 #: ``sortBy`` של ``$top`` שבוחר את הגרסה האחרונה בתוך ``$group`` לפי ``file_name``: ``version`` הגבוה, ובשוויון — ``_id`` הגבוה. ``_id`` כשובר שוויון הוא ההמלצה של תיעוד ``$top``, כי בלעדיו הבחירה בין שני מסמכים שווים אינה מוגדרת (https://www.mongodb.com/docs/manual/reference/operator/aggregation/top/). הקוראים מעבירים עותק (``dict(LATEST_VERSION_SORT_BY)``), כדי שקורא שמשנה את המילון שקיבל לא ישנה אותו לכל השאר.
 LATEST_VERSION_SORT_BY: Dict[str, int] = {"version": -1, "_id": -1}
+
+
+#: "הגרסה האחרונה" בעיני **האינדקס הסמנטי**: ``version`` הגבוה, בשוויון ``updated_at`` המאוחר, ובשוויון גם בו ``_id`` הגבוה. הקוראים שלו חייבים להסכים עליו, כי כל אחד מהם מכריע לגבי אותם צ'אנקים: ``search_engine._build_hybrid_search_pipeline`` (איזה צ'אנק מוצג), ``database.manager.is_latest_active_snippet`` (איזו גרסה ה-worker מאנדקס), ``services.snippet_chunks_janitor`` (הצ'אנקים של איזו גרסה נשארים) ו-``file_deletion`` באיסוף המזהים לשחזור (איזו גרסה מסומנת לאינדוקס מחדש). עד שהקבוע נוסף כל אחד מהם החזיק עותק משלו, וההסכמה ביניהם הייתה הערה בלבד. הסדר כאן שונה מ-:data:`LATEST_VERSION_SORT_BY`, ובשתי גרסאות עם אותו ``version`` השניים יכולים לבחור אחרת — איחודם משנה את מה שאחד הצדדים מחזיר, וזה שינוי נפרד. **סדר המפתחות הוא הסדר של המיון** — המילון עובר כמו שהוא ל-``$sort`` ול-``sortBy`` של ``$top``, ול-``sort=`` של ``find`` כ-``list(...items())``. הקוראים מעבירים עותק, כמו ב-:data:`LATEST_VERSION_SORT_BY`.
+SEMANTIC_LATEST_VERSION_SORT_BY: Dict[str, int] = {"version": -1, "updated_at": -1, "_id": -1}
