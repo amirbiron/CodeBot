@@ -762,33 +762,58 @@ def _json_object():
 # Simple in-memory rate limiter per user and endpoint key
 _RATE_LOG: Dict[tuple, list] = {}
 
+#: המנעול של ``_RATE_LOG``: ``_rate_limit_check`` קורא את רשימת הבקשות, מחשב וכותב אותה בחזרה, ובלי
+#: מנעול משותף איפוס שנכנס בין הקריאה לכתיבה היה מבוטל — הכתיבה מחזירה את הרשימה שנקראה לפניו.
+#: בפרודקשן, תחת gevent, הקטע הזה ממילא אינו מוותר על השליטה (אין בו קלט/פלט), והמנעול אינו מתחרה עם
+#: אף אחד; בבדיקות דפדפן השרת מטפל בבקשות בחוטים אמיתיים, בזמן שהפיקסצ'ר מאפס בין טסטים
+#: (``tests/test_sticky_notes_rate_limit_reset.py``). אותו דפוס כמו ``_INDEX_READY_LOCK``.
+_RATE_LOG_LOCK = threading.Lock()
+
+
+def reset_rate_limits_for_tests() -> None:
+    """מרוקן את מגבלת הקצב של ראוטי הפתקים (``_RATE_LOG``). **לטסטים בלבד.**
+
+    המגבלה חיה בזיכרון התהליך, לכל משתמש ולכל ראוט, בחלון של דקה. בטסטים תהליך אחד מריץ בדיקות
+    רבות ברצף, כמעט כולן בשם אותו משתמש, ולכן בקשות של בדיקה אחת נספרות במגבלה של הבאות אחריה —
+    גם בקובץ אחר. כך נפל ``tests/test_notes_search.py`` ב-429 אחרי מיזוג (דצמבר 2026): לבדו הוא
+    שולח בדיוק את מספר החיפושים שהמגבלה מתירה בדקה, וב-``deploy.yml`` רצו לפניו באותו תהליך בדיקות
+    מונגו ששלחו חיפושים בשם אותו משתמש. בקוד הייצור אין לה קורא; בין בדיקות קורא לה הפיקסצ'ר
+    האוטומטי ב-``conftest.py`` שבשורש הריפו, לפני כל בדיקה ואחריה. ריקון ולא החלפה: ``_rate_limit_check``
+    קורא את השם בזמן הקריאה, ובדיקה שהחליפה אותו ב-``monkeypatch`` מחזירה בסוף את המילון הזה. תחת
+    ``_RATE_LOG_LOCK``, כדי שבקשה שבאמצע לא תכתוב בחזרה את מה שקראה לפני הריקון.
+    """
+    with _RATE_LOG_LOCK:
+        _RATE_LOG.clear()
+
 
 def _rate_limit_check(user_id: int, key: str, max_per_minute: int) -> tuple[bool, int]:
     now = time.time()
     window_start = now - 60.0
     bucket_key = (int(user_id or 0), str(key or ""))
     try:
-        entries = _RATE_LOG.get(bucket_key, [])
-        # drop old timestamps
-        i = 0
-        for i, ts in enumerate(entries):
-            if ts > window_start:
-                break
-        if entries:
-            if entries[0] <= window_start:
-                # remove all up to i (inclusive if still old)
-                cutoff = i if entries[i] > window_start else (i + 1)
-                entries = entries[cutoff:]
-        # allow?
-        allowed = len(entries) < max(1, int(max_per_minute or 1))
-        if allowed:
-            entries.append(now)
-            _RATE_LOG[bucket_key] = entries
-            return True, 0
-        else:
-            # estimate retry-after (rough)
-            retry_after = int(max(1.0, 60.0 - (now - (entries[0] if entries else window_start))))
-            return False, retry_after
+        # הקריאה, החישוב והכתיבה — יחד, תחת המנעול (ראו ``_RATE_LOG_LOCK``).
+        with _RATE_LOG_LOCK:
+            entries = _RATE_LOG.get(bucket_key, [])
+            # drop old timestamps
+            i = 0
+            for i, ts in enumerate(entries):
+                if ts > window_start:
+                    break
+            if entries:
+                if entries[0] <= window_start:
+                    # remove all up to i (inclusive if still old)
+                    cutoff = i if entries[i] > window_start else (i + 1)
+                    entries = entries[cutoff:]
+            # allow?
+            allowed = len(entries) < max(1, int(max_per_minute or 1))
+            if allowed:
+                entries.append(now)
+                _RATE_LOG[bucket_key] = entries
+                return True, 0
+            else:
+                # estimate retry-after (rough)
+                retry_after = int(max(1.0, 60.0 - (now - (entries[0] if entries else window_start))))
+                return False, retry_after
     except Exception:
         return True, 0
 
