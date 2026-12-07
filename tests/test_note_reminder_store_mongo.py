@@ -150,6 +150,40 @@ def test_with_a_duplicate_the_active_one_is_rearmed_not_an_arbitrary_one(db):
     assert db.note_reminders.find_one({"_id": acked})["status"] == "acked", "הקביעה אינה נוגעת בכפול"
 
 
+def test_the_read_answers_the_active_reminder_that_the_next_arming_replaces(db):
+    """``active_note_reminder`` — המסמך הפעיל שיירה ראשון, באותו מיון של הקביעה (``_REPRESENTATIVE_SORT``): מסמך שאושר
+    אינו פעיל גם כשהוא הוותיק, ובין שני פעילים — המוקדם, גם כשהוא נוצר אחרון (בסדר הטבעי היה חוזר המאוחר). והקביעה
+    הבאה מחליפה בדיוק את המסמך שהקריאה הציגה — אחרת ⏰ בתפריט היה מציג מועד שקביעה לא נוגעת בו."""
+    nid = insert_note(db, USER, board_id=insert_board(db, USER))
+    db.note_reminders.insert_one({
+        "user_id": USER, "note_id": nid, "status": "acked", "ack_at": NOW - timedelta(days=2),
+        "remind_at": NOW - timedelta(days=3)})
+    later = db.note_reminders.insert_one({
+        "user_id": USER, "note_id": nid, "status": "pending", "ack_at": None,
+        "remind_at": NOW + timedelta(days=2)}).inserted_id
+    sooner = db.note_reminders.insert_one({
+        "user_id": USER, "note_id": nid, "status": "snoozed", "ack_at": None,
+        "remind_at": NOW + timedelta(hours=4), "snooze_until": NOW + timedelta(hours=4)}).inserted_id
+
+    shown = store.active_note_reminder(db.note_reminders, user_id=USER, note_doc_id=ObjectId(nid))
+
+    assert shown["_id"] == sooner
+    assert set(shown) == {"_id", "status", "remind_at", "snooze_until"}, "ההיטלה — בלי שדות הזהות"
+    _arm(db, nid, NOW + timedelta(days=5))
+    assert db.note_reminders.find_one({"_id": sooner})["remind_at"] == occurrence_key(NOW + timedelta(days=5))
+    assert db.note_reminders.find_one({"_id": later})["remind_at"] == occurrence_key(NOW + timedelta(days=2))
+
+
+def test_the_read_is_none_without_an_active_reminder_and_never_another_users(db):
+    nid = insert_note(db, USER, board_id=insert_board(db, USER))
+    db.note_reminders.insert_one({
+        "user_id": 99, "note_id": nid, "status": "pending", "ack_at": None, "remind_at": NOW + timedelta(hours=1)})
+    db.note_reminders.insert_one({
+        "user_id": USER, "note_id": nid, "status": "acked", "ack_at": NOW, "remind_at": NOW - timedelta(hours=1)})
+
+    assert store.active_note_reminder(db.note_reminders, user_id=USER, note_doc_id=ObjectId(nid)) is None
+
+
 def test_another_users_reminder_on_the_same_note_id_is_never_touched(db):
     nid = insert_note(db, USER, board_id=insert_board(db, USER))
     foreign = db.note_reminders.insert_one({

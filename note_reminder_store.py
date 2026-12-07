@@ -1,4 +1,4 @@
-"""Note Reminder Store — הכתיבה והביטול של תזכורת פתק, פעם אחת, לשני הכותבים.
+"""Note Reminder Store — הכתיבה, הביטול והקריאה של תזכורת פתק, פעם אחת, לכל מי שנוגע בה.
 
 לתזכורת של פתק יש שני כותבים: הוובאפ (``set_note_reminder`` ו-``delete_note_reminder`` ב-
 ``webapp/sticky_notes_api.py``, מחלון ה-🔔), ושרת ה-MCP (``codekeeper_set_note_reminder`` ו-
@@ -28,10 +28,14 @@
 
 **תזכורת אחת לפתק היא כוונה ולא אכיפה.** ל-``user_note_idx`` אין ``unique``, ושתי קביעות מקבילות
 יכולות להשאיר שני מסמכים לאותו פתק (תור הכתיבה של ה-MCP מסדר רק כותבי MCP, ומול הוובאפ החלון
-נשאר). שתי הפעולות כאן ממוינות לפי :data:`_REPRESENTATIVE_SORT`, כך שכשיש כפול, הן פוגעות במסמך
-הפעיל שיירה ראשון — אותו נציג ש-``get_note_reminder`` מציג — ולא במסמך שרירותי. הקביעה אינה נוגעת
-בכפול; הביטול מוחק את כולם. אילוץ במסד (אינדקס ייחודי) הוא מה שהיה סוגר את החלון, והוא מחוץ
-לתחום כרגע.
+נשאר). הפעולות כאן ממוינות לפי :data:`_REPRESENTATIVE_SORT`, כך שכשיש כפול, הן פוגעות במסמך
+הפעיל שיירה ראשון ולא במסמך שרירותי — ו-:func:`active_note_reminder` מציגה את אותו מסמך. הקביעה
+אינה נוגעת בכפול; הביטול מוחק את כולם. אילוץ במסד (אינדקס ייחודי) הוא מה שהיה סוגר את החלון, והוא
+מחוץ לתחום כרגע.
+
+**והקריאה כאן, ליד הכתיבה.** :func:`active_note_reminder` היא המקום היחיד שקורא את התזכורת של
+פתק — הראוט ``get_note_reminder`` של הוובאפ, והתשובות של הקביעה והביטול, שמחזירות את המצב שנשאר
+אחרי הכתיבה. שאילתה משלה בכל ראוט הייתה עוד עותק של "מהי התזכורת הפעילה ומי הנציג" (R6).
 
 **ההרשאה אינה כאן.** הקורא בודק לפני הקריאה שהפתק שייך למשתמש (הוובאפ — ``_ensure_user_owns_note``;
 ה-MCP — השער של ``codekeeper_get_note``, ``handlers._readable_note``), ו-``user_id`` מגיע תמיד מהזהות
@@ -44,7 +48,7 @@ import logging
 from datetime import datetime
 from typing import Any, Mapping
 
-from note_reminder_state import armed_fields, is_active_reminder
+from note_reminder_state import active_reminder_filter, armed_fields, is_active_reminder
 
 __all__ = [
     "NOTE_REMINDERS_BY_NOTE_INDEX",
@@ -52,6 +56,7 @@ __all__ = [
     "ReminderOrphanCleanupFailed",
     "ReminderStoreError",
     "ReminderWriteFailed",
+    "active_note_reminder",
     "arm_note_reminder",
     "cancel_note_reminder",
     "delete_note_reminders",
@@ -75,6 +80,10 @@ _REPRESENTATIVE_SORT = [("ack_at", 1), ("remind_at", 1)]
 
 #: מה שחוזר מהמסמך שלפני הכתיבה: מה שמכריע אם הוא היה פעיל, והמועד שמדווח עליו.
 _REPORTED_FIELDS = {"_id": 0, "status": 1, "ack_at": 1, "remind_at": 1}
+
+#: מה ש-:func:`active_note_reminder` מחזירה מהתזכורת הפעילה — המזהה, המצב והמועדים. ``ack_at`` אינו
+#: כאן: המסנן כבר דורש שהוא ריק.
+_ACTIVE_FIELDS = {"_id": 1, "status": 1, "remind_at": 1, "snooze_until": 1}
 
 
 class ReminderStoreError(Exception):
@@ -232,6 +241,29 @@ def cancel_note_reminder(reminders: Any, *, user_id: int, note_doc_id: Any) -> d
         if cancelled is None and is_active_reminder(gone):
             cancelled = gone
     return {"ok": True, "cancelled": cancelled}
+
+
+def active_note_reminder(reminders: Any, *, user_id: int, note_doc_id: Any) -> dict[str, Any] | None:
+    """התזכורת הפעילה של הפתק — המסמך (``_id``, ``status``, ``remind_at``, ``snooze_until``), או ``None``.
+
+    **"פעילה" היא** :func:`note_reminder_state.active_reminder_filter` — **גם תזכורת שמועדה עבר ועוד
+    לא אושרה**, אותה הגדרה ש-``replaced`` ו-``cancelled`` מדווחים לפיה. מי שמציג רק תזכורת עתידית
+    (פריט התזכורת ב-``NOTE_MENU_ITEMS`` של ``sticky-notes.js``) מחיל את זה על המועד שחזר, ולא שואל
+    כאן שאלה שנייה.
+
+    **כשיש כפול** (שתי קביעות מקבילות, ``user_note_idx`` בלי ``unique``), חוזר המסמך הראשון לפי
+    :data:`_REPRESENTATIVE_SORT` — אותו אובייקט מיון של הקביעה ושל הביטול, ולכן זה המסמך שקביעה הבאה
+    תחליף, ולא מסמך שרירותי (``unsorted-representative``). בתוך המסנן ``ack_at`` תמיד ריק, ולכן בפועל
+    זה ``remind_at`` עולה: המועד שיירה ראשון.
+
+    ``note_doc_id`` הוא ה-``_id`` של מסמך הפתק, כמו ב-:func:`reminder_scope`. כשל של המסד עולה כמו
+    שהוא: הקורא מבחין בין "אין תזכורת" לבין "לא נקרא".
+    """
+    return reminders.find_one(
+        {**active_reminder_filter(), **reminder_scope(user_id, note_doc_id)},
+        _ACTIVE_FIELDS,
+        sort=_REPRESENTATIVE_SORT,
+    )
 
 
 def delete_note_reminders(reminders: Any, *, user_id: int, note_doc_id: Any) -> int:

@@ -384,6 +384,54 @@
   }
 
   /**
+   * **התזכורת של פתק כמו שהשרת שלח אותה** — ``reminder`` בתשובות של ``/api/sticky-notes/note/<id>/reminder``
+   * (``_reminder_out`` ב-``webapp/sticky_notes_api.py``): ``null`` כשאין, אובייקט עם ``remind_at`` כשיש. קלט חיצוני
+   * (U3), ולכן נבדק כאן פעם אחת: ``null`` ← ``null``; אובייקט שה-``remind_at`` שלו מחרוזת שהיא תאריך ← ``{ remind_at, ms }``;
+   * כל דבר אחר ← ``undefined``, כלומר "לא ידוע" ולא "אין" — ⋮ מציג אז 🔔, והפתיחה הבאה שואלת שוב.
+   *
+   * ``Date.parse`` על המחרוזת בטוח כי השרת שולח בדיוק שלוש ספרות אחרי הנקודה (``_iso_utc_ms``): ``YYYY-MM-DDTHH:mm:ss.sss``
+   * עם היסט הוא הפורמט שהמפרט מחייב כל מנוע לקרוא, וכל צורה אחרת — גם שש ספרות — נתונה לפענוח של המנוע (ECMA-262,
+   * Date Time String Format ו-``Date.parse``). ומהיסט מפורש, ולכן אין כאן R7.
+   */
+  function normalizeReminder(raw){
+    if (raw === null) return null;
+    if (!raw || typeof raw !== 'object' || typeof raw.remind_at !== 'string') return undefined;
+    const ms = Date.parse(raw.remind_at);
+    return Number.isFinite(ms) ? { remind_at: raw.remind_at, ms } : undefined;
+  }
+
+  /**
+   * **המועד של תזכורת שעוד לא הגיע — או ``null``.** הכלל היחיד שקובע אם ⋮ מציג ⏰ ואם חלון התזכורת מציג מועד וכפתור
+   * "בטל": רק תזכורת שהמועד שלה אחרי ``nowMs`` (הכרעת המשתמש). תזכורת שהמועד שלה עבר ועוד לא אושרה היא עדיין "פעילה"
+   * בשרת (``note_reminder_store.active_note_reminder``), וכאן היא 🔔 — כלל תצוגה מעל אותו נתון, ולא הגדרה שנייה.
+   */
+  function upcomingReminderMs(reminder, nowMs){
+    if (!reminder || !Number.isFinite(reminder.ms)) return null;
+    return reminder.ms > nowMs ? reminder.ms : null;
+  }
+
+  /**
+   * **המועד בתצוגה הקצרה של חלון התזכורת** — ``{ date: '4/12/26', time: '9:12' }``, לפי אזור הזמן של הדפדפן (הכרעת
+   * המשתמש): יום/חודש/שנה בשתי ספרות, בלי אפסים מובילים ביום ובחודש; שעון 24 שעות, בלי אפס מוביל בשעה, והדקות תמיד בשתי
+   * ספרות (``5:06``). **שני ערכים נפרדים ולא מחרוזת אחת**, כי בעמוד עברי כיוון הטקסט יכול להחליף את הסדר — החלון מציב
+   * כל אחד באלמנט משלו (``_renderReminderWhen``). בנוי ביד ולא ב-``Intl.DateTimeFormat``: הפורמט הזה אינו של אף locale
+   * (``he-IL`` כותב נקודות), והפלט של ``Intl`` הוא נתוני ה-CLDR של המנוע, שמשתנים בין גרסאות — אותו נימוק של
+   * ``utils/relative-time.js``.
+   */
+  function formatReminderMoment(ms){
+    const d = new Date(ms);
+    return {
+      date: `${d.getDate()}/${d.getMonth() + 1}/${String(d.getFullYear() % 100).padStart(2, '0')}`,
+      time: `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`,
+    };
+  }
+
+  /** ערך של שדה בפריט של ``NOTE_MENU_ITEMS`` — קבוע, או פונקציה שמקבלת את המנהל ואת הפתק. */
+  function menuItemValue(value, mgr, el){
+    return (typeof value === 'function') ? value(mgr, el) : value;
+  }
+
+  /**
    * **הפריטים של תפריט ⋮ — רשימה אחת, והתפריט נבנה ממנה.**
    *
    * לתפריט נכנסות הפעולות שהכי פחות שכיחות: שורת הפעולות אינה נשברת (#3478), ומה שאינו
@@ -407,6 +455,11 @@
    * שלו ציור ולא תו. הוא מוצג ב-``<img alt="">``: השם הנגיש כבר ב-``label``, ומזהים בתוך הקובץ
    * (למשל ``id`` של gradient) אינם יכולים להתנגש עם SVG אחר בעמוד, כי קובץ שנטען ב-``<img>`` הוא
    * מסמך נפרד. הכתובת נגזרת מזו של הקובץ הזה, עם אותה גרסה (``staticAssetUrl``).
+   *
+   * ``icon`` ו-``label`` יכולים להיות גם פונקציה שמקבלת את המנהל ואת הפתק (``menuItemValue``) — לפריט שהאייקון
+   * והשם שלו תלויים במצב של הפתק: 🔔 "קבע תזכורת", או ⏰ "שנה מועד לתזכורת" כשיש לפתק תזכורת שעוד לא הגיעה.
+   * ``whenShown`` (אופציונלי) רץ כשהתפריט נפתח עם הפריט — למצב שיושב בשרת ונשאל בכל פתיחה. התשובה מגיעה אחרי
+   * שהתפריט כבר מוצג, והפריט מתעדכן במקום (``_refreshOpenMenuItem``): עד אז הוא מוצג לפי מה שהיה ידוע.
    */
   const NOTE_MENU_ITEMS = Object.freeze([
     Object.freeze({
@@ -417,7 +470,15 @@
       available: (mgr, el) => !el.classList.contains('is-minimized'),
       run: (mgr, el) => mgr._openMdTools(el),
     }),
-    Object.freeze({ id: 'reminder', icon: '🔔', label: 'קבע תזכורת', run: (mgr, el) => mgr._openReminderModal(el) }),
+    Object.freeze({
+      id: 'reminder',
+      // **⏰ רק כשיש תזכורת שהמועד שלה עוד לפנינו** (``upcomingReminderMs``, הכרעת המשתמש). המצב נשאל מהשרת בכל פתיחה של
+      // התפריט (``whenShown``), ולכן תזכורת שסוכן קבע או ביטל בזמן שהעמוד פתוח מופיעה בפתיחה הבאה, בלי רענון.
+      icon: (mgr, el) => (mgr._hasUpcomingReminder(el) ? '⏰' : '🔔'),
+      label: (mgr, el) => (mgr._hasUpcomingReminder(el) ? 'שנה מועד לתזכורת' : 'קבע תזכורת'),
+      whenShown: (mgr, el) => mgr._refreshReminder(el),
+      run: (mgr, el) => mgr._openReminderModal(el),
+    }),
     Object.freeze({
       id: 'files-page-pin', icon: '📎', label: 'נעיצה בראש עמוד הקבצים',
       available: (mgr, el) => mgr._canPinToFilesPage(el),
@@ -1542,7 +1603,12 @@
         }
         fresh.forEach((n) => {
           const entry = n && n.id != null ? this.notes.get(String(n.id)) : null;
-          if (entry && this._isTouched(entry)) {
+          // **וגם פתק שחלון התזכורת שלו פתוח** (``this._openReminder``) עובר את הפיוס ולא נבנה מחדש: החלון קשור לאלמנט
+          // של הפתק, ובנייה מחדש הייתה נותנת לו אלמנט ורשומה חדשים — הקריאה שהחלון שלח נזרקת (``_refreshReminder`` בודק
+          // שהרשומה היא אותה רשומה), ועדכון דרך האלמנט החדש אינו מגיע אליו. רק כאן, ולא ב-``_isTouched``: פתק שחסר ברשימה
+          // יורד כרגיל — בחלון אין עבודה של המשתמש שהסרה הייתה מאבדת.
+          const reminderWindowOn = !!entry && !!this._openReminder && this._openReminder.el === entry.el;
+          if (entry && (this._isTouched(entry) || reminderWindowOn)) {
             this._reconcileServerNote(n, 'poll', seq);
             return;
           }
@@ -2948,18 +3014,21 @@
       const menu = createEl('div', 'sticky-note-menu sticky-note-outside', {
         role: 'menu', 'aria-label': 'פעולות נוספות לפתק'
       });
+      const shown = [];
       NOTE_MENU_ITEMS.forEach((item) => {
         if (typeof item.available === 'function' && !item.available(this, el)) return;
+        shown.push(item);
         // מתג (``checked``) — ``menuitemcheckbox`` עם ``aria-checked``; כל השאר ``menuitem``.
         const isToggle = typeof item.checked === 'function';
+        const label = menuItemValue(item.label, this, el);
         const attrs = {
           type: 'button', role: isToggle ? 'menuitemcheckbox' : 'menuitem',
-          title: item.label, 'aria-label': item.label, 'data-menu-item': item.id
+          title: label, 'aria-label': label, 'data-menu-item': item.id
         };
         if (isToggle) attrs['aria-checked'] = item.checked(this, el) ? 'true' : 'false';
         const btn = createEl('button', 'sticky-note-menu-item', attrs);
         if (item.iconFile) this._appendMenuIconFile(btn, item);
-        else btn.textContent = item.icon;
+        else btn.textContent = menuItemValue(item.icon, this, el);
         btn.addEventListener('click', (ev) => {
           ev.stopPropagation(); ev.preventDefault();
           // **התפריט נסגר לפני הפעולה**, ובלי להחזיר פוקוס ל-⋮: הפעולה עשויה לפתוח משטח
@@ -2984,6 +3053,26 @@
       // ``preventScroll``: מיקוד רגיל גולל כל אב כדי לחשוף את הכפתור (MDN,
       // ``HTMLElement.focus()``), כלומר מזיז את הלוח או את המסמך שמתחת לפתק.
       if (first) first.focus({ preventScroll: true });
+      // אחרי שהתפריט מוצג: מה שנשאל מהשרת בכל פתיחה (``whenShown``) — הפריט כבר על המסך, ומתעדכן כשהתשובה מגיעה.
+      shown.forEach((item) => { if (typeof item.whenShown === 'function') item.whenShown(this, el); });
+    }
+
+    /**
+     * מעדכן במקום את האייקון ואת השם של פריט בתפריט ⋮ הפתוח של הפתק — אחרי שמצב שהם תלויים בו הגיע מהשרת
+     * (``whenShown``). בלי תפריט פתוח אין מה לעדכן: הפתיחה הבאה בונה את הפריט מהמצב החדש.
+     */
+    _refreshOpenMenuItem(el, id){
+      const entry = this._getEntry(el);
+      const nm = entry && entry.noteMenu;
+      const item = NOTE_MENU_ITEMS.find((i) => i.id === id);
+      if (!nm || !item || item.iconFile) return;
+      const btn = Array.prototype.slice.call(nm.menu.querySelectorAll('.sticky-note-menu-item'))
+        .find((b) => b.getAttribute('data-menu-item') === id);
+      if (!btn) return;
+      const label = menuItemValue(item.label, this, el);
+      btn.textContent = menuItemValue(item.icon, this, el);
+      btn.setAttribute('title', label);
+      btn.setAttribute('aria-label', label);
     }
 
     /**
@@ -3502,11 +3591,22 @@
         if (!id) return;
         const modal = document.createElement('div');
         modal.className = 'sticky-reminder-modal';
+        // **הכיוון של החלון מוצהר עליו**, ולא נלקח מהעמוד: במסך מלא החלון נתלה באלמנט שבמסך מלא (``_dialogHost``),
+        // שיכול להיות משמאל לימין — ואז הסדר של המועד היה מתהפך, והתאריך היה יוצא משמאל לשעה.
+        modal.setAttribute('dir', 'rtl');
+        // **המועד, בין הכותרת ל-×** (``_renderReminderWhen``): מימין לשמאל — "בטל", התאריך, השעה. התאריך והשעה הם שני
+        // אלמנטים, כל אחד ``dir="ltr"`` כדי ש-``4/12/26`` לא ייקרא הפוך, והסדר ביניהם הוא סדר הצמתים בתוך שורה מימין
+        // לשמאל — לכן התאריך, הראשון, מימין לשעה. "בטל" צמוד לתאריך ולא ל-×, כדי ששני הכפתורים לא ייראו כזוג.
         modal.innerHTML = (
           '<div class="sticky-reminder-backdrop"></div>'+
           '<div class="sticky-reminder-card">'+
           '  <div class="sticky-reminder-header">'+
           '    <div class="sticky-reminder-title">⏰ תזכורת לפתק</div>'+
+          '    <div class="sticky-reminder-when" role="group" aria-label="מועד התזכורת" hidden>'+
+          '      <button type="button" class="sr-cancel" title="בטל" aria-label="בטל">🔕</button>'+
+          '      <span class="sr-when-date" dir="ltr"></span>'+
+          '      <span class="sr-when-time" dir="ltr"></span>'+
+          '    </div>'+
           '    <button class="sticky-reminder-close" title="סגור">×</button>'+
           '  </div>'+
           '  <div class="sticky-reminder-body">'+
@@ -3532,52 +3632,244 @@
           '</div>'
         );
         // **בסגירה המיקוד חוזר ל-⋮ של הפתק** — הכפתור שהוביל לכאן, כי הפריט בתפריט כבר אינו
-        // קיים. אחרת סגירת החלון הייתה מפילה את המיקוד ל-body, בדיוק כמו בפתיחה.
-        const close = () => {
+        // קיים. אחרת סגירת החלון הייתה מפילה את המיקוד ל-body, בדיוק כמו בפתיחה. ``returnFocus: false`` — כשהפתק עצמו
+        // יורד מהמסך (``_removeNoteLocally``), ואין לאן להחזיר אותו. כמאזין ללחיצה הארגומנט הוא האירוע, ולכן המיקוד חוזר.
+        const open = { modal, el };
+        const close = (opts) => {
           try { modal.remove(); } catch(_) {}
+          if (this._openReminder === open) this._openReminder = null;
+          if (opts && opts.returnFocus === false) return;
           const back = el.querySelector('.sticky-note-more');
           if (back && back.isConnected) back.focus({ preventScroll: true });
         };
+        open.close = close;
         modal.querySelector('.sticky-reminder-backdrop').addEventListener('click', close);
         modal.querySelector('.sticky-reminder-close').addEventListener('click', close);
         const tz = (Intl && Intl.DateTimeFormat && Intl.DateTimeFormat().resolvedOptions ? (Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Jerusalem') : 'Asia/Jerusalem');
+        // **כתיבה אחת בכל רגע לכל פתק** — קביעה מקיצור, שמירה מלוח השנה, וביטול. בלי זה שתי לחיצות מהירות על שני קיצורים
+        // שלחו שתי קביעות, כל אחת עם תשובה ועם "✅ נשמרה" משלה, ותשובה שהגיעה אחרונה — גם אם היא של הכתיבה הראשונה —
+        // קבעה מה ⋮ מציג. בזמן שכתיבה בדרך כל כפתורי הכתיבה כבויים, והם נדלקים ב-``finally`` — גם בכשל ובתקרת הזמן של
+        // ``_apiFetch``, שדרכו עוברות שתי הכתיבות; אחרת בקשה אחת שנתקעה הייתה משביתה אותם עד שהחלון נסגר. **הנעילה שייכת
+        // לפתק, ולא לחלון** (``entry.reminderWriting``): חלון שנסגר בזמן שכתיבה בדרך ונפתח מחדש לאותו פתק מקבל את
+        // הכפתורים כבויים עד שהיא נגמרת (``_syncReminderWriteControls``) — נעילה של החלון הייתה נעלמת איתו, והחלון החדש
+        // היה שולח כתיבה שנייה במקביל לראשונה.
+        const busy = () => { const e = this._getEntry(el); return !!(e && e.reminderWriting); };
+        const write = async (task) => {
+          const entry = this._getEntry(el);
+          if (!entry || entry.reminderWriting) return undefined;
+          entry.reminderWriting = true;
+          this._syncReminderWriteControls(el);
+          try {
+            return await task();
+          } finally {
+            entry.reminderWriting = false;
+            this._syncReminderWriteControls(el);
+          }
+        };
+        // קביעה שהצליחה — מה שבמסד אחריה (``reminder`` בתשובה) הוא מה ש-⋮ יציג, ורק אחר כך החלון נסגר.
+        // קביעה שנכשלה (``null``) — ובמיוחד כזו שהתשובה עליה לא הגיעה — עוברת באותו מסלול: ``_afterReminderWrite``. מה
+        // שהשרת דיווח שכתב — ``remind_at`` בתשובת ההצלחה — מוצג בינתיים כשהתשובה אינה נושאת ``reminder``. **המצב של הפתק
+        // מתעדכן תמיד, אבל רק החלון שממנו נשלחה הקביעה, ורק אם הוא עדיין פתוח, נסגר ומודיע "נשמרה"**: חלון שנסגר בינתיים
+        // — ואולי נפתח חלון חדש לאותו פתק — אינו מקבל סגירה והודעה של כתיבה שלא נשלחה ממנו.
+        const afterSet = (answer) => {
+          this._afterReminderWrite(el, answer, answer ? { remind_at: answer.remind_at } : undefined);
+          if (!answer || this._openReminder !== open) return;
+          close();
+          alert('✅ התזכורת נשמרה');
+        };
         modal.querySelectorAll('.sr-btn').forEach(btn => {
           btn.addEventListener('click', async () => {
             const preset = btn.getAttribute('data-preset');
-            const ok = await this._postReminder(id, { preset, tz });
-            if (ok) {
-              close();
-              alert('✅ התזכורת נשמרה');
-            }
+            const answer = await write(() => this._postReminder(id, { preset, tz }));
+            if (answer !== undefined) afterSet(answer);
           });
         });
         modal.querySelector('.sr-save').addEventListener('click', async () => {
+          if (busy()) return;
           const input = modal.querySelector('.sr-dt');
           const at = input && input.value ? String(input.value) : '';
           if (!at) { alert('בחר תאריך ושעה'); return; }
-          const ok = await this._postReminder(id, { at, tz });
-          if (ok) {
-            close();
-            alert('✅ התזכורת נשמרה');
-          }
+          const answer = await write(() => this._postReminder(id, { at, tz }));
+          if (answer !== undefined) afterSet(answer);
         });
+        // **"בטל" — אחרי אישור** (הכרעת המשתמש), באותו ``confirm`` של מחיקת פתק (×). אחרי ביטול המועד יורד מהחלון, החלון
+        // נשאר פתוח, והמיקוד עובר לכפתור הקיצור הראשון — **אחרי** שהכפתורים נדלקו שוב (כפתור כבוי אינו מקבל מיקוד), כי
+        // "בטל" עצמו כבר מוסתר.
+        const cancelBtn = modal.querySelector('.sr-cancel');
+        cancelBtn.addEventListener('click', async () => {
+          if (busy()) return;
+          if (!confirm('לבטל את התזכורת?')) return;
+          const cancelled = await write(() => this._cancelReminder(el));
+          if (cancelled && this._openReminder === open) focusFirstChoice(modal);
+        });
+        this._openReminder = open;
+        this._renderReminderWhen(modal, el);
+        this._syncReminderWriteControls(el);
         this._dialogHost().appendChild(modal);
         focusFirstChoice(modal);
+        // המועד שבחלון מהשרת, גם אם התפריט שאל רגע לפני: החלון יכול להישאר פתוח, ומה שידוע עליו מוצג עד שהתשובה מגיעה.
+        this._refreshReminder(el);
       } catch(err){ console.warn('open reminder modal failed', err); }
     }
 
+    /**
+     * ``POST /note/<id>/reminder`` — התשובה כאובייקט כשהקביעה הצליחה, ואחרת ``null`` אחרי ``alert`` עם הסיבה. התשובה
+     * נושאת ``reminder``: התזכורת כמו שהיא במסד אחרי הכתיבה (``_reminder_after_write`` בשרת), או בלי השדה כשהקריאה
+     * החוזרת נכשלה — ואז ``_afterReminderWrite`` מציג בינתיים את ``remind_at`` שבתשובה ושואל את השרת שוב. דרך ``_apiFetch``, שחוסם את ההמתנה בזמן: החלון מחזיק את
+     * כפתורי הכתיבה כבויים עד שהקביעה נגמרת, ו-``fetch`` בלי תקרה היה יכול להשאיר אותם כבויים לתמיד.
+     */
     async _postReminder(noteId, payload){
-      try {
-        const url = `/api/sticky-notes/note/${encodeURIComponent(noteId)}/reminder`;
-        const r = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload || {}) });
-        const j = await r.json().catch(()=>null);
-        if (!r.ok || !j || j.ok === false) {
-          alert((j && j.error) ? String(j.error) : 'שגיאה בשמירת התזכורת');
-          return false;
+      const res = await this._apiFetch(this._reminderUrl(noteId), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload || {}),
+      }).result;
+      if (!res.ok) {
+        if (res.status === 0) console.warn('sticky notes: setting the reminder failed or timed out', noteId);
+        const error = res.data && typeof res.data.error === 'string' ? res.data.error : '';
+        alert(error || 'שגיאה בשמירת התזכורת');
+        return null;
+      }
+      return res.data;
+    }
+
+    /**
+     * כפתורי הכתיבה בחלון התזכורת הפתוח של הפתק — הקיצורים, "שמירה" ו"בטל" — כבויים כל עוד כתיבה של הפתק בדרך
+     * (``entry.reminderWriting``), ונדלקים כשהיא נגמרת. נקרא כשכתיבה מתחילה ונגמרת, וכשחלון נפתח — גם חלון שנפתח מחדש בזמן
+     * שכתיבה מחלון קודם עוד בדרך.
+     */
+    _syncReminderWriteControls(el){
+      const open = this._openReminder;
+      if (!open || open.el !== el) return;
+      const entry = this._getEntry(el);
+      const off = !!(entry && entry.reminderWriting);
+      open.modal.querySelectorAll('.sr-btn, .sr-save, .sr-cancel').forEach((b) => { b.disabled = off; });
+    }
+
+    /** הכתובת של התזכורת של פתק — הקריאה, הקביעה והביטול עוברים בה (``get_note_reminder`` ושכניו בשרת). */
+    _reminderUrl(noteId){
+      return `/api/sticky-notes/note/${encodeURIComponent(String(noteId))}/reminder`;
+    }
+
+    /** האם ⋮ מציג ⏰ לפתק הזה — ``upcomingReminderMs`` על מה שידוע עכשיו (``entry.reminder``). */
+    _hasUpcomingReminder(el){
+      const entry = this._getEntry(el);
+      return !!entry && upcomingReminderMs(entry.reminder, Date.now()) !== null;
+    }
+
+    /**
+     * **שואל את השרת מה התזכורת של הפתק** (``GET /note/<id>/reminder``), ומעדכן את ⋮ הפתוח ואת חלון התזכורת הפתוח.
+     *
+     * נקרא בכל פתיחה של התפריט (``whenShown`` של הפריט) ושל החלון — הכרעת המשתמש: שליפה בפתיחה, ולא שדה שנטען עם
+     * הפתקים ונדגם. המחיר הוא שבפתיחה הראשונה של פתק שיש לו תזכורת הפריט מוצג 🔔 ומתחלף ל-⏰ כשהתשובה מגיעה; בפתיחות
+     * הבאות הוא מוצג לפי מה שכבר ידוע, והתשובה רק מאשרת. **כל פתיחה שואלת מחדש, גם כשקריאה קודמת עוד באוויר**, ולא
+     * מצטרפת אליה: הקריאה ההיא נקראה בשרת לפני הפתיחה, ותזכורת שסוכן קבע או ביטל בינתיים לא הייתה מגיעה בפתיחה הזו. מי
+     * שמכריע בין התשובות הוא המספר שנלקח כשכל קריאה יצאה (``_adoptReminder``) — תשובה של קריאה ישנה שנענתה אחרי חדשה
+     * נזרקת. פתק שעוד לא נשמר בשרת (``isSavedNoteId``) אינו נשאל — אין לו תזכורת. **קריאה שנכשלה אינה "אין"**: מה שהיה
+     * ידוע נשאר, והכשל נרשם בקונסול. ``_apiFetch`` חוסם את ההמתנה בזמן.
+     */
+    _refreshReminder(el){
+      const entry = this._getEntry(el);
+      const id = el && el.dataset ? String(el.dataset.noteId || '') : '';
+      if (!entry || !isSavedNoteId(id)) return Promise.resolve();
+      // המספר נלקח **כשהבקשה יוצאת** — כמו ``_nextReadSeq`` של קריאת פתק: ביטול שהסתיים בזמן שהיא באוויר הוא מבט טרי יותר.
+      const seq = this._nextReadSeq();
+      return (async () => {
+        const res = await this._apiFetch(this._reminderUrl(id)).result;
+        if (this._destroyed || this._getEntry(el) !== entry) return;
+        const data = res && res.data;
+        if (!res || !res.ok || !data || !('reminder' in data)) {
+          console.warn('sticky notes: reading the note reminder failed — showing what was known', id, res && res.status);
+          return;
         }
-        return true;
-      } catch(err){ console.warn('post reminder failed', err); }
-      return false;
+        this._adoptReminder(el, data.reminder, seq);
+      })()
+        // באג בהחלה אינו "השרת לא ענה" — נרשם בשמו, ולא יוצא כדחייה שאיש אינו ממתין לה: הקוראים (``whenShown``, פתיחת
+        // החלון) אינם ממתינים להבטחה.
+        .catch((err) => { console.error('sticky notes: applying the note reminder failed', err); });
+    }
+
+    /**
+     * **מצב תזכורת שהגיע מהשרת** — מהקריאה (``_refreshReminder``) או מתשובה של קביעה או ביטול — נכנס ל-``entry.reminder``,
+     * ו-⋮ הפתוח וחלון התזכורת הפתוח מתעדכנים. ``raw`` עובר ``normalizeReminder``, וערך שאינו נקרא הוא "לא ידוע". תשובת
+     * כתיבה בלי ``reminder`` אינה מגיעה לכאן — ``_afterReminderWrite`` שואל במקומה את השרת. **תשובה ישנה נזרקת:** ``seq`` הוא המספר שנלקח כשהקריאה יצאה, ותשובת
+     * כתיבה מקבלת מספר חדש כשהיא מגיעה (מבט טרי, כמו ``_markServerObserved``) — כך קריאה שיצאה לפני ביטול ונענתה אחריו
+     * אינה מחזירה לחלון את המועד שבוטל.
+     */
+    _adoptReminder(el, raw, seq){
+      const entry = this._getEntry(el);
+      if (!entry) return false;
+      if (typeof seq === 'number' && (entry.reminderSeq || 0) > seq) return false;
+      if (typeof seq === 'number') entry.reminderSeq = seq;
+      const reminder = normalizeReminder(raw);
+      if (raw !== undefined && reminder === undefined) {
+        console.warn('sticky notes: the server sent a reminder this page cannot read', raw);
+      }
+      entry.reminder = reminder;
+      this._refreshOpenMenuItem(el, 'reminder');
+      const open = this._openReminder;
+      if (open && open.el === el) this._renderReminderWhen(open.modal, el);
+      return true;
+    }
+
+    /**
+     * המועד בכותרת של חלון התזכורת — התאריך והשעה ו"בטל" כשיש לפתק תזכורת שעוד לא הגיעה (``upcomingReminderMs``), ואחרת
+     * האזור מוסתר. אותו כלל של ⏰ בתפריט.
+     */
+    _renderReminderWhen(modal, el){
+      const when = modal.querySelector('.sticky-reminder-when');
+      if (!when) return;
+      const entry = this._getEntry(el);
+      const ms = entry ? upcomingReminderMs(entry.reminder, Date.now()) : null;
+      if (ms === null) { when.hidden = true; return; }
+      const { date, time } = formatReminderMoment(ms);
+      modal.querySelector('.sr-when-date').textContent = date;
+      modal.querySelector('.sr-when-time').textContent = time;
+      when.hidden = false;
+    }
+
+    /**
+     * ``DELETE /note/<id>/reminder`` — ``true`` כשהביטול הצליח. דרך ``_noteActionRequest``, שחוסם את ההמתנה בזמן. מה
+     * שהחלון מציג אחריו הוא ``reminder`` מהתשובה — מה שנשאר במסד, ולא "אין" שהונח: תזכורת שנקבעה אחרי שהביטול התחיל
+     * נשארת (``cancel_note_reminder``). כשל — ``alert``, כמו כשל הקביעה באותו חלון: טוסט היה נפתח מאחורי הרקע של החלון.
+     * ובכשל, ובתשובה בלי ``reminder``, השרת נשאל שוב (``_afterReminderWrite``): ביטול שהתשובה עליו לא הגיעה יכול היה לנחות.
+     */
+    async _cancelReminder(el){
+      const id = el && el.dataset ? String(el.dataset.noteId || '') : '';
+      if (!isSavedNoteId(id)) return false;
+      const answer = await this._noteActionRequest(this._reminderUrl(id), { method: 'DELETE' });
+      if (!answer.ok) {
+        alert(answer.status === 404 ? 'הפתק כבר לא קיים.' : 'ביטול התזכורת נכשל. נסו שוב.');
+        this._afterReminderWrite(el, answer);
+        return false;
+      }
+      this._afterReminderWrite(el, answer, null);
+      return true;
+    }
+
+    /**
+     * **מה שהדף מציג אחרי כתיבה של תזכורת — קביעה או ביטול.** תשובה שנושאת ``reminder`` היא המצב במסד אחרי הכתיבה
+     * (``_reminder_after_write`` בשרת), והיא נקלטת עם מספר חדש — מבט טרי, כמו ``_markServerObserved``. בכל מקרה אחר
+     * **השרת נשאל מיד**, והתשובה לשאלה הזו מכריעה, כי המספר שלה חדש מכל מה שיצא לפניה. ועד שהיא עונה — או אם גם היא
+     * נכשלת, עד הפתיחה הבאה של ⋮, ששואלת שוב:
+     *
+     * - **הצלחה בלי ``reminder``** (הכתיבה הושלמה, והקריאה החוזרת בשרת נכשלה) — מוצג ``written``: מה שהשרת דיווח שכתב.
+     *   בקביעה זה ``remind_at`` מתשובת ההצלחה, שהשרת שולח רק אחרי ש-``arm_note_reminder`` החזיר ``ok`` — דיווח על כתיבה
+     *   שהושלמה, ולא הד של בקשה שאולי נכשלה (K11); בביטול — ``null``. כך אחרי קביעה ⋮ מציג ⏰ ואחרי ביטול 🔔 (הכרעת
+     *   המשתמש), גם כשהשרת לא הצליח לקרוא את המצב. המצב שהיה ידוע לפני הכתיבה כבר אינו נכון אחריה, ולכן אינו נשאר.
+     * - **כתיבה שנכשלה** — ובמיוחד כזו שהתשובה עליה לא הגיעה (רשת, תקרת הזמן), שאין לדעת אם נכתבה — מה שהיה ידוע נשאר,
+     *   כמו בקריאה שנכשלה (``_refreshReminder``). כך ביטול שנחת והתשובה עליו אבדה אינו משאיר את המועד בחלון, כשהשאלה
+     *   החוזרת עונה.
+     *
+     * ``answer`` — התשובה כאובייקט (``_noteActionRequest``, ``_postReminder``), או ``null``. ``written`` — מה שהשרת דיווח
+     * שכתב (``{ remind_at }`` בקביעה, ``null`` בביטול), או ``undefined`` כשאין דיווח כזה.
+     */
+    _afterReminderWrite(el, answer, written){
+      const succeeded = !!answer && answer.ok === true;
+      if (succeeded && 'reminder' in answer) {
+        this._adoptReminder(el, answer.reminder, this._nextReadSeq());
+        return;
+      }
+      if (succeeded && written !== undefined) this._adoptReminder(el, written, this._nextReadSeq());
+      this._refreshReminder(el);
     }
 
     // ---------------------------------------------------------------- ארכיון
@@ -10186,6 +10478,10 @@
       this._teardownNoteSearchOf(this._getEntry(el));
       // וגם של השרשורים — החיישן, מעקב הגודל, וטעינה שבאוויר.
       this._teardownThreadsOf(this._getEntry(el));
+      // **וחלון התזכורת שלו נסגר** (``this._openReminder``): הוא קשור לאלמנט הזה, וחלון שנשאר היה מציג מועד של פתק שכבר
+      // אינו במסך — נמחק, או עבר מהמשטח — וכל לחיצה בו הייתה נגמרת ב"הפתק כבר לא קיים". כתיבה שבדרך מעדכנת אחר כך רשומה
+      // שכבר אינה קיימת, ואינה מודיעה "נשמרה" (``afterSet`` בודק שהחלון שלה עדיין פתוח).
+      if (this._openReminder && this._openReminder.el === el) this._openReminder.close({ returnFocus: false });
       try { el.remove(); } catch(_) {}
       this.notes.delete(id);
       // **מה שנשאר בתור לפתק יוצא איתו.** המסלולים שמורידים פתק שהמשתמש עדיין עובד עליו עוצרים קודם
@@ -10932,6 +11228,14 @@
       '.sticky-reminder-header{display:flex;align-items:center;justify-content:space-between;padding:6px 8px 8px;}'+
       '.sticky-reminder-title{font-weight:700;font-size:1.05rem;}'+
       '.sticky-reminder-close{border:none;background:transparent;font-size:20px;cursor:pointer;color:var(--text-muted,#555);}'+
+      // המועד ו"בטל" (``_renderReminderWhen``): נדחפים אל ה-× ב-``margin-inline-start: auto`` — תכונה לוגית, ולכן בצד
+      // השמאלי בחלון ``dir="rtl"`` בלי ``left`` פיזי. בלי צבע משלהם: יורשים את צבע הכרטיס, כמו הכותרת שלידם.
+      // ``[hidden]`` במפורש, כי ``display:flex`` של הכלל גובר על ``display:none`` שהדפדפן נותן ל-``hidden``.
+      '.sticky-reminder-when{display:flex;align-items:center;gap:6px;margin-inline-start:auto;margin-inline-end:10px;white-space:nowrap;font-variant-numeric:tabular-nums;}'+
+      '.sticky-reminder-when[hidden]{display:none;}'+
+      '.sr-cancel{padding:.15rem .4rem;border-radius:8px;border:1px solid var(--glass-border,rgba(0,0,0,.12));background:var(--bg-secondary,#f7fafc);color:var(--text-primary,#1f2933);cursor:pointer;line-height:1.2;}'+
+      '.sr-cancel:hover{background:var(--bg-tertiary,#edf2f7);}'+
+      '.sr-cancel:disabled{opacity:.5;cursor:default;}'+
       '.sticky-reminder-body{display:flex;flex-direction:column;gap:12px;padding:6px 8px 10px;}'+
       '.sticky-reminder-section{display:block;}'+
       '.sticky-reminder-subtitle{font-weight:600;margin-bottom:6px;}'+

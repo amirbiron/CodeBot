@@ -62,10 +62,12 @@ from note_reminder_state import (
     snoozed_fields,
 )
 # הכתיבה והביטול של תזכורת — שדות הזהות, הדריכה והבדיקה החוזרת — משותפים עם שירות ה-MCP,
-# שדרכו סוכן קובע ומבטל תזכורת. הראוטים כאן לא כותבים את המסמך בעצמם.
+# שדרכו סוכן קובע ומבטל תזכורת. הראוטים כאן לא כותבים את המסמך בעצמם, וגם לא קוראים אותו בשאילתה
+# משלהם: הקריאה של התזכורת הפעילה יושבת באותו מודול (``active_note_reminder``).
 from note_reminder_store import (
     ReminderOrphanCleanupFailed,
     ReminderWriteFailed,
+    active_note_reminder,
     arm_note_reminder,
     cancel_note_reminder,
     delete_note_reminders,
@@ -1346,11 +1348,68 @@ def _ensure_user_owns_note(db, user_id: int, note_id: str) -> Optional[Dict[str,
     return None
 
 
+def _reminder_out(doc: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """התזכורת הפעילה כמו שהדפדפן מקבל אותה — ``None`` כשאין. **הצורה היחידה שלה בתשובה**, בקריאה
+    (``get_note_reminder``) ובתשובות של הקביעה והביטול (``_reminder_after_write``).
+
+    המועדים עוברים ב-``_iso_utc_ms``: היסט UTC מפורש — הלקוח של המסד אינו בהכרח ``tz_aware``, ומחרוזת ISO
+    בלי היסט נקראת בדפדפן כשעון **מקומי** (R7), והמועד שבחלון התזכורת היה זז בשעתיים או שלוש — ושלוש ספרות
+    אחרי הנקודה, הצורה שכל דפדפן חייב לפענח. עד דצמבר 2026 הראוט החזיר ``isoformat()`` של הערך כמו שנקרא.
+    """
+    if not isinstance(doc, dict):
+        return None
+    return {
+        'id': str(doc.get('_id')),
+        'status': doc.get('status', 'pending'),
+        'remind_at': _iso_utc_ms(doc.get('remind_at')),
+        'snooze_until': _iso_utc_ms(doc.get('snooze_until')),
+    }
+
+
+def _primary_reminders(db: Any) -> Any:
+    """``note_reminders`` לקריאה מה-primary — לכל קריאה שהממשק מציג לפיה ⏰ או 🔔: הקריאה החוזרת אחרי קביעה או ביטול
+    (``_reminder_after_write``), וגם ``get_note_reminder``.
+
+    ``ReadPreference.PRIMARY`` דרך ``Collection.with_options`` (pymongo 4.15.3), כמו הקריאה החוזרת של הפתק ב-
+    ``note_reminder_store.arm_note_reminder``: ה-read preference יכול להגיע מ-``MONGODB_URL``, ומשני שמפגר היה מחזיר את
+    המצב שלפני הכתיבה — ⋮ היה נשאר 🔔 על פתק שזה עתה קיבל תזכורת. **גם ה-GET הוא קריאה אחרי כתיבה:** ⋮ שואל אותו בפתיחה
+    שאחרי קביעה של המשתמש, ו-``_afterReminderWrite`` בדפדפן שואל אותו מיד אחרי כתיבה שהתשובה עליה אינה נושאת מצב — והמספר
+    שלו חדש מזה של התשובה, ולכן מצב ישן ממשני היה גובר על המצב הנכון. **בכתיבה, הקורא קושר אותו לפני הכתיבה**, מאותו נימוק
+    שכתוב ב-``arm_note_reminder``: אוסף בלי ``with_options`` נופל לפני שנכתב דבר, ולא אחריו.
+    """
+    from pymongo import ReadPreference
+
+    return db.note_reminders.with_options(read_preference=ReadPreference.PRIMARY)
+
+
+def _reminder_after_write(reminders: Any, user_id: int, note_doc_id: Any, route: str) -> Tuple[bool, Optional[Dict[str, Any]]]:
+    """התזכורת הפעילה כמו שהיא במסד **אחרי** קביעה או ביטול — ``(True, תזכורת|None)``, או ``(False, None)``.
+
+    ``reminders`` — האוסף מ-``_primary_reminders``, שנקשר לפני הכתיבה. חלון התזכורת מציג את המועד ואת ⏰ לפי מה שחוזר
+    כאן, ולכן זו קריאה מהמסד ולא הד של הבקשה: ביטול משאיר תזכורת שנקבעה אחרי שהוא התחיל (``cancel_note_reminder``),
+    וקביעה יכולה לפגוש ביטול מקביל.
+    **קריאה שנכשלה אינה כשל של הכתיבה** — היא כבר קרתה. ``False`` אומר לקורא להשמיט את ``reminder``
+    מהתשובה, והדפדפן מבין מזה "לא ידוע" ולא "אין"; הכשל נרשם בלוג. רק ``PyMongoError``: זה הסיכון
+    שהמצב הזה הוצהר בשבילו, ובאג אחר עולה ל-``except`` של הראוט (R10).
+    """
+    try:
+        return True, _reminder_out(active_note_reminder(reminders, user_id=user_id, note_doc_id=note_doc_id))
+    except PyMongoError:
+        logger.warning("sticky notes: reading the reminder back after %s failed (note=%s)", route, note_doc_id, exc_info=True)
+        return False, None
+
+
 @sticky_notes_bp.route('/note/<note_id>/reminder', methods=['GET'])
 @require_auth
 @notes_rate_limit('note_reminder_get', 180)
 @traced('sticky_notes.reminder_get')
 def get_note_reminder(note_id: str):
+    """התזכורת הפעילה של הפתק — מה שתפריט ⋮ שואל בכל פתיחה (⏰ או 🔔), ומה שחלון התזכורת מציג.
+
+    הקריאה עצמה — ``note_reminder_store.active_note_reminder``: "פעילה" ומי הנציג כשיש כפול מוגדרים
+    שם, ליד הכתיבה. שאילתה שנכשלה עונה 500, ולא ``reminder: null`` — "אין תזכורת" על מסד שלא נקרא
+    היה מציג 🔔 על פתק שיש לו תזכורת.
+    """
     try:
         _ensure_indexes()
         user_id = int(session['user_id'])
@@ -1358,24 +1417,8 @@ def get_note_reminder(note_id: str):
         note = _ensure_user_owns_note(db, user_id, note_id)
         if not note:
             return jsonify({'ok': False, 'error': 'Note not found'}), 404
-        # הפילטר המלא, ולא ``status`` לבדו: מסמך שנכתב לפני שהמצב הסופי
-        # היה קיים נושא ``ack_at`` מלא ו-``status`` ישן, ובלי בדיקת
-        # ``ack_at`` הראוט היה מחזיר תזכורת שהמשתמש כבר סגר כאילו היא חיה.
-        # וממוין: ל-``user_note_idx`` אין ``unique``, ושתי קביעות מקבילות יכולות להשאיר שני
-        # מסמכים פעילים לאותו פתק. הנציג הוא זה שיירה ראשון — אותו סדר של ``reminders_summary``.
-        r = db.note_reminders.find_one(
-            dict(active_reminder_filter(), **reminder_scope(user_id, note['_id'])),
-            sort=[('remind_at', 1)],
-        )
-        if not r:
-            return jsonify({'ok': True, 'reminder': None})
-        out = {
-            'id': str(r.get('_id')),
-            'status': r.get('status', 'pending'),
-            'remind_at': (r.get('remind_at').isoformat() if isinstance(r.get('remind_at'), datetime) else None),
-            'snooze_until': (r.get('snooze_until').isoformat() if isinstance(r.get('snooze_until'), datetime) else None),
-        }
-        return jsonify({'ok': True, 'reminder': out})
+        r = active_note_reminder(_primary_reminders(db), user_id=user_id, note_doc_id=note['_id'])
+        return _no_store(jsonify({'ok': True, 'reminder': _reminder_out(r)}))
     except Exception:
         return _failed('get_note_reminder')
 
@@ -1407,6 +1450,7 @@ def set_note_reminder(note_id: str):
         # **הכתיבה כולה — שדות הזהות, הדריכה, וה-upsert עם הבדיקה החוזרת שמנקה תזכורת של פתק שנמחק
         # באמצע — עוברת ב-``note_reminder_store``**, אותה פונקציה שכלי ה-MCP קורא לה, כדי שהמסמך יהיה
         # זהה מי שלא יכתוב אותו. ה-docstring שם מסביר את הבדיקה החוזרת ואת הכפול.
+        reader = _primary_reminders(db)  # לפני הכתיבה — ``_primary_reminders``
         try:
             outcome = arm_note_reminder(
                 db.note_reminders, db.sticky_notes, user_id=user_id, note=note, remind_at=dt_utc, now=now_utc
@@ -1425,7 +1469,14 @@ def set_note_reminder(note_id: str):
         except Exception:
             # fail-open, כמו כל אירוע בקובץ: התזכורת כבר נכתבה, ואירוע שלא יצא אינו סיבה לענות 500.
             pass
-        return jsonify({'ok': True, 'remind_at': dt_utc.isoformat()})
+        # ``remind_at`` — המועד שביקשנו, באותה צורה של ``reminder.remind_at`` (``_iso_utc_ms``): שני פורמטים לאותו רגע
+        # באותה תשובה, ואחד מהם בשש ספרות שאינן נקראות בכל דפדפן, היו עותק שני שנסחף.
+        body: Dict[str, Any] = {'ok': True, 'remind_at': _iso_utc_ms(dt_utc)}
+        # ``reminder`` — מה שבמסד אחרי הכתיבה, ולא ``remind_at`` שביקשנו: לפיו ⏰ בתפריט ⋮.
+        read, reminder = _reminder_after_write(reader, user_id, note['_id'], 'set_note_reminder')
+        if read:
+            body['reminder'] = reminder
+        return jsonify(body)
     except Exception:
         return _failed('set_note_reminder')
 
@@ -1443,9 +1494,16 @@ def delete_note_reminder(note_id: str):
             return jsonify({'ok': False, 'error': 'Note not found'}), 404
         # ביטול התזכורת של הפתק מבטל את כולה, גם מסמך כפול משתי קביעות מקבילות (ל-``user_note_idx``
         # אין ``unique``): ``delete_one`` השאיר את הכפול פעיל, והוא היה נורה אחרי שהמשתמש ביטל. אותה
-        # פונקציה שכלי הביטול של ה-MCP קורא לה; מה שבוטל אינו חוזר כאן, כי לראוט אין קורא בממשק.
+        # פונקציה שכלי הביטול של ה-MCP קורא לה.
+        reader = _primary_reminders(db)  # לפני הכתיבה — ``_primary_reminders``
         cancel_note_reminder(db.note_reminders, user_id=user_id, note_doc_id=note['_id'])
-        return jsonify({'ok': True})
+        # הקורא הוא כפתור "בטל" בחלון התזכורת. מה שחוזר אינו מה שבוטל אלא מה שנשאר: ביטול משאיר תזכורת
+        # שנקבעה אחרי שהתחיל, והחלון מציג אותה ולא מניח "אין".
+        body: Dict[str, Any] = {'ok': True}
+        read, reminder = _reminder_after_write(reader, user_id, note['_id'], 'delete_note_reminder')
+        if read:
+            body['reminder'] = reminder
+        return jsonify(body)
     except Exception:
         return _failed('delete_note_reminder')
 
@@ -3490,6 +3548,19 @@ def _iso_utc(value: Any) -> Optional[str]:
     ו-``as_utc`` מבטיח היסט גם כשהלקוח של המסד אינו ``tz_aware``.
     """
     return as_utc(value).isoformat() if isinstance(value, datetime) else None
+
+
+def _iso_utc_ms(value: Any) -> Optional[str]:
+    """כמו :func:`_iso_utc`, **ובדיוק שלוש ספרות אחרי הנקודה** — לזמן שהדפדפן מפענח ב-``Date.parse``.
+
+    ``YYYY-MM-DDTHH:mm:ss.sss`` עם היסט הוא הפורמט היחיד שכל מנוע JavaScript חייב לקרוא: ``sss`` הוא
+    "three decimal digits", ומחרוזת אחרת — גם שש ספרות, מה ש-``isoformat()`` כותב כשיש מיקרו-שניות — היא
+    "not a valid instance of this format", ו-``Date.parse`` "may fall back to any implementation-specific
+    heuristics" (ECMA-262, Date Time String Format ו-``Date.parse``, ``https://tc39.es/ecma262/``). ``timespec=
+    'milliseconds'`` כותב תמיד שלוש ספרות, גם ``.000`` (``_format_time`` ב-``datetime``), ואינו מאבד דבר: המסד שומר
+    אלפיות שנייה (``_stored_now``). הקורא היום — מועד התזכורת בחלון התזכורת (``normalizeReminder`` ב-``sticky-notes.js``).
+    """
+    return as_utc(value).isoformat(timespec='milliseconds') if isinstance(value, datetime) else None
 
 
 def _thread_user_name() -> str:

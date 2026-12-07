@@ -5133,6 +5133,298 @@ check('תפריט ⋮: לחיצה מחוץ לתפריט סוגרת אותו, ו�
   eq(menuOf(el), null, 'לחיצה במקום אחר — בתוך הפתק עצמו — סוגרת');
 });
 
+// ---------- התזכורת בתפריט ⋮: ⏰ או 🔔, והמצב מהשרת ----------
+//
+// ⏰ "שנה מועד לתזכורת" כשיש לפתק תזכורת שעוד לא הגיעה, ואחרת 🔔 "קבע תזכורת" — לפי ``GET /note/<id>/reminder``, שנשאל
+// בכל פתיחה של התפריט (הכרעת המשתמש: שליפה בפתיחה). חלון התזכורת נבנה ב-``innerHTML``, ש-``FakeEl`` אינו מפרסר, ולכן
+// הסדר בין התאריך לשעה, "בטל" עם האישור והמיקוד — ב-``tests/test_sticky_note_reminder_ui_browser.py``. כאן — המצב,
+// הסדר בין התשובות, והפורמט.
+
+const REMINDER_NOTE = 'a1b2c3d4e5f60718293a4b5c';
+const settle = async (n = 4) => { for (let i = 0; i < n; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); };
+/** תשובת ``fetch`` כמו של השרת. */
+const jsonResponse = (body, status = 200) => ({
+  ok: status >= 200 && status < 300, status, headers: null, json: async () => body,
+});
+/** תזכורת כמו ש-``_reminder_out`` שולח, עם מועד בעוד ``ms`` מעכשיו (שלילי — עבר). ``toISOString`` — שלוש ספרות, כמו השרת. */
+const reminderIn = (ms) => ({ id: 'r1', status: 'pending', remind_at: new Date(Date.now() + ms).toISOString(), snooze_until: null });
+const HOUR_MS = 60 * 60 * 1000;
+
+/** פתק לוח שמור עם ⋮, ו-``fetch``/``alert`` שנרשמים. ``answerWith`` קובע מה השרת עונה מכאן והלאה. */
+async function reminderNote() {
+  const t = await menuNote(REMINDER_NOTE);
+  t.calls = [];
+  let answer = () => jsonResponse({ ok: true, reminder: null });
+  t.sb.fetch = async (url, opts) => {
+    t.calls.push({ url, method: (opts && opts.method) || 'GET' });
+    return answer(url, opts);
+  };
+  t.alerts = [];
+  t.sb.alert = (msg) => { t.alerts.push(msg); };
+  t.answerWith = (fn) => { answer = fn; };
+  t.item = () => menuItem(t.menuOf(t.el).querySelectorAll('.sticky-note-menu-item'), 'reminder');
+  t.reads = () => t.calls.filter((c) => c.url === `/api/sticky-notes/note/${REMINDER_NOTE}/reminder` && c.method === 'GET');
+  return t;
+}
+
+/** תשובה שממתינה עד ``release()`` — בלי טיימר שמחזיק את הריצה ובלי תקרת הזמן של ``_apiFetch``. */
+function heldAnswer(body) {
+  let release;
+  const promise = new Promise((resolve) => { release = () => resolve(jsonResponse(body)); });
+  return { answer: () => promise, release: () => release() };
+}
+
+check('תזכורת בתפריט ⋮: תזכורת שעוד לא הגיעה — ⏰ "שנה מועד לתזכורת" כשהשרת עונה, ובפתיחה הבאה מיד', async () => {
+  const t = await reminderNote();
+  t.answerWith(() => jsonResponse({ ok: true, reminder: reminderIn(HOUR_MS) }));
+  t.more(t.el)._listeners.click(clickEv());
+  eq(t.item().textContent, '🔔', 'לפני התשובה — מה שידוע, וכלום עוד לא ידוע');
+  await settle();
+  eq(t.reads().length, 1, 'נשאל פעם אחת');
+  eq(t.item().textContent, '⏰', 'אחרי התשובה — ⏰, באותו תפריט פתוח');
+  eq(t.item().getAttribute('aria-label'), 'שנה מועד לתזכורת', 'aria-label');
+  eq(t.item().getAttribute('title'), 'שנה מועד לתזכורת', 'title');
+  t.more(t.el)._listeners.click(clickEv());
+  const held = heldAnswer({ ok: true, reminder: null });
+  t.answerWith(held.answer);
+  t.more(t.el)._listeners.click(clickEv());
+  eq(t.item().textContent, '⏰', 'פתיחה שנייה — ⏰ מיד, לפי מה שכבר ידוע');
+  eq(t.reads().length, 2, 'ושואלת שוב');
+  held.release();
+  await settle();
+  eq(t.item().textContent, '🔔', 'השרת ענה שאין עוד תזכורת (סוכן ביטל) — 🔔');
+  eq(t.item().getAttribute('aria-label'), 'קבע תזכורת', 'והשם חזר');
+});
+
+check('תזכורת בתפריט ⋮: תזכורת שהמועד שלה עבר, גם בלי אישור — 🔔 "קבע תזכורת"', async () => {
+  const t = await reminderNote();
+  t.answerWith(() => jsonResponse({ ok: true, reminder: reminderIn(-60 * 1000) }));
+  t.more(t.el)._listeners.click(clickEv());
+  await settle();
+  eq(t.reads().length, 1, 'נשאל');
+  eq(t.item().textContent, '🔔', '🔔');
+  eq(t.item().getAttribute('aria-label'), 'קבע תזכורת', 'השם');
+  eq(t.m._hasUpcomingReminder(t.el), false, 'ואין מועד להציג בחלון');
+});
+
+check('תזכורת בתפריט ⋮: קריאה שנכשלה, או תשובה בלי תזכורת, אינה "אין" — מה שהיה ידוע נשאר', async () => {
+  const t = await reminderNote();
+  t.answerWith(() => jsonResponse({ ok: true, reminder: reminderIn(HOUR_MS) }));
+  t.more(t.el)._listeners.click(clickEv());
+  await settle();
+  eq(t.item().textContent, '⏰', 'בקרה: ⏰ מהתשובה הראשונה');
+  for (const [what, answer] of [
+    ['500', () => jsonResponse({ ok: false, error: 'Failed' }, 500)],
+    ['גוף בלי השדה', () => jsonResponse({ ok: true })],
+    ['רשת', async () => { throw new Error('offline'); }],
+  ]) {
+    t.more(t.el)._listeners.click(clickEv());
+    t.answerWith(answer);
+    t.more(t.el)._listeners.click(clickEv());
+    await settle();
+    eq(t.item().textContent, '⏰', `${what} — ⏰ נשאר`);
+  }
+});
+
+check('תזכורת בתפריט ⋮: תזכורת שהדף אינו יכול לקרוא היא "לא ידוע" — 🔔, ולא מועד שגוי', async () => {
+  const t = await reminderNote();
+  for (const bad of [{ remind_at: 'not a date' }, { remind_at: 1798000000000 }, 'pending', []]) {
+    t.m._adoptReminder(t.el, reminderIn(HOUR_MS), t.m._nextReadSeq());
+    eq(t.m._hasUpcomingReminder(t.el), true, 'בקרה');
+    t.m._adoptReminder(t.el, bad, t.m._nextReadSeq());
+    eq(t.m._hasUpcomingReminder(t.el), false, `${JSON.stringify(bad)} — אין מועד`);
+    eq(t.m._getEntry(t.el).reminder, undefined, `${JSON.stringify(bad)} — "לא ידוע", ולא null`);
+  }
+});
+
+check('תזכורת: פתיחה בזמן שקריאה קודמת באוויר שואלת מחדש — שינוי של סוכן בינתיים נראה, והתשובה הישנה נזרקת', async () => {
+  // הקריאה הראשונה נקראה בשרת לפני שסוכן ביטל, והשנייה אחרי. פתיחה שהייתה מצטרפת לראשונה הייתה מציגה ⏰ על פתק שכבר
+  // אין לו תזכורת. שני סדרי הגעה: הישנה אחרונה (נזרקת), והישנה ראשונה (מוחלפת).
+  for (const order of ['old-last', 'old-first']) {
+    const t = await reminderNote();
+    const old = heldAnswer({ ok: true, reminder: reminderIn(HOUR_MS) });
+    const fresh = heldAnswer({ ok: true, reminder: null });
+    t.answerWith(old.answer);
+    const first = t.m._refreshReminder(t.el);
+    t.answerWith(fresh.answer);
+    const second = t.m._refreshReminder(t.el);
+    eq(t.reads().length, 2, `${order}: הפתיחה השנייה שלחה קריאה משלה`);
+    if (order === 'old-last') { fresh.release(); await second; old.release(); await first; }
+    else { old.release(); await first; fresh.release(); await second; }
+    eq(t.m._getEntry(t.el).reminder, null, `${order}: מה שהשרת אמר אחרי הביטול`);
+  }
+});
+
+check('תזכורת: פתק שעוד לא נשמר אינו נשאל', async () => {
+  const t = await reminderNote();
+  // פתק שנוצר עכשיו ועוד לא קיבל מזהה מהשרת — רשומה אמיתית במנהל, ולא מזהה שהוחלף על פתק קיים (``_getEntry`` היה
+  // מחזיר אז ``null``, והבדיקה הייתה עוברת בלי לגעת בשער).
+  t.m._renderNote({ id: 'tmp-1', content: '', position: { x: 0, y: 0 } });
+  const unsaved = t.m.notes.get('tmp-1').el;
+  eq(!!t.m._getEntry(unsaved), true, 'בקרה: יש לו רשומה');
+  await t.m._refreshReminder(unsaved);
+  eq(t.calls.length, 0, 'לא יצאה בקשה');
+});
+
+check('תזכורת: חריגה בהחלה נרשמת בשמה, ואינה יוצאת כדחייה שאיש אינו ממתין לה', async () => {
+  const t = await reminderNote();
+  t.answerWith(() => jsonResponse({ ok: true, reminder: null }));
+  const errors = [];
+  t.sb.console = Object.assign(Object.create(console), { error: (...args) => { errors.push(args.join(' ')); } });
+  t.m._adoptReminder = () => { throw new Error('bug in apply'); };
+  let rejected = false;
+  await t.m._refreshReminder(t.el).catch(() => { rejected = true; });
+  eq(rejected, false, 'ההבטחה לא נדחתה');
+  eq(errors.some((e) => e.includes('applying the note reminder failed')), true, 'והחריגה נרשמה בשמה');
+});
+
+check('תזכורת: פתק שחלון התזכורת שלו פתוח אינו נבנה מחדש כשהרשימה מהשרת מגיעה', async () => {
+  // הפתק הוצג מהקאש, והחלון נפתח עליו לפני שהרשימה הגיעה. בנייה מחדש הייתה נותנת לו אלמנט ורשומה חדשים, והחלון —
+  // שקשור לאלמנט — היה מתנתק מהעדכונים. הבקרה: בלי חלון, אותו פתק כן נבנה מחדש.
+  for (const withModal of [false, true]) {
+    const t = await reminderNote();
+    const before = t.el;
+    if (withModal) t.m._openReminder = { modal: new FakeEl('div'), el: before };
+    t.answerWith(() => jsonResponse({ ok: true, notes: [{ id: REMINDER_NOTE, content: '', position: { x: 0, y: 0 } }] }));
+    await t.m.loadNotes();
+    const after = t.m.notes.get(REMINDER_NOTE).el;
+    eq(after === before, withModal, withModal ? 'החלון פתוח — אותו אלמנט' : 'בקרה: בלי חלון הפתק נבנה מחדש');
+  }
+});
+
+check('תזכורת: פתק שחסר ברשימה מהשרת יורד גם כשחלון התזכורת שלו פתוח — והחלון נסגר איתו', async () => {
+  // נמחק או עבר מהמשטח במקום אחר. החלון אינו "עבודה" שהסרה הייתה מאבדת — השמירה על האלמנט נועדה רק לבנייה מחדש. וחלון
+  // שהיה נשאר היה מציג מועד של פתק שאינו במסך, עם הפניה לאלמנט שהוסר (``_removeNoteLocally``).
+  const t = await reminderNote();
+  const closed = [];
+  t.m._openReminder = {
+    modal: new FakeEl('div'), el: t.el, close: (opts) => { closed.push(opts); t.m._openReminder = null; },
+  };
+  t.answerWith(() => jsonResponse({ ok: true, notes: [] }));
+  await t.m.loadNotes();
+  eq(t.m.notes.has(REMINDER_NOTE), false, 'הפתק ירד');
+  eq(closed.length, 1, 'חלון התזכורת שלו נסגר');
+  eq(closed[0] && closed[0].returnFocus, false, 'בלי להחזיר מיקוד לפתק שירד');
+  eq(t.m._openReminder, null, 'ואין הפניה שנשארה');
+});
+
+check('תזכורת: קריאה שיצאה לפני ביטול ונענתה אחריו אינה מחזירה את המועד שבוטל', async () => {
+  const t = await reminderNote();
+  const soon = reminderIn(HOUR_MS);
+  t.m._adoptReminder(t.el, soon, t.m._nextReadSeq());
+  const read = heldAnswer({ ok: true, reminder: soon });
+  t.answerWith((url, opts) => ((opts && opts.method) === 'DELETE' ? jsonResponse({ ok: true, reminder: null }) : read.answer()));
+  t.m._refreshReminder(t.el);
+  eq(await t.m._cancelReminder(t.el), true, 'הביטול הצליח');
+  eq(t.m._hasUpcomingReminder(t.el), false, 'אחרי הביטול — אין');
+  read.release();
+  await settle();
+  eq(t.m._hasUpcomingReminder(t.el), false, 'והקריאה הישנה נזרקה');
+});
+
+check('תזכורת: "בטל" — מה שהחלון מציג אחריו הוא מה שנשאר בשרת, לא "אין" שהונח', async () => {
+  const t = await reminderNote();
+  t.m._adoptReminder(t.el, reminderIn(HOUR_MS), t.m._nextReadSeq());
+  t.more(t.el)._listeners.click(clickEv());
+  t.answerWith((url, opts) => ((opts && opts.method) === 'DELETE'
+    ? jsonResponse({ ok: true, reminder: reminderIn(5 * HOUR_MS) })
+    : jsonResponse({ ok: true, reminder: null })));
+  await settle();
+  const readsAfterOpen = t.reads().length;
+  eq(await t.m._cancelReminder(t.el), true, 'ok');
+  eq(t.calls.filter((c) => c.method === 'DELETE').length, 1, 'DELETE אחד');
+  eq(t.m._hasUpcomingReminder(t.el), true, 'תזכורת שנקבעה בזמן הביטול נשארה — ⏰');
+  eq(t.item().textContent, '⏰', 'והתפריט הפתוח מציג אותה');
+  eq(t.reads().length, readsAfterOpen, 'התשובה נשאה את המצב — השרת אינו נשאל שוב');
+  // תשובת הצלחה בלי ``reminder`` (הקריאה החוזרת בשרת נכשלה): בינתיים — מה שהביטול כתב, "אין" — והשרת נשאל מיד, והתשובה
+  // שלו מכריעה, גם כשהיא שונה (תזכורת שנקבעה בינתיים).
+  const read = heldAnswer({ ok: true, reminder: reminderIn(7 * HOUR_MS) });
+  t.answerWith((url, opts) => ((opts && opts.method) === 'DELETE' ? jsonResponse({ ok: true }) : read.answer()));
+  eq(await t.m._cancelReminder(t.el), true, 'ok, בלי ``reminder``');
+  eq(t.m._hasUpcomingReminder(t.el), false, 'עד שהשרת עונה — מה שהביטול כתב: אין');
+  eq(t.item().textContent, '🔔', '🔔, אחרי ביטול (הכרעת המשתמש)');
+  eq(t.reads().length, readsAfterOpen + 1, 'והשרת נשאל מיד');
+  read.release();
+  await settle();
+  eq(t.m._hasUpcomingReminder(t.el), true, 'התשובה שלו מכריעה');
+  eq(t.item().textContent, '⏰', 'ולכן ⏰');
+});
+
+check('תזכורת: קביעה שהצליחה בלי ``reminder``, וגם השאלה החוזרת נכשלה — ⏰ לפי ``remind_at`` שהשרת דיווח שכתב', async () => {
+  // "אחרי קביעה, הפריט מוצג עם ⏰" (הכרעת המשתמש). המצב שהיה ידוע לפני הקביעה — כאן "אין" — כבר אינו נכון אחריה.
+  const t = await reminderNote();
+  t.more(t.el)._listeners.click(clickEv());
+  await settle();
+  eq(t.m._getEntry(t.el).reminder, null, 'בקרה: ידוע — אין');
+  t.answerWith(() => jsonResponse({ ok: false, error: 'Failed' }, 500));
+  const at = new Date(Date.now() + HOUR_MS).toISOString();
+  const reads = t.reads().length;
+  t.m._afterReminderWrite(t.el, { ok: true, remind_at: at }, { remind_at: at });
+  eq(t.reads().length, reads + 1, 'השרת נשאל');
+  await settle();
+  eq(t.m._hasUpcomingReminder(t.el), true, '⏰ — גם כשהשאלה החוזרת נכשלה');
+  eq(t.item().textContent, '⏰', 'והתפריט הפתוח מציג אותו');
+  // כתיבה שנכשלה אינה דיווח על כתיבה: מה שהיה ידוע — ה-⏰ מהשלב הקודם — נשאר, והשאלה החוזרת (שנכשלת) אינה מזיזה אותו.
+  const reads2 = t.reads().length;
+  t.m._afterReminderWrite(t.el, null, undefined);
+  eq(t.reads().length, reads2 + 1, 'גם אחרי כתיבה שנכשלה השרת נשאל');
+  await settle();
+  eq(t.m._hasUpcomingReminder(t.el), true, 'קביעה שנכשלה — ⏰ שהיה ידוע נשאר');
+  eq(t.item().textContent, '⏰', 'והתפריט עדיין מציג אותו');
+});
+
+check('תזכורת: "בטל" שנכשל — הודעה, והשרת נשאל שוב; המצב זז רק לפי התשובה שלו', async () => {
+  // בקשה שהתשובה עליה לא הגיעה (רשת, תקרת הזמן) — אין לדעת אם הביטול נחת. בלי השאלה החוזרת החלון היה ממשיך להציג
+  // מועד של תזכורת שכבר בוטלה בשרת.
+  const t = await reminderNote();
+  const still = reminderIn(HOUR_MS);
+  const stillThere = () => jsonResponse({ ok: true, reminder: still });
+  const gone = () => jsonResponse({ ok: true, reminder: null });
+  for (const [what, del, read, message, upcoming] of [
+    ['500', () => jsonResponse({ ok: false, error: 'x' }, 500), stillThere, 'ביטול התזכורת נכשל. נסו שוב.', true],
+    ['404', () => jsonResponse({ ok: false, error: 'x' }, 404), () => jsonResponse({ ok: false }, 404),
+     'הפתק כבר לא קיים.', true],
+    ['תשובה שלא הגיעה, והביטול נחת', async () => { throw new Error('offline'); }, gone, 'ביטול התזכורת נכשל. נסו שוב.', false],
+  ]) {
+    t.m._adoptReminder(t.el, still, t.m._nextReadSeq());
+    const reads = t.reads().length;
+    t.answerWith((url, opts) => ((opts && opts.method) === 'DELETE' ? del() : read()));
+    eq(await t.m._cancelReminder(t.el), false, `${what} — false`);
+    eq(t.alerts[t.alerts.length - 1], message, `${what} — ההודעה`);
+    eq(t.reads().length, reads + 1, `${what} — השרת נשאל שוב`);
+    await settle();
+    eq(t.m._hasUpcomingReminder(t.el), upcoming, `${what} — לפי מה שהשרת ענה`);
+  }
+});
+
+check('תזכורת: המועד בחלון — יום/חודש/שנה בשתי ספרות ושעה בלי אפס מוביל, בשני אלמנטים; עבר או אין — מוסתר', async () => {
+  const t = await reminderNote();
+  const modal = new FakeEl('div');
+  const when = new FakeEl('div'); when.className = 'sticky-reminder-when'; when.hidden = true;
+  const date = new FakeEl('span'); date.className = 'sr-when-date';
+  const time = new FakeEl('span'); time.className = 'sr-when-time';
+  when.appendChild(date); when.appendChild(time); modal.appendChild(when);
+  // שעון מקומי של התהליך — אותו אזור זמן שהדף קורא (``getHours``), ולכן התוצאה אינה תלויה במכונה. שנים רחוקות כדי
+  // שהמועד יישאר עתידי, ו-2105 בשביל השנה ``05``.
+  for (const [d, wantDate, wantTime] of [
+    [new Date(2099, 0, 5, 5, 6), '5/1/99', '5:06'],
+    [new Date(2099, 11, 24, 17, 36), '24/12/99', '17:36'],
+    [new Date(2105, 2, 9, 0, 0), '9/3/05', '0:00'],
+  ]) {
+    t.m._adoptReminder(t.el, { remind_at: d.toISOString() }, t.m._nextReadSeq());
+    t.m._renderReminderWhen(modal, t.el);
+    eq(when.hidden, false, `${wantDate} — מוצג`);
+    eq(date.textContent, wantDate, 'התאריך');
+    eq(time.textContent, wantTime, 'השעה');
+  }
+  t.m._adoptReminder(t.el, reminderIn(-1000), t.m._nextReadSeq());
+  t.m._renderReminderWhen(modal, t.el);
+  eq(when.hidden, true, 'מועד שעבר — מוסתר');
+  t.m._adoptReminder(t.el, null, t.m._nextReadSeq());
+  t.m._renderReminderWhen(modal, t.el);
+  eq(when.hidden, true, 'אין תזכורת — מוסתר');
+});
+
 // ---------- כלי MD ----------
 //
 // "כלי MD" בתפריט ⋮ פותח חלונית שמזריקה תבנית Markdown לתוכן הפתק, במקום הסמן. כאן ננעלים הפריט
