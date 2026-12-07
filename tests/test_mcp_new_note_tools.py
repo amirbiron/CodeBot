@@ -40,10 +40,10 @@ class _Recorder:
     def list_repo_note_paths(self, user_id, *, repo_name):
         return self._record("list_repo_note_paths", user_id, {"repo_name": repo_name})
 
-    def search_notes(self, user_id, *, query, limit, search_content=False, content_query=None,
+    def search_notes(self, user_id, *, query, limit, is_admin, search_content=False, content_query=None,
                      include_archived=False):
         return self._record("search_notes", user_id, {
-            "query": query, "limit": limit, "search_content": search_content,
+            "query": query, "limit": limit, "is_admin": is_admin, "search_content": search_content,
             "content_query": content_query, "include_archived": include_archived,
         })
 
@@ -231,17 +231,17 @@ def test_each_predicate_gets_the_needle_its_field_was_stored_with():
     **מורידה** התאמות-שם במקום רק להוסיף התאמות-גוף, בלי שום שגיאה.
     """
     b = _Recorder()
-    handlers.search_notes(b, 7, query="a  b", search_content=True)
+    handlers.search_notes(b, 7, is_admin=False, query="a  b", search_content=True)
     assert b.last["query"] == "a b"           # מחט השם — קנונית
     assert b.last["content_query"] == "a  b"  # מחט התוכן — כפי שנכתב
-    handlers.search_notes(b, 7, query="שורה\nשנייה", search_content=True)
+    handlers.search_notes(b, 7, is_admin=False, query="שורה\nשנייה", search_content=True)
     assert b.last["query"] == "שורה שנייה"
     assert b.last["content_query"] == "שורה\nשנייה"
 
 
 def test_without_the_flag_no_content_needle_is_sent():
     b = _Recorder()
-    handlers.search_notes(b, 7, query="a  b")
+    handlers.search_notes(b, 7, is_admin=False, query="a  b")
     assert b.last["query"] == "a b"
     assert b.last["content_query"] is None
 
@@ -252,7 +252,7 @@ def test_a_title_needle_too_long_for_any_title_is_dropped_not_fatal_in_content_m
 
     b = _Recorder()
     long_q = "x" * (MAX_NOTE_TITLE + 1)
-    res = handlers.search_notes(b, 7, query=long_q, search_content=True)
+    res = handlers.search_notes(b, 7, is_admin=False, query=long_q, search_content=True)
     assert res["ok"] is True
     assert b.last["query"] == ""              # ענף השם הושמט
     assert b.last["content_query"] == long_q  # ענף התוכן חי
@@ -268,7 +268,7 @@ def test_control_characters_in_the_query_are_a_real_content_needle():
 
     b = _Recorder()
     query = "\x07" * (MAX_NOTE_TITLE + 1)
-    res = handlers.search_notes(b, 7, query=query, search_content=True)
+    res = handlers.search_notes(b, 7, is_admin=False, query=query, search_content=True)
     assert res["ok"] is True
     assert b.last["query"] == ""
     assert b.last["content_query"] == query
@@ -279,7 +279,7 @@ def test_a_query_of_whitespace_only_is_empty_query_in_both_modes(query):
     """ריקנות נבדקת על המחטים אחרי ``strip`` — אותו כלל של גוף הפתק."""
     for search_content in (False, True):
         b = _Recorder()
-        res = handlers.search_notes(b, 7, query=query, search_content=search_content)
+        res = handlers.search_notes(b, 7, is_admin=False, query=query, search_content=search_content)
         assert res == {"ok": False, "error": "empty_query"}
         assert b.calls == []
 
@@ -292,14 +292,14 @@ def test_a_query_with_a_nul_is_invalid_query_before_the_backend():
     """
     for search_content in (False, True):
         b = _Recorder()
-        res = handlers.search_notes(b, 7, query="a\x00b", search_content=search_content)
+        res = handlers.search_notes(b, 7, is_admin=False, query="a\x00b", search_content=search_content)
         assert res == {"ok": False, "error": "invalid_query"}
         assert b.calls == []
 
 
 def test_the_title_path_still_canonicalizes():
     b = _Recorder()
-    handlers.search_notes(b, 7, query="  5   PR \n ")
+    handlers.search_notes(b, 7, is_admin=False, query="  5   PR \n ")
     assert b.last["query"] == "5 PR"
     assert b.last["search_content"] is False
 
@@ -308,11 +308,11 @@ def test_the_length_cap_follows_the_field_being_searched():
     """תקרת השם נגזרת משם אפשרי; היא אינה חלה על גוף הפתק."""
     b = _Recorder()
     long_needle = "x" * (MAX_NOTE_TITLE + 1)
-    assert handlers.search_notes(b, 7, query=long_needle)["error"] == "query_too_long"
+    assert handlers.search_notes(b, 7, is_admin=False, query=long_needle)["error"] == "query_too_long"
     assert b.calls == []
-    assert handlers.search_notes(b, 7, query=long_needle, search_content=True)["ok"] is True
+    assert handlers.search_notes(b, 7, is_admin=False, query=long_needle, search_content=True)["ok"] is True
     assert handlers.search_notes(
-        b, 7, query="x" * (MAX_NOTE_CONTENT + 1), search_content=True
+        b, 7, is_admin=False, query="x" * (MAX_NOTE_CONTENT + 1), search_content=True
     )["error"] == "query_too_long"
 
 

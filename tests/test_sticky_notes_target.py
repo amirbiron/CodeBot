@@ -492,6 +492,59 @@ def test_include_archived_brings_the_archive_back_and_only_true_does():
         assert note_search_filter(7, "x", include_archived=value)["archived_at"] is None, value
 
 
+# ---------- פתקים שנמצאו בתגובות בשרשורים ----------
+
+_NOTE_A = "6a8cfe7e35f97a799c443650"
+_NOTE_B = "6a8cfe7e35f97a799c443651"
+
+
+def test_comment_matches_are_a_third_branch_next_to_the_title_and_the_body():
+    """המזהים ש-``note_threads.search_comments`` מצא נכנסים כענף ב-``$or`` — **לא** כתנאי מעל
+    המחטים: פתק שנמצא בתגובה אינו צריך שהמילה תהיה בשם או בגוף. כמה תגובות באותו פתק הן מזהה
+    אחד. נופל אם הענף ייכתב כתנאי נוסף (אז פתק שנמצא רק בתגובה לא יימצא בכלל)."""
+    from bson import ObjectId
+
+    from sticky_notes_target import note_search_filter
+
+    flt = note_search_filter(7, "x", search_content=True, comment_note_ids=[_NOTE_B, _NOTE_A, _NOTE_A])
+
+    assert flt["$or"][-1] == {"_id": {"$in": [ObjectId(_NOTE_A), ObjectId(_NOTE_B)]}}
+    assert [list(branch) for branch in flt["$or"][:-1]] == [["title"], ["content"]]
+    assert "_id" not in flt
+
+
+def test_the_colour_the_archive_and_the_user_still_bind_a_note_found_in_a_comment():
+    """הצבע, הסתרת הארכיון ו-``user_id`` יושבים **לצד** ה-``$or`` ולא בתוך ענף — ולכן הם חלים גם
+    על פתק שנמצא דרך תגובה: פתק בצבע אחר, או בארכיון כשלא ביקשו, אינו נמצא, ואינו תופס מקום
+    בתקרה. נופל אם הענף של המזהים יעקוף אותם."""
+    from sticky_notes_target import active_notes_filter, note_color_query, note_search_filter
+
+    flt = note_search_filter(7, "x", search_content=True, color_id="blue_light", comment_note_ids=[_NOTE_A])
+
+    assert {k: flt[k] for k in active_notes_filter(7)} == active_notes_filter(7)
+    assert flt["color"] == note_color_query("blue_light")["color"]
+    assert all("color" not in branch and "user_id" not in branch for branch in flt["$or"])
+
+
+@pytest.mark.parametrize("empty", [None, [], ()])
+def test_no_comment_match_leaves_the_query_exactly_as_it_was(empty):
+    """כשאף תגובה לא תאמה, השאילתה **זהה** לשאילתה שלפני הענף — אותה צורה, ואותה רשומה במטמון
+    התוכניות של מונגו. נופל אם רשימה ריקה תהפוך ל-``{"_id": {"$in": []}}``."""
+    from sticky_notes_target import note_search_filter
+
+    before = note_search_filter(7, "x", search_content=True)
+    assert note_search_filter(7, "x", search_content=True, comment_note_ids=empty) == before
+
+
+def test_comment_matches_go_with_the_body_and_not_with_a_title_only_search():
+    """הכרעת המשתמש: ב-MCP התגובות הולכות יחד עם הגוף, וחיפוש לפי שם בלבד אינו נוגע בהן. מזהים
+    בלי ``search_content`` הם שגיאת קורא — לא ענף שמרחיב בשקט חיפוש שהתבקש לפי שם."""
+    from sticky_notes_target import note_search_filter
+
+    with pytest.raises(ValueError):
+        note_search_filter(7, "x", comment_note_ids=[_NOTE_A])
+
+
 # ---------- זהות היעד לצורך ניווט ----------
 
 def test_note_target_ref_names_each_of_the_three_targets():

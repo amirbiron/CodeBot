@@ -274,8 +274,8 @@ class _IndexGate:
         self.retry_at = 0.0
 
 
-#: שדות הזיהוי שפגיעת חיפוש מחזירה — **בלי תוכן ובלי תצוגה מקדימה**.
-#: ראו :func:`_as_note_ref`.
+#: שדות הזיהוי שפגיעת חיפוש קוראת מהפתק — **בלי הגוף ובלי תצוגה מקדימה**. הקטע מתגובה
+#: (``thread_match``) אינו מכאן: הוא בא מאוסף השרשורים. ראו :func:`_as_note_ref`.
 #:
 #: **``archived_at`` כאן כי זה שדה הזיהוי של יעד הארכיון**, ו-``note_target_ref``
 #: קורא את המסמך שההיטלה הזו החזירה: בלעדיו פגיעה בפתק ארכיון הייתה יוצאת
@@ -1139,8 +1139,8 @@ def _note_write_answer(
     return answer
 
 
-def _as_note_ref(doc: dict[str, Any] | None) -> dict[str, Any]:
-    """פגיעת חיפוש: זהות וניווט בלבד.
+def _as_note_ref(doc: dict[str, Any] | None, thread_hit: dict[str, Any] | None = None) -> dict[str, Any]:
+    """פגיעת חיפוש: זהות וניווט — ועל פגיעה בשרשור, גם הקטע מהתגובה.
 
     **האינווריאנטה:** שדות הזיהוי של פגיעה הם בדיוק רשימת הארגומנטים של
     כלי הרשימה שמתאים ליעד שלה — ``file_name`` ל-``list_notes``,
@@ -1150,6 +1150,15 @@ def _as_note_ref(doc: dict[str, Any] | None) -> dict[str, Any]:
     **סריאלייזר נפרד ולא ``_as_note`` פחות ``content``** — "לזכור להסיר את
     השדה הכבד" הוא בדיוק מצב הכשל ש-Smart Projection נועד למנוע: שדה כבד
     חדש שייכנס ל-``_NOTE_FIELDS`` היה נשפך לכל תוצאת חיפוש בשקט.
+
+    **החריגה המכוונת — ``thread_match``.** פגיעה שיש לה התאמה בתגובה בשרשור
+    (``note_threads.search_comments``) אומרת את זה, גם כשהגוף תאם: מזהה השרשור,
+    הסטטוס שלו, והקטע מהתגובה שבו נמצאה ההתאמה — כדי שהסוכן ידע למה הפתק חזר
+    כשהמילה אינה בגוף, ויקרא את השרשור ב-``codekeeper_get_note`` עם
+    ``part="threads"`` ו-``thread_id``. **הקטע הוא התוכן היחיד שיוצא כאן**, והוא
+    מוגבל באורך (``note_threads.COMMENT_SNIPPET_CHARS``). ``thread_hit`` מגיע רק על
+    פתק שהקורא רשאי לקרוא — השער יושב ב-:meth:`ProductionBackend.search_notes`,
+    לפני שאילתת הפתקים. בלי ``thread_hit`` המפתח אינו בפגיעה.
     """
     from sticky_notes_target import note_target_ref
 
@@ -1159,6 +1168,12 @@ def _as_note_ref(doc: dict[str, Any] | None) -> dict[str, Any]:
     # ``note_target_ref`` לעולם אינו זורק — שורה פגומה אחת אינה הורגת חיפוש
     out.update(_json_safe(note_target_ref(doc)))
     out["updated_at"] = _json_safe(doc.get("updated_at"))
+    if thread_hit:
+        out["thread_match"] = {
+            "thread_id": str(thread_hit.get("thread_id") or ""),
+            "status": thread_hit.get("status"),
+            "snippet": str(thread_hit.get("snippet") or ""),
+        }
     return out
 
 
@@ -3704,11 +3719,12 @@ class ProductionBackend:
         *,
         query: str,
         limit: int,
+        is_admin: bool,
         search_content: bool = False,
         content_query: str | None = None,
         include_archived: bool = False,
     ) -> dict[str, Any]:
-        """חיפוש פתקים חוצה את היעדים — שם, ואופציונלית גם גוף; הארכיון רק בבקשה.
+        """חיפוש פתקים חוצה את היעדים — שם, ואופציונלית גם גוף ותגובות; הארכיון רק בבקשה.
 
         ``query`` הוא מחט **השם** (קנונית) ו-``content_query`` מחט
         **התוכן** (משמרת רווחים ושורות) — שתי מחטים כי שני היעדים נשמרו
@@ -3731,20 +3747,50 @@ class ProductionBackend:
         ובלי ההד סוכן ששלח יותר מ-``MAX_NOTE_SEARCH_RESULTS`` וקיבל את התקרה עם
         ``truncated`` לא יודע שבקשתו הוצמדה, ומנסה שוב עם מספר גדול יותר. השדה מופיע בכל תשובה מוצלחת, ולא רק כשהערך
         הוצמד, כדי שגם מי שלא שלח ``limit`` יראה את ברירת המחדל.
+
+        **התגובות בשרשורים הולכות יחד עם הגוף** (הכרעת המשתמש): רק עם
+        ``search_content`` — חיפוש השם לבדו אינו נוגע בהן — ובאותה מחט של הגוף
+        (``content_query``, ובלעדיה מחט השם, כמו בפילטר). החיפוש בהן
+        (``note_threads.search_comments``) רץ **לפני** שאילתת הפתקים, והמזהים שנמצאו
+        נכנסים לפילטר כענף נוסף — ולכן התקרה וה-``truncated`` נספרים על פתקים, ושרשור
+        יתום, פתק בארכיון וכמה תגובות באותו פתק אינם תופסים מקום.
+
+        **ההרשאה של פתק ריפו חלה על הפגיעות בתגובות, לפני השאילתה עם התקרה**
+        (:meth:`_readable_thread_hits`): עד היום פגיעה הייתה הפניה בלי תוכן, וקטע
+        מתגובה הוא תוכן. ``is_admin`` הוא **חובה ובלי ברירת מחדל** (K12 §3), כמו
+        בשער של ``codekeeper_get_note``.
+
+        **כשל של המסד בחיפוש בתגובות אינו מפיל את החיפוש** (הכרעת המשתמש): הפתקים
+        חוזרים לפי השם והגוף, ו-``searched_threads: false`` — לצד ``searched_content:
+        true`` — אומר שהתגובות לא נבדקו, כדי שסוכן שלא מצא פתק לא יסיק שהוא אינו קיים.
+        רק ``PyMongoError``, והכשל נרשם בלוג; באג אחר עולה (R10).
         """
         from sticky_notes_target import note_search_filter
 
+        uid = int(user_id)
         want = int(limit)
+        thread_hits: dict[str, dict[str, Any]] = {}
+        searched_threads = False
+        if search_content:
+            needle = content_query if content_query is not None else query
+            try:
+                found = note_threads.search_comments(self._threads_coll(), user_id=uid, needle=str(needle or ""))
+                thread_hits = self._readable_thread_hits(uid, found, is_admin=is_admin)
+                searched_threads = True
+            except _PyMongoError:
+                logger.warning("search_notes: searching the thread comments failed", exc_info=True)
+                thread_hits = {}
         projection = {key: 1 for key in _NOTE_REF_FIELDS}
         rows = list(
             self._notes_coll()
             .find(
                 note_search_filter(
-                    int(user_id),
+                    uid,
                     query,
                     search_content=bool(search_content),
                     content_needle=content_query,
                     include_archived=include_archived is True,
+                    comment_note_ids=list(thread_hits),
                 ),
                 projection,
             )
@@ -3754,20 +3800,59 @@ class ProductionBackend:
         truncated = len(rows) > want
         if truncated:
             rows = rows[:want]
-        self._backfill_file_names(int(user_id), rows)
+        self._backfill_file_names(uid, rows)
         out: dict[str, Any] = {
             "ok": True,
             "query": str(query or ""),
             "searched_content": bool(search_content),
+            "searched_threads": searched_threads,
             "searched_archive": include_archived is True,
             "limit": want,
             "count": len(rows),
             "truncated": truncated,
-            "notes": [_as_note_ref(r) for r in rows],
+            "notes": [_as_note_ref(r, thread_hits.get(str(r.get("_id")))) for r in rows],
         }
         if content_query is not None:
             out["content_query"] = str(content_query)
         return out
+
+    def _readable_thread_hits(
+        self, user_id: int, hits: dict[str, dict[str, Any]], *, is_admin: bool
+    ) -> dict[str, dict[str, Any]]:
+        """הפגיעות בתגובות על פתקים ש-``codekeeper_get_note`` היה מחזיר לקורא — ורק הן.
+
+        **השער של פתק בודד, על רשימה** — התקדים הוא :meth:`pending_note_threads`. הבעלות כבר
+        במסנן (``search_comments`` תחום ל-``user_id``, וגם שאילתת הפתקים), ולכן מה שנשאר הוא פתק
+        ריפו (``handlers.is_repo_note``, ההגדרה היחידה), שפתוח לאדמין בלבד. רק ``True`` ממש פותח.
+
+        **לפני שאילתת הפתקים ולא אחריה:** פגיעה שיורדת כאן אינה נכנסת לענף של המזהים, ולכן היא
+        אינה תופסת מקום בתקרה, ו-``truncated`` נשאר עובדה. סינון אחרי השאילתה היה מחזיר פחות
+        תוצאות ממה שיש, או ``truncated`` שמשקר. ופתק ריפו שנמצא גם בגוף נשאר בתוצאה כמו היום —
+        כהפניה — רק בלי ``thread_match``.
+
+        הקריאה קטנה: לפי ``_id`` של הפתקים שנמצאו בתגובות, עם שדות היעד בלבד
+        (``TARGET_FIELDS`` — יעד שיתווסף נקרא מאליו). פתק שאינו נמצא (שרשור יתום) יורד גם הוא.
+        כשל של המסד עולה לקורא.
+        """
+        if not hits:
+            return {}
+        if is_admin is True:
+            return dict(hits)
+        from bson import ObjectId  # lazy heavy import
+        from sticky_notes_target import TARGET_FIELDS, note_target_ref
+
+        from .handlers import is_repo_note
+
+        found = self._notes_coll().find(
+            {"_id": {"$in": [ObjectId(nid) for nid in hits]}, "user_id": int(user_id)},
+            {name: 1 for names in TARGET_FIELDS.values() for name in names},
+        )
+        readable: dict[str, dict[str, Any]] = {}
+        for doc in found:
+            nid = str(doc.get("_id"))
+            if nid in hits and not is_repo_note(note_target_ref(doc).get("target"), doc):
+                readable[nid] = hits[nid]
+        return readable
 
     def _backfill_file_names(self, user_id: int, rows: list[dict[str, Any]]) -> None:
         """משלים ``file_name`` לפגיעות חיפוש שנשמרו לפני שהשדה היה קיים.

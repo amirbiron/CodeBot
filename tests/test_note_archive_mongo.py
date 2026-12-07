@@ -463,13 +463,13 @@ def test_both_searches_leave_the_archive_out_unless_asked(api, db):
     backend = ProductionBackend(mongo_db=db)
     web = api.client()
 
-    hidden = backend.search_notes(USER, query="רעיון", limit=20)
+    hidden = backend.search_notes(USER, query="רעיון", limit=20, is_admin=False)
     assert [n["id"] for n in hidden["notes"]] == [live] and hidden["searched_archive"] is False
     hidden = web.get("/api/sticky-notes/search?q=רעיון").get_json()
     assert [h["id"] for h in hidden["results"]] == [live] and hidden["include_archived"] is False
 
     both = {live: "board", gone: "archive"}
-    shown = backend.search_notes(USER, query="רעיון", limit=20, include_archived=True)
+    shown = backend.search_notes(USER, query="רעיון", limit=20, include_archived=True, is_admin=False)
     assert {n["id"]: n["target"] for n in shown["notes"]} == both and shown["searched_archive"] is True
     shown = web.get("/api/sticky-notes/search?q=רעיון&include_archived=1").get_json()
     assert {h["id"]: h["target"] for h in shown["results"]} == both
@@ -500,12 +500,13 @@ def test_a_common_word_after_a_rare_one_still_reads_in_order_and_stops_at_the_ca
 
     _seed_words(db)
     backend = ProductionBackend(mongo_db=db)
-    backend.search_notes(USER, query="חימום", limit=20)  # בונה את האינדקסים לפני המדידה
+    backend.search_notes(USER, query="חימום", limit=20, is_admin=False)  # בונה את האינדקסים לפני המדידה
 
     db.command("profile", 2)
     try:
         for word in ("נדירה", "נדירה", "תוכן", "תוכן"):
-            out = backend.search_notes(USER, query=word, limit=20, search_content=True, content_query=word)
+            out = backend.search_notes(
+                USER, query=word, limit=20, search_content=True, content_query=word, is_admin=False)
             assert out["ok"] is True and out["count"] == 20
         runs = list(db.system.profile.find(
             {"op": "query", "ns": f"{db.name}.sticky_notes"},

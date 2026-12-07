@@ -206,9 +206,38 @@ class _StubNotes:
         return iter(_run_pipeline(self.docs, pipeline))
 
 
+class _StubThreads:
+    """אוסף ``note_threads`` — **מחזיר שורות מוכנות, ואינו מריץ את הצינור.**
+
+    הצינור של החיפוש בתגובות (``note_threads.comment_search_pipeline``) נשען על ``$let``,
+    ``$filter``, ``$regexFind`` ו-``$group``, ומפרש שמחקה אותם כאן היה בודק את המפרש. הוא נבדק
+    מול מונגו אמיתי ב-``tests/test_notes_search_threads_mongo.py``. כאן נבדק מה **הראוט** עושה
+    עם התשובה: המזהים נכנסים לפילטר של הפתקים, והפגיעה בשרשור לשורת התוצאה. ``rows`` הם שורות
+    בצורה שה-``$group`` שם מחזיר; ``error`` — חריגה שה-``aggregate`` זורק.
+    """
+
+    def __init__(self, rows=(), error=None):
+        self.rows = [dict(r) for r in rows]
+        self.error = error
+        self.pipelines = []
+
+    def aggregate(self, pipeline):
+        self.pipelines.append(pipeline)
+        if self.error is not None:
+            raise self.error
+        return iter([dict(r) for r in self.rows])
+
+
 class _StubDB:
-    def __init__(self, docs):
+    def __init__(self, docs, threads=None):
         self.sticky_notes = _StubNotes(docs)
+        self.note_threads = threads if threads is not None else _StubThreads()
+
+    def __getitem__(self, name):
+        # הראוט ניגש לאוסף השרשורים לפי שם (``db[nt.NOTE_THREADS_COLLECTION]``), כמו בשאר הוובאפ.
+        if name == "note_threads":
+            return self.note_threads
+        raise KeyError(name)
 
 
 USER = 7
@@ -231,10 +260,10 @@ def _note(**over):
     return doc
 
 
-def _make_client(monkeypatch, docs):
+def _make_client(monkeypatch, docs, threads=None):
     from webapp import sticky_notes_api
 
-    db = _StubDB(docs)
+    db = _StubDB(docs, threads)
     monkeypatch.setattr(sticky_notes_api, "get_db", lambda: db)
     monkeypatch.setattr(sticky_notes_api, "_ensure_indexes", lambda: None)
 
@@ -746,3 +775,155 @@ def test_the_projection_keeps_everything_the_hit_is_built_from(monkeypatch, wher
     [hit] = _search(client, q="שם", include_archived="1").get_json()["results"]
     expected = _as_search_hit({**doc, "preview": doc["content"], "preview_truncated": False})
     assert hit == expected
+
+
+# --------------------------------------------------------------------------
+# תגובות בשרשורים — הראוט מול מה ש-``note_threads.search_comments`` מחזיר
+# --------------------------------------------------------------------------
+#
+# הצינור של החיפוש בתגובות עצמו נבדק מול מונגו אמיתי (``tests/test_notes_search_threads_mongo.py``).
+# כאן אוסף השרשורים מחזיר שורות מוכנות בצורה של ה-``$group`` שם, והפתקים נושאים ``ObjectId`` —
+# כמו במסד — כי המזהים שנמצאו נכנסים לפילטר כ-``ObjectId``.
+
+def _oid(n):
+    from bson import ObjectId
+
+    return ObjectId(f"6a8cfe7e35f97a799c4436{n:02d}")
+
+
+def _thread_row(note_oid, *, thread=1, status="open", snippet="קטע מהתגובה", cut_start=False, cut_end=True):
+    return {"_id": str(note_oid), "thread_id": str(_oid(50 + thread)), "status": status, "snippet": snippet,
+            "snippet_cut_start": cut_start, "snippet_cut_end": cut_end}
+
+
+def test_a_note_found_only_in_a_comment_says_so_and_links_to_its_thread(monkeypatch):
+    """הפתק נמצא אף שהמילה אינה בשם ובגוף שלו, עם ``thread_match`` — מזהה השרשור, הסטטוס והקטע — ו-
+    ``body_match: false``, שמכבה בעמוד את הרמז "המילה מופיעה בהמשך הפתק". הקישור נושא את השרשור,
+    כדי שהפתק ייפתח עם השרשור פתוח. נופל בלי החיפוש בתגובות, או בלי הענף בפילטר."""
+    found, other = _oid(1), _oid(2)
+    threads = _StubThreads([_thread_row(found, snippet="…הוחלט על מיגרציה…")])
+    client = _make_client(monkeypatch, [_note(_id=found, content="בלי המילה"),
+                                        _note(_id=other, content="גם כאן בלי")], threads)
+
+    [hit] = _search(client, q="מיגרציה").get_json()["results"]
+
+    assert hit["id"] == str(found)
+    assert hit["body_match"] is False
+    assert hit["thread_match"] == {"thread_id": str(_oid(51)), "status": "open", "snippet": "…הוחלט על מיגרציה…",
+                                   "snippet_cut_start": False, "snippet_cut_end": True}
+    assert hit["url"] == f"/note/{found}?thread={_oid(51)}"
+
+
+def test_a_note_found_in_the_body_and_in_a_comment_appears_once_with_both(monkeypatch):
+    """פתק אחד, תוצאה אחת: התצוגה המקדימה של הגוף כרגיל, ו-``thread_match`` לצידה."""
+    both = _oid(3)
+    threads = _StubThreads([_thread_row(both, status="resolved")])
+    client = _make_client(monkeypatch, [_note(_id=both, content="מיגרציה בגוף")], threads)
+
+    [hit] = _search(client, q="מיגרציה").get_json()["results"]
+
+    assert hit["body_match"] is True and hit["preview"] == "מיגרציה בגוף"
+    assert hit["thread_match"]["status"] == "resolved"
+
+
+def test_a_note_found_by_its_title_alone_is_not_a_body_match(monkeypatch):
+    """``body_match`` הוא "הגוף תאם", ולא "הפתק נמצא": פגיעת שם בלבד אינה מדליקה את הרמז. עם עוגן:
+    פתק שהגוף שלו תאם מקבל ``true`` באותה בדיקה."""
+    client = _make_client(monkeypatch, [_note(_id="a" * 24, title="מיגרציה", content="בלי"),
+                                        _note(_id="b" * 24, content="מיגרציה בגוף")])
+
+    hits = {h["id"]: h for h in _search(client, q="מיגרציה").get_json()["results"]}
+
+    assert hits["a" * 24]["body_match"] is False
+    assert hits["b" * 24]["body_match"] is True
+    assert hits["a" * 24]["thread_match"] is None and hits["a" * 24]["url"] == "/note/" + "a" * 24
+
+
+def test_a_comment_hit_obeys_the_colour_filter(monkeypatch):
+    """הצבע הוא תנאי מעל המחטים, ולכן גם פתק שנמצא בתגובה צריך להיות בצבע שנבחר. עוגן: פתק בצבע
+    שנבחר שנמצא באותה דרך כן חוזר."""
+    blue, yellow = _oid(4), _oid(5)
+    threads = _StubThreads([_thread_row(blue), _thread_row(yellow, thread=2)])
+    client = _make_client(monkeypatch, [_note(_id=blue, content="x", color="blue_light"),
+                                        _note(_id=yellow, content="x", color="yellow")], threads)
+
+    body = _search(client, q="מיגרציה", color="blue_light").get_json()
+
+    assert [h["id"] for h in body["results"]] == [str(blue)]
+
+
+def test_a_comment_hit_on_an_archived_note_needs_include_archived(monkeypatch):
+    """הכרעת המשתמש: תגובות בפתק שבארכיון נמצאות רק עם "כלול ארכיון", כמו הפתק עצמו."""
+    live, gone = _oid(6), _oid(7)
+    threads = _StubThreads([_thread_row(live), _thread_row(gone, thread=2)])
+    client = _make_client(monkeypatch, [_note(_id=live, content="x"), _archived_note(_id=gone, content="x")], threads)
+
+    assert [h["id"] for h in _search(client, q="מיגרציה").get_json()["results"]] == [str(live)]
+    shown = _search(client, q="מיגרציה", include_archived="1").get_json()["results"]
+    assert {h["id"] for h in shown} == {str(live), str(gone)}
+
+
+def test_the_threads_are_searched_for_the_session_user_with_the_content_needle(monkeypatch):
+    """החיפוש בתגובות תחום למשתמש מה-session — ``user_id`` בכתובת אינו משנה דבר — ומקבל את מחט
+    התוכן: מה שהוקלד אחרי ``strip`` בלבד, כמו הגוף."""
+    threads = _StubThreads()
+    client = _make_client(monkeypatch, [], threads)
+
+    _search(client, q="  שתי  מילים  ", user_id=str(OTHER_USER))
+
+    [pipeline] = threads.pipelines
+    first = pipeline[0]["$match"]
+    assert first["user_id"] == USER
+    assert first["comments.body"] == {"$regex": re.escape("שתי  מילים"), "$options": "i"}
+
+
+def test_without_a_comment_hit_the_notes_pipeline_is_the_one_sent_before(monkeypatch):
+    """כשאף תגובה לא תאמה, ה-``$match`` שנשלח לפתקים **זהה** לזה שבלי הענף — אותה צורה, ואותה
+    רשומה במטמון התוכניות. ועם פגיעה — הענף נכנס לאותו ``$or``."""
+    from sticky_notes_target import note_search_filter
+
+    client = _make_client(monkeypatch, [_note(content="x")])
+    _search(client, q="מיגרציה")
+    [pipeline] = client.db.sticky_notes.pipelines
+    assert pipeline[0]["$match"] == note_search_filter(
+        USER, "מיגרציה", search_content=True, content_needle="מיגרציה")
+
+    hit = _oid(8)
+    client = _make_client(monkeypatch, [_note(_id=hit, content="x")], _StubThreads([_thread_row(hit)]))
+    _search(client, q="מיגרציה")
+    [pipeline] = client.db.sticky_notes.pipelines
+    assert pipeline[0]["$match"]["$or"][-1] == {"_id": {"$in": [hit]}}
+
+
+def test_a_database_failure_in_the_threads_search_still_answers_and_says_so(monkeypatch):
+    """הכרעת המשתמש: כשל של המסד בחיפוש בתגובות אינו מפיל את החיפוש. הפתקים חוזרים לפי השם והגוף,
+    ו-``threads_unavailable`` אומר לעמוד שהתגובות לא נבדקו. בלי הסימון, פתק שנמצא רק בתגובה היה
+    נעלם בלי שום סימן (``silent-fallback-to-worse-path``)."""
+    from pymongo.errors import OperationFailure
+
+    client = _make_client(monkeypatch, [_note(content="מיגרציה בגוף")],
+                          _StubThreads(error=OperationFailure("boom")))
+
+    resp = _search(client, q="מיגרציה")
+
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["threads_unavailable"] is True
+    assert [h["body_match"] for h in body["results"]] == [True]
+
+
+def test_when_the_threads_answer_there_is_no_unavailable_flag(monkeypatch):
+    """המצב התקין: בלי ``threads_unavailable`` בכלל — כמו ברשימות הפתקים."""
+    client = _make_client(monkeypatch, [_note(content="מיגרציה")])
+    assert "threads_unavailable" not in _search(client, q="מיגרציה").get_json()
+
+
+def test_a_bug_in_the_threads_search_is_not_labelled_unavailable(monkeypatch):
+    """R10: רק ``PyMongoError`` הוא "התגובות לא נבדקו". באג — כאן ``TypeError`` — עולה ל-``except``
+    של הראוט ועונה 500, ולא מקבל את התווית של תקלה צפויה."""
+    client = _make_client(monkeypatch, [_note(content="מיגרציה")], _StubThreads(error=TypeError("bug")))
+
+    resp = _search(client, q="מיגרציה")
+
+    assert resp.status_code == 500
+    assert "threads_unavailable" not in resp.get_json()

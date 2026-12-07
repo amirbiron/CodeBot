@@ -3888,6 +3888,7 @@ def search_notes(
     user_id: int,
     *,
     query: str,
+    is_admin: bool,
     limit: int | None = None,
     search_content: bool = False,
     include_archived: bool = False,
@@ -3915,6 +3916,11 @@ def search_notes(
     (``note_search_filter``), כמו בחיפוש של הוובאפ בלי התיבה "כלול ארכיון".
     רק ``True`` עובר הלאה: הכלי מקבל ``bool`` ו-pydantic מפענח אותו, אבל
     ה-handler נקרא גם ישירות, ו-``"false"`` הוא אמת לפי ``bool()``.
+
+    **עם ``search_content`` גם התגובות בשרשורים נבדקות**, באותה מחט של הגוף, ופגיעה
+    שנמצאה בתגובה נושאת ``thread_match`` — אבל רק על פתק ש-``codekeeper_get_note``
+    היה מחזיר לקורא, ולכן ``is_admin`` הוא **חובה ובלי ברירת מחדל** (K12 §3), כמו
+    ב-:func:`get_note`. הכללים — ``backend.search_notes``.
     """
     from sticky_notes_target import MAX_NOTE_TITLE, canonical_title_text, note_search_needle_error
 
@@ -3961,6 +3967,7 @@ def search_notes(
         limit=_clamp(
             limit, MIN_NOTE_SEARCH_RESULTS, MAX_NOTE_SEARCH_RESULTS, DEFAULT_NOTE_SEARCH_RESULTS
         ),
+        is_admin=is_admin is True,
         search_content=bool(search_content),
         content_query=content_needle or None,
         include_archived=include_archived is True,

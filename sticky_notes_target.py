@@ -809,6 +809,7 @@ def note_search_filter(
     content_needle: Any = None,
     color_id: Any = None,
     include_archived: bool = False,
+    comment_note_ids: Any = None,
 ) -> Dict[str, Any]:
     """שאילתת חיפוש פתקים, חוצת היעדים — ובלי הארכיון, אלא אם התבקש.
 
@@ -882,6 +883,20 @@ def note_search_filter(
     רצה אחריה על אותה תוכנית וקראה את כל הפתקים הפעילים במקום עשרים ומשהו.
     הנימוק המלא והמדידה — ליד האינדקס ב-``_QUERY_INDEX_SPECS``.
 
+    **תגובות בשרשורים: ענף שלישי, ``_id``.** התגובות יושבות באוסף אחר (``note_threads``), ולכן
+    פילטר על אוסף הפתקים לבדו אינו יכול למצוא תגובה. הקורא מחפש קודם בתגובות
+    (``note_threads.search_comments``, לב החיפוש בתגובות של שני הצרכנים) ומעביר כאן את מזהי
+    הפתקים שנמצאו — ``comment_note_ids``, מזהים קנוניים (24 תווי hex באותיות קטנות, כמו
+    ``note_threads.note_id``). הם נכנסים כענף ב-``$or``, לצד השם והגוף, ולא כתנאי מעליהם — ולכן
+    ``user_id``, הסתרת הארכיון והצבע חלים עליהם כמו על כל פגיעה אחרת: שרשור יתום (אין פתק),
+    פתק בארכיון כשלא ביקשו ארכיון ופתק בצבע אחר פשוט אינם נמצאים, וכמה תגובות באותו פתק הן
+    מזהה אחד. כך התקרה ושורת הסנטינל של הקורא נספרות על פתקים. **רשימה ריקה, או ``None``, אינה
+    ענף**, ולכן כשאף תגובה לא תאמה, השאילתה זהה לשאילתה שהייתה כאן לפני הענף — אותה צורה,
+    ואותה רשומה במטמון התוכניות. **התגובות הולכות יחד עם הגוף** (הכרעת המשתמש): מזהים בלי
+    ``search_content`` הם שגיאת קורא — ``ValueError``, כמו מחט שאינה רג'קס — כי חיפוש לפי שם
+    בלבד אינו נוגע בתגובות. מזהה שאינו 24 תווי hex מעלה ``bson.errors.InvalidId``: הוא לא בא מ-
+    ``search_comments``.
+
     .. note::
        התוכן נשמר בדיוק כמו שנשלח, והמחט מגיעה לכאן כמו שהוקלדה — ולכן
        ``&amp;`` מוצא פתק שבו הוקלד ``&amp;``, ולא פתק שבו הוקלד ``&``. עד
@@ -914,6 +929,16 @@ def note_search_filter(
         clauses.append({"content": {"$regex": re.escape(body_needle), "$options": "i"}})
     if not clauses:
         raise ValueError("note_search_filter: both needles are empty")
+    comment_ids = list(comment_note_ids or ())
+    if comment_ids:
+        if not search_content:
+            raise ValueError("note_search_filter: comment matches go with search_content=True")
+        from bson import ObjectId  # נטען כאן: המודול טהור בזמן הייבוא
+
+        # ``ObjectId`` הוא הבדיקה: מזהה שאינו 24 תווי hex מעלה ``InvalidId`` — שגיאת קורא.
+        # הצורה הקנונית עצמה נבדקה ב-``note_threads.search_comments``, שממנו המזהים באים, ואין
+        # כאן עותק שני שלה (המודול ההוא מייבא מכאן, ולא להפך).
+        clauses.append({"_id": {"$in": [ObjectId(nid) for nid in sorted(set(comment_ids))]}})
 
     query: Dict[str, Any] = (
         {"user_id": int(user_id)} if include_archived is True else active_notes_filter(user_id)
