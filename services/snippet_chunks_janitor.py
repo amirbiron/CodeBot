@@ -36,8 +36,12 @@
 - **קובץ פעיל שהשאילתה של הגרסה האחרונה לא החזירה** אינו נמחק, אלא נספר
   (``quarantined_latest_missing``). היעדרו מהתשובה אינו ראיה שהצ'אנקים שלו
   יתומים.
-- **מה שנמחק נספר לפי קריאה חוזרת,** ולא לפי מה שהמחיקה החזירה. אצווה שנכשלה,
-  או שנשארו בה צ'אנקים, נספרת ונרשמת, והמעבר ממשיך לשאר האצוות.
+- **בדיקה חוזרת רגע לפני המחיקה:** קובץ שסווג כיתום כי לא היה פעיל, ושוחזר מאז, יוצא
+  מהמחיקה (``kept_reactivated``). אחרת הצ'אנקים שה-worker כתב לו אחרי השחזור היו נמחקים.
+- **מה שנמחק נספר לפי קריאה חוזרת,** ולא לפי מה שהמחיקה החזירה — גם כשהמחיקה זרקה
+  באמצע. אצווה שנכשלה, או שנשארו בה צ'אנקים, נספרת ונרשמת, והמעבר ממשיך לשאר האצוות.
+- **דדליין לריצה כולה** (:data:`RUN_TIMEOUT_SECONDS`): שאילתה שנתקעה אינה תולה את הג'וב
+  לנצח, ולכן גם אינה חוסמת את ההרצות הבאות שלו.
 """
 
 from __future__ import annotations
@@ -46,6 +50,7 @@ import logging
 from typing import Any, Dict, Iterable, List, Tuple
 
 from pymongo import ReadPreference
+from pymongo import timeout as _db_timeout
 from pymongo.errors import PyMongoError
 
 from file_versions import SEMANTIC_LATEST_VERSION_SORT_BY
@@ -62,6 +67,17 @@ except Exception:  # pragma: no cover
 # מתקרת ה-16MB של מונגו, גם כשמספר הצ'אנקים גדל פי כמה.
 DEFAULT_BATCH_SIZE = 500
 
+#: דדליין לכל עבודת המסד של ריצה אחת (שניות). בלעדיו שאילתה שהשרת קיבל ולא סיים — או חיבור
+#: half-open — הייתה תולה את החוט לנצח: ללקוח של ``services.db_provider.get_db`` אין
+#: ``socketTimeoutMS``, ו-``JobTracker.start_run`` דוחה כל הרצה חדשה של ג'וב שיש לו הרצה ב-
+#: ``RUNNING`` — כלומר הניקוי היה נעצר עד הפעלה מחדש. הדדליין חל על **הריצה כולה**
+#: (``bugbot-rules/wait-without-own-deadline.md``), דרך ``pymongo.timeout``: בתוכו כל פקודה
+#: נשלחת עם ``maxTimeMS`` של הזמן שנשאר, וגם ה-socket מוגבל אליו, וכשהזמן נגמר נזרק
+#: ``PyMongoError`` (``ExecutionTimeout``) — שהשלב מדווח כ-``ok=False``. נקרא מקוד המקור של
+#: pymongo 4.15.3 (``pymongo/synchronous/pool.py``, ``apply_timeout``); ``pymongo.timeout``
+#: מסומן שם provisional. הערך עצמו נבחר ולא נמדד: ריצה רגילה לוקחת שניות.
+RUN_TIMEOUT_SECONDS = 600.0
+
 
 def _get_raw_db():
     try:
@@ -69,6 +85,17 @@ def _get_raw_db():
         return get_raw_db_best_effort()
     except Exception:
         return None
+
+
+def _is_noop_db(raw_db: Any) -> bool:
+    """האם זה מסד ה-no-op ש-``services.db_provider.get_db`` מחזיר כשהחיבור נכשל בעלייה.
+
+    אותו אובייקט נשאר עד הפעלה מחדש, ולאוספים שלו אין ``aggregate`` ולא ``with_options``. זו
+    תקלת מסד ולא באג, ולכן היא ``reason: no_db``. הזיהוי לפי ``name`` הוא המוסכמה שכבר בריפו
+    (``main.py`` ו-``scripts/migrate_reminder_acked_status.py``): גם ``_NoOpDB`` שב-
+    ``services/db_provider.py`` וגם ``NoOpDB`` שב-``database/manager.py`` מחזירים את השם הזה.
+    """
+    return getattr(raw_db, "name", None) == "noop_db"
 
 
 def _get_collection(raw_db, name: str):
@@ -199,10 +226,42 @@ def _latest_versions(
     return latest
 
 
+#: שדות הסיכום שמופיעים בשורת הלוג של ההרצה כשהם לא אפס — רשימה מפורשת ולא "כל מה שיש".
+_DIAGNOSTIC_FIELDS: Tuple[str, ...] = (
+    "quarantined_latest_missing",
+    "quarantined_no_file_name",
+    "kept_reactivated",
+    "skipped_non_objectid",
+    "ownership_mismatch",
+    "delete_failed_batches",
+    "undeleted_chunks",
+    "uncounted_batches",
+)
+
+
+def describe_summary(summary: Dict[str, Any]) -> str:
+    """שורת הלוג של ההרצה: מה נמחק, וכל שדה אבחון שאינו אפס, והסיבה כשהריצה לא הושלמה.
+
+    הכול בתוך ההודעה, כי ההודעה היא מה שה-API של ההרצה ומסך הג'ובים מציגים
+    (``webapp.app._job_run_doc_to_dict`` מחזיר מכל לוג ``timestamp``, ``level`` ו-``message``
+    בלבד). כך מי שפותח ריצה שנכשלה רואה כמה נמחק עד הכשל וכמה אצוות נכשלו.
+    """
+    line = "Deleted {} chunks from {} orphan snippets ({} groups scanned)".format(
+        summary.get("deleted_chunks", 0),
+        summary.get("orphan_snippets", 0),
+        summary.get("chunk_groups", 0),
+    )
+    extras = [f"{field}={summary[field]}" for field in _DIAGNOSTIC_FIELDS if summary.get(field)]
+    if not summary.get("ok"):
+        extras.append(f"reason={summary.get('reason') or 'unknown'}")
+    return f"{line}; {', '.join(extras)}" if extras else line
+
+
 def cleanup_orphan_snippet_chunks(
     *,
     batch_size: int = DEFAULT_BATCH_SIZE,
     dry_run: bool = False,
+    timeout_seconds: float = RUN_TIMEOUT_SECONDS,
 ) -> Dict[str, Any]:
     """מוחק צ'אנקים שאין להם קובץ פעיל ועדכני, ומחזיר סיכום.
 
@@ -211,13 +270,15 @@ def cleanup_orphan_snippet_chunks(
         ``orphan_snippets``, ``deleted_chunks`` (לפי ספירה לפני המחיקה ואחריה),
         ``skipped_non_objectid``, ``ownership_mismatch``,
         ``quarantined_no_file_name``, ``quarantined_latest_missing``,
-        ``delete_failed_batches``, ``undeleted_chunks``, ו-``ok`` שמסמן אם הריצה
+        ``kept_reactivated``, ``delete_failed_batches``, ``undeleted_chunks``,
+        ``uncounted_batches``, ו-``ok`` שמסמן אם הריצה
         הושלמה. ``ok=False`` פירושו שהריצה נעצרה מוקדם או שהמחיקה לא הושלמה, עם
         הסיבה ב-``reason`` — ולא שאין מה לנקות.
 
     ערוצי הכשל: כשל של המסד (``PyMongoError``) בכל אחד מהשלבים מדווח ב-``ok=False``,
-    עם ``reason`` של השלב. חריגה אחרת היא באג, והיא עולה (``RECURRING-PATTERNS.md``
-    R10) — ``main.py`` רושם אותה עם traceback.
+    עם ``reason`` של השלב — וכך גם ריצה שעברה את ``timeout_seconds`` (:data:`RUN_TIMEOUT_SECONDS`).
+    חריגה אחרת היא באג, והיא עולה (``RECURRING-PATTERNS.md`` R10) — ``main.py`` רושם אותה
+    עם traceback.
     """
     summary: Dict[str, Any] = {
         "ok": False,
@@ -228,13 +289,15 @@ def cleanup_orphan_snippet_chunks(
         "ownership_mismatch": 0,
         "quarantined_no_file_name": 0,
         "quarantined_latest_missing": 0,
+        "kept_reactivated": 0,
         "delete_failed_batches": 0,
         "undeleted_chunks": 0,
+        "uncounted_batches": 0,
         "dry_run": bool(dry_run),
     }
 
     raw_db = _get_raw_db()
-    if raw_db is None:
+    if raw_db is None or _is_noop_db(raw_db):
         summary["reason"] = "no_db"
         return summary
 
@@ -246,6 +309,19 @@ def cleanup_orphan_snippet_chunks(
     chunks = _from_primary(chunks)
     files = _from_primary(files)
 
+    with _db_timeout(timeout_seconds):
+        return _run_stages(summary, chunks, files, batch_size=batch_size, dry_run=dry_run)
+
+
+def _run_stages(
+    summary: Dict[str, Any],
+    chunks: Any,
+    files: Any,
+    *,
+    batch_size: int,
+    dry_run: bool,
+) -> Dict[str, Any]:
+    """השלבים עצמם, מהקיבוץ ועד המחיקה — כולם בתוך הדדליין של :func:`cleanup_orphan_snippet_chunks`."""
     # --- 1. אילו (userId, snippetId) מיוצגים בכלל בצ'אנקים ------------------
     group_pipeline = [
         {"$group": {
@@ -346,12 +422,18 @@ def cleanup_orphan_snippet_chunks(
 
     # --- 4. מי יתום -------------------------------------------------------
     orphans_by_user: Dict[Any, List[Any]] = {}
+    # מזהים שסווגו כיתומים **כי הקובץ לא היה פעיל** (נמחק או בסל). קובץ כזה יכול לחזור —
+    # שחזור מהסל מסמן אותו לאינדוקס מחדש, וה-worker כותב לו צ'אנקים — ולכן לפני המחיקה בודקים
+    # אותם שוב (שלב 5). גרסה שהוחלפה או שיוך שגוי אינם חוזרים כך.
+    recheck: set = set()
     for user_id, snippet_id in pairs:
         doc = existing.get(snippet_id)
         if doc is None:
             keep = False  # הקובץ נמחק סופית / פקע ב-TTL
+            recheck.add(snippet_id)
         elif not bool(doc.get("is_active", False)):
             keep = False  # הקובץ בסל המיחזור
+            recheck.add(snippet_id)
         elif doc.get("user_id") != user_id:
             # הצ'אנק מתויג למשתמש אחד והסניפט שייך לאחר. זה לא יכול להיווצר
             # מהכתיבות שלנו (``save_snippet_chunks`` לוקח את שניהם מאותו
@@ -402,17 +484,49 @@ def cleanup_orphan_snippet_chunks(
     # תמיד עם ``userId`` וגם ``snippetId``: זה מה שהאינדקס
     # ``snippet_chunks_user_snippet_idx`` משרת, וזה גם מונע מחיקה חוצת-משתמשים.
     #
+    # **בדיקה חוזרת רגע לפני המחיקה.** הסיווג נעשה על תמונה מתחילת הריצה, ויש יוצר נוסף של
+    # צ'אנקים: קובץ שהיה בסל בשלב 2 ושוחזר מאז מסומן לאינדוקס מחדש, וה-worker כותב לו
+    # צ'אנקים חדשים — שהמחיקה הייתה מוחקת, ומשאירה קובץ חי בלי שום צ'אנק, שלא חוזר לבד
+    # (``one-way-sync-orphans``, "גיל הרשימה"). לכן מזהי ``recheck`` שבאצווה נקראים שוב מה-primary,
+    # ומי שפעיל עכשיו יוצא מהמחיקה (``kept_reactivated``) — הריצה הבאה תסווג אותו מחדש. נשאר
+    # חלון של אלפיות שנייה בין הבדיקה למחיקה; שחזור **וגם** אינדוקס מחדש בתוכו אינם מעשיים.
+    #
     # מה שנמחק נספר לפי המצב: ספירה לפני המחיקה ואחריה, על אותו מסנן, ולא לפי
-    # ``deleted_count`` שהמחיקה החזירה (``CRITICAL-PATTERNS.md`` K11). אצווה
-    # שנכשלה, או שנשארו בה צ'אנקים, נספרת ונרשמת, והמעבר ממשיך לשאר האצוות.
+    # ``deleted_count`` שהמחיקה החזירה (``CRITICAL-PATTERNS.md`` K11). גם כשהמחיקה נכשלה —
+    # היא יכולה להיכשל אחרי שמחקה חלק — סופרים שוב, כדי שהמספר יכלול את מה שכבר נמחק.
+    # אצווה שנכשלה, או שנשארו בה צ'אנקים, נספרת ונרשמת, והמעבר ממשיך לשאר האצוות; אצווה
+    # שאפילו הספירה שאחריה נכשלה נספרת ב-``uncounted_batches``, כי הסכום שלה לא ידוע.
     deleted = 0
     for user_id, ids in orphans_by_user.items():
         for batch in _batched(ids, batch_size):
-            query = {"userId": user_id, "snippetId": {"$in": batch}}
+            recheck_ids = [sid for sid in batch if sid in recheck]
             try:
+                if recheck_ids:
+                    revived = {
+                        doc["_id"]
+                        for doc in files.find({"_id": {"$in": recheck_ids}, "is_active": True}, {"_id": 1})
+                        if isinstance(doc, dict) and doc.get("_id") is not None
+                    }
+                    if revived:
+                        summary["kept_reactivated"] += len(revived)
+                        batch = [sid for sid in batch if sid not in revived]
+                if not batch:
+                    continue
+                query = {"userId": user_id, "snippetId": {"$in": batch}}
                 before = chunks.count_documents(query)
+            except PyMongoError as exc:
+                # עוד לא נמחק כלום באצווה הזו.
+                logger.warning("snippet_chunks janitor: pre-delete check failed: %s", exc)
+                emit_event(
+                    "snippet_chunks_cleanup_error",
+                    severity="warn",
+                    stage="delete_precheck",
+                    error=str(exc),
+                )
+                summary["delete_failed_batches"] += 1
+                continue
+            try:
                 chunks.delete_many(query)
-                after = chunks.count_documents(query)
             except PyMongoError as exc:
                 logger.warning("snippet_chunks janitor: delete failed: %s", exc)
                 emit_event(
@@ -421,8 +535,21 @@ def cleanup_orphan_snippet_chunks(
                     stage="delete",
                     error=str(exc),
                 )
+            try:
+                after = chunks.count_documents(query)
+            except PyMongoError as exc:
+                logger.warning("snippet_chunks janitor: post-delete count failed: %s", exc)
+                emit_event(
+                    "snippet_chunks_cleanup_error",
+                    severity="warn",
+                    stage="delete_count",
+                    error=str(exc),
+                )
                 summary["delete_failed_batches"] += 1
+                summary["uncounted_batches"] += 1
                 continue
+            # המצב קובע ולא הדיווח: מחיקה שזרקה אבל הספירה אחריה ריקה — הושלמה (השגיאה
+            # כבר נרשמה למעלה); מחיקה שנשארו אחריה צ'אנקים — נכשלה, גם אם לא זרקה.
             deleted += max(0, before - after)
             if after:
                 logger.warning(
@@ -438,6 +565,11 @@ def cleanup_orphan_snippet_chunks(
                 summary["undeleted_chunks"] += after
 
     summary["deleted_chunks"] = deleted
+    if summary["kept_reactivated"]:
+        logger.warning(
+            "snippet_chunks janitor: %s snippets were restored since the scan and were not deleted",
+            summary["kept_reactivated"],
+        )
     if summary["delete_failed_batches"]:
         summary["reason"] = "delete_failed"
         return summary
@@ -452,6 +584,7 @@ def cleanup_orphan_snippet_chunks(
         ownership_mismatch=summary["ownership_mismatch"],
         quarantined_no_file_name=summary["quarantined_no_file_name"],
         quarantined_latest_missing=summary["quarantined_latest_missing"],
+        kept_reactivated=summary["kept_reactivated"],
     )
     if summary["skipped_non_objectid"]:
         # לא מוחקים אותם, אבל גם לא בולעים: מישהו צריך להסתכל.

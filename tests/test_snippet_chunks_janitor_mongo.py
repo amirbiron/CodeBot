@@ -222,3 +222,17 @@ def test_the_janitor_keeps_the_version_the_worker_and_the_search_would_pick(flex
 
     assert report["ok"] is True, report
     assert {d["snippetId"] for d in db.snippet_chunks.find({}, {"snippetId": 1})} == expected
+
+
+def test_a_run_past_its_deadline_fails_as_a_database_failure_and_deletes_nothing(flex_db):
+    """הדדליין מחווט לפעולות האמיתיות של pymongo: ריצה שהדדליין שלה עבר נכשלת ב-``PyMongoError``
+    (``ExecutionTimeout`` או ``ServerSelectionTimeoutError``, לפי היכן נגמר הזמן) — כלומר ``ok=False``
+    עם הסיבה של השלב — ואינה מוחקת כלום. בלי הדדליין היא הייתה פשוט מסתיימת בהצלחה."""
+    db, _sent = flex_db
+    seeded = _seed(db)
+
+    report = janitor.cleanup_orphan_snippet_chunks(timeout_seconds=1e-6)
+
+    assert report["ok"] is False, report
+    assert report["reason"] == "group_failed", report
+    assert db.snippet_chunks.count_documents({}) == seeded["chunks_before"]

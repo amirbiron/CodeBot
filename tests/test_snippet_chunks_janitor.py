@@ -120,7 +120,8 @@ class _Files:
 
     def find(self, query, projection=None):
         wanted = set(query["_id"]["$in"])
-        return [dict(d) for d in self.docs if d["_id"] in wanted]
+        rest = {k: v for k, v in query.items() if k != "_id"}
+        return [dict(d) for d in self.docs if d["_id"] in wanted and self._matches(d, rest)]
 
     def aggregate(self, pipeline, **kwargs):
         self.pipelines.append(pipeline)
@@ -670,6 +671,257 @@ def test_a_bug_in_the_delete_path_is_raised_not_counted_as_a_database_failure(mo
     )
     with pytest.raises(RuntimeError, match="a bug"):
         janitor.cleanup_orphan_snippet_chunks()
+
+
+# --- בדיקה חוזרת לפני המחיקה, וספירה כשהמחיקה נכשלה באמצע -----------------
+
+
+class _FilesRestoredDuringTheRun(_Files):
+    """``b.py`` (``TRASHED``) משוחזר מהסל אחרי שהג'וב כבר סיווג אותו — כאן, מיד אחרי שלב 3."""
+
+    def aggregate(self, pipeline, **kwargs):
+        rows = super().aggregate(pipeline, **kwargs)
+        for doc in self.docs:
+            if doc["_id"] == TRASHED:
+                doc["is_active"] = True
+        return rows
+
+
+def test_a_file_restored_after_the_scan_keeps_its_chunks(monkeypatch):
+    """הסיווג נעשה על תמונה מתחילת הריצה. קובץ שהיה בסל ושוחזר מאז מסומן לאינדוקס מחדש, וה-worker
+    כותב לו צ'אנקים — ובלי הבדיקה החוזרת המחיקה הייתה מוחקת אותם, והקובץ היה נשאר בלי צ'אנקים
+    עד השמירה הבאה. גרסה שהוחלפה (``OLD_VERSION``, פעילה) עדיין נמחקת: היא אינה "חוזרת"."""
+    chunks, _files = _build(
+        monkeypatch,
+        [{"userId": 7, "snippetId": LIVE}] * 3 + [{"userId": 7, "snippetId": OLD_VERSION}] * 2
+        + [{"userId": 7, "snippetId": TRASHED}] * 4 + [{"userId": 7, "snippetId": GONE}] * 5,
+        [
+            {"_id": LIVE, "user_id": 7, "file_name": "a.py", "is_active": True, "version": 2},
+            {"_id": OLD_VERSION, "user_id": 7, "file_name": "a.py", "is_active": True, "version": 1},
+            {"_id": TRASHED, "user_id": 7, "file_name": "b.py", "is_active": False, "version": 1},
+        ],
+        files_cls=_FilesRestoredDuringTheRun,
+    )
+
+    report = janitor.cleanup_orphan_snippet_chunks()
+
+    assert report["ok"] is True
+    assert report["kept_reactivated"] == 1
+    assert report["deleted_chunks"] == 2 + 5
+    assert sorted(str(d["snippetId"]) for d in chunks.docs) == sorted([str(LIVE)] * 3 + [str(TRASHED)] * 4)
+
+
+class _FilesFirstRecheckFails(_Files):
+    """הבדיקה החוזרת הראשונה נכשלת בכשל מסד; הבאות עוברות."""
+
+    def __init__(self, docs):
+        super().__init__(docs)
+        self.rechecks = 0
+
+    def find(self, query, projection=None):
+        if "is_active" in query:
+            self.rechecks += 1
+            if self.rechecks == 1:
+                raise OperationFailure("simulated re-check failure")
+        return super().find(query, projection)
+
+
+def test_a_failed_recheck_deletes_nothing_from_that_batch_and_the_next_batch_still_runs(monkeypatch):
+    """בלי תשובה לשאלה "האם שוחזר?" לא מוחקים — לא מניחים "לא". ואצווה כזו לא עוצרת את הבאה:
+    מנות של מזהה אחד, הבדיקה של הראשונה נכשלת, והשנייה נמחקת."""
+    gone_a, gone_b = ObjectId(), ObjectId()
+    chunks, _files = _build(
+        monkeypatch,
+        [{"userId": 7, "snippetId": gone_a}] * 2 + [{"userId": 7, "snippetId": gone_b}] * 3
+        + [{"userId": 7, "snippetId": LIVE}],
+        [{"_id": LIVE, "user_id": 7, "file_name": "a.py", "is_active": True, "version": 1}],
+        files_cls=_FilesFirstRecheckFails,
+    )
+
+    report = janitor.cleanup_orphan_snippet_chunks(batch_size=1)
+
+    assert report["ok"] is False and report["reason"] == "delete_failed"
+    assert report["delete_failed_batches"] == 1
+    remaining = [d["snippetId"] for d in chunks.docs]
+    assert remaining.count(LIVE) == 1
+    # בדיוק אחד משני היתומים נשאר — זה שהבדיקה שלו נכשלה — והשני נמחק במלואו.
+    assert sorted((remaining.count(gone_a), remaining.count(gone_b))) in ([0, 2], [0, 3])
+    assert report["deleted_chunks"] in (2, 3) and report["deleted_chunks"] + len(remaining) - 1 == 5
+
+
+class _ChunksDeleteRaisesAfterDeletingTheFirstId(_Chunks):
+    """המחיקה מספיקה למחוק את המזהה הראשון באצווה, ואז זורקת."""
+
+    def delete_many(self, query):
+        first = query["snippetId"]["$in"][0]
+        super().delete_many({"userId": query["userId"], "snippetId": {"$in": [first]}})
+        raise OperationFailure("simulated failure after a partial delete")
+
+
+def test_a_delete_that_fails_midway_is_still_counted_by_what_is_gone(monkeypatch):
+    """המחיקה זרקה אחרי שמחקה חלק. בלי הספירה החוזרת במסלול הכשל, ``deleted_chunks`` היה 0 והחלק
+    שנמחק היה נעלם מהסיכום."""
+    gone_a, gone_b = ObjectId(), ObjectId()
+    chunks, _files = _build(
+        monkeypatch,
+        [{"userId": 7, "snippetId": gone_a}] * 2 + [{"userId": 7, "snippetId": gone_b}] * 3
+        + [{"userId": 7, "snippetId": LIVE}],
+        [{"_id": LIVE, "user_id": 7, "file_name": "a.py", "is_active": True, "version": 1}],
+        chunks_cls=_ChunksDeleteRaisesAfterDeletingTheFirstId,
+    )
+
+    report = janitor.cleanup_orphan_snippet_chunks()
+
+    assert report["ok"] is False and report["reason"] == "delete_failed"
+    assert report["deleted_chunks"] == 2
+    assert report["undeleted_chunks"] == 3
+    assert report["delete_failed_batches"] == 1
+
+
+class _ChunksDeleteRaisesAfterDeletingEverything(_Chunks):
+    def delete_many(self, query):
+        super().delete_many(query)
+        raise OperationFailure("simulated failure after the delete took effect")
+
+
+def test_a_delete_that_raises_but_took_effect_counts_as_done(monkeypatch):
+    """המצב קובע ולא הדיווח (K11): המחיקה זרקה, אבל הספירה מראה שהאצווה ריקה — היא הושלמה."""
+    chunks, _files = _build(
+        monkeypatch,
+        [{"userId": 7, "snippetId": GONE}] * 5 + [{"userId": 7, "snippetId": LIVE}],
+        [{"_id": LIVE, "user_id": 7, "file_name": "a.py", "is_active": True, "version": 1}],
+        chunks_cls=_ChunksDeleteRaisesAfterDeletingEverything,
+    )
+
+    report = janitor.cleanup_orphan_snippet_chunks()
+
+    assert report["ok"] is True
+    assert report["deleted_chunks"] == 5
+    assert report["delete_failed_batches"] == 0
+
+
+class _ChunksRecountFails(_Chunks):
+    """הספירה **שאחרי** המחיקה נכשלת; זו שלפניה עוברת."""
+
+    def __init__(self, docs):
+        super().__init__(docs)
+        self.counts = 0
+
+    def count_documents(self, query):
+        self.counts += 1
+        if self.counts % 2 == 0:
+            raise OperationFailure("simulated recount failure")
+        return super().count_documents(query)
+
+
+def test_a_batch_whose_recount_failed_is_reported_as_uncounted(monkeypatch):
+    """אי אפשר לדעת כמה נמחק — לא מנחשים: האצווה נכשלת ונספרת ב-``uncounted_batches``."""
+    chunks, _files = _build(
+        monkeypatch,
+        [{"userId": 7, "snippetId": GONE}] * 5 + [{"userId": 7, "snippetId": LIVE}],
+        [{"_id": LIVE, "user_id": 7, "file_name": "a.py", "is_active": True, "version": 1}],
+        chunks_cls=_ChunksRecountFails,
+    )
+
+    report = janitor.cleanup_orphan_snippet_chunks()
+
+    assert report["ok"] is False and report["reason"] == "delete_failed"
+    assert report["uncounted_batches"] == 1 and report["delete_failed_batches"] == 1
+    assert report["deleted_chunks"] == 0
+
+
+# --- מסד no-op ודדליין ----------------------------------------------------
+
+
+def test_the_noop_database_is_reported_as_no_db(monkeypatch):
+    """``services.db_provider.get_db`` מחזיר ``_NoOpDB`` כשהחיבור נכשל בעלייה. זו תקלת מסד, לא באג:
+    ``reason: no_db``, ולא ``AttributeError`` על ``with_options`` של האוסף המדומה."""
+    from services.db_provider import _NoOpDB
+
+    monkeypatch.setattr(janitor, "_get_raw_db", lambda: _NoOpDB())
+
+    report = janitor.cleanup_orphan_snippet_chunks()
+
+    assert report["ok"] is False and report["reason"] == "no_db"
+
+
+class _Deadline:
+    def __init__(self):
+        self.seconds = []
+        self.active = False
+
+    def __call__(self, seconds):
+        self.seconds.append(seconds)
+        return self
+
+    def __enter__(self):
+        self.active = True
+
+    def __exit__(self, *exc):
+        self.active = False
+        return False
+
+
+def test_every_database_call_runs_inside_one_deadline(monkeypatch):
+    """בלי דדליין, שאילתה שהשרת קיבל ולא סיים תולה את החוט לנצח, וההרצה נשארת ב-``RUNNING`` —
+    ו-``JobTracker`` דוחה כל הרצה הבאה של הג'וב. כל קריאה למסד חייבת לרוץ בתוך ה-``pymongo.timeout``
+    של הריצה, בערך של ``RUN_TIMEOUT_SECONDS`` או של ``timeout_seconds``."""
+    deadline = _Deadline()
+    monkeypatch.setattr(janitor, "_db_timeout", deadline)
+    calls_outside = []
+
+    class _GuardedChunks(_Chunks):
+        def aggregate(self, pipeline):
+            calls_outside.append(not deadline.active)
+            return super().aggregate(pipeline)
+
+        def count_documents(self, query):
+            calls_outside.append(not deadline.active)
+            return super().count_documents(query)
+
+        def delete_many(self, query):
+            calls_outside.append(not deadline.active)
+            return super().delete_many(query)
+
+    class _GuardedFiles(_Files):
+        def aggregate(self, pipeline, **kwargs):
+            calls_outside.append(not deadline.active)
+            return super().aggregate(pipeline, **kwargs)
+
+        def find(self, query, projection=None):
+            calls_outside.append(not deadline.active)
+            return super().find(query, projection)
+
+    _build(
+        monkeypatch,
+        [{"userId": 7, "snippetId": GONE}] * 2 + [{"userId": 7, "snippetId": LIVE}],
+        [{"_id": LIVE, "user_id": 7, "file_name": "a.py", "is_active": True, "version": 1}],
+        chunks_cls=_GuardedChunks,
+        files_cls=_GuardedFiles,
+    )
+
+    assert janitor.cleanup_orphan_snippet_chunks()["ok"] is True
+    assert janitor.cleanup_orphan_snippet_chunks(timeout_seconds=12)["ok"] is True
+
+    assert deadline.seconds == [janitor.RUN_TIMEOUT_SECONDS, 12]
+    assert calls_outside and not any(calls_outside), calls_outside
+
+
+# --- שורת הסיכום ---------------------------------------------------------
+
+
+def test_the_summary_line_carries_what_was_deleted_and_every_nonzero_diagnostic():
+    ok = {"ok": True, "deleted_chunks": 4, "orphan_snippets": 2, "chunk_groups": 9,
+          "quarantined_latest_missing": 0, "delete_failed_batches": 0}
+    assert janitor.describe_summary(ok) == "Deleted 4 chunks from 2 orphan snippets (9 groups scanned)"
+
+    failed = {"ok": False, "reason": "delete_failed", "deleted_chunks": 7, "orphan_snippets": 3,
+              "chunk_groups": 10, "delete_failed_batches": 1, "undeleted_chunks": 2,
+              "uncounted_batches": 0, "kept_reactivated": 1}
+    assert janitor.describe_summary(failed) == (
+        "Deleted 7 chunks from 3 orphan snippets (10 groups scanned); "
+        "kept_reactivated=1, delete_failed_batches=1, undeleted_chunks=2, reason=delete_failed"
+    )
 
 
 # --- כשל בשלבי הקיבוץ והשליפה --------------------------------------------

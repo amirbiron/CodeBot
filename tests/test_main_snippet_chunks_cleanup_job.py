@@ -99,8 +99,11 @@ def test_a_partial_deletion_is_logged_to_the_run_before_it_is_marked_failed(clea
     assert tracker.failed and "delete_failed" in tracker.failed
     [entry] = tracker.logs
     assert entry["level"] == "warning"
-    assert "Deleted 7 chunks from 3 orphan snippets (10 groups scanned)" == entry["message"]
-    assert entry["details"]["delete_failed_batches"] == 1
+    # שדות האבחון בתוך ההודעה — היא מה שמסך הג'ובים וה-API של ההרצה מציגים.
+    assert entry["message"] == (
+        "Deleted 7 chunks from 3 orphan snippets (10 groups scanned); "
+        "delete_failed_batches=1, reason=delete_failed"
+    )
 
 
 def test_a_successful_run_logs_the_same_line_at_info(cleanup_job, monkeypatch):

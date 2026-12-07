@@ -6770,22 +6770,20 @@ async def setup_bot_data(application: Application) -> None:  # noqa: D401
                             return
                         from services.snippet_chunks_janitor import (
                             cleanup_orphan_snippet_chunks,
+                            describe_summary,
                         )
 
                         summary = await asyncio.to_thread(cleanup_orphan_snippet_chunks)
                         # הסיכום נרשם להרצה **לפני** הבדיקה של ``ok``: ריצה שנכשלה
                         # באמצע המחיקה (``reason: delete_failed``) כבר מחקה חלק, ובלי
                         # השורה הזו המספרים היו הולכים לאיבוד. ``fail_run`` שומר את
-                        # ההרצה עם הלוגים שלה (``services/job_tracker.py``).
+                        # ההרצה עם הלוגים שלה (``services/job_tracker.py``). שדות האבחון
+                        # בתוך ההודעה (``describe_summary``), כי ההודעה היא מה שמסך
+                        # הג'ובים וה-API של ההרצה מציגים.
                         tracker.add_log(
                             run.run_id,
                             "info" if summary.get("ok") else "warning",
-                            "Deleted {} chunks from {} orphan snippets ({} groups scanned)".format(
-                                summary.get("deleted_chunks", 0),
-                                summary.get("orphan_snippets", 0),
-                                summary.get("chunk_groups", 0),
-                            ),
-                            details=dict(summary),
+                            describe_summary(summary),
                         )
                         # ``cleanup_orphan_snippet_chunks`` מדווחת כשל מסד בערך
                         # ההחזרה (``ok``/``reason``) ולא בחריגה — ערוצי הכשל
