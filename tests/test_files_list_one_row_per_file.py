@@ -64,15 +64,15 @@ def wa(wired_mongo, monkeypatch):
 
 
 @pytest.fixture
-def flex_budget(wa, monkeypatch):
+def flex_budget(wa, monkeypatch, tmp_path_factory):
     """תקרת מיון קטנה ו-``allowDiskUse`` כבוי — כמו ב-Atlas Flex.
 
-    ``setParameter`` חל על כל השרת, ולכן הערך הקודם נשמר ומוחזר בסיום, גם כשהבדיקה נכשלה.
+    התקרה היא פרמטר של כל השרת, ולכן היא משתנה רק דרך ``tests/_mongo_sort_budget.lowered_sort_budget`` —
+    נעילה משותפת לכל ה-workers של xdist, והערך הקודם חוזר בסיום גם כשהבדיקה נכשלה.
     """
     import pymongo.collection
 
-    admin = wa.get_db().client.admin
-    previous = admin.command({"setParameter": 1, "internalQueryMaxBlockingSortMemoryUsageBytes": SORT_BUDGET_BYTES})["was"]
+    from _mongo_sort_budget import lowered_sort_budget
 
     original_aggregate = pymongo.collection.Collection.aggregate
 
@@ -81,10 +81,8 @@ def flex_budget(wa, monkeypatch):
         return original_aggregate(self, pipeline, *args, **kwargs)
 
     monkeypatch.setattr(pymongo.collection.Collection, "aggregate", _aggregate_without_disk)
-    try:
+    with lowered_sort_budget(wa.get_db().client.admin, SORT_BUDGET_BYTES, tmp_path_factory.getbasetemp().parent):
         yield wa
-    finally:
-        admin.command({"setParameter": 1, "internalQueryMaxBlockingSortMemoryUsageBytes": previous})
 
 
 def _seed(wa, file_name, versions=3, *, favorite=(), marked_at=None, tags=(), body_bytes=0, user_id=USER_ID):

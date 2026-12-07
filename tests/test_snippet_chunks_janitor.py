@@ -139,10 +139,13 @@ class _Files:
                 raise AssertionError(f"stage the stub does not support: {name} in {pipeline}")
         return rows
 
-    @staticmethod
-    def _matches(row, match):
+    @classmethod
+    def _matches(cls, row, match):
         for field, cond in match.items():
-            if isinstance(cond, dict):
+            if field == "$or":
+                if not any(cls._matches(row, branch) for branch in cond):
+                    return False
+            elif isinstance(cond, dict):
                 assert set(cond) == {"$in"}, cond
                 if row.get(field) not in cond["$in"]:
                     return False
@@ -323,8 +326,14 @@ def test_latest_version_pipeline_is_match_project_top_with_no_blocking_sort(worl
         assert _stages(pipeline) == ["$match", "$project", "$group"], pipeline
         match, project, group = (next(iter(s.values())) for s in pipeline)
 
-        assert match["is_active"] is True
-        assert not isinstance(match["user_id"], dict), "one user per query, as an equality"
+        # ``$or`` בשורש, ענף לכל משתמש: ``user_id`` ו-``is_active`` בשוויון — התחילית של
+        # ``idx_snippets_latest_version`` בכל ענף — ו-``$in`` על השמות של המשתמש הזה בלבד.
+        assert set(match) == {"$or"}, match
+        for branch in match["$or"]:
+            assert set(branch) == {"user_id", "is_active", "file_name"}, branch
+            assert not isinstance(branch["user_id"], dict), "user_id is an equality in every branch"
+            assert branch["is_active"] is True
+            assert set(branch["file_name"]) == {"$in"}
 
         # הכללה של שדות המפתח ושדות המיון בלבד — גוף הקוד אינו מגיע לקיבוץ.
         assert project == {"user_id": 1, "file_name": 1, "version": 1, "updated_at": 1}, project
@@ -338,9 +347,9 @@ def test_latest_version_pipeline_is_match_project_top_with_no_blocking_sort(worl
         assert top["sortBy"] == SEMANTIC_LATEST_VERSION_SORT_BY
 
 
-def test_each_user_is_asked_separately_and_a_shared_file_name_does_not_mix(monkeypatch):
-    """``user_id`` בשוויון — שאילתה לכל משתמש. ל-7 ול-9 יש ``a.py``, ולגרסה של 9 מספר גבוה
-    יותר; הגרסה החיה של 7 נשארת, והישנה שלו נמחקת."""
+def test_each_user_gets_its_own_branch_and_a_shared_file_name_does_not_mix(monkeypatch):
+    """ענף לכל משתמש, באותה שאילתה. ל-7 ול-9 יש ``a.py``, ולגרסה של 9 מספר גבוה יותר; הגרסה
+    החיה של 7 נשארת, והישנה שלו נמחקת."""
     mine_new, mine_old, theirs = ObjectId(), ObjectId(), ObjectId()
     chunks, files = _build(
         monkeypatch,
@@ -356,8 +365,41 @@ def test_each_user_is_asked_separately_and_a_shared_file_name_does_not_mix(monke
     report = janitor.cleanup_orphan_snippet_chunks()
 
     assert report["ok"] is True
-    assert sorted(p[0]["$match"]["user_id"] for p in files.pipelines) == [7, 9]
+    [pipeline] = files.pipelines
+    branches = pipeline[0]["$match"]["$or"]
+    assert sorted((b["user_id"], tuple(b["file_name"]["$in"])) for b in branches) == [(7, ("a.py",)), (9, ("a.py",))]
     assert {d["snippetId"] for d in chunks.docs} == {mine_new, theirs}
+
+
+def test_the_number_of_queries_follows_the_pairs_not_the_users(monkeypatch):
+    """מנה של ``batch_size`` **זוגות**: שלושה משתמשים, חמישה קבצים, מנות של שניים — שלוש שאילתות,
+    ולא שאילתה לכל משתמש. משתמש שהשמות שלו נחצים בין מנות מופיע בשתיהן, כל פעם עם השמות שלו בלבד,
+    והתוצאה זהה לריצה במנה אחת."""
+    files_docs, chunk_docs, live = [], [], set()
+    for user, names in ((7, ("a.py", "b.py", "c.py")), (8, ("a.py",)), (9, ("z.py",))):
+        for name in names:
+            new, old = ObjectId(), ObjectId()
+            files_docs += [
+                {"_id": new, "user_id": user, "file_name": name, "is_active": True, "version": 2},
+                {"_id": old, "user_id": user, "file_name": name, "is_active": True, "version": 1},
+            ]
+            chunk_docs += [{"userId": user, "snippetId": new}, {"userId": user, "snippetId": old}]
+            live.add(new)
+    chunks, files = _build(monkeypatch, chunk_docs, files_docs)
+
+    report = janitor.cleanup_orphan_snippet_chunks(batch_size=2)
+
+    assert report["ok"] is True
+    assert len(files.pipelines) == 3  # ceil(5 / 2)
+    owner = {(d["user_id"], d["file_name"]) for d in files_docs}
+    for pipeline in files.pipelines:
+        names_in_batch = 0
+        for branch in pipeline[0]["$match"]["$or"]:
+            for name in branch["file_name"]["$in"]:
+                assert (branch["user_id"], name) in owner, "a name was sent under the wrong user"
+                names_in_batch += 1
+        assert names_in_batch <= 2
+    assert {d["snippetId"] for d in chunks.docs} == live
 
 
 def test_a_version_tie_is_broken_by_updated_at_and_then_by_id(monkeypatch):
@@ -628,6 +670,63 @@ def test_a_bug_in_the_delete_path_is_raised_not_counted_as_a_database_failure(mo
     )
     with pytest.raises(RuntimeError, match="a bug"):
         janitor.cleanup_orphan_snippet_chunks()
+
+
+# --- כשל בשלבי הקיבוץ והשליפה --------------------------------------------
+
+
+class _ChunksGroupFails(_Chunks):
+    def __init__(self, docs, exc):
+        super().__init__(docs)
+        self.exc = exc
+
+    def aggregate(self, pipeline):
+        raise self.exc
+
+
+class _FilesLookupFails(_Files):
+    def __init__(self, docs, exc):
+        super().__init__(docs)
+        self.exc = exc
+
+    def find(self, query, projection=None):
+        raise self.exc
+
+
+def test_a_database_failure_while_grouping_the_chunks_stops_before_deleting(monkeypatch):
+    chunks = _ChunksGroupFails([{"userId": 7, "snippetId": GONE}], OperationFailure("simulated group failure"))
+    monkeypatch.setattr(janitor, "_get_raw_db", lambda: _DB(chunks, _Files([])))
+
+    report = janitor.cleanup_orphan_snippet_chunks()
+
+    assert report["ok"] is False and report["reason"] == "group_failed"
+    assert chunks.deleted_filters == []
+
+
+def test_a_database_failure_while_looking_up_the_snippets_stops_before_deleting(monkeypatch):
+    chunks = _Chunks([{"userId": 7, "snippetId": GONE}])
+    files = _FilesLookupFails([], OperationFailure("simulated lookup failure"))
+    monkeypatch.setattr(janitor, "_get_raw_db", lambda: _DB(chunks, files))
+
+    report = janitor.cleanup_orphan_snippet_chunks()
+
+    assert report["ok"] is False and report["reason"] == "lookup_failed"
+    assert chunks.deleted_filters == []
+
+
+def test_a_bug_while_grouping_or_looking_up_is_raised_not_labelled_a_database_failure(monkeypatch):
+    """R10: ``group_failed`` ו-``lookup_failed`` הוצהרו לכשל מסד. באג עולה, עם traceback."""
+    chunks = _ChunksGroupFails([{"userId": 7, "snippetId": GONE}], KeyError("a bug while grouping"))
+    monkeypatch.setattr(janitor, "_get_raw_db", lambda: _DB(chunks, _Files([])))
+    with pytest.raises(KeyError):
+        janitor.cleanup_orphan_snippet_chunks()
+
+    chunks = _Chunks([{"userId": 7, "snippetId": GONE}])
+    files = _FilesLookupFails([], KeyError("a bug while looking up"))
+    monkeypatch.setattr(janitor, "_get_raw_db", lambda: _DB(chunks, files))
+    with pytest.raises(KeyError):
+        janitor.cleanup_orphan_snippet_chunks()
+    assert chunks.deleted_filters == []
 
 
 # --- כשל בשלב הגרסה האחרונה -----------------------------------------------

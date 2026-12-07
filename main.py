@@ -6773,6 +6773,20 @@ async def setup_bot_data(application: Application) -> None:  # noqa: D401
                         )
 
                         summary = await asyncio.to_thread(cleanup_orphan_snippet_chunks)
+                        # הסיכום נרשם להרצה **לפני** הבדיקה של ``ok``: ריצה שנכשלה
+                        # באמצע המחיקה (``reason: delete_failed``) כבר מחקה חלק, ובלי
+                        # השורה הזו המספרים היו הולכים לאיבוד. ``fail_run`` שומר את
+                        # ההרצה עם הלוגים שלה (``services/job_tracker.py``).
+                        tracker.add_log(
+                            run.run_id,
+                            "info" if summary.get("ok") else "warning",
+                            "Deleted {} chunks from {} orphan snippets ({} groups scanned)".format(
+                                summary.get("deleted_chunks", 0),
+                                summary.get("orphan_snippets", 0),
+                                summary.get("chunk_groups", 0),
+                            ),
+                            details=dict(summary),
+                        )
                         # ``cleanup_orphan_snippet_chunks`` מדווחת כשל מסד בערך
                         # ההחזרה (``ok``/``reason``) ולא בחריגה — ערוצי הכשל
                         # ב-docstring שלה. בלי הבדיקה הזו כל ריצה הייתה נרשמת
@@ -6781,15 +6795,6 @@ async def setup_bot_data(application: Application) -> None:  # noqa: D401
                             raise RuntimeError(
                                 f"snippet_chunks cleanup did not complete: {summary.get('reason') or 'unknown'}"
                             )
-                        tracker.add_log(
-                            run.run_id,
-                            "info",
-                            "Deleted {} chunks from {} orphan snippets ({} groups scanned)".format(
-                                summary.get("deleted_chunks", 0),
-                                summary.get("orphan_snippets", 0),
-                                summary.get("chunk_groups", 0),
-                            ),
-                        )
                 except JobAlreadyRunningError:
                     try:
                         tracker.record_skipped(

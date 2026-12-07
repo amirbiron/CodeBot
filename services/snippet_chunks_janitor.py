@@ -110,14 +110,18 @@ def _is_object_id(value: Any) -> bool:
     return isinstance(value, ObjectId)
 
 
-def _latest_version_pipeline(user_id: Any, file_names: List[str]) -> List[Dict[str, Any]]:
-    """הצינור שבוחר, לכל קובץ של **משתמש אחד**, את המזהה של הגרסה הפעילה האחרונה.
+def _latest_version_pipeline(names_by_user: Dict[Any, List[str]]) -> List[Dict[str, Any]]:
+    """הצינור שבוחר, לכל ``(user_id, file_name)`` ב-``names_by_user``, את המזהה של הגרסה הפעילה האחרונה.
 
     השלבים, וסדרם אינו קוסמטי:
 
-    1. ``$match`` — שוויון על ``user_id`` ועל ``is_active``, ו-``$in`` על השמות. זו
-       התחילית של ``idx_snippets_latest_version`` (``user_id, is_active, file_name,
-       version↓``), ולכן הקריאה היא ``IXSCAN`` ולא סריקת אוסף.
+    1. ``$match`` — ``$or`` **בשורש**, ענף לכל משתמש: שוויון על ``user_id`` ועל
+       ``is_active``, ו-``$in`` על השמות של המשתמש הזה בלבד. כל ענף הוא התחילית של
+       ``idx_snippets_latest_version`` (``user_id, is_active, file_name, version↓``),
+       והמתכנן מריץ סריקת אינדקס לכל ענף ומאחד אותן (``OR`` של ``IXSCAN``) — בלי
+       סריקת אוסף, ובלי המכפלה של ``$in`` על משתמשים × ``$in`` על שמות, שהייתה קוראת
+       גם קבצים של משתמש אחר באותו שם. ``is_active`` בתוך כל ענף ולא מעל ה-``$or``,
+       כדי שה-``$or`` יישאר בשורש.
     2. ``$project`` **צמוד ל-** ``$match``, היטלת הכללה: רק שם הקובץ, המשתמש ושדות
        המיון ממשיכים (ו-``_id``, שנכלל תמיד). גוף הקוד אינו נכנס לקיבוץ
        (``amir-bug-patterns`` ``BY-STACK/mongodb.md`` דפוס 5).
@@ -147,11 +151,10 @@ def _latest_version_pipeline(user_id: Any, file_names: List[str]) -> List[Dict[s
     keep: Dict[str, int] = {"user_id": 1, "file_name": 1}
     keep.update({field: 1 for field in SEMANTIC_LATEST_VERSION_SORT_BY if field != "_id"})
     return [
-        {"$match": {
-            "user_id": user_id,
-            "is_active": True,
-            "file_name": {"$in": list(file_names)},
-        }},
+        {"$match": {"$or": [
+            {"user_id": user_id, "is_active": True, "file_name": {"$in": list(names)}}
+            for user_id, names in names_by_user.items()
+        ]}},
         {"$project": keep},
         {"$group": {
             "_id": {"user_id": "$user_id", "file_name": "$file_name"},
@@ -170,10 +173,10 @@ def _latest_versions(
 ) -> Dict[Tuple[Any, str], Any]:
     """``(user_id, file_name)`` ← המזהה של הגרסה הפעילה האחרונה, לכל זוג ב-``wanted``.
 
-    **שאילתה לכל משתמש, ולא לכל קובץ:** השמות של כל משתמש נשלחים במנות של
-    ``batch_size``, ולכן מספר השאילתות הוא סכום המנות של המשתמשים שיש להם צ'אנקים.
-    פיצול לפי משתמש הוא מה שהופך את ``user_id`` לשוויון בצינור
-    (:func:`_latest_version_pipeline`).
+    **מנה של זוגות, ולא של משתמש:** הזוגות נשלחים במנות של ``batch_size``, ובתוך מנה הם
+    מקובצים לענף לכל משתמש (:func:`_latest_version_pipeline`). כך מספר השאילתות הוא
+    ``ceil(זוגות / batch_size)`` — לא גדל עם מספר המשתמשים — ו-``user_id`` נשאר
+    שוויון בכל ענף.
 
     ערוץ הכשל: ``PyMongoError`` עולה, גם באמצע איטרציה על התוצאות — הקורא עוצר
     ולא ממשיך עם מפה חלקית. זוג שהשאילתה לא החזירה פשוט אינו במפה, והקורא
@@ -183,12 +186,16 @@ def _latest_versions(
     for user_id, file_name in wanted:
         names_by_user.setdefault(user_id, set()).add(file_name)
 
+    pairs = [(user_id, name) for user_id, names in names_by_user.items() for name in sorted(names)]
+
     latest: Dict[Tuple[Any, str], Any] = {}
-    for user_id, names in names_by_user.items():
-        for batch in _batched(sorted(names), batch_size):
-            for row in files.aggregate(_latest_version_pipeline(user_id, batch)):
-                key = (row or {}).get("_id") or {}
-                latest[(key.get("user_id"), str(key.get("file_name")))] = row.get("latest")
+    for batch in _batched(pairs, batch_size):
+        batch_by_user: Dict[Any, List[str]] = {}
+        for user_id, name in batch:
+            batch_by_user.setdefault(user_id, []).append(name)
+        for row in files.aggregate(_latest_version_pipeline(batch_by_user)):
+            key = (row or {}).get("_id") or {}
+            latest[(key.get("user_id"), str(key.get("file_name")))] = row.get("latest")
     return latest
 
 
@@ -208,9 +215,9 @@ def cleanup_orphan_snippet_chunks(
         הושלמה. ``ok=False`` פירושו שהריצה נעצרה מוקדם או שהמחיקה לא הושלמה, עם
         הסיבה ב-``reason`` — ולא שאין מה לנקות.
 
-    ערוצי הכשל: כשל של המסד (``PyMongoError``) בשלב הגרסה האחרונה ובמחיקה, וכל
-    כשל בשלבי הקיבוץ והשליפה, מדווחים ב-``ok=False``. חריגה אחרת בשלבים האלה היא
-    באג, והיא עולה.
+    ערוצי הכשל: כשל של המסד (``PyMongoError``) בכל אחד מהשלבים מדווח ב-``ok=False``,
+    עם ``reason`` של השלב. חריגה אחרת היא באג, והיא עולה (``RECURRING-PATTERNS.md``
+    R10) — ``main.py`` רושם אותה עם traceback.
     """
     summary: Dict[str, Any] = {
         "ok": False,
@@ -255,7 +262,7 @@ def cleanup_orphan_snippet_chunks(
             groups = list(chunks.aggregate(group_pipeline, allowDiskUse=True))
         except TypeError:
             groups = list(chunks.aggregate(group_pipeline))
-    except Exception as exc:
+    except PyMongoError as exc:
         logger.warning("snippet_chunks janitor: group failed: %s", exc)
         emit_event("snippet_chunks_cleanup_error", severity="warn", stage="group", error=str(exc))
         summary["reason"] = "group_failed"
@@ -291,7 +298,7 @@ def cleanup_orphan_snippet_chunks(
             for doc in cursor:
                 if isinstance(doc, dict) and doc.get("_id") is not None:
                     existing[doc["_id"]] = doc
-    except Exception as exc:
+    except PyMongoError as exc:
         logger.warning("snippet_chunks janitor: lookup failed: %s", exc)
         emit_event("snippet_chunks_cleanup_error", severity="warn", stage="lookup", error=str(exc))
         summary["reason"] = "lookup_failed"

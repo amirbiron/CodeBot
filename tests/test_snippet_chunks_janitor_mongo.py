@@ -36,6 +36,7 @@ from bson import ObjectId  # noqa: E402
 from bson.codec_options import CodecOptions, DatetimeConversion  # noqa: E402
 
 # ``tests`` אינו חבילה — ראה את ה-docstring של ``tests/conftest.py``.
+from _mongo_sort_budget import lowered_sort_budget  # noqa: E402
 from _note_threads_harness import mongo_reachable, temp_database  # noqa: E402
 
 import services.snippet_chunks_janitor as janitor  # noqa: E402
@@ -61,11 +62,12 @@ def _mongo_server():
 
 
 @pytest.fixture
-def flex_db(monkeypatch):
+def flex_db(monkeypatch, tmp_path_factory):
     """מסד זמני עם האינדקסים של הייצור, תקרת מיון קטנה ו-``allowDiskUse`` כבוי — כמו ב-Atlas Flex.
 
-    כל ``aggregate`` נרשם עם שם האוסף, כך שה-explain רץ על **הצינור שהג'וב שלח**. ``setParameter``
-    חל על כל השרת, ולכן הערך הקודם נשמר ומוחזר בסיום, גם כשהבדיקה נכשלה.
+    כל ``aggregate`` נרשם עם שם האוסף, כך שה-explain רץ על **הצינור שהג'וב שלח**. התקרה היא פרמטר של
+    כל השרת, ולכן היא משתנה רק דרך ``tests/_mongo_sort_budget.lowered_sort_budget`` — נעילה משותפת
+    לכל ה-workers, והערך הקודם חוזר בסיום גם כשהבדיקה נכשלה.
     """
     import pymongo.collection
 
@@ -88,14 +90,8 @@ def flex_db(monkeypatch):
         monkeypatch.setattr(pymongo.collection.Collection, "aggregate", _aggregate_without_disk)
         monkeypatch.setattr(janitor, "_get_raw_db", lambda: db)
 
-        admin = db.client.admin
-        previous = admin.command(
-            {"setParameter": 1, "internalQueryMaxBlockingSortMemoryUsageBytes": SORT_BUDGET_BYTES}
-        )["was"]
-        try:
+        with lowered_sort_budget(db.client.admin, SORT_BUDGET_BYTES, tmp_path_factory.getbasetemp().parent):
             yield db, sent
-        finally:
-            admin.command({"setParameter": 1, "internalQueryMaxBlockingSortMemoryUsageBytes": previous})
 
 
 def _seed(db) -> dict[str, Any]:
@@ -161,7 +157,7 @@ def _values_of(node: Any, key: str) -> list:
 
 def test_the_latest_version_scan_reads_by_the_index_and_sorts_nothing(flex_db):
     """על **הצינורות שהג'וב שלח** ל-``code_snippets``: התוכנית שנבחרה קוראת לפי
-    ``idx_snippets_latest_version`` ולא סורקת את האוסף, **ואף תוכנית מועמדת אינה ממיינת** — כי
+    ``idx_snippets_latest_version`` בכל ענף של ה-``$or`` ולא סורקת את האוסף, **ואף תוכנית מועמדת אינה ממיינת** — כי
     הכשל בפרודקשן קרה בזמן שהמתכנן ניסה תוכניות ("multiplanner was selecting best plan"). והקיבוץ
     לא נשפך לדיסק."""
     db, sent = flex_db
@@ -169,7 +165,9 @@ def test_the_latest_version_scan_reads_by_the_index_and_sorts_nothing(flex_db):
 
     assert janitor.cleanup_orphan_snippet_chunks()["ok"] is True
     pipelines = [p for coll, p in sent if coll == "code_snippets"]
-    assert len(pipelines) == len(USERS), "one latest-version query per user"
+    # כל הזוגות נכנסים במנה אחת של ``DEFAULT_BATCH_SIZE`` — שאילתה אחת, עם ענף לכל משתמש.
+    assert len(pipelines) == 1, pipelines
+    assert len(pipelines[0][0]["$match"]["$or"]) == len(USERS)
 
     for pipeline in pipelines:
         explain = db.command(
@@ -180,7 +178,8 @@ def test_the_latest_version_scan_reads_by_the_index_and_sorts_nothing(flex_db):
         assert "COLLSCAN" not in stages, stages
         assert not any("SORT" in str(stage) for stage in stages), stages
         winning = _values_of(explain, "winningPlan")
-        assert "idx_snippets_latest_version" in _values_of(winning, "indexName"), winning
+        # כל ענף של ה-``$or`` נסרק דרך אותו אינדקס — אף ענף לא נופל לאינדקס אחר או לסריקה.
+        assert set(_values_of(winning, "indexName")) == {"idx_snippets_latest_version"}, winning
         assert not any(_values_of(explain, "usedDisk")), "הקיבוץ נשפך לדיסק"
 
 
