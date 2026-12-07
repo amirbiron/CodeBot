@@ -5320,17 +5320,39 @@ check('תזכורת: "בטל" — מה שהחלון מציג אחריו הוא �
   eq(t.m._hasUpcomingReminder(t.el), true, 'תזכורת שנקבעה בזמן הביטול נשארה — ⏰');
   eq(t.item().textContent, '⏰', 'והתפריט הפתוח מציג אותה');
   eq(t.reads().length, readsAfterOpen, 'התשובה נשאה את המצב — השרת אינו נשאל שוב');
-  // תשובת הצלחה בלי ``reminder`` (הקריאה החוזרת בשרת נכשלה): מה שהיה ידוע נשאר עד שהשרת עונה, ולא "לא ידוע" שדורס
-  // אותו — והשרת נשאל מיד, והתשובה שלו מכריעה.
-  const read = heldAnswer({ ok: true, reminder: null });
+  // תשובת הצלחה בלי ``reminder`` (הקריאה החוזרת בשרת נכשלה): בינתיים — מה שהביטול כתב, "אין" — והשרת נשאל מיד, והתשובה
+  // שלו מכריעה, גם כשהיא שונה (תזכורת שנקבעה בינתיים).
+  const read = heldAnswer({ ok: true, reminder: reminderIn(7 * HOUR_MS) });
   t.answerWith((url, opts) => ((opts && opts.method) === 'DELETE' ? jsonResponse({ ok: true }) : read.answer()));
   eq(await t.m._cancelReminder(t.el), true, 'ok, בלי ``reminder``');
-  eq(t.m._hasUpcomingReminder(t.el), true, 'עד שהשרת עונה — מה שהיה ידוע');
+  eq(t.m._hasUpcomingReminder(t.el), false, 'עד שהשרת עונה — מה שהביטול כתב: אין');
+  eq(t.item().textContent, '🔔', '🔔, אחרי ביטול (הכרעת המשתמש)');
   eq(t.reads().length, readsAfterOpen + 1, 'והשרת נשאל מיד');
   read.release();
   await settle();
-  eq(t.m._getEntry(t.el).reminder, null, 'התשובה שלו מכריעה');
-  eq(t.item().textContent, '🔔', 'ולכן 🔔');
+  eq(t.m._hasUpcomingReminder(t.el), true, 'התשובה שלו מכריעה');
+  eq(t.item().textContent, '⏰', 'ולכן ⏰');
+});
+
+check('תזכורת: קביעה שהצליחה בלי ``reminder``, וגם השאלה החוזרת נכשלה — ⏰ לפי ``remind_at`` שהשרת דיווח שכתב', async () => {
+  // "אחרי קביעה, הפריט מוצג עם ⏰" (הכרעת המשתמש). המצב שהיה ידוע לפני הקביעה — כאן "אין" — כבר אינו נכון אחריה.
+  const t = await reminderNote();
+  t.more(t.el)._listeners.click(clickEv());
+  await settle();
+  eq(t.m._getEntry(t.el).reminder, null, 'בקרה: ידוע — אין');
+  t.answerWith(() => jsonResponse({ ok: false, error: 'Failed' }, 500));
+  const at = new Date(Date.now() + HOUR_MS).toISOString();
+  const reads = t.reads().length;
+  t.m._afterReminderWrite(t.el, { ok: true, remind_at: at }, { remind_at: at });
+  eq(t.reads().length, reads + 1, 'השרת נשאל');
+  await settle();
+  eq(t.m._hasUpcomingReminder(t.el), true, '⏰ — גם כשהשאלה החוזרת נכשלה');
+  eq(t.item().textContent, '⏰', 'והתפריט הפתוח מציג אותו');
+  // כתיבה שנכשלה אינה דיווח על כתיבה: מה שהיה ידוע נשאר.
+  t.m._adoptReminder(t.el, null, t.m._nextReadSeq());
+  t.m._afterReminderWrite(t.el, null, undefined);
+  await settle();
+  eq(t.m._hasUpcomingReminder(t.el), false, 'קביעה שנכשלה — מה שהיה ידוע (אין)');
 });
 
 check('תזכורת: "בטל" שנכשל — הודעה, והשרת נשאל שוב; המצב זז רק לפי התשובה שלו', async () => {

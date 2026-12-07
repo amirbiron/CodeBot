@@ -3663,9 +3663,10 @@
           }
         };
         // קביעה שהצליחה — מה שבמסד אחריה (``reminder`` בתשובה) הוא מה ש-⋮ יציג, ורק אחר כך החלון נסגר.
-        // קביעה שנכשלה (``null``) — ובמיוחד כזו שהתשובה עליה לא הגיעה — עוברת באותו מסלול: ``_afterReminderWrite``.
+        // קביעה שנכשלה (``null``) — ובמיוחד כזו שהתשובה עליה לא הגיעה — עוברת באותו מסלול: ``_afterReminderWrite``. מה
+        // שהשרת דיווח שכתב — ``remind_at`` בתשובת ההצלחה — מוצג בינתיים כשהתשובה אינה נושאת ``reminder``.
         const afterSet = (answer) => {
-          this._afterReminderWrite(el, answer);
+          this._afterReminderWrite(el, answer, answer ? { remind_at: answer.remind_at } : undefined);
           if (!answer) return;
           close();
           alert('✅ התזכורת נשמרה');
@@ -3707,7 +3708,7 @@
     /**
      * ``POST /note/<id>/reminder`` — התשובה כאובייקט כשהקביעה הצליחה, ואחרת ``null`` אחרי ``alert`` עם הסיבה. התשובה
      * נושאת ``reminder``: התזכורת כמו שהיא במסד אחרי הכתיבה (``_reminder_after_write`` בשרת), או בלי השדה כשהקריאה
-     * החוזרת נכשלה — ואז ``_afterReminderWrite`` שואל את השרת שוב. דרך ``_apiFetch``, שחוסם את ההמתנה בזמן: החלון מחזיק את
+     * החוזרת נכשלה — ואז ``_afterReminderWrite`` מציג בינתיים את ``remind_at`` שבתשובה ושואל את השרת שוב. דרך ``_apiFetch``, שחוסם את ההמתנה בזמן: החלון מחזיק את
      * כפתורי הכתיבה כבויים עד שהקביעה נגמרת, ו-``fetch`` בלי תקרה היה יכול להשאיר אותם כבויים לתמיד.
      */
     async _postReminder(noteId, payload){
@@ -3820,24 +3821,34 @@
         this._afterReminderWrite(el, answer);
         return false;
       }
-      this._afterReminderWrite(el, answer);
+      this._afterReminderWrite(el, answer, null);
       return true;
     }
 
     /**
      * **מה שהדף מציג אחרי כתיבה של תזכורת — קביעה או ביטול.** תשובה שנושאת ``reminder`` היא המצב במסד אחרי הכתיבה
-     * (``_reminder_after_write`` בשרת), והיא נקלטת עם מספר חדש — מבט טרי, כמו ``_markServerObserved``. **כל השאר אינו
-     * מצב:** תשובת הצלחה בלי השדה (הקריאה החוזרת בשרת נכשלה), או כתיבה שנכשלה — ובמיוחד כזו שהתשובה עליה לא הגיעה (רשת,
-     * תקרת הזמן), שאין לדעת אם נכתבה. הדף אינו מנחש — לא "אין", לא מה שביקש, ולא "לא ידוע" שדורס מצב: מה שהיה ידוע נשאר,
-     * כמו בקריאה שנכשלה (``_refreshReminder``), **והשרת נשאל מיד**. התשובה לשאלה הזו מכריעה, כי המספר שלה חדש מכל מה שיצא
-     * לפניה. כך ביטול שנחת בשרת והתשובה עליו אבדה אינו משאיר את המועד בחלון, וקביעה שהקריאה החוזרת שלה נכשלה אינה מציגה 🔔
-     * על פתק שזה עתה קיבל תזכורת. ``answer`` — התשובה כאובייקט (``_noteActionRequest``, ``_postReminder``), או ``null``.
+     * (``_reminder_after_write`` בשרת), והיא נקלטת עם מספר חדש — מבט טרי, כמו ``_markServerObserved``. בכל מקרה אחר
+     * **השרת נשאל מיד**, והתשובה לשאלה הזו מכריעה, כי המספר שלה חדש מכל מה שיצא לפניה. ועד שהיא עונה — או אם גם היא
+     * נכשלת, עד הפתיחה הבאה של ⋮, ששואלת שוב:
+     *
+     * - **הצלחה בלי ``reminder``** (הכתיבה הושלמה, והקריאה החוזרת בשרת נכשלה) — מוצג ``written``: מה שהשרת דיווח שכתב.
+     *   בקביעה זה ``remind_at`` מתשובת ההצלחה, שהשרת שולח רק אחרי ש-``arm_note_reminder`` החזיר ``ok`` — דיווח על כתיבה
+     *   שהושלמה, ולא הד של בקשה שאולי נכשלה (K11); בביטול — ``null``. כך אחרי קביעה ⋮ מציג ⏰ ואחרי ביטול 🔔 (הכרעת
+     *   המשתמש), גם כשהשרת לא הצליח לקרוא את המצב. המצב שהיה ידוע לפני הכתיבה כבר אינו נכון אחריה, ולכן אינו נשאר.
+     * - **כתיבה שנכשלה** — ובמיוחד כזו שהתשובה עליה לא הגיעה (רשת, תקרת הזמן), שאין לדעת אם נכתבה — מה שהיה ידוע נשאר,
+     *   כמו בקריאה שנכשלה (``_refreshReminder``). כך ביטול שנחת והתשובה עליו אבדה אינו משאיר את המועד בחלון, כשהשאלה
+     *   החוזרת עונה.
+     *
+     * ``answer`` — התשובה כאובייקט (``_noteActionRequest``, ``_postReminder``), או ``null``. ``written`` — מה שהשרת דיווח
+     * שכתב (``{ remind_at }`` בקביעה, ``null`` בביטול), או ``undefined`` כשאין דיווח כזה.
      */
-    _afterReminderWrite(el, answer){
-      if (answer && answer.ok === true && 'reminder' in answer) {
+    _afterReminderWrite(el, answer, written){
+      const succeeded = !!answer && answer.ok === true;
+      if (succeeded && 'reminder' in answer) {
         this._adoptReminder(el, answer.reminder, this._nextReadSeq());
         return;
       }
+      if (succeeded && written !== undefined) this._adoptReminder(el, written, this._nextReadSeq());
       this._refreshReminder(el);
     }
 

@@ -41,11 +41,14 @@ TOUCH = {"is_mobile": True, "has_touch": True}
 
 #: ``fetch`` לנתיב התזכורת, מעל המדומה של העמוד. מצב אחד (``window.__reminder``), כמו המסד: ``GET`` קורא אותו, ``POST``
 #: מציב מועד בעוד שעה, ``DELETE`` מוחק. כל קריאה נרשמת ב-``window.__reminderCalls``. ``window.__holdWrites`` עוצר כל
-#: כתיבה עד ``window.__releaseWrites()`` — כתיבה שעוד בדרך.
+#: כתיבה עד ``window.__releaseWrites()`` — כתיבה שעוד בדרך. ``window.__noReadBack`` — תשובת קביעה בלי ``reminder`` (הקריאה
+#: החוזרת בשרת נכשלה), ו-``window.__failReads`` — כל ``GET`` עונה 500.
 REMINDER_FETCH_JS = """(initial) => {
   window.__reminder = initial;
   window.__reminderCalls = [];
   window.__holdWrites = false;
+  window.__noReadBack = false;
+  window.__failReads = false;
   const held = [];
   window.__releaseWrites = () => { held.splice(0).forEach((go) => go()); };
   const base = window.fetch;
@@ -55,11 +58,12 @@ REMINDER_FETCH_JS = """(initial) => {
     if (!/\\/note\\/[^/]+\\/reminder$/.test(u)) return base(url, opts);
     window.__reminderCalls.push(method);
     if (method !== 'GET' && window.__holdWrites) await new Promise((go) => { held.push(go); });
+    if (method === 'GET' && window.__failReads) return { ok: false, status: 500, json: async () => ({ ok: false }) };
     if (method === 'DELETE') { window.__reminder = null; return resp({ ok: true, reminder: null }); }
     if (method === 'POST') {
       const at = new Date(Date.now() + 60 * 60 * 1000).toISOString();
       window.__reminder = { id: 'r1', status: 'pending', remind_at: at, snooze_until: null };
-      return resp({ ok: true, remind_at: at, reminder: window.__reminder });
+      return resp(window.__noReadBack ? { ok: true, remind_at: at } : { ok: true, remind_at: at, reminder: window.__reminder });
     }
     return resp({ ok: true, reminder: window.__reminder });
   };
@@ -270,6 +274,30 @@ def test_one_write_at_a_time_from_the_window(browser):  # noqa: F811
         np.page.wait_for_selector(".sticky-reminder-modal", state="detached")
         assert dialogs == ["✅ התזכורת נשמרה"], dialogs
         assert _calls(np).count("POST") == 1, _calls(np)
+        assert np.errors == [], np.errors
+    finally:
+        np.close()
+
+
+def test_a_set_whose_read_back_failed_shows_the_alarm_clock_even_when_every_read_fails(browser):  # noqa: F811
+    """"אחרי קביעה, הפריט מוצג עם ⏰" (הכרעת המשתמש) — גם כשתשובת הקביעה אינה נושאת ``reminder`` וכל קריאה אחריה
+    נכשלת: ⋮ מציג את ``remind_at`` שהשרת דיווח שכתב, ולא את "אין" שהיה ידוע לפני הקביעה."""
+    failed_read = "reading the note reminder failed"
+    np = _page(browser, None)
+    try:
+        _open_menu(np)
+        np.page.wait_for_function(KNOWN_JS, arg=NID)
+        assert np.page.evaluate(ITEM_JS, NID)["text"] == "🔔", "בקרה: ידוע — אין"
+        _open_modal(np)
+        np.page.evaluate("() => { window.__noReadBack = true; window.__failReads = true; }")
+        np.page.on("dialog", lambda d: d.accept())
+        with np.page.expect_console_message(lambda m: failed_read in m.text):
+            np.page.click('.sr-btn[data-preset="1h"]')
+        np.page.wait_for_selector(".sticky-reminder-modal", state="detached")
+        with np.page.expect_console_message(lambda m: failed_read in m.text):
+            _open_menu(np)
+        item = np.page.evaluate(ITEM_JS, NID)
+        assert item["text"] == "⏰" and item["label"] == "שנה מועד לתזכורת", item
         assert np.errors == [], np.errors
     finally:
         np.close()
