@@ -236,6 +236,20 @@ def test_the_newest_matching_comment_represents_the_note(api, db):
     assert match["thread_id"] == str(new["thread_id"]) and match["snippet"] == f"חדש {WORD}"
 
 
+def test_inside_a_thread_the_newest_match_wins_even_when_it_was_pushed_first(api, db):
+    """שני כותבים עם שעונים נפרדים: תגובה שנדחפה למערך **אחרי** אחרת יכולה לשאת ``created_at``
+    מוקדם ממנה. הנציג הוא החדשה לפי הזמן, ולא האחרונה במערך. נופל על ``$last``."""
+    note = board_note(db, content="בלי")
+    coll = db[nt.NOTE_THREADS_COLLECTION]
+    t0 = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    created = nt.create_thread(coll, user_id=USER, note_id=note, author=nt.user_author(),
+                               body=f"חדשה בזמן {WORD}", now=t0 + timedelta(hours=2))
+    nt.add_comment(coll, user_id=USER, note_id=note, thread_id=created["thread_id"], author=nt.user_author(),
+                   body=f"שעון מפגר {WORD}", now=t0 + timedelta(hours=1))
+
+    assert web_hits(api.search(q=WORD))[note]["thread_match"]["snippet"] == f"חדשה בזמן {WORD}"
+
+
 # == מה שחל על כל פגיעה — גם על פגיעה בתגובה ==================================================
 
 

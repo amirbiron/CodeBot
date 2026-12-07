@@ -79,6 +79,18 @@ def test_the_bodies_drop_right_after_the_match_and_there_is_no_blocking_sort():
     assert all(value == 1 for key, value in projected.items() if key != "hit")
 
 
+def test_inside_a_thread_the_newest_match_is_chosen_by_its_time_and_not_by_its_place():
+    """לאוסף שני כותבים עם שעונים נפרדים, ולכן סדר ה-``$push`` יכול להיפרד מסדר ``created_at``. הבחירה
+    בתוך שרשור היא לפי ``created_at`` (``$reduce``), ובשוויון — המאוחרת בסדר השרשור (``$gte``) — ולא
+    ``$last`` של המערך. ההתנהגות עצמה נבדקת מול מונגו אמיתי; כאן — שאין ``$last`` על ההתאמות."""
+    pipeline = nt.comment_search_pipeline(7, "פתק")
+
+    assert _ops(pipeline, "$last") == []
+    [reduce] = _ops(pipeline, "$reduce")
+    assert reduce["input"] == "$$matches"
+    assert {"$gte": ["$$this.created_at", "$$value.created_at"]} in _ops(reduce, "$or")[0]
+
+
 def test_one_representative_per_note_chosen_by_a_total_order():
     """פתק אחד, נציג אחד, ב-``$top``: התגובה התואמת החדשה ביותר, ו-``_id`` של השרשור שובר שוויון —
     כך שהבחירה קבועה בין קריאות (``unsorted-representative``). נופל אם שובר השוויון יושמט."""
@@ -112,10 +124,10 @@ def test_a_deleted_comment_is_read_as_an_empty_string_and_not_as_a_missing_field
     נבדקת מול מונגו אמיתי; כאן — שאין קריאה של ``body`` בלי ההגנה."""
     pipeline = nt.comment_search_pipeline(7, "פתק")
 
-    reads = re.findall(r'"\$\$(?:c|last)\.body"', json.dumps(pipeline))
+    reads = re.findall(r'"\$\$(?:c|chosen)\.body"', json.dumps(pipeline))
     guarded = [cond for cond in _ops(pipeline, "$cond")
                if isinstance(cond, list) and cond[0] == {"$eq": [{"$type": cond[1]}, "string"]}
-               and cond[1] in ("$$c.body", "$$last.body") and cond[2] == ""]
+               and cond[1] in ("$$c.body", "$$chosen.body") and cond[2] == ""]
     # כל גוף נקרא פעמיים בתוך ההגנה (ב-``$type`` ובענף ה"כן"), ואף פעם מחוצה לה.
     assert guarded and len(reads) == 2 * len(guarded), (reads, guarded)
 

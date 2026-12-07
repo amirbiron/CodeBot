@@ -1231,9 +1231,12 @@ def comment_search_pipeline(user_id: int, needle: str) -> list[dict[str, Any]]:
 
     1. ``$match`` — ``user_id`` ורג'קס על ``comments.body``. אין אינדקס שעוזר לרג'קס על גוף, ולכן
        השרשורים של המשתמש נסרקים (דרך תחילית ``user_id`` של האינדקסים כאן).
-    2. ``$project`` **צמוד ל-** ``$match``: בוחר בכל שרשור את התגובה התואמת **האחרונה בסדר
-       השרשור** (המערך נבנה ב-``$push``, ולכן סדרו הוא סדר התגובות שהשרשור מציג), מחשב ממנה את
-       הקטע — ו**הגופים יורדים כאן**. היטלת הכללה: רק המזהה, ``note_id``, הסטטוס והקטע ממשיכים,
+    2. ``$project`` **צמוד ל-** ``$match``: בוחר בכל שרשור את התגובה התואמת **החדשה ביותר לפי
+       ``created_at``** (ובשוויון — המאוחרת בסדר השרשור), מחשב ממנה את הקטע — ו**הגופים יורדים
+       כאן**. ``$reduce`` על ``created_at`` ולא ``$last`` של המערך: לאוסף שני כותבים, הוובאפ וה-MCP,
+       וכל אחד חותם ``created_at`` מהשעון שלו, כך שסדר ה-``$push`` יכול להיפרד מסדר הזמנים — ואז
+       ``$last`` היה בוחר תגובה ישנה יותר, בניגוד להכרעה "התגובה התואמת החדשה ביותר", שגם הבחירה בין
+       השרשורים (שלב 4) נעשית לפיה. היטלת הכללה: רק המזהה, ``note_id``, הסטטוס והקטע ממשיכים,
        ולכן גופי התגובות אינם מגיעים לפייתון ואינם נכנסים לקיבוץ (שגיאה 292, ו-
        ``amir-bug-patterns`` ``BY-STACK/mongodb.md`` דפוס 5).
     3. ``$match`` שני, על הקטע: שרשור שה-``$filter`` לא מצא בו תגובה — ה-``$match`` הראשון תופס
@@ -1312,15 +1315,25 @@ def comment_search_pipeline(user_id: int, needle: str) -> list[dict[str, Any]]:
             }},
         }},
     }}
+    # התגובה התואמת החדשה ביותר לפי ``created_at``; ``$gte`` — בשוויון, המאוחרת בסדר השרשור.
+    newest = {"$reduce": {
+        "input": "$$matches",
+        "initialValue": None,
+        "in": {"$cond": [
+            {"$or": [{"$eq": ["$$value", None]}, {"$gte": ["$$this.created_at", "$$value.created_at"]}]},
+            "$$this",
+            "$$value",
+        ]},
+    }}
     hit = {"$let": {
         "vars": {"matches": matching},
         "in": {"$cond": [
             {"$gt": [{"$size": "$$matches"}, 0]},
             {"$let": {
-                "vars": {"last": {"$last": "$$matches"}},
+                "vars": {"chosen": newest},
                 "in": {"$let": {
-                    "vars": {"body": as_text("$$last.body")},
-                    "in": {"$mergeObjects": [{"comment_at": "$$last.created_at"}, snippet]},
+                    "vars": {"body": as_text("$$chosen.body")},
+                    "in": {"$mergeObjects": [{"comment_at": "$$chosen.created_at"}, snippet]},
                 }},
             }},
             None,
