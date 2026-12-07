@@ -430,6 +430,20 @@ def _reset_sticky_notes_index_state_between_tests(_reset_cache_manager_state_bet
 
 
 @pytest.fixture(autouse=True)
+def _reset_sticky_notes_rate_limits_between_tests() -> None:
+    """מרוקן את מגבלת הקצב של ראוטי הפתקים לפני כל טסט (``reset_rate_limits_for_tests``).
+
+    המגבלה חיה בזיכרון התהליך, ולכן בקשות של טסט אחד נספרות במגבלה של הבאים אחריו באותו תהליך —
+    גם בקובץ אחר, וגם כשהקובץ לבדו עובר. הנימוק המלא, והתקלה שהביאה לכאן, ליד הפונקציה. **רק מודול
+    שכבר יובא**, מאותה סיבה כמו בפיקסצ'ר שמעל: ייבוא לצורך האיפוס היה מושך את Flask לכל טסט בריפו.
+    """
+    mod = sys.modules.get("webapp.sticky_notes_api")
+    if mod is not None:
+        mod.reset_rate_limits_for_tests()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _reset_telegram_modules_between_tests() -> None:
     """מנקה stubs שדלפו ל-telegram בין טסטים.
 
