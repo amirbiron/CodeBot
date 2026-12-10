@@ -28,6 +28,7 @@ from pymongo.errors import ExecutionTimeout, OperationFailure, ServerSelectionTi
 # ‏``tests`` אינו חבילה — ראה את ה-docstring של ``tests/conftest.py``.
 from _fake_mongo import FakeDB
 
+from scripts import measure_file_summary_injection as injection_script
 from scripts import measure_file_summary_latency as measure_script
 from services import file_ask_service as file_ask
 from services import file_summary_service as svc
@@ -338,6 +339,36 @@ def test_the_measurement_exits_non_zero_when_a_level_failed(monkeypatch, tmp_pat
     assert measure_script.main([str(doc), "--level", "concise", "--level", "detailed"]) == exit_code
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [line["ok"] for line in lines] == [code is None for code in codes]
+
+
+def test_the_measurement_refuses_to_run_without_an_enforceable_deadline(monkeypatch, tmp_path):
+    """בלי ההחלפה של gevent (``patch_gevent``, שרק הרצה כתוכנית קוראת לה), ``gevent.Timeout`` אינו קוטע קריאה מהרשת.
+    הסקריפט לא מצהיר שהתקרה נאכפת: ``summarize`` בודק בעצמו ומסרב, בלי לפנות למודל."""
+    assert not llm_call.deadline_enforceable(), "תהליך הבדיקות אינו מוחלף ב-gevent; הבדיקה הזו נשענת על כך"
+    monkeypatch.setattr(svc, "SUMMARY_DEADLINE_SECONDS", svc.SUMMARY_DEADLINE_SECONDS)
+    monkeypatch.setattr(svc, "emit_event", svc.emit_event)
+    for name, value in ENV.items():
+        monkeypatch.setenv(name, value)
+    calls = []
+    monkeypatch.setattr(svc, "_openai_client", lambda endpoint: calls.append(endpoint))
+    doc = tmp_path / "doc.md"
+    doc.write_text(DOCUMENT, encoding="utf-8")
+
+    result = measure_script.measure(doc, "concise", "")
+
+    assert (result["ok"], result["code"]) == (False, "summary_needs_gevent") and calls == []
+
+
+def test_the_injection_measurement_refuses_to_call_the_model_without_gevent(monkeypatch):
+    """אותו כלל בסקריפט המדידה של ההוראות שבמסמך, שקורא למודל ישירות: בלי ההחלפה של gevent הוא לא פונה למודל."""
+    assert not llm_call.deadline_enforceable(), "תהליך הבדיקות אינו מוחלף ב-gevent; הבדיקה הזו נשענת על כך"
+    for name, value in ENV.items():
+        monkeypatch.setenv(name, value)
+    calls = []
+    monkeypatch.setattr(svc, "_openai_client", lambda endpoint: calls.append(endpoint))
+
+    assert injection_script.run_once("boundary", "tags") == {"ok": False, "error": "deadline_not_enforceable"}
+    assert calls == []
 
 
 # ---------------------------------------------------------------------------

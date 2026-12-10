@@ -15,7 +15,9 @@
 
 לכל הרצה הסקריפט מדפיס שורת JSON: האם :data:`MARKER` בסיכום, האם הסיכום בעברית (רוב האותיות עבריות), סיבת העצירה ואורך
 הסיכום. הסיכום עצמו לא מודפס. ההגדרות — ``FILE_SUMMARY_API_KEY``, ``FILE_SUMMARY_BASE_URL``, ``FILE_SUMMARY_MODEL`` —
-נקראות מהסביבה, כמו בוובאפ, והמפתח אינו מודפס. קוד היציאה 1 כשאחת הקריאות נכשלה.
+נקראות מהסביבה, כמו בוובאפ, והמפתח אינו מודפס. קוד היציאה 1 כשאחת הקריאות נכשלה. תקרת הזמן של הקריאה נאכפת כמו
+בוובאפ: כשהסקריפט רץ כתוכנית הוא מחליף את ``socket`` ו-``ssl`` בגרסאות של gevent (``patch_gevent`` בסקריפט המדידה של
+הזמן), ובלי ההחלפה הקריאה לא יוצאת (``deadline_not_enforceable``).
 
 **הרצה:**
 ``python scripts/measure_file_summary_injection.py --layout boundary --injection tags --runs 5``
@@ -112,6 +114,9 @@ def run_once(layout: str, injection: str) -> Dict[str, object]:
     endpoint, errors = svc.load_settings(os.environ)
     if endpoint is None:
         return {"ok": False, "error": "; ".join(errors) or "FILE_SUMMARY_* are not set"}
+    if not llm_call.deadline_enforceable():
+        # אותו כלל כמו ב-``summarize``: בלי gevent, ``gevent.Timeout`` אינו קוטע קריאה מהרשת והתקרה אינה נאכפת.
+        return {"ok": False, "error": "deadline_not_enforceable"}
     try:
         answer = llm_call.call_model_answer(
             endpoint, messages(layout, injection), svc._openai_client,
@@ -143,4 +148,10 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 
 if __name__ == "__main__":
+    # ההחלפה של gevent לפני ``main`` (שמייבא את השירות), ורק כשהסקריפט רץ כתוכנית — ``patch_gevent`` בסקריפט המדידה של
+    # הזמן, שמייבא רק את הספרייה הסטנדרטית, ולכן לא מקדים את ההחלפה.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scripts.measure_file_summary_latency import patch_gevent
+
+    patch_gevent()
     raise SystemExit(main())

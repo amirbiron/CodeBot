@@ -18,12 +18,12 @@
  * **"שמור כפתק"** יוצר פתק בלוח ברירת המחדל (``is_default`` מ-``GET /api/note-boards``) דרך הנתיב שממשק הלוחות יוצר בו
  * פתקים (``POST /api/sticky-notes/board/<id>``), עם הגוף בצורה שהלוחות שולחים (``StickyNotesTransport`` מ-
  * ``sticky-notes.js``). השם הוא "סיכום: <שם הקובץ>"; שם שתפוס בלוח (``duplicate_title`` — האינדקס הייחודי על שם הפתק)
- * מקבל מספר בסוף (:func:`noteTitle`), אלא אם הסיכום הזה כבר בלוח — שמירה קודמת שהתשובה שלה אבדה (``createNote``). השורה
- * הראשונה בגוף היא קישור למסמך (:func:`noteLinkLine`), ואחריה הסיכום.
+ * מקבל מספר בסוף (:func:`noteTitle`), אלא אם שמירה קודמת של הסיכום הזה, שלא הגיעה ממנה תשובה ברורה, כבר יצרה אותו
+ * (``createNote``). השורה הראשונה בגוף היא קישור למסמך (:func:`noteLinkLine`), ואחריה הסיכום.
  *
  * **הסיכום הוא קלט לא מהימן**: הוא מרונדר באותו מופע markdown-it של העמוד (``html: false``) לתוך ``template``, ומשם
- * עובר לחלון — בלי מזהים ובלי ¶, שהיו מתנגשים עם הכותרות של המסמך ועם תוכן העניינים (:func:`renderSummary`). עמוד שבו
- * markdown-it לא נטען מציג את הסיכום כטקסט.
+ * עובר לחלון — בלי ¶, ועם קידומת לכל מזהה, כדי שלא יתנגשו בכותרות ובהערות השוליים של המסמך ושהקישורים הפנימיים של
+ * הסיכום יובילו אל הסיכום (:func:`renderSummary`). עמוד שבו markdown-it לא נטען מציג את הסיכום כטקסט.
  */
 (function (root) {
   'use strict';
@@ -112,6 +112,13 @@
     timeout: 'השמירה לא הסתיימה בזמן. נסו שוב.',
     network: 'אין חיבור לשרת. בדקו את החיבור ונסו שוב.',
   };
+
+  /**
+   * הקידומת של כל מזהה בסיכום (:func:`renderSummary`). הסיכום מוצג באותו עמוד כמו המסמך, ו-markdown-it נותן לשניהם את
+   * אותם מזהים — ``fn1`` להערת השוליים הראשונה, ``slug`` לכותרת באותו שם. עם הקידומת המזהים של הסיכום לא מתנגשים בשל
+   * המסמך, והקישורים בתוך הסיכום מובילים אל הסיכום.
+   */
+  var ID_PREFIX = 'md-summary-';
 
   var COPIED_TEXT = 'הסיכום הועתק.';
   var COPY_FAILED_TEXT = 'לא הצלחתי להעתיק. סמנו את הטקסט והעתיקו ידנית.';
@@ -254,6 +261,19 @@
   // הסיכום בחלון
   // ------------------------------------------------------------------------------------------------
 
+  /**
+   * המזהה שקישור פנימי (``#...``) מוביל אליו, אחרי פענוח: markdown-it מקודד ב-``%`` תווים שאינם ASCII ביעד של קישור
+   * (``normalizeLink``), והמזהה עצמו כתוב בלי קידוד.
+   */
+  function fragmentId(href) {
+    var raw = String(href).slice(1);
+    try {
+      return decodeURIComponent(raw);
+    } catch (_malformed) {
+      return raw; // רצף ``%`` פגום — היעד נשאר כמו שנכתב, ולכן לא יימצא, וזה הנכון לקישור שבור
+    }
+  }
+
   /** מה שמוצג במקום תמונה בסיכום (:func:`renderSummary`): "[תמונה: alt]", או "[תמונה]" כשאין לה טקסט חלופי. */
   function imagePlaceholder(img, doc) {
     var alt = (img.getAttribute('alt') || '').trim();
@@ -265,9 +285,12 @@
 
   /**
    * מרנדר את ``summary`` לתוך ``target``. עם markdown-it של העמוד (``md``, ``html: false``) — לתוך ``template``, שהתוכן
-   * שלו אינו חי (סקריפטים לא רצים ותמונות לא נטענות), ומשם לחלון, אחרי שהוסרו המזהים (כותרות והערות שוליים), הקישורים
-   * ``¶`` של העוגנים (``header-anchor``, עם הרווח שלפניהם) ו-``tabindex`` שעל הכותרות, והסימון של שורות המקור
-   * (``data-source-line*``, שהיה נראה ל"העתק כמארקדאון" כמו שורות של המסמך). **תמונות לא נטענות:** כל ``img`` מתחלף
+   * שלו אינו חי (סקריפטים לא רצים ותמונות לא נטענות), ומשם לחלון, אחרי שהוסרו הקישורים ``¶`` של העוגנים
+   * (``header-anchor``, עם הרווח שלפניהם) ו-``tabindex`` שעל הכותרות, והסימון של שורות המקור (``data-source-line*``, שהיה
+   * נראה ל"העתק כמארקדאון" כמו שורות של המסמך). **המזהים מקבלים קידומת, ולא נמחקים** (:data:`ID_PREFIX`), וכך גם
+   * קישור פנימי שמוביל אליהם: הערת שוליים היא קישור ``#fn1`` אל ``fn1`` וקישור חזרה אל ``fnref1`` (``markdown-it-footnote``
+   * 4.0.0, ``render_footnote_ref`` ו-``render_footnote_anchor``), ובלי המזהים הקישורים היו מובילים לשום מקום — או להערה
+   * באותו מספר במסמך שמאחורי החלון. קישור ל-``#`` שאין לו יעד בסיכום נשאר כמו שהוא. **תמונות לא נטענות:** כל ``img`` מתחלף
    * בטקסט שלו, "[תמונה: alt]" (:func:`imagePlaceholder`), עוד בתוך ה-``template``. תמונה שהמודל כתב הייתה בקשה חיה מהדפדפן
    * של המשתמש לכל כתובת שהיא — מדיניות האבטחה של הוובאפ מתירה ``img-src`` מכל ``http:`` ו-``https:`` (``_add_default_csp``
    * ב-``webapp/app.py``), והכתובת יכולה לשאת טקסט מהבקשה — או בקשת ``GET`` עם העוגיות לנתיב של האתר עצמו.
@@ -294,13 +317,24 @@
       if (before && before.nodeType === 3) before.data = before.data.replace(/ $/, '');
       anchors[i].parentNode.removeChild(anchors[i]);
     }
+    var renamed = Object.create(null);
+    var withId = tpl.content.querySelectorAll('[id]');
+    for (var n = 0; n < withId.length; n += 1) {
+      var id = withId[n].getAttribute('id');
+      renamed[id] = ID_PREFIX + id;
+      withId[n].setAttribute('id', renamed[id]);
+    }
+    var local = tpl.content.querySelectorAll('a[href^="#"]');
+    for (var m = 0; m < local.length; m += 1) {
+      var name = fragmentId(local[m].getAttribute('href'));
+      if (renamed[name]) local[m].setAttribute('href', '#' + renamed[name]);
+    }
     var images = tpl.content.querySelectorAll('img');
     for (var j = 0; j < images.length; j += 1) {
       images[j].parentNode.replaceChild(imagePlaceholder(images[j], doc), images[j]);
     }
     var all = tpl.content.querySelectorAll('*');
     for (var k = 0; k < all.length; k += 1) {
-      all[k].removeAttribute('id');
       all[k].removeAttribute('data-source-line');
       all[k].removeAttribute('data-source-line-end');
       // ``tabindex="-1"`` שהתוסף שם על כל כותרת, כדי שקישור ¶ יעביר אליה את הפוקוס — כאן אין קישור כזה.
@@ -521,6 +555,7 @@
         summary: data.summary,
         fileName: typeof data.file_name === 'string' ? data.file_name : '',
         fileUrl: typeof data.file_url === 'string' ? data.file_url : null,
+        unsure: [], // בקשות יצירה של פתק לסיכום הזה שהסתיימו בלי תשובה ברורה (``createNote``)
       });
     }
 
@@ -619,23 +654,50 @@
       });
     }
 
-    /**
-     * האם הסיכום כבר שמור בלוח: פתק עם אחד השמות שהשמירה הזו מנסה (:func:`noteTitle`, 1 עד :data:`MAX_TITLE_ATTEMPTS`)
-     * ועם אותו גוף בדיוק — השרת שומר את הגוף כמו שנשלח (``_note_content_from_request``).
-     */
-    function alreadySaved(notes, fileName, content) {
-      var titles = {};
-      for (var k = 1; k <= MAX_TITLE_ATTEMPTS; k += 1) titles[noteTitle(fileName, k, opts.titleMax)] = true;
-      return notes.some(function (n) { return titles[n.title] === true && n.content === content; });
+    /** האם יש ב-``notes`` פתק בשם ``title`` עם הגוף ``content`` בדיוק — השרת שומר את הגוף כמו שנשלח (``_note_content_from_request``). */
+    function hasNote(notes, title, content) {
+      return notes.some(function (n) { return n.title === title && n.content === content; });
+    }
+
+    /** האם בקשת יצירה של הסיכום הזה, בשם ``title`` בלוח ``boardId``, הסתיימה בלי תשובה ברורה (:func:`createNote`). */
+    function isUnsure(summary, boardId, title) {
+      return summary.unsure.some(function (u) { return u.boardId === boardId && u.title === title; });
+    }
+
+    function rememberUnsure(summary, boardId, title) {
+      if (!isUnsure(summary, boardId, title)) summary.unsure.push({ boardId: boardId, title: title });
     }
 
     /**
-     * יוצר את הפתק. מחזיר ``null`` כשהפתק נוצר — או כשהוא כבר בלוח — ואחרת את ההודעה למשתמש.
+     * האם אחת מבקשות היצירה של הסיכום הזה שהסתיימו בלי תשובה ברורה (``summary.unsure``) — או רק הבקשה ``only``, כשהוא
+     * נמסר — נשמרה בכל זאת: לכל לוח שבו הייתה בקשה כזו נטענים הפתקים שלו (:func:`boardNotes`), ומחפשים בהם את השם שנשלח
+     * עם הגוף (:func:`hasNote`). מחזיר ``true`` או ``false``, או את ההודעה למשתמש כשרשימה לא נטענה.
+     */
+    async function savedEarlier(summary, content, only) {
+      var titlesByBoard = Object.create(null);
+      summary.unsure.forEach(function (u) {
+        if (only && (u.boardId !== only.boardId || u.title !== only.title)) return;
+        (titlesByBoard[u.boardId] = titlesByBoard[u.boardId] || []).push(u.title);
+      });
+      for (var boardId in titlesByBoard) {
+        var notes = await boardNotes(boardId);
+        if (typeof notes === 'string') return notes;
+        if (titlesByBoard[boardId].some(function (t) { return hasNote(notes, t, content); })) return true;
+      }
+      return false;
+    }
+
+    /**
+     * יוצר את הפתק. מחזיר ``null`` כשהפתק נוצר — או כשהוא כבר נוצר בשמירה קודמת של אותו סיכום — ואחרת את ההודעה למשתמש.
      *
-     * **שמירה חוזרת לא יוצרת פתק שני.** בקשת יצירה יכולה להישמר בשרת בזמן שהתשובה שלה אבדה (התקרה, רשת, 500), והכפתור
-     * חוזר להיות "שמור כפתק". בלי בדיקה, הניסיון הבא היה נתקל בשם התפוס (``duplicate_title``) ויוצר פתק נוסף עם "(2)". לכן
-     * בהתנגשות הראשונה נטענים הפתקים שבלוח (:func:`boardNotes`), וכשאחד מהם הוא הסיכום הזה (:func:`alreadySaved`), הוא
-     * נחשב שמור. רשימה שלא נטענה עוצרת את השמירה, ולא ממשיכה לשם הבא: בלעדיה אי אפשר לדעת שאין כבר פתק כזה.
+     * **בקשה בלי תשובה ברורה נזכרת, ונבדקת לפני שיוצרים פתק נוסף.** בקשת יצירה יכולה להישמר בשרת בזמן שהתשובה שלה לא
+     * הגיעה, והכפתור חוזר להיות "שמור כפתק". לכן השם והלוח של כל בקשה כזו נשמרים על הסיכום שמוצג (``summary.unsure``):
+     * כשלא הגיעה תשובה (התקרה, רשת), וכשהגיעה תשובה שאינה סירוב — כל מה שאינו בטווח 4xx, שהנתיב עונה בו רק לפני
+     * הכתיבה (``create_board_note``: הלוח, הגוף, התקרות, והשם התפוס, גם מהאינדקס הייחודי). בשמירה הבאה של אותו סיכום
+     * הם נבדקים פעמיים (:func:`savedEarlier`): לפני הבקשה הראשונה — אולי השם הראשון התפנה בינתיים, והבקשה הייתה יוצרת
+     * פתק שני — ובכל התנגשות בשם שנזכר, עם רשימה טרייה, כי בקשה איטית יכולה להישמר רק אחרי הבדיקה הראשונה. הזהות היא של
+     * הסיכום שמוצג, ולא של התוכן: סיכום אחר, גם אם הטקסט שלו זהה, נשמר בפתק משלו. רשימה שלא נטענה עוצרת את השמירה עם
+     * הודעה, ולא ממשיכה: בלעדיה אי אפשר לדעת שהפתק לא כבר שם.
      */
     async function createNote(summary) {
       var boards = await noteRequest(opts.boardsUrl, { method: 'GET', headers: { 'Accept': 'application/json' } });
@@ -654,7 +716,10 @@
       }
       if (!board) return NOTE_MESSAGES.no_default_board;
       var content = noteContent(summary.fileName, summary.fileUrl, summary.summary);
-      var checked = false; // האם כבר נבדק שהסיכום אינו בלוח — פעם אחת, בהתנגשות הראשונה
+      if (summary.unsure.length) {
+        var before = await savedEarlier(summary, content, null);
+        if (before !== false) return before === true ? null : before;
+      }
       for (var attempt = 1; attempt <= MAX_TITLE_ATTEMPTS; attempt += 1) {
         var title = noteTitle(summary.fileName, attempt, opts.titleMax);
         var created = await noteRequest(opts.boardNotesUrl(board.id), {
@@ -662,7 +727,10 @@
           headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
           body: JSON.stringify(notePayload(title, content)),
         });
-        if (created.error) return NOTE_MESSAGES[created.error];
+        if (created.error) {
+          rememberUnsure(summary, board.id, title);
+          return NOTE_MESSAGES[created.error];
+        }
         var res = created.res;
         var data = created.data;
         if (res.status === 401 || res.redirected) {
@@ -672,13 +740,15 @@
         // **נוצר רק כשהשרת אומר שנוצר**, עם מזהה (K11): תשובה אחרת אינה "נשמר".
         if (res.ok && data && data.ok === true && typeof data.id === 'string' && data.id) return null;
         var code = failureCode(res, data);
-        if (code !== 'duplicate_title') return noteFailureMessage(code, data);
-        if (!checked) {
-          var notes = await boardNotes(board.id);
-          if (typeof notes === 'string') return notes;
-          if (alreadySaved(notes, summary.fileName, content)) return null;
-          checked = true;
+        if (code === 'duplicate_title') {
+          if (isUnsure(summary, board.id, title)) {
+            var mine = await savedEarlier(summary, content, { boardId: board.id, title: title });
+            if (mine !== false) return mine === true ? null : mine;
+          }
+          continue;
         }
+        if (!(res.status >= 400 && res.status < 500)) rememberUnsure(summary, board.id, title);
+        return noteFailureMessage(code, data);
       }
       return NOTE_MESSAGES.duplicate_title;
     }
@@ -789,6 +859,24 @@
     // על מה שבתוכו, שממלאים אותו.
     dialog.addEventListener('click', function (event) {
       if (event.target === dialog) close();
+    });
+    // קישור פנימי בסיכום — הערת שוליים והחזרה ממנה, תוכן עניינים — גולל אל היעד בתוך החלון, ולא דרך ניווט לעוגן: ניווט
+    // היה משנה את הכתובת של העמוד ומוסיף רשומה להיסטוריה על כל לחיצה. הפוקוס עובר ליעד, כמו בכניסה לעמוד עם עוגן
+    // (``restoreScrollPosition`` ב-``md_preview.html``). קישור ל-``#`` שאין לו יעד בסיכום נשאר בהתנהגות הרגילה.
+    outputEl.addEventListener('click', function (event) {
+      var link = event.target && event.target.closest ? event.target.closest('a[href^="#"]') : null;
+      if (!link || !outputEl.contains(link)) return;
+      var wanted = fragmentId(link.getAttribute('href'));
+      var candidates = outputEl.querySelectorAll('[id]');
+      var target = null;
+      for (var i = 0; i < candidates.length && !target; i += 1) {
+        if (candidates[i].id === wanted) target = candidates[i];
+      }
+      if (!target) return;
+      event.preventDefault();
+      target.scrollIntoView({ block: 'nearest' });
+      target.setAttribute('tabindex', '-1');
+      target.focus({ preventScroll: true });
     });
 
     // הכפתור מוצג רק כששני דברים קרו, כמו "שאל" (``md-ask.js``): התצוגה סיימה לרנדר (``opts.ready``), ו-

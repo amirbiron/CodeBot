@@ -2,7 +2,10 @@
 ``services/file_summary_service.py`` ושל ``SUMMARY_DEADLINE_MS`` ב-``webapp/static/js/md-summary.js``.
 
 **איך.** הסקריפט מריץ את ``summarize`` של השירות — אותה הנחיה, אותו סדר הודעות ואותה קריאה למודל — על קובץ מהדיסק,
-עם תקרה ארוכה בהרבה מזו שבקוד (:data:`MEASURE_DEADLINE_SECONDS`), כדי שהמדידה לא תיקטע בתקרה שהיא אמורה לקבוע. לכל רמה
+עם תקרה ארוכה בהרבה מזו שבקוד (:data:`MEASURE_DEADLINE_SECONDS`), כדי שהמדידה לא תיקטע בתקרה שהיא אמורה לקבוע. **התקרה
+נאכפת באמת:** כשהסקריפט רץ כתוכנית הוא מחליף את ``socket`` ו-``ssl`` בגרסאות של gevent (:func:`patch_gevent`), כמו
+ה-worker של הוובאפ, ו-``summarize`` בודק את זה בעצמו (``deadline_enforceable``) ומסרב בלעדיו
+(``summary_needs_gevent``). לכל רמה
 שביקשו הוא מדפיס שורת JSON אחת: כמה שניות, כמה תווים בסיכום, וסיבת העצירה של המודל. הסיכום עצמו לא מודפס.
 
 **ההגדרות** — ``FILE_SUMMARY_API_KEY``, ``FILE_SUMMARY_BASE_URL``, ``FILE_SUMMARY_MODEL`` ו-
@@ -61,8 +64,7 @@ def measure(path: Path, level: str, instructions: str) -> Dict[str, object]:
     full = f"{instructions}\n{LEVEL_INSTRUCTIONS[level]}".strip()
     started = time.monotonic()
     try:
-        result = svc.summarize(full, level, lambda: (text, path.name, "regular"), environ=os.environ,
-                               can_enforce_deadline=lambda: True)
+        result = svc.summarize(full, level, lambda: (text, path.name, "regular"), environ=os.environ)
         out: Dict[str, object] = {"ok": True, "summary_chars": len(result["summary"])}
     except svc.FileSummaryError as exc:
         out = {"ok": False, "code": exc.code, "detail": exc.detail}
@@ -93,5 +95,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     return 1 if failed else 0
 
 
+def patch_gevent() -> None:
+    """``gevent.monkey.patch_all()``, כמו ב-worker של הוובאפ: בלעדיו ``gevent.Timeout`` אינו יכול לקטוע קריאה מהרשת,
+    ותקרת הזמן של המדידה אינה נאכפת. **רק כשהסקריפט רץ כתוכנית, ולא בייבוא:** ההחלפה משנה את ``socket`` ואת ``ssl`` של
+    התהליך כולו, וטסט שמייבא את הסקריפט היה מחליף אותם לכל הבדיקות. ולפני כל ייבוא של ``ssl`` — ההנחיה של gevent
+    24.11.1 (``gevent/monkey/__init__.py``: *"as early as possible"*), ולכן לפני ``main``, שמייבא את השירות. גם סקריפט
+    המדידה של ההוראות שבמסמך (``scripts/measure_file_summary_injection.py``) קורא לה."""
+    from gevent import monkey
+
+    monkey.patch_all()
+
+
 if __name__ == "__main__":
+    patch_gevent()
     raise SystemExit(main())
