@@ -114,9 +114,9 @@
   };
 
   /**
-   * הקידומת של כל מזהה בסיכום (:func:`renderSummary`). הסיכום מוצג באותו עמוד כמו המסמך, ו-markdown-it נותן לשניהם את
-   * אותם מזהים — ``fn1`` להערת השוליים הראשונה, ``slug`` לכותרת באותו שם. עם הקידומת המזהים של הסיכום לא מתנגשים בשל
-   * המסמך, והקישורים בתוך הסיכום מובילים אל הסיכום.
+   * הבסיס של הקידומת שכל מזהה בסיכום מקבל (:func:`idPrefix`, :func:`renderSummary`). הסיכום מוצג באותו עמוד כמו המסמך,
+   * ו-markdown-it נותן לשניהם את אותם מזהים — ``fn1`` להערת השוליים הראשונה, ``slug`` לכותרת באותו שם. עם הקידומת
+   * המזהים של הסיכום לא מתנגשים בשל המסמך, והקישורים בתוך הסיכום מובילים אל הסיכום.
    */
   var ID_PREFIX = 'md-summary-';
 
@@ -274,6 +274,25 @@
     }
   }
 
+  /**
+   * הקידומת למזהים של הסיכום: :data:`ID_PREFIX`, או ``md-summary-1-``, ``md-summary-2-`` וכן הלאה — הראשונה שאף מזהה
+   * ב-``doc`` אינו מתחיל בה. **קידומת קבועה לא הספיקה:** כותרת במסמך בשם "md-summary-overview" מקבלת את המזהה
+   * ``md-summary-overview``, וכותרת "overview" בסיכום הייתה מקבלת אותו מזהה עם הקידומת. וכשיש שני מזהים זהים בעמוד,
+   * ``getElementById`` מחזיר את הראשון — והחלון יושב בעמוד לפני המסמך (``md_preview.html``). כשאף מזהה בעמוד אינו
+   * מתחיל בקידומת, קידומת ועוד כל המשך שהוא אינה מזהה שקיים בעמוד.
+   *
+   * **הלולאה נגמרת:** מזהה חוסם לכל היותר שתי קידומות — :data:`ID_PREFIX` עצמה, והקידומת עם המספר שבתחילת ההמשך שלו.
+   * המזהים של המסמך קבועים כשהסיכום מרונדר: הכפתור מוצג רק אחרי ``md:rendered``, והמסמך מרונדר פעם אחת.
+   */
+  function idPrefix(doc) {
+    var ids = Array.prototype.map.call(doc.querySelectorAll('[id]'), function (el) { return el.id; });
+    for (var n = 0; ; n += 1) {
+      var prefix = n === 0 ? ID_PREFIX : ID_PREFIX + n + '-';
+      var taken = ids.some(function (id) { return id.indexOf(prefix) === 0; });
+      if (!taken) return prefix;
+    }
+  }
+
   /** מה שמוצג במקום תמונה בסיכום (:func:`renderSummary`): "[תמונה: alt]", או "[תמונה]" כשאין לה טקסט חלופי. */
   function imagePlaceholder(img, doc) {
     var alt = (img.getAttribute('alt') || '').trim();
@@ -287,7 +306,7 @@
    * מרנדר את ``summary`` לתוך ``target``. עם markdown-it של העמוד (``md``, ``html: false``) — לתוך ``template``, שהתוכן
    * שלו אינו חי (סקריפטים לא רצים ותמונות לא נטענות), ומשם לחלון, אחרי שהוסרו הקישורים ``¶`` של העוגנים
    * (``header-anchor``, עם הרווח שלפניהם) ו-``tabindex`` שעל הכותרות, והסימון של שורות המקור (``data-source-line*``, שהיה
-   * נראה ל"העתק כמארקדאון" כמו שורות של המסמך). **המזהים מקבלים קידומת, ולא נמחקים** (:data:`ID_PREFIX`), וכך גם
+   * נראה ל"העתק כמארקדאון" כמו שורות של המסמך). **המזהים מקבלים קידומת, ולא נמחקים** (:func:`idPrefix`), וכך גם
    * קישור פנימי שמוביל אליהם: הערת שוליים היא קישור ``#fn1`` אל ``fn1`` וקישור חזרה אל ``fnref1`` (``markdown-it-footnote``
    * 4.0.0, ``render_footnote_ref`` ו-``render_footnote_anchor``), ובלי המזהים הקישורים היו מובילים לשום מקום — או להערה
    * באותו מספר במסמך שמאחורי החלון. קישור ל-``#`` שאין לו יעד בסיכום נשאר כמו שהוא. **תמונות לא נטענות:** כל ``img`` מתחלף
@@ -317,11 +336,13 @@
       if (before && before.nodeType === 3) before.data = before.data.replace(/ $/, '');
       anchors[i].parentNode.removeChild(anchors[i]);
     }
+    // הקידומת נבחרת אחרי שהסיכום הקודם הוסר מ-``target`` (בתחילת הפונקציה), כדי שהמזהים שלו לא יחסמו אותה.
+    var prefix = idPrefix(doc);
     var renamed = Object.create(null);
     var withId = tpl.content.querySelectorAll('[id]');
     for (var n = 0; n < withId.length; n += 1) {
       var id = withId[n].getAttribute('id');
-      renamed[id] = ID_PREFIX + id;
+      renamed[id] = prefix + id;
       withId[n].setAttribute('id', renamed[id]);
     }
     var local = tpl.content.querySelectorAll('a[href^="#"]');

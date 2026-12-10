@@ -450,6 +450,30 @@ def test_footnotes_in_the_summary_lead_inside_the_summary(site):
     assert page.url == url and page.evaluate("() => document.getElementById('mdSummaryDialog').open") is True
 
 
+def test_summary_ids_never_repeat_an_id_of_the_document(site):
+    """כותרת במסמך בשם "md-summary-overview" מקבלת את המזהה ``md-summary-overview`` — בדיוק מה שכותרת "overview" בסיכום
+    הייתה מקבלת עם קידומת קבועה. הקידומת נבחרת כך שאף מזהה בעמוד אינו מתחיל בה (``idPrefix`` ב-``md-summary.js``): אין
+    בעמוד שני מזהים זהים, ``getElementById`` מוצא את הכותרת של המסמך, והערת השוליים של הסיכום מובילה אל הסיכום."""
+    site.summary = "## overview\n\nעיקר[^1].\n\n[^1]: הערה של הסיכום."
+    page = site.open(site.add_file(text="# md-summary-overview\n\nטקסט.\n"))
+    open_dialog(page)
+    choose(page, "concise")
+    run(page)
+    summarized(page)
+
+    ids = page.evaluate("""() => {
+      const all = [...document.querySelectorAll('[id]')].map((e) => e.id);
+      return {duplicates: all.filter((id, i) => all.indexOf(id) !== i),
+              summary: [...document.querySelectorAll('.md-summary-output [id]')].map((e) => e.id),
+              heading: !!document.getElementById('md-summary-overview').closest('#md-content')};
+    }""")
+    assert ids == {"duplicates": [], "heading": True,
+                   "summary": ["md-summary-1-overview", "md-summary-1-fnref1", "md-summary-1-fn1"]}
+
+    page.click(".md-summary-output .footnote-ref a")
+    assert page.evaluate("() => document.activeElement.id") == "md-summary-1-fn1"
+
+
 def test_copy_copies_the_markdown_source(site):
     page = site.open()
     open_dialog(page)
