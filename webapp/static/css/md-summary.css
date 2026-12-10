@@ -1,0 +1,396 @@
+/* "סכם את המסמך" בתצוגת ה-Markdown — החלון (``<dialog>``), הטופס והסיכום (``webapp/static/js/md-summary.js``). נטען
+   מ-``md_preview.html`` רק כשהכפתור מוצג.
+
+   **החלון הוא ``<dialog>`` שנפתח ב-``showModal()``**, ולא שכבה עם ``position: fixed``: "מסך מלא" בתצוגה הוא Fullscreen API
+   על ``#mdCard``, ובמצב הזה רק מה שבשכבה העליונה של הדפדפן מצויר מעליו. ``showModal`` מכניס את החלון לשכבה הזו, והוא
+   ממוקם ביחס למסך גם כשאב שלו יוצר בלוק מכיל (``backdrop-filter`` של ``.glass-card``). ``::backdrop`` הוא הרקע שמאחוריו.
+
+   **המשטח הוא הנייר של המסמך** — ``--md-paper-bg`` ו-``--md-paper-text`` (``md-content-colors.css``, מוצהרים על ``:root``):
+   הסיכום הוא Markdown, והוא נקרא על אותו נייר כמו המסמך — לבן בערכות הבהירות, ורקע הערכה בכהות ובמיובאת. **כל צבע
+   אחר בחלון נגזר משני אלה** (``color-mix``), ולכן הוא עומד בניגודיות על הנייר בכל ערכה, בלי עותק לכל ערכה: הכפתורים
+   של הממשק (``.btn-*``) צבועים לרקע של העמוד ולא לנייר, ולכן הם לא כאן. הקישורים בסיכום ב-``--link-color``, הצבע של
+   הקישורים במסמך (``#md-content a``).
+
+   **בלי ``transition``** — ``dark-mode.css`` דורס ``transition`` של מחלקה יחידה בכל הערכות הכהות (``theming_and_css.rst``,
+   "מלכודת ספציפיות ב-transition"). הצמיחה מהכפתור היא ``AnimUtils.morphFromRect`` (Web Animations), והרקע נכנס ב-
+   ``animation`` של CSS, רק כשלא ביקשו פחות תנועה.
+
+   **גובה החלון נקבע כאן בלבד** (``max-block-size``), והגוף נגלל בתוכו (``overflow-y: auto``). אין ``overflow: hidden`` על
+   החלון ואין חישוב גובה ב-JS (H7). כל המרווחים בתכונות לוגיות. */
+
+.md-summary-dialog {
+  --md-summary-ink: var(--md-paper-text);
+  --md-summary-paper: var(--md-paper-bg);
+  --md-summary-soft: color-mix(in srgb, var(--md-summary-ink) 7%, var(--md-summary-paper));
+  --md-summary-line: color-mix(in srgb, var(--md-summary-ink) 28%, var(--md-summary-paper));
+  --md-summary-muted: color-mix(in srgb, var(--md-summary-ink) 72%, var(--md-summary-paper));
+  inline-size: min(760px, calc(100vw - 1.5rem));
+  max-block-size: calc(100vh - 1.5rem);
+  max-block-size: calc(100dvh - 1.5rem);
+  /* ``margin: auto`` הוא מה שממרכז ``<dialog>`` מודאלי (ה-UA ממקם אותו ``fixed`` על כל המסך). האיפוס הגלובלי ``* { margin: 0 }``
+     ב-``base.html`` דורס אותו, והחלון נצמד לפינה — ולכן כאן במפורש. */
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--md-summary-line);
+  border-radius: 16px;
+  background: var(--md-summary-paper);
+  color: var(--md-summary-ink);
+  box-shadow: 0 24px 60px color-mix(in srgb, var(--md-summary-ink) 25%, transparent);
+}
+
+/* הרקע שמאחורי החלון. אין לו טוקן באתר — כל חלון קובע את שלו, כמו ``.sticky-reminder-backdrop`` ב-``sticky-notes.js`` —
+   והוא שחור שקוף בכל ערכה, כי תפקידו להחשיך את מה שמאחור ולא להתאים לו. */
+.md-summary-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .md-summary-dialog[open]::backdrop {
+    animation: md-summary-backdrop-in 300ms ease;
+  }
+}
+
+@keyframes md-summary-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* הפנים: כותרת קבועה למעלה, וגוף שנגלל. גובה מרבי זהה לזה של החלון, כדי שהגוף ייגלל בתוכו ולא החלון כולו. */
+.md-summary-panel {
+  display: flex;
+  flex-direction: column;
+  max-block-size: inherit;
+}
+
+.md-summary-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-block: 14px 10px;
+  padding-inline: 20px 12px;
+  border-block-end: 1px solid var(--md-summary-line);
+}
+
+.md-summary-title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--md-summary-ink);
+}
+
+.md-summary-close {
+  margin-inline-start: auto;
+  inline-size: 36px;
+  block-size: 36px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--md-summary-ink);
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.md-summary-close:hover,
+.md-summary-close:focus-visible {
+  background: var(--md-summary-soft);
+}
+
+.md-summary-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-block: 14px 18px;
+  padding-inline: 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.md-summary-lead {
+  margin: 0;
+  font-weight: 600;
+}
+
+/* הדוגמאות — שבבים שמוסיפים טקסט לשדה. */
+.md-summary-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.md-summary-example {
+  padding-block: 6px;
+  padding-inline: 12px;
+  border: 1px solid var(--md-summary-line);
+  border-radius: 999px;
+  background: var(--md-summary-soft);
+  color: var(--md-summary-ink);
+  font-size: 0.9rem;
+  line-height: 1.35;
+  text-align: start;
+  cursor: pointer;
+}
+
+.md-summary-example:hover,
+.md-summary-example:focus-visible {
+  border-color: var(--md-summary-ink);
+}
+
+.md-summary-instructions {
+  inline-size: 100%;
+  min-block-size: 6.5em;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid var(--md-summary-line);
+  border-radius: 10px;
+  background: var(--md-summary-paper);
+  color: var(--md-summary-ink);
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.md-summary-instructions:focus-visible {
+  outline: 2px solid var(--md-summary-ink);
+  outline-offset: 1px;
+}
+
+/* רמות הפירוט — כפתורי רדיו אמיתיים (המקלדת והחצים של הדפדפן), שהתווית שלהם היא השבב. */
+.md-summary-levels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+}
+
+.md-summary-level {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-block: 10px;
+  padding-inline: 12px;
+  border: 1px solid var(--md-summary-line);
+  border-radius: 12px;
+  background: var(--md-summary-soft);
+  cursor: pointer;
+}
+
+/* הרדיו עצמו שקוף ומכסה את השבב: הוא שמקבל את הלחיצה, את הפוקוס ואת החצים, והשבב מצייר את המצב. */
+.md-summary-level-input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.md-summary-level-name {
+  font-weight: 700;
+}
+
+.md-summary-level-hint {
+  font-size: 0.85rem;
+  color: var(--md-summary-muted);
+}
+
+.md-summary-level:has(.md-summary-level-input:checked) {
+  border-color: var(--md-summary-ink);
+  box-shadow: inset 0 0 0 1px var(--md-summary-ink);
+  background: var(--md-summary-paper);
+}
+
+.md-summary-level:has(.md-summary-level-input:focus-visible) {
+  outline: 2px solid var(--md-summary-ink);
+  outline-offset: 2px;
+}
+
+/* הכפתורים בתחתית — "צור סיכום" הפוך (דיו על נייר), והשאר שבבים. */
+.md-summary-run-row,
+.md-summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.md-summary-run,
+.md-summary-action {
+  padding-block: 8px;
+  padding-inline: 16px;
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.md-summary-run {
+  border: 1px solid var(--md-summary-ink);
+  background: var(--md-summary-ink);
+  color: var(--md-summary-paper);
+}
+
+.md-summary-run:hover,
+.md-summary-run:focus-visible {
+  background: color-mix(in srgb, var(--md-summary-ink) 85%, var(--md-summary-paper));
+}
+
+.md-summary-action {
+  border: 1px solid var(--md-summary-line);
+  background: var(--md-summary-soft);
+  color: var(--md-summary-ink);
+}
+
+.md-summary-action:hover,
+.md-summary-action:focus-visible {
+  border-color: var(--md-summary-ink);
+}
+
+/* בזמן ריצה או שמירה הכפתור לא לחיץ (``aria-disabled``, ולא ``disabled`` — כפתור ``disabled`` שהפוקוס עליו מאבד אותו),
+   ולא נראה כחסום: מה שרואים הוא "מסכם" בשורת ההודעה. "נשמר ✓" נשאר קריא. */
+.md-summary-run[aria-busy="true"],
+.md-summary-action[aria-busy="true"] {
+  cursor: progress;
+}
+
+.md-summary-action.is-saved {
+  cursor: default;
+}
+
+.md-summary-status,
+.md-summary-result-status {
+  margin: 0;
+  font-size: 0.92rem;
+  color: var(--md-summary-muted);
+}
+
+.md-summary-result {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--md-summary-line);
+}
+
+/* ``display`` שלמעלה גובר על ``display: none`` שהדפדפן נותן ל-``hidden``, ולכן במפורש. */
+.md-summary-result[hidden],
+.md-summary-status[hidden],
+.md-summary-result-status[hidden],
+.md-summary-action[hidden] {
+  display: none;
+}
+
+/* הסיכום — פריסה צנועה של מה ש-markdown-it מייצר. הכללים של המסמך (``md-content-layout.css``,
+   ``md-content-colors.css``) תחומים ל-``#md-content``, והחלון אינו שם; כאן רק מה שהסיכום צריך כדי להיקרא, בצבעים של
+   הנייר. ``dir="auto"`` על הבלוקים מגיע מ-``md-auto-dir-plugin.js``, דרך אותו מופע markdown-it. */
+.md-summary-output {
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.md-summary-output > :first-child {
+  margin-block-start: 0;
+}
+
+.md-summary-output > :last-child {
+  margin-block-end: 0;
+}
+
+.md-summary-output h1,
+.md-summary-output h2,
+.md-summary-output h3,
+.md-summary-output h4 {
+  margin-block: 1.1em 0.5em;
+  line-height: 1.3;
+  color: var(--md-summary-ink);
+}
+
+.md-summary-output h1 { font-size: 1.35rem; }
+.md-summary-output h2 { font-size: 1.2rem; }
+.md-summary-output h3 { font-size: 1.08rem; }
+.md-summary-output h4 { font-size: 1rem; }
+
+.md-summary-output p,
+.md-summary-output ul,
+.md-summary-output ol,
+.md-summary-output blockquote,
+.md-summary-output pre,
+.md-summary-output table {
+  margin-block: 0 0.8em;
+}
+
+.md-summary-output ul,
+.md-summary-output ol {
+  padding-inline-start: 1.5em;
+}
+
+.md-summary-output li + li {
+  margin-block-start: 0.25em;
+}
+
+.md-summary-output a {
+  color: var(--link-color, var(--md-summary-ink));
+}
+
+.md-summary-output code {
+  padding-block: 0.1em;
+  padding-inline: 0.35em;
+  border-radius: 5px;
+  background: var(--md-summary-soft);
+  font-size: 0.92em;
+}
+
+.md-summary-output pre,
+.md-summary-plain {
+  padding: 10px 12px;
+  border: 1px solid var(--md-summary-line);
+  border-radius: 10px;
+  background: var(--md-summary-soft);
+  overflow-x: auto;
+}
+
+.md-summary-plain {
+  margin: 0;
+  white-space: pre-wrap;
+  font: inherit;
+}
+
+.md-summary-output pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.md-summary-output blockquote {
+  padding-inline-start: 0.9em;
+  border-inline-start: 3px solid var(--md-summary-line);
+  color: var(--md-summary-muted);
+}
+
+.md-summary-output table {
+  border-collapse: collapse;
+  display: block;
+  overflow-x: auto;
+}
+
+.md-summary-output th,
+.md-summary-output td {
+  padding-block: 6px;
+  padding-inline: 10px;
+  border: 1px solid var(--md-summary-line);
+}
+
+.md-summary-output img {
+  max-inline-size: 100%;
+  block-size: auto;
+}
+
+/* הכפתור בתיבת החיפוש — ``md-icon-btn`` (הגודל, הצבע והריחוף ב-``md_preview.html``). */
+.md-search-capsule .md-summary-btn svg {
+  display: block;
+}
+
+@media (max-width: 500px) {
+  .md-summary-body {
+    padding-inline: 14px;
+  }
+  .md-summary-header {
+    padding-inline: 14px 8px;
+  }
+}

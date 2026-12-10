@@ -11207,6 +11207,12 @@
   window.StickyNotesText = Object.freeze({ inlineCodeSegments, fillInlineCode });
 
   /**
+   * הצורה שבה גוף של פתק נשלח לשרת (``withContentB64``: ``content_b64`` במקום ``content``). "שמור כפתק" של "סכם את
+   * המסמך" (``md-summary.js``) יוצר פתק דרך אותו נתיב של הלוח, ושולח את הגוף באותה צורה — ולא בעותק שני של הקידוד.
+   */
+  window.StickyNotesTransport = Object.freeze({ withContentB64 });
+
+  /**
    * מה שעמוד הקבצים צריך מהקובץ הזה כדי לפרוש את שורת הכרטיסים באותם מספרים שעמוד הלוח
    * בודק לפיהם נעיצה — ראו ``FILES_PAGE_CARD_W`` ו-``FILES_PAGE_ROW_WIDTH_KEY``.
    */

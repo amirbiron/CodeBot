@@ -29,7 +29,7 @@ import logging
 import os
 import re
 import time
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, TypeVar
 
 import pymongo
 from pymongo.errors import ConnectionFailure, PyMongoError
@@ -361,23 +361,30 @@ def parse_answer(content: object, lines: List[str]) -> Optional[List[Dict[str, A
     return locations
 
 
-def _read_text(read_text: Callable[[], Optional[str]]) -> str:
-    """הטקסט של הקובץ, או ``FileAskError``. ``read_text`` הוא של הראוט: ``None`` — אין למשתמש קובץ כזה; ``PyMongoError``
-    — כשל של המסד; ``FileAskError`` משלו — כשל שהראוט מזהה לפני הקריאה (מסד בצינון, ``database_unavailable``), והוא עובר
-    כמו שהוא. חריגת זמן ומסד שאינו זמין מקבלים קוד משלהם, וכל כשל אחר של המסד — באג — עולה כמו שהוא."""
+_T = TypeVar("_T")
+
+
+def read_user_file(read: Callable[[], Optional[_T]], label: str = LOG_LABEL) -> _T:
+    """מה ש-``read`` החזיר — הקובץ שהראוט קרא — או ``FileAskError``. משותף ל"שאל את המסמך" ול"סכם את המסמך"
+    (``services/file_summary_service.py``), שקוראים את הקובץ באותו אופן ועם אותם קודים; "סכם" מתרגם את ``FileAskError``
+    למחלקה שלו עם אותו קוד ואותו סטטוס. ``label`` — הקידומת בלוג, של הפיצ'ר שקרא.
+
+    ``read`` הוא של הראוט: ``None`` — אין למשתמש קובץ כזה; ``PyMongoError`` — כשל של המסד; ``FileAskError`` משלו — כשל
+    שהראוט מזהה לפני הקריאה (מסד בצינון, ``database_unavailable``), והוא עובר כמו שהוא. חריגת זמן ומסד שאינו זמין
+    מקבלים קוד משלהם, וכל כשל אחר של המסד — באג — עולה כמו שהוא. הקריאה מוגבלת ב-:data:`FILE_DB_TIMEOUT_SECONDS`."""
     try:
         with pymongo.timeout(FILE_DB_TIMEOUT_SECONDS):
-            text = read_text()
+            value = read()
     except PyMongoError as exc:
         if ran_out_of_time(exc):
             raise FileAskError("database_timeout", 504) from exc
         if isinstance(exc, ConnectionFailure):
-            logger.warning("file ask: the database is unreachable (%s)", type(exc).__name__)
+            logger.warning("%s: the database is unreachable (%s)", label, type(exc).__name__)
             raise FileAskError("database_unavailable", 503) from exc
         raise
-    if text is None:
+    if value is None:
         raise FileAskError("file_not_found", 404)
-    return text
+    return value
 
 
 def _emit(outcome: str, code: Optional[str], model: Optional[str], started: float,
@@ -419,7 +426,7 @@ def ask(
         model = endpoint.model
         if not can_enforce_deadline():
             raise FileAskError("ask_needs_gevent", 503)
-        text = _read_text(read_text)
+        text = read_user_file(read_text)
         if _utf8_size(text) > MAX_FILE_BYTES:
             raise FileAskError("file_too_large", 422, detail=f"max {MAX_FILE_BYTES} bytes", max_bytes=MAX_FILE_BYTES)
         lines = source_lines(text)

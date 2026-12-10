@@ -1,10 +1,12 @@
 """קריאה אחת למודל שפה תואם OpenAI מתוך הוובאפ — החלקים שמשותפים לכל פיצ'ר שעושה אותה.
 
-שני צרכנים: "חלץ" בחיפוש בתיעוד (``services/docs_extract_service.py``) ו"שאל את המסמך" בתצוגת ה-Markdown
-(``services/file_ask_service.py``). שניהם שולחים בלחיצה אחת הנחיה וטקסט, ומקבלים JSON קטן. מה ששונה ביניהם —
-ההנחיה, מקור הטקסט, צורת התשובה, קודי השגיאה וההגדרות — נשאר אצל כל אחד. מה שזהה כתוב כאן פעם אחת, כדי ששני עותקים
-לא יתרחקו זה מזה (R6): הלקוח, תקרת הזמן, מיפוי השגיאות של ה-SDK, הלוג, קריאת ה-JSON מתוך התשובה, והשדות של האירוע
-שנשלח בסוף.
+שלושה צרכנים: "חלץ" בחיפוש בתיעוד (``services/docs_extract_service.py``), "שאל את המסמך" בתצוגת ה-Markdown
+(``services/file_ask_service.py``) ו"סכם את המסמך" באותה תצוגה (``services/file_summary_service.py``). כולם שולחים
+בלחיצה אחת הנחיה וטקסט. "חלץ" ו"שאל" מקבלים JSON קטן ומפענחים אותו ב-:func:`json_object`; "סכם" מקבל טקסט Markdown
+חופשי, ולכן קורא ל-:func:`call_model_answer`, שמחזיר גם את סיבת העצירה של המודל — סיכום שנקטע באמצע נראה אחרת
+תקין. מה ששונה ביניהם — ההנחיה, מקור הטקסט, צורת התשובה, קודי השגיאה וההגדרות — נשאר אצל כל אחד. מה שזהה כתוב כאן
+פעם אחת, כדי שכמה עותקים לא יתרחקו זה מזה (R6): הלקוח, תקרת הזמן, מיפוי השגיאות של ה-SDK, הלוג, קריאת ה-JSON מתוך
+התשובה, והשדות של האירוע שנשלח בסוף.
 
 **הלקוח סינכרוני** (``openai.OpenAI``), כי הוובאפ רץ ב-Flask עם worker של gevent ואין בו לולאת asyncio
 (``docs/observability/asyncio-loop-safety.rst``). לקוח חדש נבנה לכל לחיצה, בלי ניסיון חוזר: התקרה היא אחת ללחיצה,
@@ -25,6 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
 
 import gevent
@@ -92,6 +95,21 @@ def log_provider_failure(exc: Exception, logger: logging.Logger, label: str) -> 
     )
 
 
+#: סיבת העצירה של מודל שסיים את התשובה בעצמו (``finish_reason`` של ``Choice`` ב-openai 3.36.1,
+#: ``openai/types/chat/chat_completion.py``). כל ערך אחר — ``length``, ``content_filter`` ועוד — אומר שהתשובה לא הסתיימה
+#: כמו שהמודל התכוון.
+FINISH_REASON_STOP = "stop"
+
+
+@dataclass(frozen=True)
+class ModelAnswer:
+    """התשובה של המודל: ``content`` — התוכן (``None`` כשאין בתשובה בחירה); ``finish_reason`` — סיבת העצירה כמו שהספק
+    החזיר אותה, או ``None`` כשאין בחירה."""
+
+    content: object
+    finish_reason: Optional[str]
+
+
 def call_model(
     endpoint: LlmEndpoint,
     messages: List[Dict[str, str]],
@@ -102,8 +120,26 @@ def call_model(
     label: str,
     reasoning_effort: Optional[str] = None,
 ) -> object:
-    """תוכן התשובה של המודל (``None`` כשאין בה בחירה), או :class:`ModelCallFailed`. חריגה שאינה של ה-SDK — באג — עולה
-    כמו שהיא.
+    """תוכן התשובה של המודל (``None`` כשאין בה בחירה), או :class:`ModelCallFailed` — :func:`call_model_answer` בלי סיבת
+    העצירה, לצרכנים שמפענחים JSON ממילא ("חלץ" ו"שאל"): תשובה שנקטעה אינה JSON שלם, והפענוח שלהם נכשל עליה."""
+    return call_model_answer(
+        endpoint, messages, client_factory, deadline_seconds=deadline_seconds, logger=logger, label=label,
+        reasoning_effort=reasoning_effort,
+    ).content
+
+
+def call_model_answer(
+    endpoint: LlmEndpoint,
+    messages: List[Dict[str, str]],
+    client_factory: Callable[[LlmEndpoint], Any],
+    *,
+    deadline_seconds: float,
+    logger: logging.Logger,
+    label: str,
+    reasoning_effort: Optional[str] = None,
+) -> ModelAnswer:
+    """התשובה של המודל — התוכן וסיבת העצירה (:class:`ModelAnswer`) — או :class:`ModelCallFailed`. חריגה שאינה של
+    ה-SDK — באג — עולה כמו שהיא.
 
     הפרמטרים הם ``model`` ו-``messages``: הם מופיעים בכל הדוגמאות של ``chat.completions.create`` בעמוד התאימות ל-OpenAI
     של Gemini (https://aistudio.google.com/docs/openai, נקרא 28.11.2026). ``max_completion_tokens`` ו-``response_format``
@@ -155,10 +191,10 @@ def call_model(
     choice = response.choices[0] if response.choices else None
     if choice is None:
         logger.warning("%s: the model returned no choices", label)
-        return None
-    if choice.finish_reason != "stop":
+        return ModelAnswer(content=None, finish_reason=None)
+    if choice.finish_reason != FINISH_REASON_STOP:
         logger.warning("%s: the model stopped with finish_reason=%s", label, choice.finish_reason)
-    return choice.message.content
+    return ModelAnswer(content=choice.message.content, finish_reason=choice.finish_reason)
 
 
 def json_object(content: object) -> Dict[str, Any]:

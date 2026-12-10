@@ -15,6 +15,10 @@
 {# "שאל את המסמך" — רק כשהכפתור מוצג (``_file_ask_shown`` ב-``webapp/app.py``). #}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/md-ask.css') }}?v={{ static_version }}">
 {% endif %}
+{% if file_summary_shown and not is_public %}
+{# "סכם את המסמך" — רק כשהכפתור מוצג (``_file_summary_shown`` ב-``webapp/app.py``). #}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/md-summary.css') }}?v={{ static_version }}">
+{% endif %}
 <style>
 /* אזור התצוגה והביצועים */
 #md-root {
@@ -1267,6 +1271,13 @@
                 title="שאל את המסמך" aria-label="שאל את המסמך"
                 data-ask-url="{{ url_for('api_file_ask', file_id=file.id) }}"></button>
         {% endif %}
+        {% if file_summary_shown and not is_public %}
+        {# "סכם את המסמך" (``md-summary.js``): פותח את החלון של הסיכום. מוסתר עד ש-``md-summary.js`` מכניס את האייקון. #}
+        <button class="md-icon-btn md-summary-btn" id="mdSummaryBtn" type="button" hidden
+                title="סכם את המסמך" aria-label="סכם את המסמך" aria-haspopup="dialog"
+                data-summary-url="{{ url_for('api_file_summary', file_id=file.id) }}"
+                data-note-title-max="{{ max_note_title }}"></button>
+        {% endif %}
         <div class="md-divider"></div>
         <button class="md-icon-btn" id="mdSearchPrev" type="button" title="הקודם">▲</button>
         <button class="md-icon-btn" id="mdSearchNext" type="button" title="הבא">▼</button>
@@ -1280,6 +1291,41 @@
         <span>מסך מלא</span>
       </button>
     </div>
+    {% if file_summary_shown and not is_public %}
+    {# החלון של "סכם את המסמך" (``md-summary.js``, העיצוב ב-``css/md-summary.css``). ``<dialog>`` שנפתח ב-``showModal()``,
+       כדי שיופיע גם במסך מלא. הדוגמאות והרמות נבנות ב-JS, מהרשימות שם. #}
+    <dialog class="md-summary-dialog" id="mdSummaryDialog" aria-labelledby="mdSummaryTitle"
+            data-boards-url="{{ url_for('note_boards.list_user_boards') }}"
+            data-board-notes-url="{{ url_for('sticky_notes.create_board_note', board_id='__BOARD_ID__') }}">
+      <div class="md-summary-panel">
+        <div class="md-summary-header">
+          <h2 class="md-summary-title" id="mdSummaryTitle">סכם את המסמך</h2>
+          <button type="button" class="md-summary-close" data-summary-close aria-label="סגור">✕</button>
+        </div>
+        <div class="md-summary-body">
+          <p class="md-summary-lead" id="mdSummaryLead">בקש מהסוכן סיכום של המסמך.</p>
+          <div class="md-summary-examples" role="group" aria-label="דוגמאות"></div>
+          <textarea class="md-summary-instructions" id="mdSummaryInstructions" rows="4" dir="auto"
+                    aria-labelledby="mdSummaryLead"></textarea>
+          <div class="md-summary-levels" role="radiogroup" aria-label="רמת פירוט"></div>
+          <div class="md-summary-run-row">
+            <button type="button" class="md-summary-run">צור סיכום</button>
+          </div>
+          <p class="md-summary-status" role="status" hidden></p>
+          <section class="md-summary-result" aria-label="הסיכום" hidden>
+            <div class="md-summary-output"></div>
+            <div class="md-summary-actions">
+              <button type="button" class="md-summary-action" data-summary-action="copy">העתק</button>
+              <button type="button" class="md-summary-action" data-summary-action="save">שמור כפתק</button>
+              <button type="button" class="md-summary-action" data-summary-action="shorter">אני רוצה סיכום קצר יותר</button>
+              <button type="button" class="md-summary-action" data-summary-action="longer">אני רוצה סיכום ארוך יותר</button>
+            </div>
+            <p class="md-summary-result-status" role="status" hidden></p>
+          </section>
+        </div>
+      </div>
+    </dialog>
+    {% endif %}
     <div id="md-content"{% if file_ask_shown and not is_public %} class="md-ask-host"{% endif %}></div>
     <button type="button"
             id="mdCopySelectionFab"
@@ -1489,6 +1535,10 @@
 {# "שאל את המסמך": המדידה של המסגרות (משותפת לתצוגת הפתק בתוך Claude), והבקר של הכפתור. לפני הרינדור, שמחבר אותם. #}
 <script src="{{ url_for('static', filename='js/utils/mark-frame.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/md-ask.js') }}?v={{ static_version }}"></script>
+{% endif %}
+{% if file_summary_shown and not is_public %}
+{# "סכם את המסמך": הבקר של הכפתור והחלון. לפני הרינדור, שמחבר אותו. #}
+<script src="{{ url_for('static', filename='js/md-summary.js') }}?v={{ static_version }}"></script>
 {% endif %}
 <script src="{{ url_for('static', filename='js/utils/safe-highlight.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/restore-version.js') }}?v={{ static_version }}"></script>
@@ -2292,6 +2342,36 @@ try { if (typeof window !== 'undefined') { window.attachColorSwatches = attachCo
           });
         }
       }
+    })();
+
+    // **"סכם את המסמך"** (``md-summary.js``): הכפתור בתיבת החיפוש פותח חלון עם הנחיות ורמת פירוט, והסיכום מוצג בו
+    // באותו מופע markdown-it של העמוד (``md``). מחובר כאן, באותו מקום כמו "שאל", כי שניהם צריכים את ``md``; הכפתור מוצג
+    // רק בסוף הרינדור (``md:rendered``).
+    (function(){
+      const summaryButton = document.getElementById('mdSummaryBtn');
+      const summaryDialog = document.getElementById('mdSummaryDialog');
+      if (!summaryButton || !summaryDialog) return;
+      // **הכרעה סטטית על היעדר יכולת:** בלי הבקר הכפתור נשאר מוסתר.
+      if (!window.MdSummary) {
+        console.warn('md_preview: md-summary.js did not load; the summary button stays hidden');
+        return;
+      }
+      const boardNotesUrl = summaryDialog.getAttribute('data-board-notes-url');
+      window.MdSummary.create({
+        win: window,
+        md,
+        button: summaryButton,
+        dialog: summaryDialog,
+        url: summaryButton.getAttribute('data-summary-url'),
+        boardsUrl: summaryDialog.getAttribute('data-boards-url'),
+        boardNotesUrl: (boardId) => boardNotesUrl.replace('__BOARD_ID__', encodeURIComponent(boardId)),
+        titleMax: parseInt(summaryButton.getAttribute('data-note-title-max'), 10),
+        // ההעתקה של העמוד (``copyPlainText``, למטה), בזמן הלחיצה — הפונקציה מוגדרת בבלוק סקריפט מאוחר יותר.
+        copyText: (text) => copyPlainText(text),
+        agentUi: window.AgentUi || null,
+        animUtils: window.AnimUtils || null,
+        ready: new Promise((resolve) => { document.addEventListener('md:rendered', resolve, { once: true }); }),
+      });
     })();
 
     // Lazy loading לתמונות
@@ -3273,6 +3353,21 @@ function fallbackCopy(text) {
   }
 }
 
+/**
+ * מעתיק ``text`` כטקסט רגיל: ``navigator.clipboard.writeText``, ואם הוא נכשל — ``fallbackCopy`` (בדפדפן או בהקשר שבו ה-API
+ * חסום). הבטחה ל-``true`` כשההעתקה הצליחה ול-``false`` כשלא. ההעתקות של העמוד עוברות כאן — "העתק קוד", "העתק כמארקדאון"
+ * ו"העתק" של "סכם את המסמך" (``md-summary.js``) — כדי שכלל הנפילה ייכתב פעם אחת.
+ */
+async function copyPlainText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (_) {
+    // ה-API נדחה (הרשאה, הקשר לא מאובטח) או חסר — הנפילה ל-``execCommand``, שמחזירה בעצמה אם הצליחה.
+    return fallbackCopy(text);
+  }
+}
+
 function copyMarkdownSource(ev){
   try { if (ev) ev.preventDefault(); } catch(_){ }
   const text = (typeof MD_TEXT === 'string') ? MD_TEXT : '';
@@ -3293,13 +3388,7 @@ function copyMarkdownSource(ev){
     }
   }
   (async function(){
-    let success = false;
-    try {
-      await navigator.clipboard.writeText(text);
-      success = true;
-    } catch(_) {
-      success = fallbackCopy(text);
-    }
+    const success = await copyPlainText(text);
     if (success) {
       setLabel('הועתק!');
       setTimeout(() => setLabel(originalLabel), 1800);
@@ -3693,13 +3782,7 @@ function copyMarkdownSource(ev){
     // fallback: אם Source Mapping נכשל, העתק את הטקסט הנקי
     var textToCopy = markdown || sel.toString().trim();
 
-    var success = false;
-    try {
-      await navigator.clipboard.writeText(textToCopy);
-      success = true;
-    } catch (_) {
-      success = (typeof fallbackCopy === 'function') && fallbackCopy(textToCopy);
-    }
+    var success = await copyPlainText(textToCopy);
 
     if (success) {
       if (resetFabTimer) { clearTimeout(resetFabTimer); resetFabTimer = null; }

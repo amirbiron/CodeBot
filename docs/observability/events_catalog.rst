@@ -280,6 +280,19 @@ Google Drive
 
    {"event":"file_ask","severity":"info","outcome":"found","code":null,"model":"my-model-name","duration_ms":4210}
 
+.. _events-file-summary:
+
+סכם את המסמך
+------------
+
+הסיכום מתוך תצוגת ה-Markdown (``services/file_summary_service.py``, ראו :ref:`md-summary`).
+
+- ``file_summary`` — בקשה לסיכום הסתיימה, בכל תוצאה. השדות של ``outcome_event_fields`` ב-``services/llm_call.py``, כמו ``file_ask``: ``outcome`` — ``summarized`` או ``failed``; ``code`` — הקוד של הכשל (למשל ``file_too_large``, ``summary_timeout``, ``summary_incomplete``), או ``null``; ``model`` — המודל מההגדרות, או ``null`` כשהן לא מוגדרות או חלקיות; ``duration_ms``. ובנוסף ``detail_level`` — רמת הפירוט שנבחרה (``concise``, ``balanced`` או ``detailed``), או ``null`` כשהבקשה נדחתה לפני שהרמה נבדקה או בגלל הרמה עצמה. **לא** ``level``: זה השדה שבו ``structlog`` כותב את רמת הלוג. כשל נשלח ברמת ``warning``. ההנחיות, המסמך והסיכום אינם נכנסים לאירוע, וגם לא המזהה של הקובץ.
+
+.. code-block:: json
+
+   {"event":"file_summary","severity":"info","outcome":"summarized","code":null,"model":"my-model-name","duration_ms":53400,"detail_level":"balanced"}
+
 .. _events-sticky-notes:
 
 פתקים דביקים

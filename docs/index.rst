@@ -149,6 +149,7 @@ CodeKeeper - תיעוד API
    webapp/editor
    webapp/markdown-folding
    webapp/md-ask
+   webapp/md-summary
    markdown_style_guide
    webapp/smooth-scrolling
    webapp/system-modules

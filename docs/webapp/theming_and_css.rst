@@ -160,6 +160,10 @@
      - Level 3
      - הצ'קליסט "צעדים ראשונים" בדשבורד (:ref:`webapp-first-steps`): הוי, מילוי פס ההתקדמות והפס של הצעד הבא, המסלול של הפס, והרקע והמסגרת של כל צעד. נגזרים מ-``--success``, ``--glass-hover``, ``--glass`` ו-``--glass-border`` של הערכה, ולכן **לא** ברשימה הלבנה. ל-High Contrast בלוק משלו: צהוב, שחור ולבן, ובלי שקיפות
      - ``webapp/templates/dashboard.html`` (בלוק ה-``<style>`` של הדשבורד: ``:root`` ו-``:root[data-theme="high-contrast"]``)
+   * - ``--md-summary-ink`` / ``--md-summary-paper`` / ``--md-summary-soft`` / ``--md-summary-line`` / ``--md-summary-muted``
+     - Level 3
+     - החלון של "סכם את המסמך" (:ref:`md-summary`): הדיו, הנייר, רקע של שבב, קווים וטקסט משני. כולם נגזרים מ-``--md-paper-bg`` ומ-``--md-paper-text`` (``color-mix``), כי הסיכום הוא Markdown שנקרא על הנייר של המסמך, ולכן הם עוקבים אחרי כל ערכה ו**לא** ברשימה הלבנה. ``test_the_text_on_the_paper_reads_in_every_theme`` מודד את הניגודיות בכמה ערכות
+     - ``webapp/static/css/md-summary.css`` (על ``.md-summary-dialog``)
    * - ``--repo-md-code-block-bg-override`` / ``--repo-md-code-block-border-override``
      - Level 3
      - הרקע והגבול של בלוקי הקוד בתצוגת ה-Markdown של דפדפן הריפו. אותו מבנה: ברשימה הלבנה, ובכוונה **ללא** ערך ברירת מחדל
