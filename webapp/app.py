@@ -19,7 +19,7 @@ import socket
 from datetime import datetime, timezone
 from functools import wraps, lru_cache
 from types import SimpleNamespace
-from typing import Optional, Dict, Any, List, Tuple, Union
+from typing import Optional, Dict, Any, Callable, List, Tuple, Union
 from concurrent.futures import ThreadPoolExecutor
 
 from flask import Flask, Blueprint, render_template, jsonify, request, session, redirect, url_for, send_file, abort, Response, g, flash, make_response, send_from_directory
@@ -7519,6 +7519,21 @@ def _docs_index_json_body():
     return body, None
 
 
+def _model_failure_responder(retry_makes_sense: Callable[[str], bool]) -> Callable[[Dict[str, Any], int], Any]:
+    """תשובת הכשל של נתיב שקורא למודל שפה — "חלץ" (``api_search_docs_extract``), "שאל" (``api_file_ask``) ו"סכם את
+    המסמך" (``api_file_summary``): פונקציה שמחזירה את הסירוב כמו שהוא, עם ``retry`` — האם כדאי לנסות שוב על אותה
+    בקשה, לפי ``retry_makes_sense`` של השירות. הדפדפן מוריד את כפתור הניסיון החוזר כשהוא שקר.
+
+    ``payload['error']`` בלי ברירת מחדל, בכוונה: כל סירוב בנתיבים האלה נבנה עם ``error`` (``payload()`` של השגיאה של
+    השירות, :func:`_docs_index_json_body` ו-:func:`_docs_index_db`), וסירוב בלעדיו הוא חוזה שבור. ``KeyError`` מגיע ל-
+    ``handle_exception`` עם traceback; קוד מומצא היה עונה ``retry: true`` ומסתיר את השבירה ככשל רגיל."""
+
+    def failed(payload: Dict[str, Any], status: int) -> Any:
+        return jsonify({**payload, 'retry': retry_makes_sense(payload['error'])}), status
+
+    return failed
+
+
 def _docs_index_audit(action: str, result: str) -> None:
     """אירוע לכל פעולה של אדמין בעמוד, עם מזהה המשתמש."""
     emit_event(
@@ -7683,13 +7698,9 @@ def api_search_docs_extract():
     from services import docs_extract_service as docs_extract
     from services import docs_search_service as docs_search
 
-    # לכל כשל ``retry``: האם כדאי לנסות שוב על אותו חיפוש (``retry_makes_sense``). הדפדפן מוריד את הכפתור כשהוא
-    # שקר. ``admin_api_required`` עונה לפני הראוט ובלי השדה — והדפדפן מתייחס לתשובה בלי ``retry`` כאל כשל שכדאי לנסות
-    # שוב. ``payload['error']`` בלי ברירת מחדל, בכוונה: כל סירוב כאן נבנה עם ``error`` (``DocsSearchError.payload`` ושתי
-    # פונקציות העזר), וסירוב בלעדיו הוא חוזה שבור. ``KeyError`` מגיע ל-``handle_exception`` עם traceback; קוד מומצא היה
-    # עונה ``retry: true`` ומסתיר את השבירה ככשל רגיל.
-    def failed(payload, status):
-        return jsonify({**payload, 'retry': docs_extract.retry_makes_sense(payload['error'])}), status
+    # לכל כשל ``retry`` (:func:`_model_failure_responder`). ``admin_api_required`` עונה לפני הראוט ובלי השדה — והדפדפן
+    # מתייחס לתשובה בלי ``retry`` כאל כשל שכדאי לנסות שוב.
+    failed = _model_failure_responder(docs_extract.retry_makes_sense)
 
     body, failure = _docs_index_json_body()
     if failure is None:
@@ -18342,22 +18353,22 @@ def _premium_or_admin(user_id: Any) -> bool:
 
 
 def _model_file_reader(user_id: Any, file_id: str):
-    """הקריאה של הקובץ שמוצג, לשירות של פיצ'ר שקורא למודל שפה (``read_user_file`` ב-``services/file_ask_service.py``):
+    """הקריאה של הקובץ שמוצג, לשירות של פיצ'ר שקורא למודל שפה (``read_user_file`` ב-``services/user_file_read.py``):
     פונקציה שמחזירה ``(doc, kind)``, או ``None`` כשאין למשתמש קובץ כזה.
 
     **המסד נלקח רק כשהשירות קורא את הקובץ** — אחרי שהבקשה, ההגדרות והתהליך נבדקו. כך בקשה לא תקינה או הגדרות חסרות
     מקבלות את הקוד שלהן גם כשהמסד בצינון (``get_db`` מחזיר ``None``), ולא ``database_unavailable``; את הכשל הזה הפונקציה
-    זורקת כ-``FileAskError``, ש-``read_user_file`` מעביר כמו שהוא. עם בדיקת הבעלות, קובץ רגיל או של ``large_files``,
+    זורקת כ-``FileReadError``, ש-``read_user_file`` מעביר כמו שהוא. עם בדיקת הבעלות, קובץ רגיל או של ``large_files``,
     וגרסה ישנה בדיוק כמו שהיא מוצגת (``_find_user_any_file_by_id``) — ולא ``_get_user_any_file_by_id``, שבולעת כשל של
     המסד ועונה "לא נמצא", והתשובה הייתה אומרת "הקובץ לא נמצא" — בלי ניסיון חוזר — על קובץ שקיים.
     """
-    from services.file_ask_service import FileAskError
+    from services.user_file_read import FileReadError
 
     def read():
         db, db_failure = _docs_index_db()
         if db_failure is not None:
             payload, status = db_failure
-            raise FileAskError(payload['error'], status)
+            raise FileReadError(payload['error'], status)
         doc, kind = _find_user_any_file_by_id(db, user_id, file_id)
         return (doc, kind) if doc else None
 
@@ -18396,10 +18407,7 @@ def api_file_ask(file_id):
     """
     from services import file_ask_service as file_ask
 
-    # לכל כשל ``retry``: האם כדאי לנסות שוב על אותה שאלה (``retry_makes_sense``). ``payload['error']`` בלי ברירת מחדל,
-    # מאותה סיבה כמו ב-``api_search_docs_extract``: סירוב בלי ``error`` הוא חוזה שבור, ועדיף ``KeyError`` עם traceback.
-    def failed(payload, status):
-        return jsonify({**payload, 'retry': file_ask.retry_makes_sense(payload['error'])}), status
+    failed = _model_failure_responder(file_ask.retry_makes_sense)
 
     user_id = session['user_id']
     if not _premium_or_admin(user_id):
@@ -18451,8 +18459,7 @@ def api_file_summary(file_id):
     """
     from services import file_summary_service as file_summary
 
-    def failed(payload, status):
-        return jsonify({**payload, 'retry': file_summary.retry_makes_sense(payload['error'])}), status
+    failed = _model_failure_responder(file_summary.retry_makes_sense)
 
     user_id = session['user_id']
     if not _premium_or_admin(user_id):

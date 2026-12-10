@@ -29,14 +29,11 @@ import logging
 import os
 import re
 import time
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, TypeVar
-
-import pymongo
-from pymongo.errors import ConnectionFailure, PyMongoError
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from observability import emit_event
 from services import llm_call
-from services.db_failure import ran_out_of_time
+from services import user_file_read
 from services.llm_call import deadline_enforceable
 from services.llm_endpoint_settings import LlmEndpoint, endpoint_offered, load_endpoint
 
@@ -54,14 +51,10 @@ REASONING_EFFORT_ENV = f"{ENV_PREFIX}REASONING_EFFORT"
 LOG_LABEL = "file ask"
 
 #: תקרת הזמן לקריאה למודל, מהחיבור ועד סוף התשובה — כמו ``EXTRACT_DEADLINE_SECONDS`` של החילוץ, שנשלח בו טקסט באותו
-#: סדר גודל. קריאת הקובץ מהמסד שלפניה מוגבלת לחוד, ב-:data:`FILE_DB_TIMEOUT_SECONDS`. ההמתנה של הדפדפן
-#: (``ASK_DEADLINE_MS`` ב-``md-ask.js``) ארוכה מסכום השתיים, ו-``tests/test_file_ask_service.py`` משווה ביניהן.
+#: סדר גודל. קריאת הקובץ מהמסד שלפניה מוגבלת לחוד, ב-``FILE_DB_TIMEOUT_SECONDS`` של ``services/user_file_read.py``.
+#: ההמתנה של הדפדפן (``ASK_DEADLINE_MS`` ב-``md-ask.js``) ארוכה מסכום השתיים, ו-``tests/test_file_ask_service.py``
+#: משווה ביניהן.
 ASK_DEADLINE_SECONDS = 60.0
-
-#: התקרה על קריאת הקובץ מהמסד, ב-``pymongo.timeout``. ללקוח של הוובאפ אין תקרה על קריאה מהרשת (``get_db`` קובע רק
-#: ``serverSelectionTimeoutMS``), ולכן בלעדיה מסד תקוע היה מחזיק את הבקשה. אותו ערך כמו ``SEARCH_DB_TIMEOUT_SECONDS``
-#: של החיפוש בתיעוד, לקריאה של מסמך אחד לפי ``_id``.
-FILE_DB_TIMEOUT_SECONDS = 5.0
 
 #: הגודל המרבי של קובץ שנשלח למודל, בבתים של UTF-8 של התוכן: 300KB, כמו שהוובאפ מציג גודל (``size_format``, בבסיס
 #: 1024) — החלטת המשתמש מ-3.12.2026. מעליו השאלה מסורבת (``file_too_large``), בלי קריאה למודל ובלי חיתוך.
@@ -283,10 +276,6 @@ def _bad_answer(reason: str) -> FileAskError:
     return FileAskError("ask_bad_answer", 502, detail=reason)
 
 
-def _utf8_size(text: str) -> int:
-    return len(text.encode("utf-8", "surrogatepass"))
-
-
 def _valid_location(item: object, lines: List[str]) -> Tuple[Optional[Dict[str, Any]], bool]:
     """``(מקום, הציטוט נזרק)``. מקום לא תקין — ``(None, False)``.
 
@@ -307,7 +296,7 @@ def _valid_location(item: object, lines: List[str]) -> Tuple[Optional[Dict[str, 
         return location, False
     if isinstance(quote, str):
         quote = quote.strip()
-        if _utf8_size(quote) <= _utf8_size("\n".join(lines[start - 1:end])):
+        if user_file_read.utf8_size(quote) <= user_file_read.utf8_size("\n".join(lines[start - 1:end])):
             location["quote"] = quote
             return location, False
     return location, True
@@ -361,30 +350,13 @@ def parse_answer(content: object, lines: List[str]) -> Optional[List[Dict[str, A
     return locations
 
 
-_T = TypeVar("_T")
-
-
-def read_user_file(read: Callable[[], Optional[_T]], label: str = LOG_LABEL) -> _T:
-    """מה ש-``read`` החזיר — הקובץ שהראוט קרא — או ``FileAskError``. משותף ל"שאל את המסמך" ול"סכם את המסמך"
-    (``services/file_summary_service.py``), שקוראים את הקובץ באותו אופן ועם אותם קודים; "סכם" מתרגם את ``FileAskError``
-    למחלקה שלו עם אותו קוד ואותו סטטוס. ``label`` — הקידומת בלוג, של הפיצ'ר שקרא.
-
-    ``read`` הוא של הראוט: ``None`` — אין למשתמש קובץ כזה; ``PyMongoError`` — כשל של המסד; ``FileAskError`` משלו — כשל
-    שהראוט מזהה לפני הקריאה (מסד בצינון, ``database_unavailable``), והוא עובר כמו שהוא. חריגת זמן ומסד שאינו זמין
-    מקבלים קוד משלהם, וכל כשל אחר של המסד — באג — עולה כמו שהוא. הקריאה מוגבלת ב-:data:`FILE_DB_TIMEOUT_SECONDS`."""
+def _read_text(read_text: Callable[[], Optional[str]]) -> str:
+    """הטקסט של הקובץ (``user_file_read.read_user_file``), או ``FileAskError`` עם הקוד והסטטוס של הכשל — התרגום של
+    החוזה המשותף של הקריאה לחוזה של הפיצ'ר הזה."""
     try:
-        with pymongo.timeout(FILE_DB_TIMEOUT_SECONDS):
-            value = read()
-    except PyMongoError as exc:
-        if ran_out_of_time(exc):
-            raise FileAskError("database_timeout", 504) from exc
-        if isinstance(exc, ConnectionFailure):
-            logger.warning("%s: the database is unreachable (%s)", label, type(exc).__name__)
-            raise FileAskError("database_unavailable", 503) from exc
-        raise
-    if value is None:
-        raise FileAskError("file_not_found", 404)
-    return value
+        return user_file_read.read_user_file(read_text, label=LOG_LABEL)
+    except user_file_read.FileReadError as exc:
+        raise FileAskError(exc.code, exc.http_status) from exc
 
 
 def _emit(outcome: str, code: Optional[str], model: Optional[str], started: float,
@@ -426,8 +398,8 @@ def ask(
         model = endpoint.model
         if not can_enforce_deadline():
             raise FileAskError("ask_needs_gevent", 503)
-        text = read_user_file(read_text)
-        if _utf8_size(text) > MAX_FILE_BYTES:
+        text = _read_text(read_text)
+        if user_file_read.utf8_size(text) > MAX_FILE_BYTES:
             raise FileAskError("file_too_large", 422, detail=f"max {MAX_FILE_BYTES} bytes", max_bytes=MAX_FILE_BYTES)
         lines = source_lines(text)
         content = _call_model(endpoint, build_messages(text_question, lines), client_factory,

@@ -10,7 +10,8 @@
 
 **הרצה:**
 ``python scripts/measure_file_summary_latency.py <קובץ> --level detailed --level balanced``
-ועם ``--instructions "..."`` — טקסט חופשי שנכנס לפני המשפט של הרמה, כמו שהמשתמש כותב בשדה.
+ועם ``--instructions "..."`` — טקסט חופשי שנכנס לפני המשפט של הרמה, כמו שהמשתמש כותב בשדה. קוד היציאה 1 כשאחת הרמות
+נכשלה, ו-0 כשכולן סוכמו — כדי שהרצה שנכשלה לא תיראה כמדידה שהצליחה.
 
 **המשפטים של הרמות** הם עותק של ``LEVELS`` ב-``md-summary.js``, שם הם מוגדרים (הדפדפן מכניס אותם לשדה). כאן הם רק כדי
 שהבקשה תהיה זהה לזו שמשתמש שולח; ``tests/test_file_summary_service.py`` משווה בין שני העותקים.
@@ -83,9 +84,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--level", action="append", choices=sorted(LEVEL_INSTRUCTIONS), required=True)
     parser.add_argument("--instructions", default="", help="טקסט חופשי שנכנס לפני המשפט של הרמה")
     args = parser.parse_args(argv)
+    failed = 0
     for level in args.level:
-        print(json.dumps(measure(args.path, level, args.instructions), ensure_ascii=False), flush=True)
-    return 0
+        result = measure(args.path, level, args.instructions)
+        print(json.dumps(result, ensure_ascii=False), flush=True)
+        if result["ok"] is not True:
+            failed += 1
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

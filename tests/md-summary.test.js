@@ -1,5 +1,6 @@
 /**
- * טסטים ל-webapp/static/js/md-summary.js — השדה (הרמה והדוגמאות), ושם הפתק וגוף הפתק של "שמור כפתק".
+ * טסטים ל-webapp/static/js/md-summary.js — השדה (הרמה והדוגמאות), שם הפתק וגוף הפתק של "שמור כפתק", והפענוח של
+ * התשובה מהשרת (``readJson``).
  *
  * הרצה:  node tests/md-summary.test.js
  * (בריפו אין runner מוגדר ל-JS, ולכן הקובץ עצמאי ומחזיר קוד יציאה 1 בכישלון.)
@@ -62,6 +63,20 @@ check('מעבר לרמה אחרת מחליף את המשפט ולא מוסיף �
 
 check('משפט שהמשתמש ערך או מחק — המשפט החדש נוסף, ומה שכתב נשאר', () => {
   eq(MdSummary.withLevel('כלול רק את העיקר שלי', 'concise', 'detailed'), 'כלול רק את העיקר שלי\n' + DETAILED);
+});
+
+check('המשפט בתוך שורה שהמשתמש כתב אינו מוחלף: המשפט החדש נוסף בשורה משלו, והשורה נשארת כמו שהיא', () => {
+  const mine = 'חשוב לי: ' + BALANCED + ' ובלי טבלאות';
+  eq(MdSummary.withLevel(mine, 'balanced', 'detailed'), mine + '\n' + DETAILED);
+});
+
+check('השורה של המשפט מוחלפת גם עם רווחים סביבה', () => {
+  eq(MdSummary.withLevel('סכם בעברית\n  ' + BALANCED + '  \nתודה', 'balanced', 'concise'),
+     'סכם בעברית\n' + CONCISE + '\nתודה');
+});
+
+check('כשהמשפט של הרמה החדשה כבר בשורה משלו, השורה של הקודמת יוצאת ולא נוצר כפל', () => {
+  eq(MdSummary.withLevel(BALANCED + '\nאחת\n' + DETAILED, 'balanced', 'detailed'), 'אחת\n' + DETAILED);
 });
 
 check('בחירה חוזרת באותה רמה לא מכפילה את המשפט', () => {
@@ -171,6 +186,33 @@ check('לכל קוד שהשמירה כפתק מטפלת בו יש הודעה', (
     'note_quota_exceeded', 'note_quota_unknown', 'duplicate_title', 'invalid_content', 'invalid_content_b64',
     'http_429', 'failed', 'timeout', 'network']) {
     eq(typeof MdSummary.NOTE_MESSAGES[code], 'string', code);
+  }
+});
+
+// ---------- התשובה מהשרת ----------
+
+async function checkAsync(name, fn) {
+  try { await fn(); passed += 1; console.log(`  ✅ ${name}`); }
+  catch (e) { failed += 1; console.error(`  ❌ ${name}\n     ${e && e.message}`); }
+}
+
+const jsonHeaders = { 'content-type': 'application/json; charset=utf-8' };
+
+await checkAsync('readJson: גוף JSON תקין חוזר כאובייקט', async () => {
+  eq(await MdSummary.readJson(new Response('{"ok":true}', { headers: jsonHeaders })), { ok: true });
+});
+
+await checkAsync('readJson: JSON פגום, או תשובה שאינה JSON, הם null — והקורא מטפל לפי הסטטוס', async () => {
+  eq(await MdSummary.readJson(new Response('{"ok":', { headers: jsonHeaders })), null);
+  eq(await MdSummary.readJson(new Response('<html>', { headers: { 'content-type': 'text/html' } })), null);
+});
+
+await checkAsync('readJson: ביטול או כשל רשת בקריאת הגוף ממשיכים לעלות, ולא הופכים ל-null', async () => {
+  for (const error of [new DOMException('aborted', 'AbortError'), new TypeError('network error')]) {
+    const res = { headers: new Headers(jsonHeaders), json: () => Promise.reject(error) };
+    let thrown = null;
+    try { await MdSummary.readJson(res); } catch (e) { thrown = e; }
+    eq(thrown && thrown.name, error.name, error.name);
   }
 });
 

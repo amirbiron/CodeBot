@@ -32,6 +32,7 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 # ‏``tests`` אינו חבילה — ראה את ה-docstring של ``tests/conftest.py``.
 from _browser_harness import poll  # noqa: E402
 from _fake_mongo import FakeDB  # noqa: E402
+from services.shared_theme_service import BUILTIN_THEMES  # noqa: E402
 
 HOST = "ck.test"
 ORIGIN = f"https://{HOST}"
@@ -110,7 +111,7 @@ def site(monkeypatch, browser):
     db.note_boards.insert_one({"_id": ObjectId(), "user_id": PREMIUM, "name": "לוח עבודה", "is_default": True,
                                "order": 0})
     world = SimpleNamespace(summary=SUMMARY, finish="stop", sent=[], requests=[], hold=False, held=[], errors=[],
-                            db=db, limited={})
+                            db=db, limited={}, urls=[], drop_note_answer=0, fail_note_list=False)
     for name, value in {"FILE_SUMMARY_API_KEY": "summary-key", "FILE_SUMMARY_BASE_URL": "https://llm.example.test/v1/",
                         "FILE_SUMMARY_MODEL": "summary-model"}.items():
         monkeypatch.setenv(name, value)
@@ -127,14 +128,16 @@ def site(monkeypatch, browser):
         sess["user_id"] = PREMIUM
         sess["user_data"] = {"id": PREMIUM}
 
-    def forward(route):
-        request = route.request
+    def serve(request):
         url = urlsplit(request.url)
-        response = client.open(
+        return client.open(
             url.path + (f"?{url.query}" if url.query else ""), method=request.method, data=request.post_data_buffer,
             headers={"Content-Type": request.headers.get("content-type", ""),
                      "Accept": request.headers.get("accept", "")},
         )
+
+    def forward(route):
+        response = serve(route.request)
         headers = {k: v for k, v in response.headers.items()
                    if k.lower() in ("content-type", "content-security-policy", "location")}
         return route.fulfill(status=response.status_code, body=response.data, headers=headers)
@@ -142,8 +145,18 @@ def site(monkeypatch, browser):
     def handle(route):
         request = route.request
         url = urlsplit(request.url)
+        world.urls.append(request.url)
         if url.hostname != HOST:
             return route.abort()
+        notes_of_a_board = url.path.startswith("/api/sticky-notes/board/")
+        if notes_of_a_board and request.method == "POST" and world.drop_note_answer:
+            # הפתק נשמר בשרת, והתשובה אבדה בדרך — כמו רשת שנפלה אחרי שהבקשה הגיעה.
+            world.drop_note_answer -= 1
+            serve(request)
+            return route.abort("connectionreset")
+        if notes_of_a_board and request.method == "GET" and world.fail_note_list:
+            return route.fulfill(status=500, body=json.dumps({"ok": False, "error": "Failed to list board notes"}),
+                                 headers={"content-type": "application/json"})
         if request.method == "POST" and url.path.endswith("/summary"):
             world.requests.append(json.loads(request.post_data or "{}"))
             if world.hold:
@@ -337,7 +350,11 @@ def test_the_summary_is_shown_as_markdown_after_mesakem(site):
     assert output.locator("[id]").count() == 0 and output.locator(".header-anchor").count() == 0
     assert output.locator("[tabindex]").count() == 0
     assert output.locator("[data-source-line]").count() == 0
-    assert site.sent[0].endswith(f"<instructions>\n{BALANCED}\n</instructions>")
+    # התגיות נושאות את המזהה שנגזר מהמסמך (``boundary_id`` ב-``services/file_summary_service.py``).
+    from services import file_summary_service as svc
+
+    tag = svc.boundary_id(DOCUMENT)
+    assert site.sent[0].endswith(f"<instructions-{tag}>\n{BALANCED}\n</instructions-{tag}>")
 
 
 def test_html_the_model_writes_is_text_and_runs_nothing(site):
@@ -354,6 +371,26 @@ def test_html_the_model_writes_is_text_and_runs_nothing(site):
     # ``typographer`` של העמוד הופך את המירכאות לטיפוגרפיות — הטקסט מוצג, עם המירכאות שלו.
     assert "<img src=" in output.text_content() and "<script>" in output.text_content()
     assert page.evaluate("() => window.__pwned") is None
+
+
+def test_an_image_the_model_writes_is_not_loaded_and_its_text_is_shown(site):
+    """תמונה בסיכום לא נטענת: לא בקשה לאתר אחר (עם טקסט בכתובת), ולא בקשה עם העוגיות לנתיב של האתר. במקומה — הטקסט
+    החלופי שלה (``imagePlaceholder`` ב-``md-summary.js``)."""
+    site.summary = ("## עיקרי הדברים\n\n![חתול ישן](https://images.example.test/cat.png?d=secret)\n\n"
+                    "טקסט ![](/api/logout-probe) סוף")
+    page = site.open()
+    open_dialog(page)
+    choose(page, "concise")
+
+    run(page)
+    summarized(page)
+    page.wait_for_timeout(300)
+
+    output = page.locator(".md-summary-output")
+    assert output.locator("img").count() == 0
+    placeholders = [t.strip() for t in output.locator(".md-summary-image").all_text_contents()]
+    assert placeholders == ["[תמונה: חתול ישן]", "[תמונה]"]
+    assert not [u for u in site.urls if "images.example.test" in u or "logout-probe" in u]
 
 
 def test_copy_copies_the_markdown_source(site):
@@ -428,6 +465,8 @@ def test_two_clicks_in_the_same_moment_save_one_note(site):
 
 
 def test_a_second_summary_saves_a_second_note_with_a_number(site):
+    """סיכום שני, שונה מהראשון, נשמר בשם עם "(2)". סיכום זהה לפתק שכבר בלוח אינו נשמר שוב (הבדיקה של תשובה שאבדה,
+    למטה)."""
     page = site.open()
     open_dialog(page)
     choose(page, "balanced")
@@ -436,6 +475,7 @@ def test_a_second_summary_saves_a_second_note_with_a_number(site):
     page.click("[data-summary-action='save']")
     _saved(page)
 
+    site.summary = "## סיכום שני\n\nבניסוח אחר."
     run(page)
     summarized(page)
     assert state(page)["save"]["text"] == "שמור כפתק"
@@ -443,6 +483,78 @@ def test_a_second_summary_saves_a_second_note_with_a_number(site):
     _saved(page)
 
     assert sorted(n["title"] for n in notes(site)) == ["סיכום: doc.md", "סיכום: doc.md (2)"]
+
+
+def test_a_save_whose_answer_was_lost_is_not_saved_a_second_time(site):
+    """הפתק נשמר בשרת והתשובה אבדה: הכפתור חוזר ל"שמור כפתק" עם הודעה, והלחיצה הבאה מוצאת את הפתק בלוח ולא יוצרת עוד
+    אחד עם "(2)" (``createNote`` ב-``md-summary.js``)."""
+    page = site.open()
+    open_dialog(page)
+    choose(page, "balanced")
+    run(page)
+    summarized(page)
+    site.drop_note_answer = 1
+
+    page.click("[data-summary-action='save']")
+    _saved(page)
+    s = state(page)
+    assert s["save"]["text"] == "שמור כפתק" and s["resultStatus"] == "אין חיבור לשרת. בדקו את החיבור ונסו שוב."
+    assert [n["title"] for n in notes(site)] == ["סיכום: doc.md"]
+
+    page.click("[data-summary-action='save']")
+    _saved(page)
+
+    assert state(page)["save"]["text"] == "נשמר ✓"
+    assert [n["title"] for n in notes(site)] == ["סיכום: doc.md"]
+
+
+def test_a_lost_answer_on_a_numbered_title_is_found_too(site):
+    """הסיכום השני נשמר בשם עם "(2)" והתשובה אבדה. בלחיצה הבאה השם הראשון תפוס בסיכום אחר, והפתק עם "(2)" נמצא בלוח —
+    בלי "(3)"."""
+    page = site.open()
+    open_dialog(page)
+    choose(page, "balanced")
+    run(page)
+    summarized(page)
+    page.click("[data-summary-action='save']")
+    _saved(page)
+
+    site.summary = "## סיכום אחר\n\nעם תוכן אחר."
+    run(page)
+    summarized(page)
+    site.drop_note_answer = 1
+    page.click("[data-summary-action='save']")
+    _saved(page)
+    assert state(page)["save"]["text"] == "שמור כפתק"
+
+    page.click("[data-summary-action='save']")
+    _saved(page)
+
+    assert state(page)["save"]["text"] == "נשמר ✓"
+    assert sorted(n["title"] for n in notes(site)) == ["סיכום: doc.md", "סיכום: doc.md (2)"]
+
+
+def test_when_the_board_cannot_be_checked_no_numbered_note_is_made(site):
+    """השם תפוס ורשימת הפתקים לא נטענה: אי אפשר לדעת שהסיכום אינו כבר בלוח, ולכן השמירה נעצרת עם הודעה ולא יוצרת
+    "(2)"."""
+    page = site.open()
+    open_dialog(page)
+    choose(page, "balanced")
+    run(page)
+    summarized(page)
+    page.click("[data-summary-action='save']")
+    _saved(page)
+
+    site.summary = "## סיכום אחר\n\nעם תוכן אחר."
+    run(page)
+    summarized(page)
+    site.fail_note_list = True
+    page.click("[data-summary-action='save']")
+    _saved(page)
+
+    s = state(page)
+    assert s["save"]["text"] == "שמור כפתק" and s["resultStatus"] == "השמירה כפתק נכשלה. נסו שוב."
+    assert [n["title"] for n in notes(site)] == ["סיכום: doc.md"]
 
 
 def test_the_link_in_the_note_opens_the_latest_version(site):
@@ -627,7 +739,12 @@ SETTLED_JS = """() => !document.getAnimations().some((a) => a.playState === 'run
   && document.getElementById('mdSummaryDialog').contains(a.effect.target))"""
 
 
-@pytest.mark.parametrize("theme", ["classic", "dark", "rose-pine-dawn", "high-contrast", "ocean"])
+#: כל הערכות המובנות — מהרשימה שבוחר הערכות מציג (``BUILTIN_THEMES`` ב-``services/shared_theme_service.py``), ולא
+#: מרשימה מוקלדת שהייתה מפספסת ערכה שתתווסף.
+BUILTIN_THEME_IDS = [theme["id"] for theme in BUILTIN_THEMES]
+
+
+@pytest.mark.parametrize("theme", BUILTIN_THEME_IDS)
 def test_the_text_on_the_paper_reads_in_every_theme(site, theme):
     page = site.open()
     page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)

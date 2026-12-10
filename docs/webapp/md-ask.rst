@@ -100,7 +100,7 @@
 
 **רמת החשיבה — ``FILE_ASK_REASONING_EFFORT``** (``REASONING_EFFORT_ENV`` ב-``services/file_ask_service.py``), רשות, ושל הפיצ'ר הזה בלבד: "חלץ" והיועץ לא קוראים אותו. הערך נשלח כ-``reasoning_effort``, הפרמטר של ``chat.completions.create`` ב-SDK, ו-Gemini ממפה אותו ל-``thinking_level``. ``thinking_level`` עצמו לא נשלח — לפי עמוד התאימות ל-OpenAI של Gemini (נקרא 3.12.2026) השניים *"can't be used at the same time"*. משתנה ריק או חסר — הפרמטר לא נשלח, והמודל עובד בברירת המחדל שלו; לפי עמוד ה-thinking של Gemini (נקרא באותו יום) זו ``minimal`` ב-``gemini-3.5-flash-lite`` ו-``medium`` ב-``gemini-3.8-flash``. הערך עובר כמו שהוא, אחרי ``strip``, בלי רשימה בקוד: הרמות הנתמכות שונות בין מודלים — ``gemini-3.8-flash``, למשל, אינו תומך ב-``minimal`` — וערך כזה חוזר כשגיאה של הספק, ``ask_failed`` כמו כל כשל של הקריאה. במשתנה הזה הקריאה ל-Gemini שונה מזו של "חלץ", שעדיין שולח ``model`` ו-``messages`` בלבד.
 
-**הקריאה למודל משותפת ל"חלץ" ול"סכם את המסמך"** (``services/llm_call.py``): הלקוח, התקרה על הקריאה כולה, מיפוי השגיאות של ה-SDK, הלוג, פענוח ה-JSON והשדות של האירוע. ראו :ref:`global-search-docs` ו-:ref:`md-summary`. גם קריאת הקובץ (``_model_file_reader`` ו-``read_user_file``) ובדיקת ההרשאה (``_premium_or_admin``, ו-``_model_button_shown`` לכפתור) משותפות ל"סכם את המסמך", שקורא את הקובץ באותה דרך ועם אותם קודים.
+**הקריאה למודל משותפת לשלושה פיצ'רים** (``services/llm_call.py``) — "חלץ" (:ref:`global-search-docs`), "שאל" ו"סכם את המסמך" (:ref:`md-summary`): הלקוח, התקרה על הקריאה כולה, מיפוי השגיאות של ה-SDK, הלוג והשדות של האירוע. **פענוח ה-JSON** (``json_object``) משותף רק ל"חלץ" ול"שאל", שמבקשים מהמודל JSON; "סכם" מקבל טקסט חופשי, דרך ``call_model_answer``, שמחזיר גם את סיבת העצירה. גם קריאת הקובץ (``_model_file_reader`` ב-``webapp/app.py``, ו-``read_user_file`` ב-``services/user_file_read.py``, עם ``FileReadError`` שכל פיצ'ר מתרגם לשגיאה שלו), תשובת הכשל של הנתיב (``_model_failure_responder``) ובדיקת ההרשאה (``_premium_or_admin``, ו-``_model_button_shown`` לכפתור) משותפות ל"סכם את המסמך", שקורא את הקובץ באותה דרך ועם אותם קודים.
 
 התקרות
 ------
@@ -123,7 +123,7 @@
    * - ``ASK_DEADLINE_SECONDS``
      - 60 שניות
      - הקריאה למודל, מהחיבור ועד סוף התשובה, ב-``gevent.Timeout``. בתהליך שאינו של gevent השאלה מסורבת (``ask_needs_gevent``) ולא רצה בלי תקרה — כמו ב"חלץ".
-   * - ``FILE_DB_TIMEOUT_SECONDS``
+   * - ``FILE_DB_TIMEOUT_SECONDS`` (``services/user_file_read.py``)
      - 5 שניות
      - קריאת הקובץ מהמסד, ב-``pymongo.timeout``. מעליה — ``database_timeout``.
    * - ``ASK_DEADLINE_MS`` (``md-ask.js``)

@@ -37,8 +37,8 @@
   'use strict';
 
   /**
-   * ההמתנה של הדפדפן לתשובה. ארוכה מסכום התקרות של השרת — ``FILE_DB_TIMEOUT_SECONDS`` ו-``ASK_DEADLINE_SECONDS``
-   * ב-``services/file_ask_service.py`` — כדי שלא תציג "לא ענה בזמן" על שאלה שהשרת עוד עונה עליה.
+   * ההמתנה של הדפדפן לתשובה. ארוכה מסכום התקרות של השרת — ``FILE_DB_TIMEOUT_SECONDS`` ב-``services/user_file_read.py``
+   * ו-``ASK_DEADLINE_SECONDS`` ב-``services/file_ask_service.py`` — כדי שלא תציג "לא ענה בזמן" על שאלה שהשרת עוד עונה עליה.
    * ``tests/test_file_ask_service.py`` משווה ביניהן.
    */
   var ASK_DEADLINE_MS = 75000;

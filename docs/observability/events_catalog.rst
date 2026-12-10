@@ -287,7 +287,7 @@ Google Drive
 
 הסיכום מתוך תצוגת ה-Markdown (``services/file_summary_service.py``, ראו :ref:`md-summary`).
 
-- ``file_summary`` — בקשה לסיכום הסתיימה, בכל תוצאה. השדות של ``outcome_event_fields`` ב-``services/llm_call.py``, כמו ``file_ask``: ``outcome`` — ``summarized`` או ``failed``; ``code`` — הקוד של הכשל (למשל ``file_too_large``, ``summary_timeout``, ``summary_incomplete``), או ``null``; ``model`` — המודל מההגדרות, או ``null`` כשהן לא מוגדרות או חלקיות; ``duration_ms``. ובנוסף ``detail_level`` — רמת הפירוט שנבחרה (``concise``, ``balanced`` או ``detailed``), או ``null`` כשהבקשה נדחתה לפני שהרמה נבדקה או בגלל הרמה עצמה. **לא** ``level``: זה השדה שבו ``structlog`` כותב את רמת הלוג. כשל נשלח ברמת ``warning``. ההנחיות, המסמך והסיכום אינם נכנסים לאירוע, וגם לא המזהה של הקובץ.
+- ``file_summary`` — בקשה לסיכום הסתיימה בתוצאה צפויה: סיכום, או כשל שממופה ל-``FileSummaryError``. חריגה לא צפויה (באג, למשל כשל של המסד שאינו "לא זמין" או "איטי") עולה בלי אירוע, וגם מה שהנתיב דוחה לפני השירות — ``not_premium``, ``json_required``, ``invalid_json`` ו-429 של מגבלת הקצב. השדות של ``outcome_event_fields`` ב-``services/llm_call.py``, כמו ``file_ask``: ``outcome`` — ``summarized`` או ``failed``; ``code`` — הקוד של הכשל (למשל ``file_too_large``, ``summary_timeout``, ``summary_incomplete``), או ``null``; ``model`` — המודל מההגדרות, או ``null`` כשהן לא מוגדרות או חלקיות; ``duration_ms``. ובנוסף ``detail_level`` — רמת הפירוט שנבחרה (``concise``, ``balanced`` או ``detailed``), או ``null`` כשהבקשה נדחתה לפני שהרמה נבדקה או בגלל הרמה עצמה. **לא** ``level``: זה השדה שבו ``structlog`` כותב את רמת הלוג. כשל נשלח ברמת ``warning``. ההנחיות, המסמך והסיכום אינם נכנסים לאירוע, וגם לא המזהה של הקובץ.
 
 .. code-block:: json
 

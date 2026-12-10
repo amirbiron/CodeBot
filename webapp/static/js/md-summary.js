@@ -18,7 +18,8 @@
  * **"שמור כפתק"** יוצר פתק בלוח ברירת המחדל (``is_default`` מ-``GET /api/note-boards``) דרך הנתיב שממשק הלוחות יוצר בו
  * פתקים (``POST /api/sticky-notes/board/<id>``), עם הגוף בצורה שהלוחות שולחים (``StickyNotesTransport`` מ-
  * ``sticky-notes.js``). השם הוא "סיכום: <שם הקובץ>"; שם שתפוס בלוח (``duplicate_title`` — האינדקס הייחודי על שם הפתק)
- * מקבל מספר בסוף (:func:`noteTitle`). השורה הראשונה בגוף היא קישור למסמך (:func:`noteLinkLine`), ואחריה הסיכום.
+ * מקבל מספר בסוף (:func:`noteTitle`), אלא אם הסיכום הזה כבר בלוח — שמירה קודמת שהתשובה שלה אבדה (``createNote``). השורה
+ * הראשונה בגוף היא קישור למסמך (:func:`noteLinkLine`), ואחריה הסיכום.
  *
  * **הסיכום הוא קלט לא מהימן**: הוא מרונדר באותו מופע markdown-it של העמוד (``html: false``) לתוך ``template``, ומשם
  * עובר לחלון — בלי מזהים ובלי ¶, שהיו מתנגשים עם הכותרות של המסמך ועם תוכן העניינים (:func:`renderSummary`). עמוד שבו
@@ -28,7 +29,7 @@
   'use strict';
 
   /**
-   * ההמתנה של הדפדפן לסיכום. ארוכה מסכום התקרות של השרת — ``FILE_DB_TIMEOUT_SECONDS`` ב-``services/file_ask_service.py``
+   * ההמתנה של הדפדפן לסיכום. ארוכה מסכום התקרות של השרת — ``FILE_DB_TIMEOUT_SECONDS`` ב-``services/user_file_read.py``
    * ו-``SUMMARY_DEADLINE_SECONDS`` ב-``services/file_summary_service.py`` — כדי שלא תציג "לא הסתיים בזמן" על סיכום
    * שהשרת עוד עובד עליו. ``tests/test_file_summary_service.py`` משווה ביניהן.
    */
@@ -143,18 +144,30 @@
   }
 
   /**
-   * ``text`` שבו המשפט של הרמה ``fromKey`` הוחלף במשפט של ``toKey``. כשאין רמה קודמת, או שהמשפט שלה כבר לא בטקסט (המשתמש
-   * ערך או מחק אותו), המשפט של ``toKey`` נוסף בשורה משלו (:func:`appendLine`). מעבר לאותה רמה — ``text`` כמו שהוא.
+   * ``text`` שבו **השורה** של המשפט של הרמה ``fromKey`` הוחלפה במשפט של ``toKey`` — שורה שכולה המשפט, כמו ש-
+   * :func:`appendLine` מכניס אותו, ולא המשפט בתוך שורה שהמשתמש כתב: הטקסט של המשתמש לא משתנה. כשאין רמה קודמת, או שאין
+   * שורה כזו (המשתמש ערך או מחק אותה), המשפט של ``toKey`` נוסף בשורה משלו (:func:`appendLine`); וכשהמשפט של ``toKey``
+   * כבר בשורה משלו, השורה של ``fromKey`` יוצאת, ולא מוכפלת. מעבר לאותה רמה — ``text``, עם המשפט שלה.
    */
   function withLevel(text, fromKey, toKey) {
     var current = String(text == null ? '' : text);
     var to = levelOf(toKey);
     if (!to) return current;
     var from = fromKey ? levelOf(fromKey) : null;
-    if (from && from.key === to.key) return appendLine(current, to.instruction);
-    if (from) {
-      var at = current.indexOf(from.instruction);
-      if (at !== -1) return current.slice(0, at) + to.instruction + current.slice(at + from.instruction.length);
+    if (from && from.key !== to.key) {
+      var lines = current.split('\n');
+      var hasTo = false;
+      var at = -1;
+      for (var i = 0; i < lines.length; i += 1) {
+        var line = lines[i].trim();
+        if (line === to.instruction) hasTo = true;
+        if (at === -1 && line === from.instruction) at = i;
+      }
+      if (at !== -1) {
+        if (hasTo) lines.splice(at, 1);
+        else lines[at] = to.instruction;
+        return lines.join('\n');
+      }
     }
     return appendLine(current, to.instruction);
   }
@@ -241,12 +254,25 @@
   // הסיכום בחלון
   // ------------------------------------------------------------------------------------------------
 
+  /** מה שמוצג במקום תמונה בסיכום (:func:`renderSummary`): "[תמונה: alt]", או "[תמונה]" כשאין לה טקסט חלופי. */
+  function imagePlaceholder(img, doc) {
+    var alt = (img.getAttribute('alt') || '').trim();
+    var span = doc.createElement('span');
+    span.className = 'md-summary-image';
+    span.textContent = alt ? '[תמונה: ' + alt + ']' : '[תמונה]';
+    return span;
+  }
+
   /**
    * מרנדר את ``summary`` לתוך ``target``. עם markdown-it של העמוד (``md``, ``html: false``) — לתוך ``template``, שהתוכן
    * שלו אינו חי (סקריפטים לא רצים ותמונות לא נטענות), ומשם לחלון, אחרי שהוסרו המזהים (כותרות והערות שוליים), הקישורים
    * ``¶`` של העוגנים (``header-anchor``, עם הרווח שלפניהם) ו-``tabindex`` שעל הכותרות, והסימון של שורות המקור
-   * (``data-source-line*``, שהיה נראה ל"העתק כמארקדאון" כמו שורות של המסמך). **בלי markdown-it** — בעמוד שבו הוא לא נטען ``md`` הוא אובייקט הגיבוי שמחזיר את הטקסט כמו שהוא
-   * (``md_preview.html``), בלי ``use`` — הסיכום מוצג כטקסט: הכנסה שלו ל-HTML הייתה מריצה את מה שהמודל כתב.
+   * (``data-source-line*``, שהיה נראה ל"העתק כמארקדאון" כמו שורות של המסמך). **תמונות לא נטענות:** כל ``img`` מתחלף
+   * בטקסט שלו, "[תמונה: alt]" (:func:`imagePlaceholder`), עוד בתוך ה-``template``. תמונה שהמודל כתב הייתה בקשה חיה מהדפדפן
+   * של המשתמש לכל כתובת שהיא — מדיניות האבטחה של הוובאפ מתירה ``img-src`` מכל ``http:`` ו-``https:`` (``_add_default_csp``
+   * ב-``webapp/app.py``), והכתובת יכולה לשאת טקסט מהבקשה — או בקשת ``GET`` עם העוגיות לנתיב של האתר עצמו.
+   * **בלי markdown-it** — בעמוד שבו הוא לא נטען ``md`` הוא אובייקט הגיבוי שמחזיר את הטקסט כמו שהוא (``md_preview.html``),
+   * בלי ``use`` — הסיכום מוצג כטקסט: הכנסה שלו ל-HTML הייתה מריצה את מה שהמודל כתב.
    */
   function renderSummary(summary, md, target) {
     var doc = target.ownerDocument;
@@ -268,6 +294,10 @@
       if (before && before.nodeType === 3) before.data = before.data.replace(/ $/, '');
       anchors[i].parentNode.removeChild(anchors[i]);
     }
+    var images = tpl.content.querySelectorAll('img');
+    for (var j = 0; j < images.length; j += 1) {
+      images[j].parentNode.replaceChild(imagePlaceholder(images[j], doc), images[j]);
+    }
     var all = tpl.content.querySelectorAll('*');
     for (var k = 0; k < all.length; k += 1) {
       all[k].removeAttribute('id');
@@ -277,6 +307,22 @@
       if (/^H[1-6]$/.test(all[k].tagName)) all[k].removeAttribute('tabindex');
     }
     target.appendChild(tpl.content);
+  }
+
+  /**
+   * גוף התשובה כ-JSON — או ``null`` כשהתשובה אינה JSON (``Content-Type``), או כשהיא JSON פגום, ואז הקורא מטפל בה לפי
+   * הסטטוס. משותף לסיכום ולבקשות של השמירה כפתק. **רק JSON פגום הופך ל-``null``** (``SyntaxError``): כשל בקריאת הגוף
+   * עצמו — ביטול (``AbortError``, גם מהתקרה) או רשת (``TypeError``), החריגות של ``Response.json()`` לפי MDN — ממשיך
+   * לעלות, ומגיע לקורא כ"לא הסתיים בזמן" או "אין חיבור", ולא ככשל של תשובה תקינה.
+   */
+  async function readJson(res) {
+    if ((res.headers.get('content-type') || '').indexOf('application/json') === -1) return null;
+    try {
+      return await res.json();
+    } catch (err) {
+      if (err && err.name === 'SyntaxError') return null;
+      throw err;
+    }
   }
 
   // ------------------------------------------------------------------------------------------------
@@ -448,13 +494,7 @@
           body: JSON.stringify({ instructions: instructions, level: chosen }),
           signal: controller.signal,
         });
-        if ((res.headers.get('content-type') || '').indexOf('application/json') !== -1) {
-          try {
-            data = await res.json();
-          } catch (_parse) {
-            data = null; // תשובה שאינה JSON תקין — כשל עם הסטטוס שלה, למטה
-          }
-        }
+        data = await readJson(res);
       } catch (err) {
         if (mine !== seq) return;
         setThinking(false);
@@ -506,22 +546,14 @@
       setStatus(resultStatusEl, ok ? COPIED_TEXT : COPY_FAILED_TEXT);
     }
 
-    /** ``fetch`` עם תקרה משלו (:data:`NOTE_DEADLINE_MS`), ו-JSON כשהתשובה היא JSON. */
+    /** ``fetch`` עם תקרה משלו (:data:`NOTE_DEADLINE_MS`) על הבקשה ועל קריאת הגוף, ו-JSON כשהתשובה היא JSON (:func:`readJson`). */
     async function noteRequest(url, init) {
       var controller = new win.AbortController();
       var timedOut = false;
       var timer = win.setTimeout(function () { timedOut = true; controller.abort(); }, NOTE_DEADLINE_MS);
       try {
         var res = await fetchImpl(url, Object.assign({ credentials: 'same-origin', signal: controller.signal }, init));
-        var data = null;
-        if ((res.headers.get('content-type') || '').indexOf('application/json') !== -1) {
-          try {
-            data = await res.json();
-          } catch (_parse) {
-            data = null; // תשובה שאינה JSON תקין — מטופלת לפי הסטטוס
-          }
-        }
-        return { res: res, data: data };
+        return { res: res, data: await readJson(res) };
       } catch (err) {
         return { error: timedOut ? 'timeout' : 'network' };
       } finally {
@@ -567,7 +599,44 @@
       }
     }
 
-    /** יוצר את הפתק. מחזיר ``null`` כשהפתק נוצר, ואחרת את ההודעה למשתמש. */
+    /**
+     * הפתקים שבלוח (``GET`` לאותו נתיב, ``list_board_notes`` ב-``webapp/sticky_notes_api.py``): מערך של ``{title, content}``,
+     * או ההודעה למשתמש כשהרשימה לא נטענה. פתק שאינו בצורה הזו (כותרת ותוכן שהם מחרוזות) לא נכלל — התשובה מגיעה מחוץ
+     * לדפדפן.
+     */
+    async function boardNotes(boardId) {
+      var listed = await noteRequest(opts.boardNotesUrl(boardId), { method: 'GET', headers: { 'Accept': 'application/json' } });
+      if (listed.error) return NOTE_MESSAGES[listed.error];
+      if (listed.res.status === 401 || listed.res.redirected) {
+        goToLogin();
+        return NOTE_MESSAGES.failed;
+      }
+      if (!listed.res.ok || !listed.data || listed.data.ok !== true || !Array.isArray(listed.data.notes)) {
+        return failureCode(listed.res, listed.data) === 'http_429' ? NOTE_MESSAGES.http_429 : NOTE_MESSAGES.failed;
+      }
+      return listed.data.notes.filter(function (n) {
+        return n && typeof n.title === 'string' && typeof n.content === 'string';
+      });
+    }
+
+    /**
+     * האם הסיכום כבר שמור בלוח: פתק עם אחד השמות שהשמירה הזו מנסה (:func:`noteTitle`, 1 עד :data:`MAX_TITLE_ATTEMPTS`)
+     * ועם אותו גוף בדיוק — השרת שומר את הגוף כמו שנשלח (``_note_content_from_request``).
+     */
+    function alreadySaved(notes, fileName, content) {
+      var titles = {};
+      for (var k = 1; k <= MAX_TITLE_ATTEMPTS; k += 1) titles[noteTitle(fileName, k, opts.titleMax)] = true;
+      return notes.some(function (n) { return titles[n.title] === true && n.content === content; });
+    }
+
+    /**
+     * יוצר את הפתק. מחזיר ``null`` כשהפתק נוצר — או כשהוא כבר בלוח — ואחרת את ההודעה למשתמש.
+     *
+     * **שמירה חוזרת לא יוצרת פתק שני.** בקשת יצירה יכולה להישמר בשרת בזמן שהתשובה שלה אבדה (התקרה, רשת, 500), והכפתור
+     * חוזר להיות "שמור כפתק". בלי בדיקה, הניסיון הבא היה נתקל בשם התפוס (``duplicate_title``) ויוצר פתק נוסף עם "(2)". לכן
+     * בהתנגשות הראשונה נטענים הפתקים שבלוח (:func:`boardNotes`), וכשאחד מהם הוא הסיכום הזה (:func:`alreadySaved`), הוא
+     * נחשב שמור. רשימה שלא נטענה עוצרת את השמירה, ולא ממשיכה לשם הבא: בלעדיה אי אפשר לדעת שאין כבר פתק כזה.
+     */
     async function createNote(summary) {
       var boards = await noteRequest(opts.boardsUrl, { method: 'GET', headers: { 'Accept': 'application/json' } });
       if (boards.error) return NOTE_MESSAGES[boards.error];
@@ -585,6 +654,7 @@
       }
       if (!board) return NOTE_MESSAGES.no_default_board;
       var content = noteContent(summary.fileName, summary.fileUrl, summary.summary);
+      var checked = false; // האם כבר נבדק שהסיכום אינו בלוח — פעם אחת, בהתנגשות הראשונה
       for (var attempt = 1; attempt <= MAX_TITLE_ATTEMPTS; attempt += 1) {
         var title = noteTitle(summary.fileName, attempt, opts.titleMax);
         var created = await noteRequest(opts.boardNotesUrl(board.id), {
@@ -602,8 +672,13 @@
         // **נוצר רק כשהשרת אומר שנוצר**, עם מזהה (K11): תשובה אחרת אינה "נשמר".
         if (res.ok && data && data.ok === true && typeof data.id === 'string' && data.id) return null;
         var code = failureCode(res, data);
-        if (code === 'duplicate_title') continue;
-        return noteFailureMessage(code, data);
+        if (code !== 'duplicate_title') return noteFailureMessage(code, data);
+        if (!checked) {
+          var notes = await boardNotes(board.id);
+          if (typeof notes === 'string') return notes;
+          if (alreadySaved(notes, summary.fileName, content)) return null;
+          checked = true;
+        }
       }
       return NOTE_MESSAGES.duplicate_title;
     }
@@ -751,6 +826,7 @@
     noteContent: noteContent,
     noteTitle: noteTitle,
     renderSummary: renderSummary,
+    readJson: readJson,
     create: create,
   });
 

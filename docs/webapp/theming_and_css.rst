@@ -162,7 +162,7 @@
      - ``webapp/templates/dashboard.html`` (בלוק ה-``<style>`` של הדשבורד: ``:root`` ו-``:root[data-theme="high-contrast"]``)
    * - ``--md-summary-ink`` / ``--md-summary-paper`` / ``--md-summary-soft`` / ``--md-summary-line`` / ``--md-summary-muted``
      - Level 3
-     - החלון של "סכם את המסמך" (:ref:`md-summary`): הדיו, הנייר, רקע של שבב, קווים וטקסט משני. כולם נגזרים מ-``--md-paper-bg`` ומ-``--md-paper-text`` (``color-mix``), כי הסיכום הוא Markdown שנקרא על הנייר של המסמך, ולכן הם עוקבים אחרי כל ערכה ו**לא** ברשימה הלבנה. ``test_the_text_on_the_paper_reads_in_every_theme`` מודד את הניגודיות בכמה ערכות
+     - החלון של "סכם את המסמך" (:ref:`md-summary`): הדיו, הנייר, רקע של שבב, קווים וטקסט משני. כולם נגזרים מ-``--md-paper-bg`` ומ-``--md-paper-text`` (``color-mix``), כי הסיכום הוא Markdown שנקרא על הנייר של המסמך, ולכן הם עוקבים אחרי כל ערכה ו**לא** ברשימה הלבנה. ``test_the_text_on_the_paper_reads_in_every_theme`` מודד את הניגודיות בכל ערכה של ``BUILTIN_THEMES`` (``services/shared_theme_service.py``)
      - ``webapp/static/css/md-summary.css`` (על ``.md-summary-dialog``)
    * - ``--repo-md-code-block-bg-override`` / ``--repo-md-code-block-border-override``
      - Level 3
