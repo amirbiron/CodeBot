@@ -29,6 +29,7 @@ from _fake_mongo import FakeDB
 
 from services import file_ask_service as svc
 from services import llm_call
+from services import user_file_read
 from services.llm_endpoint_settings import LlmEndpoint
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -588,7 +589,7 @@ def test_the_browser_waits_longer_than_the_server_s_worst_case():
     יציג "לא ענה בזמן" על שאלה שהשרת עוד עונה עליה."""
     match = re.search(r"var ASK_DEADLINE_MS = (\d+);", MD_ASK_JS.read_text(encoding="utf-8"))
     assert match, "לא נמצא ASK_DEADLINE_MS ב-md-ask.js"
-    assert int(match.group(1)) > 1000 * (svc.FILE_DB_TIMEOUT_SECONDS + svc.ASK_DEADLINE_SECONDS)
+    assert int(match.group(1)) > 1000 * (user_file_read.FILE_DB_TIMEOUT_SECONDS + svc.ASK_DEADLINE_SECONDS)
 
 
 class _Recorder(BaseHTTPRequestHandler):
@@ -1042,16 +1043,24 @@ def test_the_route_is_under_the_global_rate_limit_and_premium_users_are_not_exem
         assert wa._is_rate_limit_exempt_user() is True
 
 
-def test_every_code_that_says_no_retry_is_a_code_the_server_returns():
-    """``NO_RETRY_CODES`` היא רשימה של מחרוזות; קוד שנכתב בה בטעות היה הופך בשקט לכשל "שכדאי לנסות שוב". לכן כל קוד
-    ברשימה צריך להופיע כקוד שהשרת מחזיר: ``FileAskError("...")`` בשירות, או ``'error': '...'`` בראוט ובפונקציות העזר
-    שלו ב-``webapp/app.py``."""
+def _server_codes():
+    """כל הקודים שהשרת יכול להחזיר: ``FileAskError("...")`` בשירות, ``FileReadError("...")`` של הקריאה המשותפת
+    (``services/user_file_read.py``, שהשירות מתרגם כמו שהם), הקודים של כשלי הספק, ו-``'error': '...'`` בראוט ובפונקציות
+    העזר שלו ב-``webapp/app.py``."""
     import webapp.app as wa
 
     raised = set(re.findall(r'FileAskError\(\s*"([a-z_]+)"', inspect.getsource(svc)))
+    raised |= set(re.findall(r'FileReadError\(\s*"([a-z_]+)"', inspect.getsource(user_file_read)))
     raised |= set(svc.MODEL_FAILURE_CODES.values())
     for helper in (wa.api_file_ask, wa._docs_index_json_body, wa._docs_index_db):
         raised |= set(re.findall(r"'error': '([a-z_]+)'", inspect.getsource(helper)))
+    return raised
+
+
+def test_every_code_that_says_no_retry_is_a_code_the_server_returns():
+    """``NO_RETRY_CODES`` היא רשימה של מחרוזות; קוד שנכתב בה בטעות היה הופך בשקט לכשל "שכדאי לנסות שוב". לכן כל קוד
+    ברשימה צריך להופיע כקוד שהשרת מחזיר (:func:`_server_codes`)."""
+    raised = _server_codes()
 
     assert svc.NO_RETRY_CODES <= raised, sorted(svc.NO_RETRY_CODES - raised)
     for code in raised - svc.NO_RETRY_CODES:
@@ -1060,12 +1069,7 @@ def test_every_code_that_says_no_retry_is_a_code_the_server_returns():
 
 def test_every_code_has_a_message_in_the_browser():
     """כל קוד שהשרת מחזיר מוצג עם הסיבה, ולא כ"אין תוצאות" — לכל אחד הודעה ב-``MESSAGES`` של ``md-ask.js``."""
-    import webapp.app as wa
-
-    raised = set(re.findall(r'FileAskError\(\s*"([a-z_]+)"', inspect.getsource(svc)))
-    raised |= set(svc.MODEL_FAILURE_CODES.values())
-    for helper in (wa.api_file_ask, wa._docs_index_json_body, wa._docs_index_db):
-        raised |= set(re.findall(r"'error': '([a-z_]+)'", inspect.getsource(helper)))
+    raised = _server_codes()
     source = MD_ASK_JS.read_text(encoding="utf-8")
     messages = set(re.findall(r"^\s{4}([a-z_0-9]+): '", source, flags=re.M))
 

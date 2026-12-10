@@ -19,7 +19,7 @@ import socket
 from datetime import datetime, timezone
 from functools import wraps, lru_cache
 from types import SimpleNamespace
-from typing import Optional, Dict, Any, List, Tuple, Union
+from typing import Optional, Dict, Any, Callable, List, Tuple, Union
 from concurrent.futures import ThreadPoolExecutor
 
 from flask import Flask, Blueprint, render_template, jsonify, request, session, redirect, url_for, send_file, abort, Response, g, flash, make_response, send_from_directory
@@ -198,6 +198,8 @@ from http_sync import request as http_request  # noqa: E402
 # תקרת אורך פתק, לשימוש בתבניות. כמו כל ייבוא ממודול שבשורש הריפו, לא עולה מעל בלוק השם
 # שבראש הקובץ — tests/test_webapp_import_paths.py נופל אם כן.
 from sticky_notes_target import MAX_NOTE_CHARS as MAX_NOTE_CHARS_FOR_TEMPLATES  # noqa: E402
+# ותקרת אורך שם של פתק — מאותה סיבה, לשם שהדפדפן נותן לפתק של "סכם את המסמך" (``md-summary.js``).
+from sticky_notes_target import MAX_NOTE_TITLE as MAX_NOTE_TITLE_FOR_TEMPLATES  # noqa: E402
 # ותקרת אורך תגובה בשרשור על פתק — מאותה סיבה, למונה התווים של החלונית.
 from note_threads import MAX_COMMENT_CHARS as MAX_THREAD_COMMENT_CHARS_FOR_TEMPLATES  # noqa: E402
 from note_reminder_state import active_reminder_filter  # noqa: E402
@@ -2651,6 +2653,9 @@ def inject_globals():
         # תקרת תגובה בשרשור על פתק (``note_threads.MAX_COMMENT_CHARS``) — מונה התווים
         # בחלונית קורא אותה מכאן, באותו נימוק כמו ``max_note_chars`` שמעל.
         'max_thread_comment_chars': MAX_THREAD_COMMENT_CHARS_FOR_TEMPLATES,
+        # תקרת אורך שם של פתק (``sticky_notes_target.MAX_NOTE_TITLE``) — "סכם את המסמך" מקצר אליה את שם הפתק, כדי שהמספר
+        # שמבדיל בין שני סיכומים של אותו קובץ לא ייחתך בשרת. באותו נימוק כמו ``max_note_chars`` שמעל.
+        'max_note_title': MAX_NOTE_TITLE_FOR_TEMPLATES,
         # ימי השהות בסל — מאותה סיבה בדיוק: המודאל בעמוד הקובץ הבטיח "30
         # יום" כמספר מוקלד, ולכן שינוי בקונפיג לא היה מגיע אליו.
         'recycle_ttl_days': RECYCLE_TTL_DAYS,
@@ -7514,6 +7519,21 @@ def _docs_index_json_body():
     return body, None
 
 
+def _model_failure_responder(retry_makes_sense: Callable[[str], bool]) -> Callable[[Dict[str, Any], int], Any]:
+    """תשובת הכשל של נתיב שקורא למודל שפה — "חלץ" (``api_search_docs_extract``), "שאל" (``api_file_ask``) ו"סכם את
+    המסמך" (``api_file_summary``): פונקציה שמחזירה את הסירוב כמו שהוא, עם ``retry`` — האם כדאי לנסות שוב על אותה
+    בקשה, לפי ``retry_makes_sense`` של השירות. הדפדפן מוריד את כפתור הניסיון החוזר כשהוא שקר.
+
+    ``payload['error']`` בלי ברירת מחדל, בכוונה: כל סירוב בנתיבים האלה נבנה עם ``error`` (``payload()`` של השגיאה של
+    השירות, :func:`_docs_index_json_body` ו-:func:`_docs_index_db`), וסירוב בלעדיו הוא חוזה שבור. ``KeyError`` מגיע ל-
+    ``handle_exception`` עם traceback; קוד מומצא היה עונה ``retry: true`` ומסתיר את השבירה ככשל רגיל."""
+
+    def failed(payload: Dict[str, Any], status: int) -> Any:
+        return jsonify({**payload, 'retry': retry_makes_sense(payload['error'])}), status
+
+    return failed
+
+
 def _docs_index_audit(action: str, result: str) -> None:
     """אירוע לכל פעולה של אדמין בעמוד, עם מזהה המשתמש."""
     emit_event(
@@ -7678,13 +7698,9 @@ def api_search_docs_extract():
     from services import docs_extract_service as docs_extract
     from services import docs_search_service as docs_search
 
-    # לכל כשל ``retry``: האם כדאי לנסות שוב על אותו חיפוש (``retry_makes_sense``). הדפדפן מוריד את הכפתור כשהוא
-    # שקר. ``admin_api_required`` עונה לפני הראוט ובלי השדה — והדפדפן מתייחס לתשובה בלי ``retry`` כאל כשל שכדאי לנסות
-    # שוב. ``payload['error']`` בלי ברירת מחדל, בכוונה: כל סירוב כאן נבנה עם ``error`` (``DocsSearchError.payload`` ושתי
-    # פונקציות העזר), וסירוב בלעדיו הוא חוזה שבור. ``KeyError`` מגיע ל-``handle_exception`` עם traceback; קוד מומצא היה
-    # עונה ``retry: true`` ומסתיר את השבירה ככשל רגיל.
-    def failed(payload, status):
-        return jsonify({**payload, 'retry': docs_extract.retry_makes_sense(payload['error'])}), status
+    # לכל כשל ``retry`` (:func:`_model_failure_responder`). ``admin_api_required`` עונה לפני הראוט ובלי השדה — והדפדפן
+    # מתייחס לתשובה בלי ``retry`` כאל כשל שכדאי לנסות שוב.
+    failed = _model_failure_responder(docs_extract.retry_makes_sense)
 
     body, failure = _docs_index_json_body()
     if failure is None:
@@ -18110,6 +18126,8 @@ def md_preview(file_id):
     # הערכה וגופן הפתקים: בלעדיו, משתמש שהפך לפרימיום — או אדמין שנכנס למצב צפייה כמשתמש — היה מקבל 304 עם הכפתור
     # הישן. הוא נוסף רק כשהכפתור מוצג, כך שמי שאינו מקבל אותו מקבל את אותו ETag ואותו מפתח כמו קודם.
     file_ask_shown = _file_ask_shown(user_id)
+    # "סכם את המסמך" — אותה סיבה ואותו טיפול כמו "שאל", עם וריאנט ופרמטר משלו.
+    file_summary_shown = _file_summary_shown(user_id)
 
     # כיבוי קאש יזום לפי פרמטר no_cache/nc
     try:
@@ -18159,6 +18177,8 @@ def md_preview(file_id):
         _etag_variant += f"|{md_doc_theme_key}"
     if file_ask_shown:
         _etag_variant += "|ask"
+    if file_summary_shown:
+        _etag_variant += "|summary"
     etag = _compute_file_etag(file, variant=_etag_variant)
     last_modified_dt = _file_last_modified(file)
     last_modified_str = http_date(last_modified_dt)
@@ -18214,6 +18234,8 @@ def md_preview(file_id):
             # "שאל את המסמך" — אותה החלטה כמו ב-ETag שלמעלה, ומאותה סיבה.
             if file_ask_shown:
                 _params['ask'] = 1
+            if file_summary_shown:
+                _params['summary'] = 1
             _raw = json.dumps(_params, sort_keys=True, ensure_ascii=False)
             _hash = hashlib.sha256(_raw.encode('utf-8')).hexdigest()[:24]
             md_cache_key = f"web:md_preview:user:{user_id}:{file_id}:{_hash}"
@@ -18266,6 +18288,7 @@ def md_preview(file_id):
         is_admin=user_is_admin,
         md_doc_theme=_md_doc_theme_template_context(md_doc_theme),
         file_ask_shown=file_ask_shown,
+        file_summary_shown=file_summary_shown,
     )
     # אפשרות לעקיפת קאש לדף הזה לפי פרמטר no_cache/nc — לאחר הרנדר אך לפני אחסון בקאש
     if force_no_cache:
@@ -18300,22 +18323,72 @@ def md_preview(file_id):
     return resp
 
 
-def _file_ask_shown(user_id: Any) -> bool:
-    """האם להציג בתצוגת ה-Markdown את הכפתור "שאל את המסמך" (``services/file_ask_service.py``).
+def _model_button_shown(user_id: Any, offered) -> bool:
+    """האם להציג בתצוגת ה-Markdown כפתור של פיצ'ר שקורא למודל שפה — "שאל את המסמך" ו"סכם את המסמך" — כש-``offered``
+    הוא ``is_offered`` של השירות שלו.
 
     פרימיום או אדמין, **בערכים האפקטיביים** — כמו ``user_is_premium`` ו-``user_is_admin`` של ``inject_globals``: במצב
-    צפייה כמשתמש (``is_impersonating_safe``) הכפתור לא מוצג. וההגדרות מוגדרות, גם אם חלקית (``is_offered``, כמו
-    "חלץ"). הנתיב עצמו (``api_file_ask``) בודק את הערכים האמיתיים.
+    צפייה כמשתמש (``is_impersonating_safe``) הכפתור לא מוצג. וההגדרות מוגדרות, גם אם חלקית (``offered()``, כמו "חלץ").
+    הנתיב של כל פיצ'ר בודק את הערכים האמיתיים (:func:`_premium_or_admin`). הכלל כתוב כאן פעם אחת לשני הכפתורים.
     """
-    from services import file_ask_service as file_ask
-
     try:
         uid = int(user_id)
     except (TypeError, ValueError):
         return False
     if is_impersonating_safe():
         return False
-    return (is_admin(uid) or is_premium(uid)) and file_ask.is_offered()
+    return (is_admin(uid) or is_premium(uid)) and offered()
+
+
+def _premium_or_admin(user_id: Any) -> bool:
+    """האם המשתמש פרימיום או אדמין **בערכים האמיתיים** (``is_admin`` / ``is_premium`` מ-``user_roles``) — הבדיקה של
+    הנתיבים שקוראים למודל שפה מתצוגת ה-Markdown (``api_file_ask``, ``api_file_summary``). כל נתיב מסרב בעצמו, ב-JSON
+    (``not_premium``, 403), ולא ``premium_or_admin_required``: הוא מפנה להתחברות או מחזיר עמוד שגיאה, וזה לא מתאים
+    לנקודת קצה שהדפדפן קורא ב-``fetch``."""
+    try:
+        uid = int(user_id)
+    except (TypeError, ValueError):
+        return False
+    return is_admin(uid) or is_premium(uid)
+
+
+def _model_file_reader(user_id: Any, file_id: str):
+    """הקריאה של הקובץ שמוצג, לשירות של פיצ'ר שקורא למודל שפה (``read_user_file`` ב-``services/user_file_read.py``):
+    פונקציה שמחזירה ``(doc, kind)``, או ``None`` כשאין למשתמש קובץ כזה.
+
+    **המסד נלקח רק כשהשירות קורא את הקובץ** — אחרי שהבקשה, ההגדרות והתהליך נבדקו. כך בקשה לא תקינה או הגדרות חסרות
+    מקבלות את הקוד שלהן גם כשהמסד בצינון (``get_db`` מחזיר ``None``), ולא ``database_unavailable``; את הכשל הזה הפונקציה
+    זורקת כ-``FileReadError``, ש-``read_user_file`` מעביר כמו שהוא. עם בדיקת הבעלות, קובץ רגיל או של ``large_files``,
+    וגרסה ישנה בדיוק כמו שהיא מוצגת (``_find_user_any_file_by_id``) — ולא ``_get_user_any_file_by_id``, שבולעת כשל של
+    המסד ועונה "לא נמצא", והתשובה הייתה אומרת "הקובץ לא נמצא" — בלי ניסיון חוזר — על קובץ שקיים.
+    """
+    from services.user_file_read import FileReadError
+
+    def read():
+        db, db_failure = _docs_index_db()
+        if db_failure is not None:
+            payload, status = db_failure
+            raise FileReadError(payload['error'], status)
+        doc, kind = _find_user_any_file_by_id(db, user_id, file_id)
+        return (doc, kind) if doc else None
+
+    return read
+
+
+def _file_ask_shown(user_id: Any) -> bool:
+    """האם להציג בתצוגת ה-Markdown את הכפתור "שאל את המסמך" (``services/file_ask_service.py``) — הכלל של
+    :func:`_model_button_shown`. הנתיב עצמו (``api_file_ask``) בודק את הערכים האמיתיים."""
+    from services import file_ask_service as file_ask
+
+    return _model_button_shown(user_id, file_ask.is_offered)
+
+
+def _file_summary_shown(user_id: Any) -> bool:
+    """האם להציג בתצוגת ה-Markdown את הכפתור "סכם את המסמך" (``services/file_summary_service.py``) — הכלל של
+    :func:`_model_button_shown`. הנתיב עצמו (``api_file_summary``) בודק את הערכים האמיתיים."""
+    from services import file_summary_service as file_summary
+
+    return _model_button_shown(user_id, file_summary.is_offered)
 
 
 @app.route('/api/file/<file_id>/ask', methods=['POST'])
@@ -18324,51 +18397,94 @@ def api_file_ask(file_id):
     """"שאל את המסמך" בתצוגת ה-Markdown, לפרימיום ומעלה: גוף ``{"question": ...}``, ותשובה עם המקומות בקובץ שעונים
     על השאלה, או ``found: false``.
 
-    הלוגיקה, הקודים והאירוע ב-``services/file_ask_service.py``. הקובץ נקרא כאן ולא נשלח מהדפדפן: עם בדיקת הבעלות, קובץ
-    רגיל או של ``large_files``, וגרסה ישנה בדיוק כמו שהיא מוצגת (``_find_user_any_file_by_id``), והטקסט באותו כלל של
-    התצוגה (``_display_text``). ``_find_user_any_file_by_id`` ולא ``_get_user_any_file_by_id``: האחרונה בולעת כשל של
-    המסד ועונה "לא נמצא", והתשובה כאן הייתה אומרת "הקובץ לא נמצא" — בלי ניסיון חוזר — על קובץ שקיים.
+    הלוגיקה, הקודים והאירוע ב-``services/file_ask_service.py``. הקובץ נקרא כאן ולא נשלח מהדפדפן (:func:`_model_file_reader`),
+    והטקסט באותו כלל של התצוגה (``_display_text``).
 
-    **ההרשאה נבדקת על הערכים האמיתיים** (``is_admin`` / ``is_premium`` מ-``user_roles``), עם סירוב ב-JSON
-    (``not_premium``, 403). לא ``premium_or_admin_required``: הוא מפנה להתחברות או מחזיר עמוד שגיאה, וזה לא מתאים
-    לנקודת קצה שהדפדפן קורא ב-``fetch``. **אין מגבלת קצב משלו:** המגבלה הגורפת של Flask-Limiter (``default_limits``)
+    **ההרשאה נבדקת על הערכים האמיתיים** (:func:`_premium_or_admin`), עם סירוב ב-JSON (``not_premium``, 403).
+    **אין מגבלת קצב משלו:** המגבלה הגורפת של Flask-Limiter (``default_limits``)
     חלה עליו, ומשתמשי פרימיום אינם פטורים ממנה (``_is_rate_limit_exempt_user`` פוטר רק אדמין ורשימת היתר). כשל של
     המסד שאינו "לא זמין" או "איטי" הוא באג ולא נתפס כאן: הוא מגיע ל-``handle_exception``, שרושם אותו עם ה-traceback.
     """
     from services import file_ask_service as file_ask
 
-    # לכל כשל ``retry``: האם כדאי לנסות שוב על אותה שאלה (``retry_makes_sense``). ``payload['error']`` בלי ברירת מחדל,
-    # מאותה סיבה כמו ב-``api_search_docs_extract``: סירוב בלי ``error`` הוא חוזה שבור, ועדיף ``KeyError`` עם traceback.
-    def failed(payload, status):
-        return jsonify({**payload, 'retry': file_ask.retry_makes_sense(payload['error'])}), status
+    failed = _model_failure_responder(file_ask.retry_makes_sense)
 
     user_id = session['user_id']
-    try:
-        uid = int(user_id)
-    except (TypeError, ValueError):
-        uid = None
-    if uid is None or not (is_admin(uid) or is_premium(uid)):
+    if not _premium_or_admin(user_id):
         return failed({'ok': False, 'error': 'not_premium'}, 403)
     body, failure = _docs_index_json_body()
     if failure is not None:
         payload, status = failure
         return failed(payload, status)
 
-    # **המסד נלקח רק כשהשירות קורא את הקובץ** — אחרי שהשאלה, ההגדרות והתהליך נבדקו (``ask``). כך שאלה לא תקינה או
-    # הגדרות חסרות מקבלות את הקוד שלהן גם כשהמסד בצינון (``get_db`` מחזיר ``None``), ולא ``database_unavailable``.
+    read_file = _model_file_reader(user_id, file_id)
+
     def read_text():
-        db, db_failure = _docs_index_db()
-        if db_failure is not None:
-            payload, status = db_failure
-            raise file_ask.FileAskError(payload['error'], status)
-        doc, _kind = _find_user_any_file_by_id(db, user_id, file_id)
-        return _display_text(doc) if doc else None
+        found = read_file()
+        return _display_text(found[0]) if found else None
 
     try:
         result = file_ask.ask(body.get('question'), read_text)
     except file_ask.FileAskError as exc:
         return failed(exc.payload(), exc.http_status)
     return jsonify({'ok': True, **result}), 200
+
+
+def _summary_file_url(file_name: str) -> str:
+    """הכתובת המלאה שהקישור בפתק של "סכם את המסמך" מוביל אליה: ``open_file_by_name`` עם ``view=md``, ולכן לגרסה
+    העדכנית של הקובץ ברגע הלחיצה, ולא לגרסה שסוכמה — כל שמירה יוצרת מסמך עם ``_id`` חדש.
+
+    **השם מקודד במלואו** (``quote`` עם ``safe=''``), ולא ב-``url_for``: Werkzeug 3.1.9 משאיר בפרמטר ``(``, ``)`` ו-``?``
+    בלי קידוד (נבדק: ``a b(1).md`` יוצא ``a+b(1).md``), ומנוע הפתקים מסיים את היעד של קישור בסוגר הראשון או ברווח
+    (``MD_LINK_DEST_STOP_RE`` ב-``sticky-md-render.js``). הכתובת מלאה, עם הסכמה, כי הפתק הופך לקישור רק ``http`` או
+    ``https`` (``MD_SAFE_LINK``); הבסיס מ-:func:`_webapp_base_url`, כי הקישור חוזר לאותו משתמש שביקש."""
+    # ``md`` הוא המפתח של ``md_preview`` ב-``_DIRECT_VIEW_ENDPOINTS``; ``tests/test_file_summary_service.py`` עוקב אחרי
+    # הקישור עד העמוד.
+    return f"{_webapp_base_url()}{url_for('open_file_by_name')}?name={url_quote(file_name, safe='')}&view=md"
+
+
+@app.route('/api/file/<file_id>/summary', methods=['POST'])
+@login_required
+def api_file_summary(file_id):
+    """"סכם את המסמך" בתצוגת ה-Markdown, לפרימיום ומעלה: גוף ``{"instructions": ..., "level": ...}``, ותשובה עם הסיכום.
+
+    הלוגיקה, הקודים והאירוע ב-``services/file_summary_service.py``. הקובץ נקרא כאן ולא נשלח מהדפדפן
+    (:func:`_model_file_reader`, כמו ב-``api_file_ask``), והטקסט באותו כלל של התצוגה (``_display_text``). התשובה:
+    ``{"ok": true, "summary": ..., "file_name": ..., "file_url": ...}`` — ``file_url`` הוא הקישור לפתק
+    (:func:`_summary_file_url`), ו-``null`` לקובץ של ``large_files``: ``open_file_by_name`` מחפש רק ב-``code_snippets``,
+    ולכן קישור כזה היה מחזיר 404 (החלטת המשתמש מ-10.12.2026 — בלי קישור לקובץ גדול).
+
+    **ההרשאה נבדקת על הערכים האמיתיים** (:func:`_premium_or_admin`), עם סירוב ב-JSON (``not_premium``, 403). **אין
+    מגבלת קצב משלו**, כמו ``api_file_ask``: המגבלה הגורפת של Flask-Limiter חלה עליו.
+    """
+    from services import file_summary_service as file_summary
+
+    failed = _model_failure_responder(file_summary.retry_makes_sense)
+
+    user_id = session['user_id']
+    if not _premium_or_admin(user_id):
+        return failed({'ok': False, 'error': 'not_premium'}, 403)
+    body, failure = _docs_index_json_body()
+    if failure is not None:
+        payload, status = failure
+        return failed(payload, status)
+
+    read_file = _model_file_reader(user_id, file_id)
+
+    def read_document():
+        found = read_file()
+        if not found:
+            return None
+        doc, kind = found
+        return _display_text(doc), str(doc.get('file_name') or ''), kind
+
+    try:
+        result = file_summary.summarize(body.get('instructions'), body.get('level'), read_document)
+    except file_summary.FileSummaryError as exc:
+        return failed(exc.payload(), exc.http_status)
+    file_url = _summary_file_url(result['file_name']) if result['kind'] == 'regular' else None
+    return jsonify({'ok': True, 'summary': result['summary'], 'file_name': result['file_name'],
+                    'file_url': file_url}), 200
 
 
 @app.route('/read/<path:filename>')
@@ -22987,8 +23103,10 @@ def public_share(share_id):
             bot_username=BOT_USERNAME_CLEAN,
             is_public=True,
             can_save_shared=can_save_shared,
-            # "שאל את המסמך" אינו בשיתוף ציבורי: התבנית קוראת את הדגל, ולכן הוא נמסר במפורש ולא נשען על משתנה חסר.
+            # "שאל את המסמך" ו"סכם את המסמך" אינם בשיתוף ציבורי: התבנית קוראת את הדגלים, ולכן הם נמסרים במפורש ולא
+            # נשענים על משתנה חסר.
             file_ask_shown=False,
+            file_summary_shown=False,
         )
 
     # ברירת מחדל: תצוגת קוד (כמו קודם)

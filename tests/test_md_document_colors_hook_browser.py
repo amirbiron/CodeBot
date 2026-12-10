@@ -101,12 +101,13 @@ def _theme(attr: str, vscode: dict) -> dict:
 
 
 def _document_page(attr: str, theme: dict) -> str:
-    # העמוד של משתמש רגיל: ``file_ask_shown`` ("שאל את המסמך") הוא המשתנה היחיד שה-``extra_css`` של התצוגה דורש —
-    # ``md_doc_theme`` נבדק שם ב-``is defined``, ו-``is_public`` נקרא רק כש-``file_ask_shown`` אמת.
+    # העמוד של משתמש רגיל: ``file_ask_shown`` ו-``file_summary_shown`` ("שאל את המסמך" ו"סכם את המסמך") הם המשתנים
+    # היחידים שה-``extra_css`` של התצוגה דורש — ``md_doc_theme`` נבדק שם ב-``is defined``, ו-``is_public`` נקרא רק
+    # כשאחד מהם אמת.
     head = (
-        build_head(shared=theme, template=MD_PREVIEW_TEMPLATE, file_ask_shown=False)
+        build_head(shared=theme, template=MD_PREVIEW_TEMPLATE, file_ask_shown=False, file_summary_shown=False)
         if attr == "shared"
-        else build_head(theme, MD_PREVIEW_TEMPLATE, file_ask_shown=False)
+        else build_head(theme, MD_PREVIEW_TEMPLATE, file_ask_shown=False, file_summary_shown=False)
     )
     return (
         f'<!doctype html><html dir="rtl" lang="he" {html_theme_attributes(attr)}>'
