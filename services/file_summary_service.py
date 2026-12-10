@@ -263,7 +263,12 @@ def parse_summary(answer: llm_call.ModelAnswer) -> str:
 
 def _emit(outcome: str, code: Optional[str], model: Optional[str], level: Optional[str], started: float,
           clock: Callable[[], float]) -> None:
-    emit_event(EVENT, detail_level=level, **llm_call.outcome_event_fields(outcome, code, model, started, clock))
+    """:data:`EVENT`, עם השדות של ``llm_call.outcome_event_fields`` ועם ``detail_level``. השדה נכנס למילון כאן, והמילון
+    כולו עובר ב-``**`` בלי ארגומנט מפורש לצידו: מטען שנבנה במקום אחר לצד ארגומנט מפורש היה נופל ב-``TypeError`` ביום
+    שמפתח בו מקבל שם של פרמטר (``test_alert_dispatch_calls_never_splat_a_foreign_payload``)."""
+    fields = llm_call.outcome_event_fields(outcome, code, model, started, clock)
+    fields["detail_level"] = level
+    emit_event(EVENT, **fields)
 
 
 def summarize(

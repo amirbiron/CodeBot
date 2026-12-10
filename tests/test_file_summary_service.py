@@ -152,14 +152,16 @@ def test_the_summary_comes_back_with_the_file_name_and_kind(world):
                                       "detail_level": "balanced"})
 
 
-def test_the_event_field_for_the_level_is_not_the_log_level_field():
-    """``level`` הוא השדה שבו ``structlog.processors.add_log_level`` כותב את רמת הלוג, והשרשרת ב-``observability.py``
-    קוראת אותו לדגימה — ולכן הרמה של הסיכום נכתבת ב-``detail_level``."""
+def test_the_event_field_for_the_level_is_not_the_log_level_field(world):
+    """``level`` הוא השדה שבו ``structlog.processors.add_log_level`` כותב את רמת הלוג (``observability.py``), והשרשרת
+    קוראת אותו לדגימה — ולכן הרמה של הסיכום נשלחת ב-``detail_level``, והאירוע אינו נושא ``level`` בכלל."""
     import observability
 
     assert "structlog.processors.add_log_level" in inspect.getsource(observability)
-    source = inspect.getsource(svc._emit)
-    assert "detail_level=level" in source and "level=level," not in source.replace("detail_level=level", "")
+    world.summarize(level="detailed")
+
+    [(_name, _severity, fields)] = world.events
+    assert fields["detail_level"] == "detailed" and "level" not in fields
 
 
 def test_the_model_gets_the_instructions_then_the_document_and_the_user_instructions_last(world):
