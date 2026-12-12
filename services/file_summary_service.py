@@ -51,9 +51,11 @@ LOG_LABEL = "file summary"
 #: תקרת הזמן לקריאה למודל, מהחיבור ועד סוף התשובה (``gevent.Timeout`` ב-``llm_call``). **נקבעה ממדידה**, ב-10.12.2026,
 #: ב-``scripts/measure_file_summary_latency.py`` מול ``gemini-3.8-flash``, על מסמך אמיתי של 292KB (קרוב ל-
 #: :data:`MAX_FILE_BYTES`): הסיכום הארוך ביותר — רמה "מפורט" עם בקשה מפורשת לפרט כל סעיף, 26,585 תווים — לקח 105.2
-#: שניות, וכאן בערך פי 1.7 ממנו. הפירוט ב-``docs/webapp/md-summary.rst``, "התקרות". קריאת הקובץ מהמסד שלפניה מוגבלת
-#: לחוד, ב-``FILE_DB_TIMEOUT_SECONDS`` של ``services/user_file_read.py``. ההמתנה של הדפדפן (``SUMMARY_DEADLINE_MS`` ב-
-#: ``md-summary.js``) ארוכה מסכום השתיים, ו-``tests/test_file_summary_service.py`` משווה ביניהן.
+#: שניות, וכאן בערך פי 1.7 ממנו. ב-12.12.2026 המשפט של "מפורט" הוחלף, ובמדידה חוזרת באותו סקריפט ועל אותו מסמך
+#: הארוך ביותר עם המשפט החדש לקח 83.1 שניות — התקרה לא השתנתה. הפירוט ב-``docs/webapp/md-summary.rst``, "התקרות".
+#: קריאת הקובץ מהמסד שלפניה מוגבלת לחוד, ב-``FILE_DB_TIMEOUT_SECONDS`` של ``services/user_file_read.py``. ההמתנה של
+#: הדפדפן (``SUMMARY_DEADLINE_MS`` ב-``md-summary.js``) ארוכה מסכום השתיים, ו-``tests/test_file_summary_service.py``
+#: משווה ביניהן.
 SUMMARY_DEADLINE_SECONDS = 180.0
 
 #: הגודל המרבי של קובץ שנשלח למודל — אותה תקרה כמו של "שאל" (החלטת המשתמש מ-10.12.2026).
