@@ -143,8 +143,9 @@
         /* ברירות המחדל של הצבעים — גם של כרטיס "תצוגת Markdown" כשיש לו ערכת מסמך (הבורר השני, שמוגדר כ-
            MD_DOC_THEME_ROOT_SELECTOR ב-services/theme_parser_service.py). הכרטיס יורש את המשתנים של ערכת הממשק, וכאן
            הוא חוזר לערכים של :root, כמו בעמוד שבו ערכת המסמך היא ערכת הממשק; המשתנים של ערכת המסמך מגיעים אחר כך
-           (md_preview.html) וגוברים. מה שאינו צבע — גודל הגופן ורוחב פס הגלילה — בבלוק :root נפרד מתחת, כי הוא חייב
-           לחול רק על השורש: --ui-font-scale נקבע ב-style של <html>, ו---scrollbar-width משתנה ב-media query. */
+           (md_preview.html) וגוברים. מה שאינו צבע — גודל הגופן ועובי פס הגלילה — בבלוק :root נפרד מתחת, ולא בבורר
+           של הכרטיס: --ui-font-scale נקבע ב-style של <html>, והצהרה עליו בכרטיס הייתה דורסת אותו שם; ו---scrollbar-width
+           הוא עובי אחד לכל העמוד, שנקבע במקום אחד. */
         :root,
         :root:is([data-theme="custom"], [data-theme^="shared:"]) #mdCard[data-md-doc-theme] {
             --primary: #667eea;
@@ -180,8 +181,9 @@
 
         :root {
             --ui-font-scale: 1;
-            --scrollbar-width-base: 10px;
-            --scrollbar-width: calc(var(--scrollbar-width-base) / 3);
+            /* עובי אחד בכל מכשיר, בפיקסלים שלמים: כרומיום חותך עובי שבור כלפי מטה (3.33px מוצג כ-3px — נמדד בכרומיום 158,
+               12.12.2026, בכל יחס פיקסלים). */
+            --scrollbar-width: 2px;
         }
 
         /* Theme palettes */
@@ -978,12 +980,6 @@
         }
         
         /* Scrollbar styling */
-        @media (min-width: 768px) {
-            :root {
-                --scrollbar-width: calc(var(--scrollbar-width-base) / 2);
-            }
-        }
-
         /* width הוא העובי של הפס האנכי, ו-height של האופקי. בלי height הפס האופקי מקבל את העובי של הדפדפן ולא את --scrollbar-width. */
         ::-webkit-scrollbar {
             width: var(--scrollbar-width);
