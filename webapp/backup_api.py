@@ -75,7 +75,13 @@ def _ensure_restore_indexes() -> bool:
     בעלייה אינו משאיר את התהליך בלי האינדקסים עד הפריסה הבאה.
     """
     global _restore_indexes_ready
-    coll = _get_db().db.restore_jobs
+    dbm = _get_db()
+    if not dbm.has_real_database:
+        # מצב NoOp: ``create_index`` מחזיר ``None`` בלי לעשות דבר, ואין ``index_information``. לא "מוכן" — הקריאה הראשונה
+        # אחרי שהחיבור חוזר מאמתת מחדש.
+        logger.warning("restore_jobs: no real database yet; the indexes are not verified")
+        return False
+    coll = dbm.db.restore_jobs
     try:
         coll.create_index("created_at", expireAfterSeconds=_RESTORE_TTL_SECONDS, name=_RESTORE_TTL_INDEX)
     except PyMongoError:
@@ -128,10 +134,13 @@ def _claim_restore(user_id) -> tuple[str | None, Any]:
     יותר משעה מאבד את התביעה). עד דצמבר 2026 רק הראוט האסינכרוני תבע, ושחזור דרך ``/api/backup/restore`` יכול היה
     לרוץ במקביל לשחזור אחר של אותו משתמש — ולכתוב פעמיים כל מה שהשירות בודק לפני שהוא כותב.
 
-    **בלי האינדקסים אין תביעה** (``_ensure_restore_indexes``, שנקרא כאן עד שהצליח) — ``503``. כך גם כשל מסד בתביעה
-    עצמה: ``503`` עם JSON, ולא דף השגיאה של הוובאפ, שהממשק אינו יודע לקרוא. רק ``PyMongoError`` נתפס.
+    **בלי האינדקסים אין תביעה** (``_ensure_restore_indexes``, שנקרא כאן עד שהצליח) — ``503``. כך גם בלי מסד אמיתי
+    (מצב NoOp, ``has_real_database``) וכשל מסד בתביעה עצמה: ``503`` עם JSON, ולא דף השגיאה של הוובאפ, שהממשק אינו
+    יודע לקרוא. רק ``PyMongoError`` נתפס.
     """
-    if not _restore_indexes_ready and not _ensure_restore_indexes():
+    # במצב NoOp ``insert_one`` "מצליח" בלי לכתוב (``inserted_id`` הוא ``None``) — תביעה כזו אינה תביעה, ושחזור מעליה
+    # אינו כותב דבר. נבדק בכל תביעה, כי המנהל יכול לעבור למסד אמיתי (או לעלות בלעדיו) אחרי שהאינדקסים כבר אומתו.
+    if not _get_db().has_real_database or (not _restore_indexes_ready and not _ensure_restore_indexes()):
         return None, (jsonify({"ok": False, "error": _RESTORE_UNAVAILABLE_ERROR}), 503)
     restore_id = uuid.uuid4().hex[:12]
     try:
@@ -166,7 +175,8 @@ def _finish_restore_job(restore_id: str, result) -> None:
         ],
     }
     if not ok and isinstance(result, dict) and isinstance(result.get("error"), str):
-        small["error"] = result["error"]
+        # ייתכן שבגלל הטקסט הזה בדיוק הכתיבה המלאה נכשלה (surrogate בודד) — ולכן הוא נכתב רק בצורה שאפשר לקודד.
+        small["error"] = result["error"].encode("utf-8", "replace").decode("utf-8")
     if not _complete_restore_job(restore_id, status, small, step):
         logger.error("restore_jobs: releasing restore %s failed twice; it stays claimed until the TTL", restore_id)
 
@@ -212,8 +222,10 @@ def _complete_restore_job(restore_id: str, status: str, result, step: str) -> bo
             {"_id": restore_id},
             {"$set": update_fields},
         )
-    except (PyMongoError, InvalidDocument):
-        # ``DocumentTooLarge`` של pymongo יורש מ-``bson.errors.InvalidDocument``, ולא מ-``PyMongoError``.
+    except (PyMongoError, InvalidDocument, UnicodeEncodeError):
+        # שני כשלים של קידוד המסמך שאינם ``PyMongoError``: ``DocumentTooLarge`` יורש מ-``bson.errors.InvalidDocument``,
+        # ומחרוזת עם surrogate בודד — ``json.loads`` מייצר כזו מ-``"\ud800"`` בגיבוי ערוך, והיא נכנסת להודעות דרך שם
+        # של פתק או קובץ — זורקת ``UnicodeEncodeError`` מהקידוד של bson (נבדק ב-pymongo 4.15.3).
         logger.exception("Failed to update restore job %s to status %s", restore_id, status)
         return False
     return True

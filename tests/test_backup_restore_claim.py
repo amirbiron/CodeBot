@@ -34,6 +34,9 @@ USER = 4242
 ROOT = Path(__file__).resolve().parents[1]
 #: כמה זמן בדיקת המקביליות מחכה לבקשה השנייה. בקוד התקין היא נענית ב-409 מיד.
 WAIT_SECONDS = 5
+#: כמה זמן השחזור הראשון נשאר עצור לכל היותר — **יותר** מ-``WAIT_SECONDS``, כדי שלא ישתחרר מעצמו בזמן שהטסט עוד מחכה
+#: לשנייה (אז התביעה הייתה פנויה, והשנייה הייתה מקבלת 200 בלי שום באג). השחרור הרגיל הוא ``release.set()``.
+HOLD_SECONDS = WAIT_SECONDS * 4
 
 
 class _Jobs:
@@ -106,7 +109,7 @@ class _Service:
         self.entered.set()
         try:
             if self.hold:
-                self.release.wait(WAIT_SECONDS)
+                self.release.wait(HOLD_SECONDS)
             if self.raises:
                 raise RuntimeError("boom")
             return self.answer
@@ -130,14 +133,15 @@ def env(monkeypatch):
     jobs = _Jobs()
     service = _Service()
     executor = _HeldExecutor()
-    monkeypatch.setattr(backup_api, "_get_db", lambda: SimpleNamespace(db=SimpleNamespace(restore_jobs=jobs)))
+    dbm = SimpleNamespace(db=SimpleNamespace(restore_jobs=jobs), has_real_database=True)
+    monkeypatch.setattr(backup_api, "_get_db", lambda: dbm)
     monkeypatch.setattr(backup_api, "_get_backup_service", lambda: service)
     monkeypatch.setattr(backup_api, "_restore_executor", executor)
     monkeypatch.setattr(backup_api, "_restore_indexes_ready", False)
     app = Flask(__name__)
     app.secret_key = "test"
     app.register_blueprint(backup_api.backup_bp)
-    return SimpleNamespace(app=app, jobs=jobs, service=service, executor=executor)
+    return SimpleNamespace(app=app, jobs=jobs, service=service, executor=executor, dbm=dbm)
 
 
 def _post(app, path="/api/backup/restore", body=b"PK"):
@@ -252,6 +256,30 @@ def test_no_restore_runs_without_the_indexes_and_the_next_one_tries_again(env, p
     assert env.jobs.create_index_calls == calls
 
 
+@pytest.mark.parametrize("path", ["/api/backup/restore", "/api/backup/restore-async"])
+def test_without_a_real_database_no_restore_runs_and_the_indexes_stay_unverified(env, path):
+    """מצב NoOp: ``insert_one`` "מצליח" בלי לכתוב, ו-``create_index`` מחזיר ``None`` בלי לעשות דבר. תביעה כזו אינה
+    תביעה — ``503``, והאינדקסים אינם מסומנים כמוכנים, כדי שהקריאה הראשונה אחרי שהחיבור חוזר תאמת אותם."""
+    env.dbm.has_real_database = False
+    response = _post(env.app, path)
+
+    assert (response.status_code, response.get_json()["error"]) == (503, backup_api._RESTORE_UNAVAILABLE_ERROR)
+    assert backup_api._ensure_restore_indexes() is False
+    assert backup_api._restore_indexes_ready is False
+    assert (env.jobs.docs, env.jobs.create_index_calls, env.service.calls) == ({}, 0, 0)
+
+    env.dbm.has_real_database = True  # החיבור חזר
+    assert _post(env.app, path).status_code == 200
+    assert backup_api._restore_indexes_ready is True
+
+    # ואחרי שהאינדקסים כבר אומתו: מנהל שעבר ל-NoOp עדיין אינו תובע — הבדיקה רצה בכל תביעה, לא רק באימות.
+    env.dbm.has_real_database = False
+    env.executor.submitted.clear()
+    env.jobs.docs.clear()
+    assert _post(env.app, path).status_code == 503
+    assert env.jobs.docs == {}
+
+
 def test_indexes_that_read_back_with_another_spec_keep_restores_refused(env, monkeypatch):
     """``create_index`` שלא זרק אינו אימות: אינדקס בשם הזה עם מפרט אחר (למשל בלי ``unique``) אינו ההגנה."""
     original = env.jobs.create_index
@@ -283,6 +311,21 @@ def test_a_summary_the_job_cannot_hold_is_replaced_by_one_line_and_the_claim_is_
     assert _post(env.app).status_code == 200
 
 
+def test_a_summary_with_a_lone_surrogate_still_releases_the_claim(env):
+    """``json.loads`` מייצר surrogate בודד מ-``"\\ud800"`` בגיבוי ערוך, והוא נכנס להודעות דרך שם של פתק. bson זורק עליו
+    ``UnicodeEncodeError`` — לא ``PyMongoError`` ולא ``InvalidDocument``. עד דצמבר 2026 הוא עלה מתוך ה-``finally`` של
+    הראוט: התשובה הפכה ל-500, והתביעה נשארה תפוסה עד ה-TTL."""
+    env.service.answer = {"ok": False, "error": "שגיאה בפתק '\ud800'", "errors": ["שגיאה בשחזור הפתק '\ud800'"]}
+    env.jobs.update_failures = [UnicodeEncodeError("utf-8", "\ud800", 0, 1, "surrogates not allowed")]
+    response = _post(env.app)
+
+    assert response.status_code == 200
+    [job] = env.jobs.docs.values()
+    assert job["status"] == "error"
+    assert job["result"]["error"] == "שגיאה בפתק '?'"
+    assert job["result"]["errors"] == ["הסיכום המלא של השחזור לא נשמר (1 הודעות). מה ששוחזר נמצא בחשבון."]
+
+
 def test_when_both_writes_fail_the_claim_waits_for_the_ttl_and_says_so(env, caplog):
     env.jobs.update_failures = [PyMongoError("down"), PyMongoError("down")]
     with caplog.at_level("ERROR", logger=backup_api.logger.name):
@@ -303,6 +346,23 @@ def test_the_body_cap_leaves_room_for_the_multipart_envelope(env, monkeypatch):
 
     assert _post(env.app, body=b"x" * 1000).status_code == 200
     assert _post(env.app, body=b"x" * 1001).status_code == 413
+
+
+def test_a_request_body_over_its_cap_is_refused_before_any_claim(env, monkeypatch):
+    """הקובץ בגודל המותר, אבל שדה נוסף מעלה את **גוף הבקשה** מעל ``_RESTORE_BODY_CAP`` — ``413``, ושום תביעה לא נוצרת."""
+    monkeypatch.setattr(backup_api, "MAX_UPLOAD_SIZE", 1000)
+    monkeypatch.setattr(backup_api, "_RESTORE_BODY_CAP", 1000 + 4 * 1024)
+    client = env.app.test_client()
+    with client.session_transaction() as sess:
+        sess["user_id"] = USER
+    response = client.post(
+        "/api/backup/restore",
+        data={"file": (BytesIO(b"x" * 1000), "b.zip"), "padding": "y" * (5 * 1024)},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 413
+    assert (env.jobs.docs, env.service.calls) == ({}, 0)
 
 
 # -- אין קורא שלישי שעוקף את התביעה ---------------------------------------------------

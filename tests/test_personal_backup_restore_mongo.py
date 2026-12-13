@@ -266,7 +266,7 @@ def test_the_real_index_lets_one_restore_run_per_user(db, monkeypatch, caplog):
     # ``_claim_restore`` מחזיר תשובת Flask כשאינו תובע, ולכן כל קריאה כאן רצה בתוך הקשר של אפליקציה — כמו בראוט.
     app = Flask(__name__)
 
-    monkeypatch.setattr(backup_api, "_get_db", lambda: SimpleNamespace(db=db))
+    monkeypatch.setattr(backup_api, "_get_db", lambda: SimpleNamespace(db=db, has_real_database=True))
     monkeypatch.setattr(backup_api, "_restore_indexes_ready", False)
     with caplog.at_level(logging.ERROR, logger=backup_api.logger.name):
         assert backup_api._ensure_restore_indexes() is True
@@ -306,7 +306,7 @@ def test_a_summary_too_large_for_the_job_still_releases_the_claim(db, monkeypatc
 
     import webapp.backup_api as backup_api
 
-    monkeypatch.setattr(backup_api, "_get_db", lambda: SimpleNamespace(db=db))
+    monkeypatch.setattr(backup_api, "_get_db", lambda: SimpleNamespace(db=db, has_real_database=True))
     monkeypatch.setattr(backup_api, "_restore_indexes_ready", False)
     with Flask(__name__).app_context():
         restore_id, refusal = backup_api._claim_restore(USER)
@@ -318,6 +318,26 @@ def test_a_summary_too_large_for_the_job_still_releases_the_claim(db, monkeypatc
         job = db.restore_jobs.find_one({"_id": restore_id})
         assert job["status"] == "done"
         assert job["result"]["errors"] == [f"הסיכום המלא של השחזור לא נשמר ({17 * 1024} הודעות). מה ששוחזר נמצא בחשבון."]
+        assert backup_api._claim_restore(USER)[0]
+
+
+def test_a_summary_with_a_lone_surrogate_still_releases_the_claim_in_the_real_database(db, monkeypatch):
+    """הקידוד האמיתי של bson זורק ``UnicodeEncodeError`` על surrogate בודד — ש-``json.loads`` מייצר מגיבוי ערוך. הכתיבה
+    הקטנה, עם ההודעה שמוחלפת לצורה שאפשר לקודד, עוברת, והתביעה משתחררת."""
+    from flask import Flask
+
+    import webapp.backup_api as backup_api
+
+    monkeypatch.setattr(backup_api, "_get_db", lambda: SimpleNamespace(db=db, has_real_database=True))
+    monkeypatch.setattr(backup_api, "_restore_indexes_ready", False)
+    bad = json.loads('"\\ud800"')
+    with Flask(__name__).app_context():
+        restore_id, refusal = backup_api._claim_restore(USER)
+        assert refusal is None
+        backup_api._finish_restore_job(restore_id, {"ok": False, "error": f"שגיאה '{bad}'", "errors": [f"פתק '{bad}'"]})
+
+        job = db.restore_jobs.find_one({"_id": restore_id})
+        assert (job["status"], job["result"]["error"]) == ("error", "שגיאה '?'")
         assert backup_api._claim_restore(USER)[0]
 
 

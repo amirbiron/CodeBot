@@ -1081,10 +1081,14 @@ class PersonalBackupService:
         existing_names: Dict[str, str] = {}
         existing_by_name: Dict[str, List[str]] = {}
         existing_folders: Dict[str, Set[str]] = {}
+        # הרשימה לא נקראה — ``list_collections`` תופס בעצמו ומחזיר ``ok: False``, או שהקריאה זרקה. אז כל אוסף מהגיבוי
+        # נוצר מחדש, ואוסף שכבר קיים יוכפל — עדיף כפילות מאוספים שלא שוחזרו, אבל **לא בשקט**: שורה בסיכום, אחרי הלולאה.
+        listing_failed = True
         try:
             # כולל אוספים בארכיון — למניעת כפילות שם גם מול אוסף מאורכב קיים
             existing_result = mgr.list_collections(user_id, limit=500, include_archived=True)
             if existing_result.get("ok"):
+                listing_failed = False
                 for ec in existing_result.get("collections", []):
                     ec_id = ec.get("id")
                     if not isinstance(ec_id, str) or not ec_id:
@@ -1095,8 +1099,7 @@ class PersonalBackupService:
                     if name:
                         existing_by_name.setdefault(name, []).append(ec_id)
         except Exception:
-            # בלי הרשימה כל אוסף מהגיבוי נוצר מחדש, ואוסף שכבר קיים יוכפל — עדיף כפילות גלויה מאוספים
-            # שלא שוחזרו. הכשל בלוג.
+            # ראו ``listing_failed``. הכשל בלוג, וההשלכה שלו בסיכום.
             logger.warning("restore: listing the existing collections failed", exc_info=True)
 
         old_to_new_id: Dict[str, str] = {}  # מיפוי ID ישן ← חדש
@@ -1180,6 +1183,12 @@ class PersonalBackupService:
                 except Exception:
                     pass
                 errors.append(f"שגיאה ביצירת אוסף '{(coll or {}).get('name', '') if isinstance(coll, dict) else ''}'")
+
+        if listing_failed and collections_count:
+            errors.append(
+                f"לא הצלחתי לקרוא את האוספים שכבר בחשבון, ולכן {collections_count} אוספים מהגיבוי שוחזרו כאוספים חדשים "
+                "— ייתכן שחלקם כפולים לאוספים שכבר היו"
+            )
 
         # שחזור פריטים
         items_by_collection: Dict[str, List[Dict]] = {}

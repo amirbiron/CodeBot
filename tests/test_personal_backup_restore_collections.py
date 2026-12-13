@@ -35,6 +35,7 @@ class _FakeManager:
     """מה שהשחזור קורא מ-``CollectionsManager`` — עם התשובות שהטסט קובע."""
 
     existing: list = []
+    list_answer: dict | None = None
     create_answer: dict | None = None
     add_answer: dict | None = None
     folder_refused: set = set()
@@ -44,7 +45,7 @@ class _FakeManager:
         _FakeManager.last = self
 
     def list_collections(self, user_id, limit=500, include_archived=False):
-        return {"ok": True, "collections": list(self.existing)}
+        return self.list_answer or {"ok": True, "collections": list(self.existing)}
 
     def create_collection(self, **kwargs):
         self.calls.append(("create", kwargs))
@@ -73,6 +74,7 @@ class _FakeManager:
 def manager(monkeypatch):
     monkeypatch.setattr(cm, "CollectionsManager", _FakeManager)
     _FakeManager.existing = []
+    _FakeManager.list_answer = None
     _FakeManager.create_answer = None
     _FakeManager.add_answer = None
     _FakeManager.folder_refused = set()
@@ -325,6 +327,20 @@ def test_a_malformed_collection_reference_is_not_rescued_by_the_other_key(manage
     [(_, cid, sent)] = _calls(calls, "add")
     assert (cid, [item["file_name"] for item in sent]) == ("new-אוסף", ["c.py"])
     assert errors == ["דילגתי על 2 רשומות פריט פגומות באוספים"]
+
+
+def test_collections_restored_without_the_existing_list_are_reported(manager):
+    """``list_collections`` תופס בעצמו ומחזיר ``ok: False``. בלי הרשימה כל אוסף נוצר מחדש, ואוסף שכבר קיים יוכפל — עד
+    דצמבר 2026 זה קרה בלי שורה בסיכום, והמשתמש מצא כפילויות בלי לדעת למה."""
+    manager.list_answer = {"ok": False, "collections": [], "count": 0}
+    data = {"collections": [{"id": "a", "name": "ראשון"}, {"id": "b", "name": "שני"}], "items": []}
+    (collections, _items), errors, _calls_ = _restore(data)
+
+    assert collections == 2
+    assert errors == [
+        "לא הצלחתי לקרוא את האוספים שכבר בחשבון, ולכן 2 אוספים מהגיבוי שוחזרו כאוספים חדשים "
+        "— ייתכן שחלקם כפולים לאוספים שכבר היו"
+    ]
 
 
 def test_items_of_a_refused_collection_are_covered_by_its_line_only(manager):
