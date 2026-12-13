@@ -204,6 +204,15 @@
     // של הקומפוננטה (נקרא ב-4.12.2026 מ-``morph-tooltip.tsx`` דרך ``get_component`` של finesse). השקיפות שהיא
     // מוסיפה (מ-0.6) אינה כאן: ``morphFromRect`` מזיז, מגדיל ומעגל פינות בלבד.
     commentConfirm: Object.freeze({ duration: 420, easing: 'cubic-bezier(.2, 1.25, .3, 1)' }),
+    // ההודעות שבסיכום השחזור בהגדרות (``toggleRestoreMessages`` ב-``settings.html``): ``expand-card`` של finesse — הקופסה
+    // ``.5s`` ו-``cubic-bezier(.2,1.3,.3,1)``; החץ ``.4s`` ב-``transition-transform`` של Tailwind, שה-easing שלו
+    // ``cubic-bezier(.4,0,.2,1)``; והשורות ``transform .4s cubic-bezier(.2,1.4,.3,1)`` ו-``opacity .3s``, בהשהיה של 60ms
+    // לשורה (נקרא ב-13.12.2026 מ-``expand-card.tsx`` דרך ``get_component`` של finesse). ``maxIndex`` כמו ב-``groupRow``:
+    // הרשימה יכולה להיות ארוכה, ושורה עשרים לא מחכה שנייה לתורה.
+    restoreFold: Object.freeze({ duration: 500, easing: 'cubic-bezier(.2, 1.3, .3, 1)' }),
+    restoreChevron: Object.freeze({ duration: 400, easing: 'cubic-bezier(.4, 0, .2, 1)' }),
+    restoreRow: Object.freeze({ duration: 400, easing: 'cubic-bezier(.2, 1.4, .3, 1)', step: 60, maxIndex: 7 }),
+    restoreRowFade: Object.freeze({ duration: 300, easing: 'ease', step: 60, maxIndex: 7 }),
   });
 
   /**

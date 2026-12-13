@@ -1316,8 +1316,10 @@ def test_a_failed_board_import_does_not_abort_the_whole_restore(backup_service, 
 
     real_import = builtins.__import__
 
+    # ``note_boards`` — המודול ש-``_restore_note_boards`` מייבא בתוך ה-``try`` שלו (עד דצמבר 2026 גם
+    # ``webapp.note_boards_api``, בשביל ``MAX_BOARDS_PER_USER``, שעבר מאז ל-``note_boards``).
     def _boom(name, *args, **kwargs):
-        if name == "webapp.note_boards_api":
+        if name == "note_boards":
             raise ImportError("simulated")
         return real_import(name, *args, **kwargs)
 

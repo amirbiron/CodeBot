@@ -3,7 +3,7 @@ Note Boards API — יצירה, שינוי שם, ומחיקה של לוחות פ
 
 ראוטי **הפתקים** של הלוח חיים ב-``webapp/sticky_notes_api`` ולא כאן, כי שם
 כבר יושבים ``require_auth``, ``notes_rate_limit``, ``_note_content_from_request``,
-``_decode_content_b64``, ``_coerce_int`` ו-``_as_note_response``. שכפול שלהם
+``_decode_content_b64`` ו-``_as_note_response``. שכפול שלהם
 לקובץ שני הוא בדיוק סוג הסטייה ש-``sticky_notes_scope`` נוצר כדי למנוע.
 
 מה שכן כאן: הלוחות עצמם — ובעיקר **המחיקה**, שהיא הפעולה היחידה בפיצ'ר
@@ -34,6 +34,7 @@ except Exception:  # pragma: no cover
 
 from note_boards import (
     DEFAULT_BOARD_NAME,
+    MAX_BOARDS_PER_USER,  # תקרת הלוחות — ההסבר ב-``note_boards``
     board_order,
     ensure_default_board,
     list_boards,
@@ -44,10 +45,6 @@ from sticky_notes_target import any_board_note_filter
 
 note_boards_bp = Blueprint("note_boards", __name__, url_prefix="/api/note-boards")
 
-#: תקרת לוחות למשתמש. האפיון אומר "ללא הגבלת מספר", והכוונה היא שהמשתמש לא
-#: ייתקל בתקרה בשימוש רגיל — לא שאין תקרה בכלל. בלי שום גבול, באג בלקוח
-#: שיוצר לוח בלולאה ימלא את האוסף בשקט.
-MAX_BOARDS_PER_USER = 500
 
 
 def get_db():

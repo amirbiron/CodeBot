@@ -133,6 +133,75 @@ MAX_NOTE_TITLE = 80
 #: שמסונכרנים בתקווה הם מספר אחד שגוי שמחכה.
 NOTE_SEARCH_PREVIEW_CHARS = 200
 
+#: הגבולות של מיקום וגודל של פתק, בפיקסלים — ``(ברירת מחדל, מינימום, מקסימום)``. **מקור האמת היחיד.**
+#:
+#: עד דצמבר 2026 ארבעת הזוגות האלה היו מוקלדים חמש פעמים ב-``webapp/sticky_notes_api.py`` (יצירת פתק
+#: קובץ, לוח וריפו, העדכון וה-batch), והשחזור מגיבוי (``services/personal_backup_service``) כתב את
+#: הערכים מקובץ ה-ZIP בלי בדיקה בכלל. ערך שאינו מספר שנשמר במסד מפיל את ``_as_note_response`` (שעושה
+#: ``int`` על השדה) — כלומר את טעינת כל הפתקים של הקובץ או הלוח, ולא רק של הפתק הפגום.
+NOTE_POSITION_X_BOUNDS: Tuple[int, int, int] = (100, 0, 100_000)
+NOTE_POSITION_Y_BOUNDS: Tuple[int, int, int] = (100, 0, 1_000_000)
+NOTE_WIDTH_BOUNDS: Tuple[int, int, int] = (250, 120, 1200)
+NOTE_HEIGHT_BOUNDS: Tuple[int, int, int] = (200, 80, 1200)
+
+
+def coerce_bounded_int(value: Any, default: int, min_v: Optional[int] = None, max_v: Optional[int] = None) -> int:
+    """``int(value)`` בתוך ``[min_v, max_v]``; ערך ש-``int`` אינו מקבל — ``default``, גם הוא בתוך הגבולות.
+
+    הועבר לכאן מ-``webapp/sticky_notes_api._coerce_int`` כמו שהוא (דצמבר 2026), כדי ששחזור הגיבוי —
+    שאינו מייבא את הוובאפ — יבדוק מיקום וגודל באותו כלל בדיוק. הקוראים: :func:`note_position_fields` ו-
+    :func:`note_size_fields`.
+    """
+    try:
+        x = int(value)
+    except Exception:
+        # ``TypeError`` ל-``None`` ולמילון, ``ValueError`` למחרוזת ול-NaN, ``OverflowError`` לאינסוף —
+        # כולם "אין מספר", וברירת המחדל היא ההתנהגות המוצהרת שלהם.
+        x = int(default)
+    if min_v is not None and x < min_v:
+        x = min_v
+    if max_v is not None and x > max_v:
+        x = max_v
+    return x
+
+
+def note_position_fields(x: Any, y: Any) -> Dict[str, int]:
+    """``position_x`` / ``position_y`` לשמירה, בגבולות :data:`NOTE_POSITION_X_BOUNDS` / :data:`NOTE_POSITION_Y_BOUNDS`."""
+    return {
+        "position_x": coerce_bounded_int(x, *NOTE_POSITION_X_BOUNDS),
+        "position_y": coerce_bounded_int(y, *NOTE_POSITION_Y_BOUNDS),
+    }
+
+
+def note_size_fields(width: Any, height: Any) -> Dict[str, int]:
+    """``width`` / ``height`` לשמירה, בגבולות :data:`NOTE_WIDTH_BOUNDS` / :data:`NOTE_HEIGHT_BOUNDS`."""
+    return {
+        "width": coerce_bounded_int(width, *NOTE_WIDTH_BOUNDS),
+        "height": coerce_bounded_int(height, *NOTE_HEIGHT_BOUNDS),
+    }
+
+
+#: אורך מרבי של עוגן של פתק קובץ (``anchor_id`` / ``anchor_text``), בתווים.
+NOTE_ANCHOR_MAX_CHARS = 256
+
+
+def normalize_note_anchor(value: Any) -> Optional[str]:
+    """עוגן של פתק קובץ לשמירה — עד :data:`NOTE_ANCHOR_MAX_CHARS` תווים, או ``None`` כשאין.
+
+    **מקום אחד שמחליט**, לשלושת מסלולי הכתיבה בוובאפ (יצירה, עדכון, batch) ולשחזור מגיבוי. עד דצמבר 2026
+    הכלל היה מוקלד שלוש פעמים כ-``(value or '').strip()[:256]``, וערך שאינו מחרוזת הפיל את הבקשה ב-500.
+    **קיצוץ ולא סירוב:** העוגן הוא תווית שהלקוח מחשב מהכותרת שהפתק נצמד אליה, לא טקסט שהמשתמש הקליד —
+    אותו נימוק של ``note_threads.MAX_CLIENT_NAME_CHARS``.
+    """
+    if not isinstance(value, str):
+        return None
+    return value.strip()[:NOTE_ANCHOR_MAX_CHARS] or None
+
+
+def normalize_note_line(value: Any) -> Optional[int]:
+    """שורת מקור של פתק קובץ (``line_start`` / ``line_end``) ביצירה: מספר שלם כמו שהוא, וכל השאר ``None``."""
+    return int(value) if isinstance(value, int) else None
+
 
 def normalize_note_title(value: Any) -> str:
     """שם פתק מנורמל, או מחרוזת ריקה.

@@ -51,6 +51,10 @@ from sticky_notes_target import (
     note_label,
     NOTE_LABEL_FIELDS,
     TARGET_FIELDS,
+    note_position_fields,
+    note_size_fields,
+    normalize_note_anchor,
+    normalize_note_line,
 )
 # מצב התזכורת — אותה שכבה טהורה, ומאותה סיבה: שלושה מודולים שואלים "האם
 # התזכורת פעילה", והתשובה חייבת להיות אחת.
@@ -922,16 +926,20 @@ def _decode_content_b64(value: Any) -> str:
         raise ValueError("invalid utf-8") from exc
 
 
-def _coerce_int(value: Any, default: int, min_v: Optional[int] = None, max_v: Optional[int] = None) -> int:
-    try:
-        x = int(value)
-    except Exception:
-        x = int(default)
-    if min_v is not None and x < min_v:
-        x = min_v
-    if max_v is not None and x > max_v:
-        x = max_v
-    return x
+def _apply_anchor_updates(source: Dict[str, Any], updates: Dict[str, Any]) -> None:
+    """``anchor_id`` / ``anchor_text`` מעדכון (PUT או פריט של batch) אל ``updates`` — דרך ``normalize_note_anchor``.
+
+    **ערך שאינו מחרוזת ואינו ``null`` נשמט, ואינו דורס את העוגן השמור** — אותה מדיניות של צבע פסול כאן: הלקוח
+    שולח עוגן שהוא חישב מהכותרת, ולכן ערך כזה הוא באג אצלנו, ומחיקה שקטה של העוגן הייתה מנתקת את הפתק מהשורה שלו.
+    ``null`` ומחרוזת ריקה מנקים את העוגן, כמו תמיד. ביצירה (``create_note``) אין מה לדרוס, ולכן שם ערך כזה הוא פשוט
+    "אין עוגן".
+    """
+    for field in ('anchor_id', 'anchor_text'):
+        if field not in source:
+            continue
+        value = source.get(field)
+        if value is None or isinstance(value, str):
+            updates[field] = normalize_note_anchor(value)
 
 
 def _mode_update(raw: Any, note: Dict[str, Any]) -> Tuple[Any, Optional[str]]:
@@ -1851,8 +1859,6 @@ def create_note(file_id: str):
         is_minimized = bool(data.get('is_minimized', False))
         line_start = data.get('line_start')
         line_end = data.get('line_end')
-        anchor_id = (data.get('anchor_id') or '').strip()[:256]
-        anchor_text = (data.get('anchor_text') or '').strip()[:256]
 
         # תקרת הפתקים למשתמש חלה על כל הפתקים, לא רק על אלה שבלוחות.
         # היא מתועדת מזה זמן ולא נאכפה בשום מקום; אכיפה רק במסלול הלוח
@@ -1876,16 +1882,14 @@ def create_note(file_id: str):
             'content': content,
             # ריק ← השדה כלל אינו נכתב, כדי שלא ייכנס לאינדקס הייחודי
             **({'title': title} if title else {}),
-            'position_x': _coerce_int(pos.get('x'), 100, 0, 100000),
-            'position_y': _coerce_int(pos.get('y'), 100, 0, 1000000),
-            'width': _coerce_int(size.get('width'), 250, 120, 1200),
-            'height': _coerce_int(size.get('height'), 200, 80, 1200),
+            **note_position_fields(pos.get('x'), pos.get('y')),
+            **note_size_fields(size.get('width'), size.get('height')),
             'color': color,
             'is_minimized': bool(is_minimized),
-            'line_start': int(line_start) if isinstance(line_start, int) else None,
-            'line_end': int(line_end) if isinstance(line_end, int) else None,
-            'anchor_id': anchor_id or None,
-            'anchor_text': anchor_text or None,
+            'line_start': normalize_note_line(line_start),
+            'line_end': normalize_note_line(line_end),
+            'anchor_id': normalize_note_anchor(data.get('anchor_id')),
+            'anchor_text': normalize_note_anchor(data.get('anchor_text')),
             'created_at': created_at,
             'updated_at': created_at,
         }
@@ -1965,12 +1969,10 @@ def update_note(note_id: str):
                 return jsonify({'ok': False, 'error': 'invalid_content'}), 400
         if 'position' in data and isinstance(data.get('position'), dict):
             pos = data['position']
-            updates['position_x'] = _coerce_int(pos.get('x'), 100, 0, 100000)
-            updates['position_y'] = _coerce_int(pos.get('y'), 100, 0, 1000000)
+            updates.update(note_position_fields(pos.get('x'), pos.get('y')))
         if 'size' in data and isinstance(data.get('size'), dict):
             size = data['size']
-            updates['width'] = _coerce_int(size.get('width'), 250, 120, 1200)
-            updates['height'] = _coerce_int(size.get('height'), 200, 80, 1200)
+            updates.update(note_size_fields(size.get('width'), size.get('height')))
         if 'color' in data:
             # ``default=None`` ← ערך פסול **נשמט** ואינו דורס את הצבע
             # הקיים בברירת מחדל.
@@ -1995,12 +1997,7 @@ def update_note(note_id: str):
                 updates['line_end'] = int(data.get('line_end'))
             except Exception:
                 updates['line_end'] = None
-        if 'anchor_id' in data:
-            aid = (data.get('anchor_id') or '').strip()[:256]
-            updates['anchor_id'] = aid or None
-        if 'anchor_text' in data:
-            atx = (data.get('anchor_text') or '').strip()[:256]
-            updates['anchor_text'] = atx or None
+        _apply_anchor_updates(data, updates)
         # שם ריק **מוחק** את השדה ולא שומר ``""``. ראו normalize_note_title.
         unset_fields: Dict[str, Any] = {}
         if 'title' in data:
@@ -2237,12 +2234,10 @@ def batch_update_notes():
                         continue
                 if 'position' in fragment and isinstance(fragment.get('position'), dict):
                     pos = fragment['position']
-                    updates['position_x'] = _coerce_int(pos.get('x'), 100, 0, 100000)
-                    updates['position_y'] = _coerce_int(pos.get('y'), 100, 0, 1000000)
+                    updates.update(note_position_fields(pos.get('x'), pos.get('y')))
                 if 'size' in fragment and isinstance(fragment.get('size'), dict):
                     size = fragment['size']
-                    updates['width'] = _coerce_int(size.get('width'), 250, 120, 1200)
-                    updates['height'] = _coerce_int(size.get('height'), 200, 80, 1200)
+                    updates.update(note_size_fields(size.get('width'), size.get('height')))
                 if 'color' in fragment:
                     col = resolve_note_color(fragment.get('color'), default=None)
                     if col:
@@ -2259,12 +2254,7 @@ def batch_update_notes():
                         updates['line_end'] = int(fragment.get('line_end'))
                     except Exception:
                         updates['line_end'] = None
-                if 'anchor_id' in fragment:
-                    aid = (fragment.get('anchor_id') or '').strip()[:256]
-                    updates['anchor_id'] = aid or None
-                if 'anchor_text' in fragment:
-                    atx = (fragment.get('anchor_text') or '').strip()[:256]
-                    updates['anchor_text'] = atx or None
+                _apply_anchor_updates(fragment, updates)
                 if 'mode' in fragment:
                     mode_value, mode_error = _mode_update(fragment.get('mode'), note)
                     if mode_error:
@@ -2982,10 +2972,8 @@ def create_board_note(board_id: str):
             'content': content,
             # ריק ← השדה כלל אינו נכתב, כדי שלא ייכנס לאינדקס הייחודי
             **({'title': title} if title else {}),
-            'position_x': _coerce_int(pos.get('x'), 100, 0, 100000),
-            'position_y': _coerce_int(pos.get('y'), 100, 0, 1000000),
-            'width': _coerce_int(size.get('width'), 250, 120, 1200),
-            'height': _coerce_int(size.get('height'), 200, 80, 1200),
+            **note_position_fields(pos.get('x'), pos.get('y')),
+            **note_size_fields(size.get('width'), size.get('height')),
             'color': color,
             'is_minimized': bool(data.get('is_minimized', False)),
             'mode': mode,
@@ -3214,10 +3202,8 @@ def create_repo_note(repo_name: str, repo_path: str):
             'user_id': user_id,
             'content': content,
             **({'title': title} if title else {}),
-            'position_x': _coerce_int(pos.get('x'), 100, 0, 100000),
-            'position_y': _coerce_int(pos.get('y'), 100, 0, 1000000),
-            'width': _coerce_int(size.get('width'), 250, 120, 1200),
-            'height': _coerce_int(size.get('height'), 200, 80, 1200),
+            **note_position_fields(pos.get('x'), pos.get('y')),
+            **note_size_fields(size.get('width'), size.get('height')),
             'color': color,
             'is_minimized': bool(data.get('is_minimized', False)),
             'mode': mode,

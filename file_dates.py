@@ -91,6 +91,29 @@ def as_utc(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
+def parse_backup_time(value: Any) -> "datetime | None":
+    """חותמת זמן מתוך קובץ גיבוי — ``datetime``, או מחרוזת ISO — ב-UTC עם אזור זמן (``as_utc``). כל השאר: ``None``.
+
+    **המקום היחיד שמפרש זמן מגיבוי.** הגיבוי האישי (``services/personal_backup_service``) ושחזור השרשורים
+    (``note_threads.restore_threads``) קוראים לכאן; עד דצמבר 2026 כל אחד החזיק עותק משלו, ושניהם החמיצו אותו
+    מקרה. הקובץ מגיע מ-ZIP שהמשתמש מעלה ואפשר לערוך ביד, ולכן ערך פגום הוא "אין זמן" ולא חריגה: ``ValueError``
+    למחרוזת שאינה ISO, ו-``OverflowError`` לזמן שההמרה ל-UTC מוציאה מטווח השנים (``0001-01-01T00:00+05:00``).
+    """
+    if isinstance(value, datetime):
+        candidate = value
+    elif isinstance(value, str) and value.strip():
+        try:
+            candidate = datetime.fromisoformat(value.strip())
+        except ValueError:
+            return None
+    else:
+        return None
+    try:
+        return as_utc(candidate)
+    except OverflowError:
+        return None
+
+
 def file_was_edited(created_at: Any, updated_at: Any) -> bool:
     """האם הקובץ נערך אי פעם, לפי התאריכים **הגולמיים**.
 
