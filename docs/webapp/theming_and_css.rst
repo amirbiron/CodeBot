@@ -19,7 +19,7 @@
 -----------------------------------
 
 **Level 1 – Primitives (:root ב‑``webapp/templates/base.html``)**  
-קבועים לכולם, ומרוכזים בבלוק ה‑``<style>`` שבתוך ``webapp/templates/base.html``, בכלל ה‑``:root`` הגלובלי — זה שפותח ב‑``--primary``. לכלל הזה יש בורר שני, השורש של ערכת מסמך (``MD_DOC_THEME_ROOT_SELECTOR``, :ref:`md-doc-theme`): הכרטיס "תצוגת Markdown" חוזר בו לברירות המחדל לפני שהמשתנים של ערכת המסמך דורסים אותן. לכן מה שאינו צבע — ``--ui-font-scale`` ו‑``--scrollbar-width`` — יושב ב‑``:root`` נפרד מיד אחריו, וחל רק על השורש. (יש בקובץ עוד ``:root``, בתוך media query של פס הגלילה, שקובע רק את ``--scrollbar-width``.) כאן מגדירים צבעי מותג (`--primary`, `--secondary`), צבעי מצב (`--success` וכו'), טוקני סכנה (`--danger-bg`, `--danger-border`, `--text-on-warning`), ערכי markdown (`--md-surface`, `--md-text`), הגדרות כפתור ברירת מחדל וערכי גלאס (`--glass*`). אין להשתמש ב‑HEX מחוץ לקטע זה.
+קבועים לכולם, ומרוכזים בבלוק ה‑``<style>`` שבתוך ``webapp/templates/base.html``, בכלל ה‑``:root`` הגלובלי — זה שפותח ב‑``--primary``. לכלל הזה יש בורר שני, השורש של ערכת מסמך (``MD_DOC_THEME_ROOT_SELECTOR``, :ref:`md-doc-theme`): הכרטיס "תצוגת Markdown" חוזר בו לברירות המחדל לפני שהמשתנים של ערכת המסמך דורסים אותן. לכן מה שאינו צבע — ``--ui-font-scale`` ו‑``--scrollbar-width`` — יושב ב‑``:root`` נפרד מיד אחריו, וחל רק על השורש. כאן מגדירים צבעי מותג (`--primary`, `--secondary`), צבעי מצב (`--success` וכו'), טוקני סכנה (`--danger-bg`, `--danger-border`, `--text-on-warning`), ערכי markdown (`--md-surface`, `--md-text`), הגדרות כפתור ברירת מחדל וערכי גלאס (`--glass*`). אין להשתמש ב‑HEX מחוץ לקטע זה.
 
 .. note::
 
@@ -100,10 +100,10 @@
      - Level 1
      - בסיס ל‑Glassmorphism navbar, badges, מודלים
      - ``webapp/templates/base.html`` (קטע ``:root``) + Overrides ב‑תמות בהירות
-   * - ``--scrollbar-width-base`` / ``--scrollbar-width``
+   * - ``--scrollbar-width``
      - Level 1
-     - עובי פס הגלילה בכל האתר לפי מכשיר (מובייל שליש, טאבלט/דסקטופ חצי) — של הפס האנכי (``width``) ושל האופקי (``height``) בכלל הגלובלי ``::-webkit-scrollbar``
-     - ``webapp/templates/base.html`` (בלוק ``:root`` + media query)
+     - עובי פס הגלילה בכל האתר, אותו עובי בכל מכשיר — של הפס האנכי (``width``) ושל האופקי (``height``) בכלל הגלובלי ``::-webkit-scrollbar``. ערך בפיקסלים שלמים: כרומיום חותך עובי שבור כלפי מטה (נמדד בכרומיום 158, 12.12.2026)
+     - ``webapp/templates/base.html`` (בלוק ``:root``)
    * - ``--btn-primary-bg`` / ``--btn-primary-color`` / ``--btn-primary-border`` / ``--btn-primary-shadow``
      - Level 2
      - כל כפתור ראשי, כולל מצבי hover (`--btn-primary-hover-*`)
