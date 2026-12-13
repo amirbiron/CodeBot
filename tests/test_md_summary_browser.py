@@ -1,16 +1,16 @@
 """"סכם את המסמך" בכרומיום אמיתי — העמוד האמיתי של ``/md/<id>``, הנתיבים האמיתיים, ומודל מדומה.
 
 **איך העמוד מוגש.** הוובאפ האמיתי מול מסד מדומה (``tests/_fake_mongo.py``), עם משתמש פרימיום מחובר ב-``test_client``:
-כל בקשה של הדפדפן לאתר הבדיקה עוברת ל-``test_client`` — העמוד, הסטטיקה, הסיכום (``api_file_summary``), רשימת הלוחות
-(``/api/note-boards``) ויצירת הפתק (``/api/sticky-notes/board/<id>``). בקשה לאתר אחר נחסמת. **המודל מדומה:** הוא מחזיר
-את הסיכום שהבדיקה קבעה, ומקליט את ההודעה שהשרת שלח אליו. ``WEBAPP_URL`` הוא כתובת אתר הבדיקה, ולכן הקישור שהשרת כותב
-לפתק נפתח באותו דפדפן.
+כל בקשה של הדפדפן לאתר הבדיקה עוברת ל-``test_client`` — העמוד, הסטטיקה, הסיכום (``api_file_summary``), והפתקים של
+הקובץ (``/api/sticky-notes/<file_id>``: הטעינה של מנהל הפתקים, והיצירה). בקשה לאתר אחר נחסמת. **המודל מדומה:** הוא
+מחזיר את הסיכום שהבדיקה קבעה, ומקליט את ההודעה שהשרת שלח אליו.
 
 **מה נבדק:** הכפתור שמחכה לסוף הרינדור, החלון (``<dialog>`` בשכבה העליונה, גם במסך מלא), הדוגמאות שמוסיפות לשדה,
-הרמה שחובה ושמוכנסת ומוחלפת בשדה, "מסכם", הסיכום כ-Markdown ובלי HTML של המודל ובלי מזהים, ההעתקה, השמירה כפתק בלוח
-הראשי — השם, הקישור, "נשמר ✓", "(2)" לשמירה שנייה, וקובץ גדול בלי קישור — הקישור שנפתח בגרסה העדכנית, "ארוך יותר /
-קצר יותר", סגירה באמצע ריצה שמבטלת וסגירה אחרי סיכום ששומרת, Escape, הודעת שגיאה, החלון בתוך המסך בטלפון, והניגודיות
-של הטקסט על הנייר. השרת לבד — ``tests/test_file_summary_service.py``; השדה ושם הפתק ב-node — ``tests/md-summary.test.js``.
+הרמה שחובה ושמוכנסת ומוחלפת בשדה, "מסכם", הסיכום כ-Markdown ובלי HTML של המודל ובלי מזהים, ההעתקה, השמירה כפתק על
+המסמך — השם "סיכום" והגוף, הפתק שמופיע בעמוד מיד ובאותו מקום ובאותו גודל כמו פתק מ-➕, הפתק שגלוי כשסוגרים את החלון,
+"נשמר ✓", סיכום שני באותו שם, שמירה שהתשובה שלה אבדה ונשמרת שוב, וקובץ גדול — "ארוך יותר / קצר יותר", סגירה באמצע
+ריצה שמבטלת וסגירה אחרי סיכום ששומרת, Escape, הודעת שגיאה, החלון בתוך המסך בטלפון, והניגודיות של הטקסט על הנייר.
+השרת לבד — ``tests/test_file_summary_service.py``; השדה והשמירה דרך הבקר ב-node — ``tests/md-summary.test.js``.
 
 מדולג כשאין Chromium.
 """
@@ -104,21 +104,13 @@ def site(monkeypatch, browser):
     from services import file_summary_service as svc
 
     db = FakeDB()
-    # **לוח ברירת המחדל קיים מראש, עם ``ObjectId``.** ``ensure_default_board`` (``note_boards.py``) היה יוצר אותו בעצמו
-    # בבקשה הראשונה ל-``/api/note-boards``, אבל ``FakeCollection.insert_one`` נותן מזהה מספרי, ו-``_resolve_owned_board``
-    # ב-``webapp/sticky_notes_api.py`` ממיר את המזהה מהכתובת ל-``ObjectId`` — כך שהלוח לא היה נמצא. במונגו אמיתי המזהה
-    # הוא ``ObjectId``, והלוח נמצא; כאן מקימים אותו כך.
-    db.note_boards.insert_one({"_id": ObjectId(), "user_id": PREMIUM, "name": "לוח עבודה", "is_default": True,
-                               "order": 0})
     world = SimpleNamespace(summary=SUMMARY, finish="stop", sent=[], requests=[], hold=False, held=[], errors=[],
-                            db=db, limited={}, urls=[], lost_titles=set(), failed_after_save_titles=set(),
-                            held_titles=set(), held_notes=[], commit_held_before=None, fail_note_list=False)
+                            db=db, limited={}, urls=[], lose_note_answer=False)
     for name, value in {"FILE_SUMMARY_API_KEY": "summary-key", "FILE_SUMMARY_BASE_URL": "https://llm.example.test/v1/",
                         "FILE_SUMMARY_MODEL": "summary-model"}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PREMIUM_USER_IDS", str(PREMIUM))
     monkeypatch.setenv("ADMIN_USER_IDS", "1")
-    monkeypatch.setenv("WEBAPP_URL", ORIGIN)
     monkeypatch.setattr(wa, "get_db", lambda: db)
     monkeypatch.setattr(svc, "_openai_client", _Model(world))
     monkeypatch.setattr(svc, "deadline_enforceable", lambda: True)
@@ -129,16 +121,12 @@ def site(monkeypatch, browser):
         sess["user_id"] = PREMIUM
         sess["user_data"] = {"id": PREMIUM}
 
-    def captured(request):
-        """מה שצריך כדי להריץ את הבקשה בשרת — גם אחרי שהדפדפן כבר קיבל עליה כשל."""
-        url = urlsplit(request.url)
-        return {"path": url.path + (f"?{url.query}" if url.query else ""), "method": request.method,
-                "data": request.post_data_buffer, "headers": {"Content-Type": request.headers.get("content-type", ""),
-                                                              "Accept": request.headers.get("accept", "")}}
-
     def serve(request):
-        held = captured(request) if not isinstance(request, dict) else request
-        return client.open(held["path"], method=held["method"], data=held["data"], headers=held["headers"])
+        url = urlsplit(request.url)
+        return client.open(url.path + (f"?{url.query}" if url.query else ""), method=request.method,
+                           data=request.post_data_buffer,
+                           headers={"Content-Type": request.headers.get("content-type", ""),
+                                    "Accept": request.headers.get("accept", "")})
 
     def forward(route):
         response = serve(route.request)
@@ -152,40 +140,17 @@ def site(monkeypatch, browser):
         world.urls.append(request.url)
         if url.hostname != HOST:
             return route.abort()
-        notes_of_a_board = url.path.startswith("/api/sticky-notes/board/")
-        title = None
-        if notes_of_a_board and request.method == "POST":
-            title = json.loads(request.post_data or "{}").get("title")
-        if title is not None and title == world.commit_held_before:
-            # בקשה שהוחזקה נשמרת עכשיו, ממש לפני הבקשה הזו — כמו שרת איטי שסיים את הכתיבה אחרי שהדפדפן ויתר.
-            world.commit_held_before = None
-            while world.held_notes:
-                serve(world.held_notes.pop(0))
-        if title in world.lost_titles:
+        if world.lose_note_answer and request.method == "POST" and url.path.startswith("/api/sticky-notes/"):
             # הפתק נשמר בשרת, והתשובה אבדה בדרך — כמו רשת שנפלה אחרי שהבקשה הגיעה.
-            world.lost_titles.discard(title)
+            world.lose_note_answer = False
             serve(request)
             return route.abort("connectionreset")
-        if title in world.failed_after_save_titles:
-            # הפתק נשמר, והתשובה היא 500 — כמו חריגה אחרי הכתיבה, שה-``except`` הגורף בנתיב הופך ל-500.
-            world.failed_after_save_titles.discard(title)
-            serve(request)
-            return route.fulfill(status=500, body=json.dumps({"ok": False, "error": "Failed to create note"}),
-                                 headers={"content-type": "application/json"})
-        if title in world.held_titles:
-            # הבקשה הגיעה לשרת ועוד לא נשמרה, והדפדפן לא מקבל תשובה; היא תישמר ב-``commit_held_before``.
-            world.held_titles.discard(title)
-            world.held_notes.append(captured(request))
-            return route.abort("connectionreset")
-        if notes_of_a_board and request.method == "GET" and world.fail_note_list:
-            return route.fulfill(status=500, body=json.dumps({"ok": False, "error": "Failed to list board notes"}),
-                                 headers={"content-type": "application/json"})
         if request.method == "POST" and url.path.endswith("/summary"):
             world.requests.append(json.loads(request.post_data or "{}"))
             if world.hold:
                 world.held.append(route)
                 return None
-        # ``/api/<קבוצה>/...`` — ``file`` לסיכום, ``sticky-notes`` ליצירת הפתק, ``note-boards`` לרשימת הלוחות.
+        # ``/api/<קבוצה>/...`` — ``file`` לסיכום, ``sticky-notes`` לפתקים של הקובץ.
         group = url.path.split("/")[2] if url.path.startswith("/api/") else None
         limited = world.limited.get(group)
         if limited is not None:
@@ -500,76 +465,6 @@ def _saved(page):
     }""", "השמירה הסתיימה")
 
 
-def test_save_as_note_creates_a_note_on_the_default_board_with_a_link_line(site):
-    page = site.open()
-    open_dialog(page)
-    choose(page, "balanced")
-    run(page)
-    summarized(page)
-
-    page.click("[data-summary-action='save']")
-    _saved(page)
-
-    s = state(page)
-    assert s["save"] == {"hidden": False, "text": "נשמר ✓", "disabled": True}, s["resultStatus"]
-    [note] = notes(site)
-    [board] = [b for b in site.db.note_boards.docs if b.get("is_default")]
-    assert note["board_id"] == str(board["_id"]) and note["user_id"] == PREMIUM
-    assert note["title"] == "סיכום: doc.md"
-    assert note_body(note) == f"[doc.md]({ORIGIN}/file/by-name?name=doc.md&view=md)\n\n{SUMMARY}"
-
-    # לחיצה נוספת — כמו אצבע שנוגעת שוב. ``page.click`` מסרב ללחוץ על ``aria-disabled``, ולכן הלחיצה נשלחת לאלמנט.
-    page.dispatch_event("[data-summary-action='save']", "click")
-    page.wait_for_timeout(300)
-    assert len(notes(site)) == 1
-
-    # **הפתק מוצג במנוע הפתקים של הדפדפן** (``StickyMdRender.render``, שהעמוד טוען לפתקים של הקובץ): השורה הראשונה היא
-    # קישור אחד, עם הכתובת המלאה ועם שם הקובץ.
-    links = page.evaluate("""(text) => { const box = document.createElement('div'); StickyMdRender.render(box, text);
-      return [...box.querySelectorAll('a')].map((a) => [a.getAttribute('href'), a.textContent]); }""", note_body(note))
-    assert links == [[f"{ORIGIN}/file/by-name?name=doc.md&view=md", "doc.md"]]
-
-
-def test_two_clicks_in_the_same_moment_save_one_note(site):
-    """שתי לחיצות באותו רגע, לפני שהשמירה הראשונה חזרה — הכפתור כבר במצב "שומר", והשנייה לא יוצרת פתק."""
-    page = site.open()
-    open_dialog(page)
-    choose(page, "balanced")
-    run(page)
-    summarized(page)
-
-    page.evaluate("() => { const b = document.querySelector(\"[data-summary-action='save']\"); b.click(); b.click(); }")
-    _saved(page)
-    page.wait_for_timeout(300)
-
-    assert [n["title"] for n in notes(site)] == ["סיכום: doc.md"]
-
-
-def test_a_second_summary_saves_a_second_note_with_a_number(site):
-    """סיכום שני נשמר בשם עם "(2)"."""
-    page = site.open()
-    open_dialog(page)
-    choose(page, "balanced")
-    run(page)
-    summarized(page)
-    page.click("[data-summary-action='save']")
-    _saved(page)
-
-    site.summary = "## סיכום שני\n\nבניסוח אחר."
-    run(page)
-    summarized(page)
-    assert state(page)["save"]["text"] == "שמור כפתק"
-    page.click("[data-summary-action='save']")
-    _saved(page)
-
-    assert sorted(n["title"] for n in notes(site)) == ["סיכום: doc.md", "סיכום: doc.md (2)"]
-
-
-FIRST_TITLE = "סיכום: doc.md"
-SECOND_TITLE = "סיכום: doc.md (2)"
-OTHER_SUMMARY = "## סיכום אחר\n\nעם תוכן אחר."
-
-
 def _save(page):
     page.click("[data-summary-action='save']")
     _saved(page)
@@ -585,148 +480,145 @@ def _summary_and_save(page, site, summary=None):
     return _save(page)
 
 
-def test_a_save_whose_answer_was_lost_is_not_saved_a_second_time(site):
-    """הפתק נשמר בשרת והתשובה אבדה: הכפתור חוזר ל"שמור כפתק" עם הודעה, והלחיצה הבאה מוצאת את הפתק בלוח ולא יוצרת עוד
-    אחד עם "(2)" (``createNote`` ב-``md-summary.js``)."""
-    page = site.open()
+#: הפתק בעמוד, לפי המזהה שלו: השם והגוף שבשדות שלו, והאם הוא גלוי — האלמנט במרכז שלו הוא הפתק או מה שבתוכו, כלומר
+#: שום דבר אינו מצויר מעליו.
+NOTE_ON_PAGE_JS = """(id) => {
+  const els = document.querySelectorAll(`.sticky-note[data-note-id="${id}"]`);
+  if (!els.length) return null;
+  const el = els[0];
+  const r = el.getBoundingClientRect();
+  const hit = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 40));
+  return {
+    count: els.length,
+    title: el.querySelector('.sticky-note-title').value,
+    content: el.querySelector('.sticky-note-content').value,
+    inViewport: r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth,
+    onTop: !!hit && el.contains(hit),
+  };
+}"""
+
+
+def note_on_page(page, note_id):
+    return page.evaluate(NOTE_ON_PAGE_JS, str(note_id))
+
+
+def close_dialog(page):
+    page.click("[data-summary-close]")
+    poll(page, "() => !document.getElementById('mdSummaryDialog').open", "החלון נסגר")
+
+
+def test_save_as_note_creates_a_note_on_the_document_and_shows_it_at_once(site):
+    """הפתק נוצר על הקובץ שמוצג, בנתיב של פתק על קובץ, בשם "סיכום" ועם הסיכום בלבד — ונכנס לעמוד מיד, בלי רענון."""
+    file_id = site.add_file()
+    page = site.open(file_id)
     open_dialog(page)
     choose(page, "balanced")
-    site.lost_titles.add(FIRST_TITLE)
-
-    s = _summary_and_save(page, site)
-    assert s["save"]["text"] == "שמור כפתק" and s["resultStatus"] == "אין חיבור לשרת. בדקו את החיבור ונסו שוב."
-    assert [n["title"] for n in notes(site)] == [FIRST_TITLE]
-
-    assert _save(page)["save"]["text"] == "נשמר ✓"
-    assert [n["title"] for n in notes(site)] == [FIRST_TITLE]
-
-
-def test_a_500_after_the_note_was_saved_does_not_make_a_second_note(site):
-    """תשובה שאינה סירוב (לא 4xx) יכולה לבוא אחרי שהפתק כבר נשמר: גם היא נזכרת, והלחיצה הבאה מוצאת את הפתק."""
-    page = site.open()
-    open_dialog(page)
-    choose(page, "balanced")
-    site.failed_after_save_titles.add(FIRST_TITLE)
-
-    s = _summary_and_save(page, site)
-    assert s["save"]["text"] == "שמור כפתק" and s["resultStatus"] == "השמירה כפתק נכשלה. נסו שוב."
-
-    assert _save(page)["save"]["text"] == "נשמר ✓"
-    assert [n["title"] for n in notes(site)] == [FIRST_TITLE]
-
-
-def test_a_lost_answer_on_a_numbered_title_is_found_too(site):
-    """הסיכום השני נשמר בשם עם "(2)" והתשובה אבדה. בלחיצה הבאה הפתק עם "(2)" נמצא בלוח — בלי "(3)"."""
-    page = site.open()
-    open_dialog(page)
-    choose(page, "balanced")
-    _summary_and_save(page, site)
-    site.lost_titles.add(SECOND_TITLE)
-
-    assert _summary_and_save(page, site, OTHER_SUMMARY)["save"]["text"] == "שמור כפתק"
-    assert _save(page)["save"]["text"] == "נשמר ✓"
-
-    assert sorted(n["title"] for n in notes(site)) == [FIRST_TITLE, SECOND_TITLE]
-
-
-def test_a_save_that_lands_after_the_first_check_is_found_at_its_name(site):
-    """השמירה של "(2)" הגיעה לשרת ונשמרה רק אחרי שהדפדפן ויתר עליה — ואחרי הבדיקה הראשונה של הניסיון הבא. כשהשם
-    "(2)" מתנגש, הלוח נבדק שוב, והפתק נמצא — בלי "(3)"."""
-    page = site.open()
-    open_dialog(page)
-    choose(page, "balanced")
-    _summary_and_save(page, site)
-    site.held_titles.add(SECOND_TITLE)
-    assert _summary_and_save(page, site, OTHER_SUMMARY)["save"]["text"] == "שמור כפתק"
-    assert [n["title"] for n in notes(site)] == [FIRST_TITLE]
-
-    site.commit_held_before = SECOND_TITLE
-    assert _save(page)["save"]["text"] == "נשמר ✓"
-
-    assert sorted(n["title"] for n in notes(site)) == [FIRST_TITLE, SECOND_TITLE]
-
-
-def test_when_the_first_name_was_freed_the_earlier_save_is_still_found(site):
-    """השמירה של "(2)" נשמרה והתשובה אבדה, ובינתיים הפתק בשם הראשון נמחק. הלחיצה הבאה בודקת את הלוח לפני שהיא שולחת,
-    ולא יוצרת פתק שני בשם שהתפנה."""
-    page = site.open()
-    open_dialog(page)
-    choose(page, "balanced")
-    _summary_and_save(page, site)
-    site.lost_titles.add(SECOND_TITLE)
-    assert _summary_and_save(page, site, OTHER_SUMMARY)["save"]["text"] == "שמור כפתק"
-    site.db.sticky_notes.docs[:] = [n for n in site.db.sticky_notes.docs if n["title"] != FIRST_TITLE]
-
-    assert _save(page)["save"]["text"] == "נשמר ✓"
-
-    assert [n["title"] for n in notes(site)] == [SECOND_TITLE]
-
-
-@pytest.mark.parametrize("large", [False, True], ids=["regular", "large"])
-def test_a_summary_with_the_same_text_as_a_saved_note_gets_its_own_note(site, large):
-    """הזהות היא של הסיכום שמוצג, ולא של הטקסט: סיכום שני שיצא זהה לפתק שכבר בלוח נשמר בפתק משלו, "(2)" — גם בקובץ
-    גדול, שהפתק שלו הוא שם הקובץ בלבד."""
-    page = site.open(site.add_file(large=large))
-    open_dialog(page)
-    choose(page, "balanced")
-    _summary_and_save(page, site)
-
-    assert _summary_and_save(page, site)["save"]["text"] == "נשמר ✓"
-
-    assert sorted(n["title"] for n in notes(site)) == [FIRST_TITLE, SECOND_TITLE]
-
-
-def test_when_the_board_cannot_be_checked_no_second_note_is_made(site):
-    """יש שמירה שלא הגיעה ממנה תשובה, ורשימת הפתקים לא נטענת: אי אפשר לדעת שהפתק אינו כבר בלוח, ולכן השמירה נעצרת עם
-    הודעה ולא יוצרת עוד פתק."""
-    page = site.open()
-    open_dialog(page)
-    choose(page, "balanced")
-    site.lost_titles.add(FIRST_TITLE)
-    assert _summary_and_save(page, site)["save"]["text"] == "שמור כפתק"
-    site.fail_note_list = True
+    run(page)
+    summarized(page)
 
     s = _save(page)
 
-    assert s["save"]["text"] == "שמור כפתק" and s["resultStatus"] == "השמירה כפתק נכשלה. נסו שוב."
-    assert [n["title"] for n in notes(site)] == [FIRST_TITLE]
+    assert s["save"] == {"hidden": False, "text": "נשמר ✓", "disabled": True}, s["resultStatus"]
+    [note] = notes(site)
+    assert note["user_id"] == PREMIUM and note["file_id"] == str(file_id) and "board_id" not in note
+    # השיוך לפי שם הקובץ (``_resolve_scope``), ולכן הפתק נשאר על המסמך גם אחרי שמירה שיוצרת ``_id`` חדש.
+    assert note["file_name"] == "doc.md" and note["scope_id"]
+    assert note["title"] == "סיכום" and note_body(note) == SUMMARY
+    shown = note_on_page(page, note["_id"])
+    assert shown and (shown["count"], shown["title"], shown["content"]) == (1, "סיכום", SUMMARY), shown
+
+    # לחיצה נוספת — כמו אצבע שנוגעת שוב. ``page.click`` מסרב ללחוץ על ``aria-disabled``, ולכן הלחיצה נשלחת לאלמנט.
+    page.dispatch_event("[data-summary-action='save']", "click")
+    page.wait_for_timeout(300)
+    assert len(notes(site)) == 1
+    assert site.errors == []
 
 
-def test_the_link_in_the_note_opens_the_latest_version(site):
+def test_the_note_is_born_where_a_note_from_plus_is_born_and_shows_once_the_dialog_closes(site):
+    """המקום, הגודל, הצבע ומצב המיקום — כמו פתק מ-➕ באותו עמוד (``createNote`` של מנהל הפתקים, אותו מסלול). כשהחלון
+    נסגר הפתק בתוך המסך, ושום דבר אינו מצויר מעליו."""
     page = site.open()
     open_dialog(page)
-    choose(page, "concise")
+    choose(page, "balanced")
     run(page)
     summarized(page)
-    page.click("[data-summary-action='save']")
+    _save(page)
+    close_dialog(page)
+    [summary_note] = notes(site)
+
+    shown = note_on_page(page, summary_note["_id"])
+    assert shown["inViewport"] and shown["onTop"], shown
+
+    page.click(".sticky-note-fab")
+    poll(page, "() => document.querySelectorAll('.sticky-note').length === 2", "הפתק מ-➕ נוצר")
+    [plus_note] = [n for n in notes(site) if n["_id"] != summary_note["_id"]]
+    fields = ("position_x", "position_y", "width", "height", "color", "anchor_id", "line_start")
+    assert {k: summary_note.get(k) for k in fields} == {k: plus_note.get(k) for k in fields}
+    assert "title" not in plus_note, "בקרה: הפתק השני הוא פתק ריק מ-➕"
+
+
+def test_two_clicks_in_the_same_moment_save_one_note(site):
+    """שתי לחיצות באותו רגע, לפני שהשמירה הראשונה חזרה — הכפתור כבר במצב "שומר", והשנייה לא יוצרת פתק."""
+    page = site.open()
+    open_dialog(page)
+    choose(page, "balanced")
+    run(page)
+    summarized(page)
+
+    page.evaluate("() => { const b = document.querySelector(\"[data-summary-action='save']\"); b.click(); b.click(); }")
     _saved(page)
-    link = note_body(notes(site)[0]).split("](", 1)[1].split(")", 1)[0]
-    assert urlsplit(link).netloc == HOST
-    newer = site.add_file(text=DOCUMENT + "\nגרסה חדשה\n", version=2)
+    page.wait_for_timeout(300)
 
-    # ההפניה נקראת דרך השרת ולא דרך הדפדפן: ב-Playwright 1.49 שבסביבה, ניווט שנענה ב-``route.fulfill`` עם 302 אינו
-    # עוקב אחרי ``Location`` ונכשל ב-``ERR_TUNNEL_CONNECTION_FAILED`` (נמדד ב-10.12.2026 בעמוד מינימלי). העמוד שההפניה
-    # מובילה אליו נפתח בדפדפן.
-    redirect = site.client.get(urlsplit(link).path + "?" + urlsplit(link).query)
-    assert redirect.status_code == 302
-    page.goto(ORIGIN + urlsplit(redirect.headers["Location"]).path)
-
-    assert urlsplit(page.url).path == f"/md/{newer}"
-    poll(page, "() => document.getElementById('md-content').textContent.includes('גרסה חדשה')", "הגרסה החדשה מוצגת")
+    assert [n["title"] for n in notes(site)] == ["סיכום"]
 
 
-def test_a_large_file_is_saved_without_a_link(site):
-    page = site.open(site.add_file(name="big.md", large=True))
+def test_a_second_summary_saves_a_second_note_with_the_same_name(site):
+    """לפתקים על קובץ אין שם ייחודי, ולכן סיכום שני נשמר גם הוא בשם "סיכום", בלי מספור (החלטת המשתמש מ-13.12.2026)."""
+    page = site.open()
+    open_dialog(page)
+    choose(page, "balanced")
+    _summary_and_save(page, site)
+
+    assert state(page)["save"]["text"] == "נשמר ✓"
+    second = "## סיכום שני\n\nבניסוח אחר."
+    s = _summary_and_save(page, site, second)
+
+    assert s["save"]["text"] == "נשמר ✓", s["resultStatus"]
+    assert [(n["title"], note_body(n)) for n in notes(site)] == [("סיכום", SUMMARY), ("סיכום", second)]
+    assert page.evaluate("() => document.querySelectorAll('.sticky-note').length") == 2
+
+
+def test_a_save_whose_answer_was_lost_saves_again_on_the_next_click(site):
+    """הפתק נשמר בשרת והתשובה אבדה: הכפתור חוזר ל"שמור כפתק" עם הודעה, ולחיצה נוספת יוצרת פתק שני. אין הגנה מפני פתק
+    כפול — מקרה קצה, ופתק כפול נמחק בלחיצה (החלטת המשתמש מ-13.12.2026)."""
+    page = site.open()
+    open_dialog(page)
+    choose(page, "balanced")
+    site.lose_note_answer = True
+
+    s = _summary_and_save(page, site)
+    assert s["save"]["text"] == "שמור כפתק" and s["resultStatus"] == "אין חיבור לשרת. בדקו את החיבור ונסו שוב."
+    assert len(notes(site)) == 1
+
+    assert _save(page)["save"]["text"] == "נשמר ✓"
+    assert [n["title"] for n in notes(site)] == ["סיכום", "סיכום"]
+
+
+def test_a_large_file_gets_a_note_on_the_document_too(site):
+    """קובץ של ``large_files``: אותו נתיב ואותו פתק. ``_resolve_scope`` מחפש את השם רק ב-``code_snippets``, ולכן הפתק
+    קשור ל-``_id`` של הקובץ, בלי ``scope_id`` — כמו פתק ידני על קובץ גדול."""
+    file_id = site.add_file(name="big.md", large=True)
+    page = site.open(file_id)
     open_dialog(page)
     choose(page, "concise")
-    run(page)
-    summarized(page)
 
-    page.click("[data-summary-action='save']")
-    _saved(page)
+    s = _summary_and_save(page, site)
 
+    assert s["save"]["text"] == "נשמר ✓", s["resultStatus"]
     [note] = notes(site)
-    assert note_body(note) == f"big.md\n\n{SUMMARY}"
+    assert note["file_id"] == str(file_id) and "scope_id" not in note and "board_id" not in note
+    assert note["title"] == "סיכום" and note_body(note) == SUMMARY
+    assert note_on_page(page, note["_id"])["count"] == 1
 
 
 # ---------------------------------------------------------------------------

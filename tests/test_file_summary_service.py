@@ -1,7 +1,7 @@
 """"סכם את המסמך" — ``services/file_summary_service.py`` ו-``POST /api/file/<file_id>/summary``.
 
 מודל השפה הוא ``_FakeLLM``: מקליט את הקריאה ומחזיר את מה שהטסט קבע — תוכן וסיבת עצירה. הצורה של הבקשה שה-SDK האמיתי
-שולח נבדקת מול שרת מקומי. השדה, שם הפתק וגוף הפתק — ``tests/md-summary.test.js``; החלון והשמירה כפתק בכרומיום —
+שולח נבדקת מול שרת מקומי. השדה ושמירת הפתק דרך מנהל הפתקים — ``tests/md-summary.test.js``; החלון והשמירה כפתק בכרומיום —
 ``tests/test_md_summary_browser.py``.
 """
 
@@ -15,7 +15,6 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 
 import gevent
 import httpx2
@@ -108,7 +107,7 @@ def world(monkeypatch):
     world.llm = _FakeLLM()
     world.events = []
     world.reads = 0
-    world.file = (DOCUMENT, "doc.md", "regular")
+    world.file = DOCUMENT
     monkeypatch.setattr(svc, "emit_event",
                         lambda name, severity="info", **fields: world.events.append((name, severity, fields)))
 
@@ -144,10 +143,10 @@ def _event(world):
 # ---------------------------------------------------------------------------
 
 
-def test_the_summary_comes_back_with_the_file_name_and_kind(world):
+def test_the_summary_comes_back_alone(world):
     result = world.summarize()
 
-    assert result == {"summary": SUMMARY, "file_name": "doc.md", "kind": "regular"}
+    assert result == {"summary": SUMMARY}
     assert world.llm.endpoints == [LlmEndpoint("summary-key-123", "https://llm.example.test/v1/", "summary-model")]
     assert world.llm.closed == 1
     assert _event(world) == ("info", {"outcome": "summarized", "code": None, "model": "summary-model",
@@ -200,7 +199,7 @@ def test_a_document_cannot_close_its_own_tag_or_open_instructions(world):
     """הממצא מ-PR #3783: עם תגיות קבועות, מסמך שכותב ``</document>`` ואחריו ``<instructions>`` נראה בדיוק כמו הנחיות של
     המשתמש לפי ההנחיה למודל. עכשיו לתגיות יש מזהה שאינו במסמך (:func:`boundary_id`): התגיות המזויפות נשארות בתוך
     המסמך, ותגית הסגירה ותגית ההנחיות האמיתיות מופיעות פעם אחת, אחריו."""
-    world.file = (FORGED_DOCUMENT, "doc.md", "regular")
+    world.file = FORGED_DOCUMENT
     world.summarize()
 
     [call] = world.llm.calls
@@ -330,7 +329,7 @@ def test_the_measurement_exits_non_zero_when_a_level_failed(monkeypatch, tmp_pat
         code = next(results)
         if code:
             raise svc.FileSummaryError(code, 504)
-        return {"summary": "סיכום", "file_name": "doc.md", "kind": "regular"}
+        return {"summary": "סיכום"}
 
     monkeypatch.setattr(svc, "summarize", summarize)
     doc = tmp_path / "doc.md"
@@ -630,7 +629,7 @@ def test_the_request_the_sdk_sends_carries_the_feature_s_settings_and_reads_the_
     environ = {**ENV, "FILE_SUMMARY_BASE_URL": llm_server, "FILE_ASK_API_KEY": "ask-key"}
     _Recorder.finish_reason = "stop"
 
-    result = svc.summarize("", "concise", lambda: (DOCUMENT, "doc.md", "regular"), environ=environ,
+    result = svc.summarize("", "concise", lambda: DOCUMENT, environ=environ,
                            can_enforce_deadline=lambda: True)
 
     seen = _Recorder.seen
@@ -641,7 +640,7 @@ def test_the_request_the_sdk_sends_carries_the_feature_s_settings_and_reads_the_
 
     _Recorder.finish_reason = "length"
     with pytest.raises(svc.FileSummaryError) as caught:
-        svc.summarize("", "concise", lambda: (DOCUMENT, "doc.md", "regular"), environ=environ,
+        svc.summarize("", "concise", lambda: DOCUMENT, environ=environ,
                       can_enforce_deadline=lambda: True)
     assert caught.value.code == "summary_incomplete"
 
@@ -650,7 +649,7 @@ def test_the_reasoning_effort_reaches_the_request_body_as_it_is(llm_server, monk
     monkeypatch.setattr(svc, "emit_event", lambda *a, **k: None)
     _Recorder.finish_reason = "stop"
 
-    svc.summarize("", "concise", lambda: (DOCUMENT, "doc.md", "regular"),
+    svc.summarize("", "concise", lambda: DOCUMENT,
                   environ={**ENV, "FILE_SUMMARY_BASE_URL": llm_server, "FILE_SUMMARY_REASONING_EFFORT": " high "},
                   can_enforce_deadline=lambda: True)
 
@@ -722,7 +721,7 @@ def test_the_settings_are_declared_in_the_config_inspector_for_the_webapp():
 
 def test_the_instructions_the_document_and_the_summary_are_not_in_the_log_or_in_the_event(world, caplog):
     instructions, secret, answer = "הנחיה-פרטית-123", "תוכן-פרטי-789", "סיכום-פרטי-456"
-    world.file = (f"שורה\n{secret}\n", "doc.md", "regular")
+    world.file = f"שורה\n{secret}\n"
     with caplog.at_level(logging.DEBUG):
         world.llm.content = f"```markdown\n{answer}\n```"
         world.summarize(instructions=instructions)
@@ -762,7 +761,6 @@ def test_call_model_answer_returns_the_finish_reason_and_call_model_still_return
 
 
 PREMIUM, ADMIN, REGULAR = 2, 1, 3
-TRICKY_NAME = "פגישה (1) [סופי] #2 & co.md"
 
 
 @pytest.fixture
@@ -770,21 +768,18 @@ def app(monkeypatch, world):
     import webapp.app as wa
 
     db = FakeDB()
-    old_id, file_id, large_id, tricky_id = ObjectId(), ObjectId(), ObjectId(), ObjectId()
+    old_id, file_id, large_id = ObjectId(), ObjectId(), ObjectId()
     db.code_snippets.insert_one({"_id": old_id, "user_id": PREMIUM, "file_name": "doc.md",
                                  "code": "גרסה ישנה", "version": 1, "is_active": True,
                                  "programming_language": "markdown"})
     db.code_snippets.insert_one({"_id": file_id, "user_id": PREMIUM, "file_name": "doc.md", "code": DOCUMENT,
                                  "version": 2, "is_active": True, "programming_language": "markdown"})
-    db.code_snippets.insert_one({"_id": tricky_id, "user_id": PREMIUM, "file_name": TRICKY_NAME, "code": DOCUMENT,
-                                 "version": 1, "is_active": True, "programming_language": "markdown"})
     db.large_files.insert_one({"_id": large_id, "user_id": PREMIUM, "file_name": "big.md",
                                "content": "קובץ גדול", "is_active": True})
     for name, value in ENV.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("ADMIN_USER_IDS", str(ADMIN))
     monkeypatch.setenv("PREMIUM_USER_IDS", str(PREMIUM))
-    monkeypatch.setenv("WEBAPP_URL", "https://ck.example.test")
     monkeypatch.setattr(wa, "get_db", lambda: db)
     monkeypatch.setattr(svc, "_openai_client", world.llm)
     monkeypatch.setattr(svc, "deadline_enforceable", lambda: True)
@@ -811,53 +806,32 @@ def app(monkeypatch, world):
 
     return type("App", (), {"wa": wa, "db": db, "client": client, "login": staticmethod(login),
                             "post": staticmethod(post), "file_id": file_id, "old_id": old_id,
-                            "large_id": large_id, "tricky_id": tricky_id, "world": world, "sent": sent})()
+                            "large_id": large_id, "world": world, "sent": sent})()
 
 
-def test_the_route_returns_the_summary_and_an_absolute_link_to_the_file(app):
+def test_the_route_returns_the_summary_and_nothing_else(app):
+    """בלי שם קובץ ובלי קישור: את הפתק הדפדפן יוצר על המסמך שמוצג (``md-summary.js``)."""
     app.login(PREMIUM)
 
     response = app.post()
 
     assert response.status_code == 200
-    assert response.get_json() == {"ok": True, "summary": SUMMARY, "file_name": "doc.md",
-                                   "file_url": "https://ck.example.test/file/by-name?name=doc.md&view=md"}
+    assert response.get_json() == {"ok": True, "summary": SUMMARY}
     assert [name for name, _severity, _fields in app.world.events] == [svc.EVENT]
 
 
-def test_the_link_encodes_the_whole_name_and_opens_the_latest_version_in_the_md_view(app):
-    """``quote`` עם ``safe=''``: רווח, סוגריים, ``[``, ``#`` ו-``&`` מקודדים — מנוע הפתקים מסיים את היעד בסוגר הראשון
-    או ברווח, ו-``url_for`` של Werkzeug היה משאיר את ``(`` ו-``)``. והקישור מוביל ל-``open_file_by_name``, שמפנה לגרסה
-    הפעילה האחרונה בתצוגת ה-Markdown."""
+def test_an_old_version_is_summarized_as_shown(app):
     app.login(PREMIUM)
 
-    url = app.post(app.tricky_id).get_json()["file_url"]
-
-    assert re.fullmatch(r"https://ck\.example\.test/file/by-name\?name=[A-Za-z0-9%._~-]+&view=md", url), url
-    query = parse_qs(urlsplit(url).query)
-    assert query == {"name": [TRICKY_NAME], "view": ["md"]}
-    redirect = app.client.get(urlsplit(url).path + "?" + urlsplit(url).query)
-    assert redirect.status_code == 302
-    assert urlsplit(redirect.headers["Location"]).path == f"/md/{app.tricky_id}"
-
-
-def test_an_old_version_is_summarized_as_shown_and_the_link_goes_to_the_latest(app):
-    app.login(PREMIUM)
-
-    url = app.post(app.old_id).get_json()["file_url"]
-
+    assert app.post(app.old_id).get_json() == {"ok": True, "summary": SUMMARY}
     assert "גרסה ישנה" in app.sent[0] and "פסקה ראשונה" not in app.sent[0]
-    redirect = app.client.get(urlsplit(url).path + "?" + urlsplit(url).query)
-    assert urlsplit(redirect.headers["Location"]).path == f"/md/{app.file_id}"
 
 
-def test_a_large_file_is_summarized_and_gets_no_link(app):
-    """``open_file_by_name`` מחפש רק ב-``code_snippets``, ולכן לקובץ של ``large_files`` אין קישור (החלטת המשתמש)."""
+def test_a_large_file_is_summarized(app):
+    """קובץ של ``large_files`` — הטקסט מ-``content`` (``_display_text``), והתשובה כמו בכל קובץ."""
     app.login(PREMIUM)
 
-    body = app.post(app.large_id).get_json()
-
-    assert (body["file_name"], body["file_url"]) == ("big.md", None)
+    assert app.post(app.large_id).get_json() == {"ok": True, "summary": SUMMARY}
     assert "קובץ גדול" in app.sent[0]
 
 
@@ -1037,6 +1011,29 @@ def test_every_code_has_a_message_in_the_browser():
     assert raised <= messages, sorted(raised - messages)
 
 
+def test_every_code_of_the_file_note_route_has_a_note_message():
+    """"שמור כפתק" יוצר את הפתק על המסמך דרך מנהל הפתקים של העמוד, בנתיב של פתק על קובץ (``create_note`` ב-
+    ``webapp/sticky_notes_api.py``). כל קוד שהנתיב מחזיר מוצג עם הסיבה — לכל אחד הודעה ב-``NOTE_MESSAGES`` של
+    ``md-summary.js``.
+
+    **חוץ מ-``duplicate_title``**: הנתיב מחזיר אותו על ``DuplicateKeyError``, ושני האינדקסים הייחודיים על שם של פתק
+    מסננים לפי היעד — פתק לוח (``board_id``) ופתק ריפו (``repo_path``). פתק על קובץ אינו נושא אף אחד מהם, ולכן אינו נכנס
+    לאף אחד מהאינדקסים. הבדיקה על הפילטרים מקבעת את הנימוק: אינדקס שיתחיל לכסות פתקים על קובץ יפיל אותה."""
+    import sticky_notes_target as target
+    from webapp import sticky_notes_api
+
+    source = MD_SUMMARY_JS.read_text(encoding="utf-8")
+    block = source.split("var NOTE_MESSAGES = {", 1)[1].split("};", 1)[0]
+    messages = set(re.findall(r"^\s{4}([a-z_0-9]+): '", block, flags=re.M))
+    returned = set(re.findall(r"'error': '([a-z_]+)'", inspect.getsource(sticky_notes_api.create_note)))
+
+    assert {"content_too_long", "note_quota_exceeded"} <= returned, f"בקרה: הקודים נגזרו מהנתיב — {sorted(returned)}"
+    assert "board_id" in target.ONE_TITLE_PER_BOARD_INDEX["partialFilterExpression"]
+    assert "repo_path" in target.ONE_TITLE_PER_REPO_FILE_INDEX["partialFilterExpression"]
+    expected = returned - {"duplicate_title"}
+    assert expected <= messages, sorted(expected - messages)
+
+
 # ---------------------------------------------------------------------------
 # הכפתור והחלון בתצוגת ה-Markdown
 # ---------------------------------------------------------------------------
@@ -1120,20 +1117,15 @@ def test_the_button_is_never_in_the_public_share_view(app):
     assert 'id="mdSummaryBtn"' not in html and "js/md-summary.js" not in html and "css/md-summary.css" not in html
 
 
-def test_the_page_points_the_button_and_the_dialog_at_their_routes(app):
-    """הכתובות נגזרות מהראוטים (``url_for``) ולא מוקלדות ב-JS: הסיכום של הקובץ שמוצג, רשימת הלוחות, ויצירת פתק בלוח.
-    ותקרת השם של פתק מגיעה מ-``MAX_NOTE_TITLE``."""
-    from sticky_notes_target import MAX_NOTE_TITLE
-
+def test_the_page_points_the_button_at_its_route(app):
+    """הכתובת נגזרת מהראוט (``url_for``) ולא מוקלדת ב-JS: הסיכום של הקובץ שמוצג. את הפתק יוצר מנהל הפתקים של העמוד,
+    בנתיב שלו."""
     html = _page(app, PREMIUM, app.old_id).get_data(as_text=True)
 
-    assert f'data-summary-url="/api/file/{app.old_id}/summary"' in html
     with app.wa.app.test_request_context():
         from flask import url_for
-        boards = url_for("note_boards.list_user_boards")
-        board_notes = url_for("sticky_notes.create_board_note", board_id="__BOARD_ID__")
-    assert f'data-boards-url="{boards}"' in html and f'data-board-notes-url="{board_notes}"' in html
-    assert f'data-note-title-max="{MAX_NOTE_TITLE}"' in html
+        summary = url_for("api_file_summary", file_id=str(app.old_id))
+    assert f'data-summary-url="{summary}"' in html
 
 
 def test_the_new_static_files_carry_the_version_buster(app):
