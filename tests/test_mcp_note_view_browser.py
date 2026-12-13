@@ -239,7 +239,7 @@ _SHORT = {"ok": True, "note": {"id": "d" * 24, "title": "קצר", "color": "#d7f
                                "content": "שורה אחת\nשורה שתיים"}}
 
 #: הקורפוס של ה-Markdown: כל סוג שורה שהמנוע מרנדר בפתק — כותרות, הדגשות, קוד בשורה, מרקר,
-#: קישורים (וכתובת חשופה, שהמנוע משאיר טקסט — רק ``[טקסט](כתובת)`` הוא קישור), ציטוט, קו מפריד, רשימות מקוננות, משימות, בלוקי קוד (גם בעברית ובלי שפה), טבלה עם יישור
+#: קישורים (``[טקסט](כתובת)``, וכתובת חשופה עם ``https://``, שהמנוע בונה כקישור באותה צורה — ``_matchInlineAutolink``), ציטוט, קו מפריד, רשימות מקוננות, משימות, בלוקי קוד (גם בעברית ובלי שפה), טבלה עם יישור
 #: ושם קובץ בתא, אלרטים בשני התחבירים, ובלוק מתקפל עם אלרט בתוכו.
 _MD_CORPUS = "\n\n".join([
     "# כותרת ראשית\n## כותרת משנה\n### שלישית\nטקסט **מודגש** ו*נטוי* ו~~מחוק~~ ו`קוד בשורה` ו==מרקר==.\n"
@@ -1005,8 +1005,8 @@ def _click_links(page, view):
 
 
 @pytest.mark.parametrize("case,expected", [
-    # המארח מודיע ``openLinks`` — כל לחיצה היא בקשה אחת, עם הכתובת כמו שהיא בפתק.
-    ("md-links", [{"url": "https://example.com/page"}, {"url": "https://example.org"}]),
+    # המארח מודיע ``openLinks`` — כל לחיצה היא בקשה אחת, עם הכתובת כמו שהיא בפתק, וגם כתובת חשופה.
+    ("md-links", [{"url": "https://example.com/page"}, {"url": "https://example.org"}, {"url": "https://example.net"}]),
     # המארח אינו מודיע — הקישור אינו עושה דבר, והכתובת שבריחוף היא כל מה שיש.
     ("md", []),
 ])
@@ -1029,7 +1029,8 @@ def test_a_link_goes_through_the_host_and_the_view_never_navigates(chromium_exec
             browser.close()
 
     assert links == [{"href": "https://example.com/page", "title": "https://example.com/page"},
-                     {"href": "https://example.org", "title": "https://example.org"}], links
+                     {"href": "https://example.org", "title": "https://example.org"},
+                     {"href": "https://example.net", "title": "https://example.net"}], links
     assert opened == expected
     assert still_here == "/view.html|true", still_here
     assert len(frames) == 2, frames
