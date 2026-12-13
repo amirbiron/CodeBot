@@ -169,7 +169,10 @@ def test_bad_tags_drop_only_the_tags_of_that_item(manager):
     [(_, _cid, sent)] = _calls(calls, "add")
     assert [item.get("tags") for item in sent] == [[tag], None]
     assert items == 2
-    assert errors == ["1 פריטים באוסף 'אוסף' חזרו בלי התגיות שלהם: התגיות פסולות"]
+    assert errors == [
+        "התגיות מהגיבוי של 1 פריטים באוסף 'אוסף' פסולות, ולא שוחזרו: "
+        "פריט חדש נוסף בלי תגיות, ופריט שכבר היה באוסף שומר את התגיות שלו"
+    ]
 
 
 def test_a_refused_collection_is_reported(manager):
@@ -248,6 +251,80 @@ def test_lists_that_are_not_lists_are_reported_instead_of_stopping_the_restore(m
     ]
     # חסרות לגמרי (גיבוי בלי אוספים) — אין מה לדווח.
     assert _restore({})[1] == []
+
+
+def test_a_collection_already_in_the_account_is_found_by_its_id_even_after_a_rename(manager):
+    """שחזור לאותו חשבון אחרי שינוי שם: האוסף נמצא לפי המזהה, ואינו נוצר שוב בשם הישן."""
+    manager.existing = [{"id": "same", "name": "שם חדש"}]
+    data = {"collections": [{"id": "same", "name": "ישן"}], "items": [{"_collection_id": "same", "file_name": "a.py"}]}
+    (collections, _items), errors, calls = _restore(data)
+
+    assert (collections, errors, _calls(calls, "create")) == (0, [], [])
+    assert [(cid, [i["file_name"] for i in sent]) for _, cid, sent in _calls(calls, "add")] == [("same", ["a.py"])]
+
+
+def test_a_collection_matched_by_id_is_not_taken_by_name_by_one_that_comes_first(manager):
+    """האוסף שהמזהה שלו בחשבון נתפס **לפני** הלולאה. בלי זה, אוסף אחר מהגיבוי באותו שם שבא קודם בסדר היה נתפס אליו
+    לפי השם — והפריטים של שני אוספים שונים היו נכתבים לאחד, כמו שקרה עד דצמבר 2026."""
+    manager.existing = [{"id": "same", "name": "ישן"}]
+    data = {
+        "collections": [{"id": "x", "name": "ישן"}, {"id": "same", "name": "ישן"}],
+        "items": [{"_collection_id": "x", "file_name": "a.py"}, {"_collection_id": "same", "file_name": "b.py"}],
+    }
+    (collections, _items), errors, calls = _restore(data)
+
+    assert collections == 1 and [c[1]["name"] for c in _calls(calls, "create")] == ["ישן"]
+    assert sorted((cid, [i["file_name"] for i in sent]) for _, cid, sent in _calls(calls, "add")) == [
+        ("new-ישן", ["a.py"]), ("same", ["b.py"]),
+    ]
+    assert errors == ["האוסף 'ישן' שוחזר כאוסף נפרד: לא ברור לאיזה מהאוספים בשם הזה בחשבון הוא שייך"]
+
+
+def test_a_name_that_matches_more_than_one_collection_restores_a_separate_collection(manager):
+    """הכרעת המשתמש (דצמבר 2026): כשלא ברור לאיזה אוסף בשם הזה — אוסף נפרד ושורה בסיכום, לא ניחוש."""
+    manager.existing = [{"id": "a", "name": "פרויקט"}, {"id": "b", "name": "פרויקט"}]
+    data = {"collections": [{"id": "x", "name": "פרויקט"}], "items": [{"_collection_id": "x", "file_name": "a.py"}]}
+    (collections, _items), errors, calls = _restore(data)
+
+    assert collections == 1 and [c[1]["name"] for c in _calls(calls, "create")] == ["פרויקט"]
+    assert [cid for _, cid, _sent in _calls(calls, "add")] == ["new-פרויקט"]
+    assert errors == ["האוסף 'פרויקט' שוחזר כאוסף נפרד: לא ברור לאיזה מהאוספים בשם הזה בחשבון הוא שייך"]
+
+
+def test_two_backup_collections_with_one_name_do_not_merge_into_one(manager):
+    manager.existing = [{"id": "a", "name": "פרויקט"}]
+    data = {"collections": [{"id": "x", "name": "פרויקט"}, {"id": "y", "name": "פרויקט"}], "items": [
+        {"_collection_id": "x", "file_name": "a.py"}, {"_collection_id": "y", "file_name": "b.py"},
+    ]}
+    (_c, _i), errors, calls = _restore(data)
+
+    assert sorted((cid, [i["file_name"] for i in sent]) for _, cid, sent in _calls(calls, "add")) == [
+        ("a", ["a.py"]), ("new-פרויקט", ["b.py"]),
+    ]
+    assert errors == ["האוסף 'פרויקט' שוחזר כאוסף נפרד: לא ברור לאיזה מהאוספים בשם הזה בחשבון הוא שייך"]
+
+
+def test_a_collection_id_repeated_in_the_backup_is_reported(manager):
+    data = {"collections": [{"id": "x", "name": "ראשון"}, {"id": "x", "name": "שני"}], "items": []}
+    (collections, _i), errors, calls = _restore(data)
+
+    assert collections == 1 and [c[1]["name"] for c in _calls(calls, "create")] == ["ראשון"]
+    assert errors == ["דילגתי על האוסף 'שני': המזהה שלו מופיע בגיבוי יותר מפעם אחת"]
+
+
+def test_a_malformed_collection_reference_is_not_rescued_by_the_other_key(manager):
+    """``_collection_id`` קיים ופגום — רשומה פגומה, ולא נפילה ל-``collection_id`` ושחזור לאוסף אחר בשקט. ומזהה שאין
+    בו אלא רווחים אינו מזהה."""
+    data = {"collections": [{"id": "ok", "name": "אוסף"}, {"id": "   ", "name": "רווחים"}], "items": [
+        {"_collection_id": ["x"], "collection_id": "ok", "file_name": "a.py"},
+        {"_collection_id": "   ", "file_name": "b.py"},
+        {"collection_id": "ok", "file_name": "c.py"},
+    ]}
+    (_c, _i), errors, calls = _restore(data)
+
+    [(_, cid, sent)] = _calls(calls, "add")
+    assert (cid, [item["file_name"] for item in sent]) == ("new-אוסף", ["c.py"])
+    assert errors == ["דילגתי על 2 רשומות פריט פגומות באוספים"]
 
 
 def test_items_of_a_refused_collection_are_covered_by_its_line_only(manager):

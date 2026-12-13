@@ -607,7 +607,7 @@ class PersonalBackupService:
         Returns:
             dict עם סיכום: {"ok": bool, "restored": {...}, "errors": [...]}
 
-        **שחזור אחד לכל משתמש בכל רגע — באחריות הקורא.** כל בדיקת "כבר קיים" כאן (זהות של פתק ושל שרשור, כפילות
+        **שחזור אחד לכל משתמש בו-זמנית — באחריות הקורא.** כל בדיקת "כבר קיים" כאן (זהות של פתק ושל שרשור, כפילות
         גוף, תקרות, שם תפוס) היא קריאה ואז כתיבה, ושני שחזורים מקבילים לאותו משתמש היו עוברים אותה שניהם וכותבים
         פעמיים. שני הקוראים — הראוטים ב-``webapp/backup_api.py`` — תובעים קודם את ``restore_jobs``, שהאינדקס
         הייחודי שלו מתיר שחזור רץ אחד למשתמש (``_claim_restore``). קורא חדש חייב לעבור באותה תביעה.
@@ -1039,9 +1039,11 @@ class PersonalBackupService:
     ) -> tuple:
         """משחזר אוספים ופריטים.
 
-        בדיקת כפילות: אם אוסף עם אותו שם כבר קיים, ממפים את ה-ID הישן
-        לאוסף הקיים ומדלגים על היצירה — כך שחזור חוזר לא יוצר כפילויות.
-        האוסף הקיים **אינו משתנה**: לא הסדר, לא הארכיון ולא התיקיות שלו.
+        **אוסף שכבר בחשבון** — לפי המזהה שלו (שחזור לאותו חשבון, גם אחרי שינוי שם), ואחרת לפי השם, רק כשיש בחשבון
+        אוסף **אחד** בשם הזה ואוסף אחר מהגיבוי עוד לא מופה אליו — אינו נוצר שוב, והפריטים מהגיבוי נוספים אליו. כך שחזור
+        חוזר לא יוצר כפילויות. האוסף הקיים **אינו משתנה**: לא הסדר, לא הארכיון ולא התיקיות שלו. שם אינו ייחודי, ולכן
+        כשיש כמה אוספים בשם הזה, או שאוסף אחר מהגיבוי כבר מופה לאוסף בשם הזה, האוסף נוצר כאוסף נפרד ונכנס לסיכום
+        (הכרעת המשתמש, דצמבר 2026). עד דצמבר 2026 ההתאמה הייתה לפי שם בלבד, ואוספים שונים באותו שם התמזגו לאחד.
 
         אוסף שנוצר מקבל את מה שהגיבוי שמר עליו: הסדר, הארכיון והתיקיות (לפי הסדר שבגיבוי). פריט מקבל את
         התיקייה, התגיות, הנעיצה והסדר שלו — ואת מצב העבודה רק בשולחן העבודה (``WORKSPACE_COLLECTION_NAME``):
@@ -1049,8 +1051,8 @@ class PersonalBackupService:
         מאורכב חזר כאוסף רגיל. ``rules`` אינו משוחזר: אין היום אוסף חכם במוצר.
 
         **שום דבר לא נדחה בשקט:** אוסף שהיצירה שלו נדחתה (למשל בתקרת 100 האוספים), פריטים שההוספה שלהם
-        נדחתה, תיקייה שלא נוצרה, פריט שחזר לשורש כי התיקייה שלו לא קיימת, ופריט שחזר בלי התגיות כי הן
-        פסולות — כל אחד מהם נכנס ל-``errors``.
+        נדחתה, תיקייה שלא נוצרה, פריט שחזר לשורש כי התיקייה שלו לא קיימת, ופריטים שהתגיות שלהם מהגיבוי
+        פסולות ולא שוחזרו — כל אחד מהם נכנס ל-``errors``.
 
         **המזהים שבגיבוי הם קלט חיצוני** (``_backup_ref``): מזהה אוסף שאינו מחרוזת אינו ממופה, ופריט שההפניה
         שלו לאוסף אינה מחרוזת נספר כרשומה פגומה. עד דצמבר 2026 מזהה כזה, למשל רשימה, זרק ``TypeError`` מחוץ
@@ -1074,19 +1076,24 @@ class PersonalBackupService:
             errors.append("שגיאה באתחול CollectionsManager")
             return 0, 0
 
-        # טען אוספים קיימים לבדיקת כפילות לפי שם — עם התיקיות שלהם, כי פריט מהגיבוי נכנס לאוסף קיים רק
-        # לתיקייה שכבר יש בו.
-        existing_collections = {}
+        # האוספים שכבר בחשבון — לפי מזהה ולפי שם, עם התיקיות שלהם, כי פריט מהגיבוי נכנס לאוסף קיים רק לתיקייה
+        # שכבר יש בו. שם אינו ייחודי (``create_collection`` רק מוסיף סיומת ל-slug), ולכן לכל שם רשימה.
+        existing_names: Dict[str, str] = {}
+        existing_by_name: Dict[str, List[str]] = {}
         existing_folders: Dict[str, Set[str]] = {}
         try:
             # כולל אוספים בארכיון — למניעת כפילות שם גם מול אוסף מאורכב קיים
             existing_result = mgr.list_collections(user_id, limit=500, include_archived=True)
             if existing_result.get("ok"):
                 for ec in existing_result.get("collections", []):
+                    ec_id = ec.get("id")
+                    if not isinstance(ec_id, str) or not ec_id:
+                        continue
                     name = (ec.get("name") or "").strip()
+                    existing_names[ec_id] = name
+                    existing_folders[ec_id] = _folder_names(ec.get("folders"))
                     if name:
-                        existing_collections[name] = ec.get("id", "")
-                        existing_folders[ec.get("id", "")] = _folder_names(ec.get("folders"))
+                        existing_by_name.setdefault(name, []).append(ec_id)
         except Exception:
             # בלי הרשימה כל אוסף מהגיבוי נוצר מחדש, ואוסף שכבר קיים יוכפל — עדיף כפילות גלויה מאוספים
             # שלא שוחזרו. הכשל בלוג.
@@ -1098,6 +1105,13 @@ class PersonalBackupService:
         workspace_ids: Set[str] = set()
 
         collections = _backup_list(data, "collections", errors, "רשימת האוספים בגיבוי פגומה, והאוספים לא שוחזרו")
+        # **התאמה לפי מזהה קודמת לשם.** אוסף מהגיבוי שהמזהה שלו כבר בחשבון (שחזור לאותו חשבון — גם אחרי שינוי שם) הוא
+        # אותו אוסף. האוספים האלה נתפסים מראש, לפני הלולאה: אחרת אוסף אחר מהגיבוי באותו שם, שבא לפניו בסדר, היה נתפס
+        # לפי השם לאוסף הזה — והפריטים של שני אוספים שונים היו נכתבים לאחד.
+        claimed: Set[str] = {
+            _backup_ref(coll.get("id")) for coll in collections
+            if isinstance(coll, dict) and _backup_ref(coll.get("id")) in existing_names
+        }
         for coll in collections:
             try:
                 if not isinstance(coll, dict):
@@ -1105,16 +1119,27 @@ class PersonalBackupService:
                     continue
                 old_id = _backup_ref(coll.get("id"))
                 coll_name = (coll.get("name") or "אוסף משוחזר").strip()
+                if old_id and old_id in old_to_new_id:
+                    # הייצוא כותב כל אוסף פעם אחת. אוסף שני עם אותו מזהה הוא רשומה פגומה, והפריטים שמפנים למזהה
+                    # הזה כבר ממופים לראשון.
+                    errors.append(f"דילגתי על האוסף '{coll_name}': המזהה שלו מופיע בגיבוי יותר מפעם אחת")
+                    continue
 
-                # בדיקת כפילות — אם אוסף עם אותו שם כבר קיים, מפה ודלג
-                if coll_name in existing_collections:
-                    existing_id = existing_collections[coll_name]
-                    if old_id and existing_id:
+                # ההתאמה לאוסף קיים: לפי המזהה, ואחרת לפי השם — רק כשיש בחשבון אוסף **אחד** בשם הזה, ואוסף אחר מהגיבוי
+                # עוד לא מופה אליו. אוסף קיים אינו משתנה; הפריטים נוספים אליו.
+                existing_id = old_id if old_id in existing_names else None
+                same_name = existing_by_name.get(coll_name, [])
+                if existing_id is None and len(same_name) == 1 and same_name[0] not in claimed:
+                    existing_id = same_name[0]
+                ambiguous = existing_id is None and bool(same_name)
+                if existing_id is not None:
+                    claimed.add(existing_id)
+                    if old_id:
                         old_to_new_id[old_id] = existing_id
-                        names_by_id[existing_id] = coll_name
-                        folders_by_id[existing_id] = existing_folders.get(existing_id, set())
-                        if coll_name == WORKSPACE_COLLECTION_NAME:
-                            workspace_ids.add(existing_id)
+                    names_by_id[existing_id] = existing_names.get(existing_id) or coll_name
+                    folders_by_id[existing_id] = existing_folders.get(existing_id, set())
+                    if existing_names.get(existing_id) == WORKSPACE_COLLECTION_NAME:
+                        workspace_ids.add(existing_id)
                     continue
 
                 sort_order = coll.get("sort_order")
@@ -1138,6 +1163,11 @@ class PersonalBackupService:
                 if coll_name == WORKSPACE_COLLECTION_NAME:
                     workspace_ids.add(new_id)
                 collections_count += 1
+                if ambiguous:
+                    # הכרעת המשתמש (דצמבר 2026): אוסף נפרד ושורה בסיכום — לא ניחוש של אוסף קיים, ולא דילוג.
+                    errors.append(
+                        f"האוסף '{coll_name}' שוחזר כאוסף נפרד: לא ברור לאיזה מהאוספים בשם הזה בחשבון הוא שייך"
+                    )
 
                 if coll.get("is_archived") is True:
                     archived = mgr.update_collection(user_id, new_id, is_archived=True)
@@ -1160,9 +1190,12 @@ class PersonalBackupService:
             if not isinstance(item, dict):
                 malformed_items += 1
                 continue
-            old_cid = _backup_ref(item.get("_collection_id")) or _backup_ref(item.get("collection_id"))
+            # הייצוא כותב ``_collection_id`` לכל פריט. כשהמפתח קיים — רק הוא קובע: ערך פגום בו הוא רשומה פגומה, ולא סיבה
+            # ליפול ל-``collection_id`` ולשחזר את הפריט לאוסף אחר בשקט. ``collection_id`` לבדו — גיבוי בלי המפתח.
+            ref_key = "_collection_id" if "_collection_id" in item else "collection_id"
+            old_cid = _backup_ref(item.get(ref_key))
             if not old_cid:
-                # הייצוא כותב לכל פריט את האוסף שלו. פריט בלי הפניה כזו, או עם הפניה שאינה מחרוזת, הוא רשומה פגומה.
+                # פריט בלי הפניה לאוסף, או עם הפניה שאינה מחרוזת או ריקה, הוא רשומה פגומה.
                 malformed_items += 1
                 continue
             new_cid = old_to_new_id.get(old_cid)
@@ -1190,7 +1223,12 @@ class PersonalBackupService:
                         f"{to_root} פריטים באוסף '{coll_name}' חזרו לשורש האוסף: התיקייה שלהם אינה קיימת בו"
                     )
                 if without_tags:
-                    errors.append(f"{without_tags} פריטים באוסף '{coll_name}' חזרו בלי התגיות שלהם: התגיות פסולות")
+                    # ``add_items`` אינו נוגע בתגיות כשהשדה חסר: פריט חדש נוסף בלי תגיות, ופריט שכבר היה באוסף שומר
+                    # את שלו. השחזור אינו יודע מראש איזה מהם, ולכן השורה אומרת את שניהם.
+                    errors.append(
+                        f"התגיות מהגיבוי של {without_tags} פריטים באוסף '{coll_name}' פסולות, ולא שוחזרו: "
+                        "פריט חדש נוסף בלי תגיות, ופריט שכבר היה באוסף שומר את התגיות שלו"
+                    )
                 if add_items:
                     result = mgr.add_items(user_id, new_cid, add_items)
                     if not result.get("ok"):
@@ -1525,17 +1563,20 @@ class PersonalBackupService:
 
     @staticmethod
     def _content_duplicate(raw_db, target_query: Dict[str, Any], doc: Dict[str, Any]) -> bool:
-        """האם על אותו יעד כבר יש פתק עם אותו גוף — הכפילות של גיבוי **שאין בו זהות** לפתקים.
+        """האם על אותו יעד כבר יש **אותו פתק** — לפי הגוף, כשאין זהות להשוות.
 
-        פתק מגיבוי חדש נושא ``restored_from`` (``_backup_identity``), והבדיקה שלו לפי הזהות כבר רצה בלולאה
-        (``_restore_sticky_notes``). כאן נשארת הכפילות מול פתקים **בלי** זהות — פתקים שנוצרו בחשבון, או ששוחזרו
-        מגיבוי ישן — ולכן ``restored_from: None`` נכנס לשאילתה: בלעדיו שני פתקים שונים עם אותו גוף על אותו יעד,
-        מאותו גיבוי, היו נראים כפולים, והשני — עם השם והשרשורים שלו — היה מדולג בשקט. שוויון ל-``None`` תופס גם
-        שדה חסר. פתק מגיבוי ישן (בלי זהות) נבדק מול כל הפתקים, כמו תמיד.
+        - **פתק מגיבוי ישן (בלי זהות)** — אותו גוף על אותו יעד, מול כל הפתקים, כמו תמיד.
+        - **פתק עם זהות** (``restored_from``, ``_backup_identity``) — הבדיקה שלו לפי הזהות כבר רצה בלולאה
+          (``_restore_sticky_notes``). כאן נשאר רק פתק ששוחזר פעם **מגיבוי ישן** של אותו פתק, ואין לו זהות לזהות
+          אותו בה. מה שכן נשמר עליו הוא זמן היצירה המקורי — גם השחזור שלפני הזהות העתיק אותו מהגיבוי — ולכן ההתאמה היא אותו
+          גוף **ואותו** ``created_at``, מול פתקים בלי ``restored_from`` (שוויון ל-``None`` תופס גם שדה חסר). עד דצמבר
+          2026 ההתאמה הייתה לפי הגוף בלבד, ופתק מקומי אחר עם אותו גוף — למשל פתק ריק על לוח ברירת המחדל — הספיק
+          כדי שפתק מהגיבוי ידולג בשקט.
         """
         query = {**target_query, "content": doc["content"]}
         if doc.get("restored_from"):
             query["restored_from"] = None
+            query["created_at"] = doc["created_at"]
         return raw_db.sticky_notes.find_one(query, {"_id": 1}) is not None
 
     def _insert_restored_note(
@@ -2185,13 +2226,14 @@ def _str_to_dt(value) -> Optional[datetime]:
 
 
 def _backup_ref(value: Any) -> str:
-    """מזהה שרשומה בגיבוי מפנה אליו (``id`` של אוסף, ``_collection_id`` של פריט) — המחרוזת, או ``""``.
+    """מזהה שרשומה בגיבוי מפנה אליו (``id`` של אוסף, ``_collection_id`` של פריט) — המחרוזת כמו שהיא, או ``""`` כשאינה
+    מחרוזת או שאין בה אלא רווחים (מזהה כזה אינו מזהה, ושני אוספים עם "  " היו נראים כאותו אחד).
 
     הייצוא כותב מזהים כמחרוזות. ערך אחר הגיע מעריכה ידנית, ומשמש כאן כמפתח במילון ובקבוצה — ושם ערך שאינו
     hashable (רשימה) זורק ``TypeError`` במקום "לא נמצא", מחוץ ל-``try`` של כל רשומה, ומפיל את שאר השחזור
     (``external-input-isinstance`` §7). לכן הבדיקה כאן, בכניסה, ולא בכל שימוש.
     """
-    return value if isinstance(value, str) else ""
+    return value if isinstance(value, str) and value.strip() else ""
 
 
 def _backup_list(data: Dict[str, Any], key: str, errors: List[str], message: str) -> List[Any]:
@@ -2225,8 +2267,9 @@ def _restored_collection_items(
     """הפריטים של אוסף אחד מהגיבוי, בצורה ש-``add_items`` מקבל — ``(פריטים, כמה_לשורש, כמה_בלי_תגיות, כמה_פגומים)``.
 
     כל ערך הוא קלט חיצוני, ונבדק לפני שהוא עובר: **תיקייה** רק אם היא קיימת באוסף (``folders``), אחרת
-    הפריט חוזר לשורש; **תגיות** דרך הבדיקה של ``add_items`` עצמו (``_validate_tags``) — פסולות ← הפריט חוזר
-    בלי תגיות, במקום ש-``add_items`` יזרוק על כל הפריטים של האוסף יחד, כמו שקרה עד היום; **נעיצה** רק
+    הפריט חוזר לשורש; **תגיות** דרך הבדיקה של ``add_items`` עצמו (``_validate_tags``) — פסולות ← השדה נשמט, במקום
+    ש-``add_items`` יזרוק על כל הפריטים של האוסף יחד, כמו שקרה עד היום. בלי השדה ``add_items`` אינו נוגע בתגיות: פריט
+    חדש נוסף בלי תגיות, ופריט שכבר היה באוסף שומר את התגיות שלו; **נעיצה** רק
     ``True`` מפורש; **סדר** רק מספר שלם או ``None``; **מצב עבודה** רק בשולחן העבודה, שם בלבד יש לו משמעות.
     פריט בלי שם קובץ אינו נכתב, ונספר ב"פגומים" — הקורא מדווח עליו.
     """

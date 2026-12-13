@@ -555,13 +555,32 @@ def test_an_old_backup_without_identities_is_still_deduplicated_by_body():
 
 
 def test_a_note_from_a_new_backup_does_not_duplicate_one_restored_from_an_old_backup():
-    """פתק ששוחזר פעם מגיבוי ישן (בלי ``restored_from``) תופס את הגוף, ולכן הגיבוי החדש אינו מכפיל אותו."""
+    """פתק ששוחזר פעם מגיבוי ישן (בלי ``restored_from``) נושא את הגוף **ואת זמן היצירה** של המקור — השחזור תמיד
+    העתיק אותו — ולכן הגיבוי החדש של אותו פתק אינו מכפיל אותו."""
     target = _db(OTHER)
-    _restore(_service(target), [{"board_name": "לוח עבודה", "content": "גוף"}])
-    count, errors, _ = _restore(_service(target), [{"backup_id": "a" * 24, "board_name": "לוח עבודה", "content": "גוף"}])
+    created = NOW.isoformat()
+    _restore(_service(target), [{"board_name": "לוח עבודה", "content": "גוף", "created_at": created}])
+    count, errors, _ = _restore(_service(target), [
+        {"backup_id": "a" * 24, "board_name": "לוח עבודה", "content": "גוף", "created_at": created},
+    ])
 
     assert (count, errors) == (0, [])
     assert len(target.sticky_notes.docs) == 1
+
+
+def test_a_local_note_with_the_same_body_does_not_swallow_a_note_from_the_backup():
+    """עד דצמבר 2026 פתק מקומי אחר עם אותו גוף על אותו יעד — למשל פתק ריק על לוח ברירת המחדל — הספיק כדי שפתק
+    מהגיבוי, עם זהות, ידולג בשקט. בלי אותו זמן יצירה, זה אינו אותו פתק."""
+    target = _db(OTHER)
+    target.sticky_notes.docs.append(
+        {"_id": "e" * 24, "user_id": OTHER, "board_id": "d" * 24, "content": "", "created_at": NOW}
+    )
+    note = {"backup_id": "a" * 24, "board_name": "לוח עבודה", "content": "", "title": "מהגיבוי",
+            "created_at": "2025-03-01T08:00:00+00:00"}
+    count, errors, _ = _restore(_service(target), _roundtrip([note]))
+
+    assert (count, errors) == (1, [])
+    assert sorted(doc.get("title", "") for doc in target.sticky_notes.docs) == ["", "מהגיבוי"]
 
 
 # -- גיבוי שהשחזור לא יקבל — נכשל בייצוא --------------------------------------------

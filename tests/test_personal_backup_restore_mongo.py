@@ -259,12 +259,18 @@ def test_the_real_index_lets_one_restore_run_per_user(db, monkeypatch, caplog):
     import logging
     import threading
 
+    from flask import Flask
+
     import webapp.backup_api as backup_api
 
+    # ``_claim_restore`` מחזיר תשובת Flask כשאינו תובע, ולכן כל קריאה כאן רצה בתוך הקשר של אפליקציה — כמו בראוט.
+    app = Flask(__name__)
+
     monkeypatch.setattr(backup_api, "_get_db", lambda: SimpleNamespace(db=db))
+    monkeypatch.setattr(backup_api, "_restore_indexes_ready", False)
     with caplog.at_level(logging.ERROR, logger=backup_api.logger.name):
-        backup_api._ensure_restore_indexes()
-        backup_api._ensure_restore_indexes()
+        assert backup_api._ensure_restore_indexes() is True
+        assert backup_api._ensure_restore_indexes() is True
     assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
     index = db.restore_jobs.index_information()["restore_jobs_one_running_per_user"]
     assert (index["unique"], index["partialFilterExpression"]) == (True, {"status": "running"})
@@ -273,18 +279,61 @@ def test_the_real_index_lets_one_restore_run_per_user(db, monkeypatch, caplog):
     claims: list = []
 
     def _claim():
-        barrier.wait()
-        claims.append(backup_api._claim_restore(USER))
+        with app.app_context():
+            barrier.wait()
+            claims.append(backup_api._claim_restore(USER))
 
     threads = [threading.Thread(target=_claim) for _ in range(8)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join(10)
-    won = [claim for claim in claims if claim]
+    won = [restore_id for restore_id, _refusal in claims if restore_id]
     assert (len(claims), len(won)) == (8, 1)
+    assert sorted(refusal[1] for restore_id, refusal in claims if not restore_id) == [409] * 7
 
-    assert backup_api._claim_restore(OTHER)  # משתמש אחר — תביעה משלו
-    backup_api._finish_restore_job(won[0], {"ok": True, "restored": {}, "errors": []})
-    assert db.restore_jobs.find_one({"_id": won[0]})["status"] == "done"
-    assert backup_api._claim_restore(USER)
+    with app.app_context():
+        assert backup_api._claim_restore(OTHER)[0]  # משתמש אחר — תביעה משלו
+        backup_api._finish_restore_job(won[0], {"ok": True, "restored": {}, "errors": []})
+        assert db.restore_jobs.find_one({"_id": won[0]})["status"] == "done"
+        assert backup_api._claim_restore(USER)[0]
+
+
+def test_a_summary_too_large_for_the_job_still_releases_the_claim(db, monkeypatch):
+    """סיכום שעובר את תקרת המסמך במונגו (16MB) — ``DocumentTooLarge`` האמיתי, שאינו ``PyMongoError``. התביעה בכל זאת
+    משתחררת, עם שורה אחת במקום הרשימה."""
+    from flask import Flask
+
+    import webapp.backup_api as backup_api
+
+    monkeypatch.setattr(backup_api, "_get_db", lambda: SimpleNamespace(db=db))
+    monkeypatch.setattr(backup_api, "_restore_indexes_ready", False)
+    with Flask(__name__).app_context():
+        restore_id, refusal = backup_api._claim_restore(USER)
+        assert refusal is None
+        huge = {"ok": True, "restored": {"files": 1}, "errors": ["x" * 1024] * (17 * 1024)}
+
+        backup_api._finish_restore_job(restore_id, huge)
+
+        job = db.restore_jobs.find_one({"_id": restore_id})
+        assert job["status"] == "done"
+        assert job["result"]["errors"] == [f"הסיכום המלא של השחזור לא נשמר ({17 * 1024} הודעות). מה ששוחזר נמצא בחשבון."]
+        assert backup_api._claim_restore(USER)[0]
+
+
+def test_an_old_backup_restore_is_recognized_by_its_creation_time_in_the_real_database(db):
+    """הפתק ששוחזר פעם מגיבוי ישן נשמר עם זמן היצירה מהגיבוי — אצל השחזור הישן כ-``datetime`` בלי אזור זמן. ההתאמה
+    לפי ``created_at`` חייבת לתפוס אותו מול מונגו אמיתי, ולא לתפוס פתק מקומי עם אותו גוף."""
+    board = insert_board(db, OTHER, "לוח")
+    created = datetime(2025, 3, 1, 8, 0, 0, 123000)
+    db.sticky_notes.insert_one({"user_id": OTHER, "board_id": board, "content": "גוף", "created_at": created})
+    db.sticky_notes.insert_one({"user_id": OTHER, "board_id": board, "content": "ריק", "created_at": NOW})
+    notes = [
+        {"backup_id": "a" * 24, "board_name": "לוח", "content": "גוף", "created_at": "2025-03-01T08:00:00.123000+00:00"},
+        {"backup_id": "b" * 24, "board_name": "לוח", "content": "ריק", "created_at": "2025-04-01T08:00:00+00:00"},
+    ]
+
+    count, errors, _ = _restore(db, notes)
+
+    assert (count, errors) == (1, [])
+    assert sorted(n["content"] for n in db.sticky_notes.find({"user_id": OTHER})) == ["גוף", "ריק", "ריק"]

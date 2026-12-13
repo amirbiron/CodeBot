@@ -1,4 +1,4 @@
-"""שחזור אחד לכל משתמש בכל רגע — בשני הראוטים של השחזור.
+"""שחזור אחד לכל משתמש בו-זמנית — בשני הראוטים של השחזור.
 
 כל בדיקת "כבר קיים" של ``restore_user_data`` (זהות של פתק ושל שרשור, כפילות גוף, תקרות) היא קריאה ואז כתיבה,
 בלי אינדקס ייחודי מאחוריה. היא נכונה רק כל עוד אין שני שחזורים מקבילים לאותו משתמש — ואת זה אוכפת התביעה ב-
@@ -8,8 +8,12 @@
 
 הבדיקות עוברות דרך הראוטים עצמם (``test_client`` של Flask), ובדיקת המקביליות שולחת שתי בקשות **במקביל**: השחזור
 הראשון נעצר בתוך השירות עד שהשנייה נענתה. הדמה של ``restore_jobs`` מחקה את האינדקס הייחודי החלקי — ``insert_one``
-של job רץ שני לאותו משתמש נדחה ב-``DuplicateKeyError``. מול האינדקס האמיתי — הטסט
-``test_the_real_index_lets_one_restore_run_per_user`` ב-``tests/test_personal_backup_restore_mongo.py``.
+של job רץ שני לאותו משתמש נדחה ב-``DuplicateKeyError`` — ואת ``create_index`` / ``index_information`` שהתביעה מאמתת
+לפני שהיא תובעת. מול האינדקס האמיתי — הטסטים ``test_the_real_index_lets_one_restore_run_per_user`` ו-
+``test_a_summary_too_large_for_the_job_still_releases_the_claim`` ב-``tests/test_personal_backup_restore_mongo.py``.
+
+**הדגל ``_restore_indexes_ready`` הוא מצב של המודול**, ולכן הפיקסצ'ר מאפס אותו לכל טסט (``monkeypatch``), כדי שטסט
+שאימת אינדקסים לא יעביר את הטסט הבא בלי לאמת (``TESTING-PATTERNS.md`` T3).
 """
 
 from __future__ import annotations
@@ -22,7 +26,7 @@ from types import SimpleNamespace
 
 import pytest
 from flask import Flask
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import DocumentTooLarge, DuplicateKeyError, OperationFailure, PyMongoError
 
 import webapp.backup_api as backup_api
 
@@ -33,14 +37,34 @@ WAIT_SECONDS = 5
 
 
 class _Jobs:
-    """``restore_jobs`` — עם האכיפה של ``restore_jobs_one_running_per_user``: ייחודי על ``user_id``, רק ב-``running``."""
+    """``restore_jobs`` — עם האכיפה של ``restore_jobs_one_running_per_user``: ייחודי על ``user_id``, רק ב-``running``.
+
+    ``index_fails`` — ``create_index`` נכשל כמו שמונגו נכשל (``OperationFailure``). ``insert_fails`` — כשל מסד בתביעה.
+    ``update_failures`` — חריגות לזרוק בעדכונים הבאים, לפי הסדר (למשל ``DocumentTooLarge``, שאינו ``PyMongoError``).
+    """
 
     def __init__(self):
         self.docs: dict[str, dict] = {}
+        self.indexes: dict[str, dict] = {}
+        self.index_fails = False
+        self.insert_fails = False
+        self.update_failures: list[Exception] = []
+        self.create_index_calls = 0
         self._lock = threading.Lock()
+
+    def create_index(self, key, **options):
+        self.create_index_calls += 1
+        if self.index_fails:
+            raise OperationFailure("Index with name: restore_jobs_ttl already exists with different options", code=85)
+        self.indexes[options["name"]] = {k: v for k, v in options.items() if k != "name"}
+
+    def index_information(self):
+        return {name: dict(spec) for name, spec in self.indexes.items()}
 
     def insert_one(self, doc):
         with self._lock:
+            if self.insert_fails:
+                raise PyMongoError("connection closed")
             if doc.get("status") == "running" and any(
                 d["user_id"] == doc["user_id"] and d.get("status") == "running" for d in self.docs.values()
             ):
@@ -49,6 +73,8 @@ class _Jobs:
 
     def update_one(self, query, update):
         with self._lock:
+            if self.update_failures:
+                raise self.update_failures.pop(0)
             doc = self.docs.get(query["_id"])
             if doc is not None:
                 doc.update(update["$set"])
@@ -63,6 +89,7 @@ class _Service:
 
     def __init__(self, *, raises=False):
         self.raises = raises
+        self.answer = {"ok": True, "restored": {}, "errors": []}
         self.running = 0
         self.most_at_once = 0
         self.calls = 0
@@ -82,7 +109,7 @@ class _Service:
                 self.release.wait(WAIT_SECONDS)
             if self.raises:
                 raise RuntimeError("boom")
-            return {"ok": True, "restored": {}, "errors": []}
+            return self.answer
         finally:
             with self._lock:
                 self.running -= 1
@@ -106,17 +133,18 @@ def env(monkeypatch):
     monkeypatch.setattr(backup_api, "_get_db", lambda: SimpleNamespace(db=SimpleNamespace(restore_jobs=jobs)))
     monkeypatch.setattr(backup_api, "_get_backup_service", lambda: service)
     monkeypatch.setattr(backup_api, "_restore_executor", executor)
+    monkeypatch.setattr(backup_api, "_restore_indexes_ready", False)
     app = Flask(__name__)
     app.secret_key = "test"
     app.register_blueprint(backup_api.backup_bp)
     return SimpleNamespace(app=app, jobs=jobs, service=service, executor=executor)
 
 
-def _post(app, path="/api/backup/restore"):
+def _post(app, path="/api/backup/restore", body=b"PK"):
     client = app.test_client()
     with client.session_transaction() as sess:
         sess["user_id"] = USER
-    return client.post(path, data={"file": (BytesIO(b"PK"), "b.zip")}, content_type="multipart/form-data")
+    return client.post(path, data={"file": (BytesIO(body), "b.zip")}, content_type="multipart/form-data")
 
 
 def _statuses(jobs):
@@ -124,18 +152,28 @@ def _statuses(jobs):
 
 
 def test_two_sync_restores_of_the_same_user_never_run_at_once(env):
+    """השנייה נשלחת בזמן שהראשונה עצורה בתוך השירות, והראשונה משתחררת **רק אחרי** שהשנייה נענתה — לפי אות מפורש,
+    לא לפי זמן. בקוד הישן השנייה נכנסת לשירות ומחכה שם, האות לא מגיע, והטסט נכשל במפורש."""
     env.service.hold = True
     answers: dict[str, int] = {}
+    second_answered = threading.Event()
+
+    def _second():
+        answers["second"] = _post(env.app).status_code
+        second_answered.set()
 
     first = threading.Thread(target=lambda: answers.setdefault("first", _post(env.app).status_code))
-    first.start()
-    assert env.service.entered.wait(WAIT_SECONDS)
-    second = threading.Thread(target=lambda: answers.setdefault("second", _post(env.app).status_code))
-    second.start()
-    second.join(WAIT_SECONDS / 2)  # בקוד התקין — 409 מיד; בקוד הישן היא נכנסת לשירות ומחכה שם
-    env.service.release.set()
-    first.join(WAIT_SECONDS)
-    second.join(WAIT_SECONDS)
+    second = threading.Thread(target=_second)
+    try:
+        first.start()
+        assert env.service.entered.wait(WAIT_SECONDS)
+        second.start()
+        assert second_answered.wait(WAIT_SECONDS), "the second restore did not answer while the first was running"
+    finally:
+        env.service.release.set()
+        first.join(WAIT_SECONDS)
+        if second.is_alive() or second.ident is not None:
+            second.join(WAIT_SECONDS)
 
     assert env.service.most_at_once == 1
     assert answers == {"first": 200, "second": 409}
@@ -164,6 +202,107 @@ def test_a_sync_restore_that_fails_releases_the_claim(env):
 
     env.service.raises = False
     assert _post(env.app).status_code == 200
+
+
+@pytest.mark.parametrize("path", ["/api/backup/restore", "/api/backup/restore-async"])
+def test_a_restore_the_service_refused_releases_the_claim_as_an_error(env, path):
+    """``{"ok": false}`` מהשירות (ZIP פגום, גדול מדי) אינו חריגה — הוא אינו נכנס ל-``except``, ובכל זאת ה-job ``error``."""
+    env.service.answer = {"ok": False, "error": "קובץ ZIP לא תקין"}
+    assert _post(env.app, path).status_code == 200
+    if env.executor.submitted:
+        fn, args = env.executor.submitted.pop()
+        fn(*args)
+
+    [job] = env.jobs.docs.values()
+    assert (job["status"], job["result"]["error"]) == ("error", "קובץ ZIP לא תקין")
+    env.service.answer = {"ok": True, "restored": {}, "errors": []}
+    assert _post(env.app).status_code == 200
+
+
+# -- כשאי אפשר לתבוע: 503 עם JSON, והשירות אינו נקרא ------------------------------------
+
+
+@pytest.mark.parametrize("path", ["/api/backup/restore", "/api/backup/restore-async"])
+def test_a_database_failure_in_the_claim_answers_503_json(env, path):
+    """עד דצמבר 2026 הכשל עלה מחוץ ל-``try`` של הראוט, והוובאפ החזיר את דף ה-HTML של השגיאה — שהממשק אינו יודע לקרוא."""
+    env.jobs.insert_fails = True
+    response = _post(env.app, path)
+
+    assert (response.status_code, response.get_json()) == (
+        503, {"ok": False, "error": backup_api._RESTORE_UNAVAILABLE_ERROR},
+    )
+    assert env.service.calls == 0 and env.executor.submitted == []
+
+
+@pytest.mark.parametrize("path", ["/api/backup/restore", "/api/backup/restore-async"])
+def test_no_restore_runs_without_the_indexes_and_the_next_one_tries_again(env, path):
+    """הכרעת המשתמש: בלי האינדקסים — בלי שחזור. השחזור הבא מנסה שוב ליצור אותם, ואחרי שהצליח אינו מנסה עוד."""
+    env.jobs.index_fails = True
+    for _attempt in range(2):  # כשל אינו "מרעיל" את הדגל: גם הניסיון השני מנסה, נכשל, ומסרב
+        response = _post(env.app, path)
+        assert (response.status_code, response.get_json()["error"]) == (503, backup_api._RESTORE_UNAVAILABLE_ERROR)
+    assert env.jobs.docs == {} and env.service.calls == 0 and env.jobs.create_index_calls == 2
+
+    env.jobs.index_fails = False
+    assert _post(env.app, path).status_code == 200
+    calls = env.jobs.create_index_calls
+    env.executor.submitted.clear()
+    env.jobs.docs.clear()
+    assert _post(env.app, path).status_code == 200
+    assert env.jobs.create_index_calls == calls
+
+
+def test_indexes_that_read_back_with_another_spec_keep_restores_refused(env, monkeypatch):
+    """``create_index`` שלא זרק אינו אימות: אינדקס בשם הזה עם מפרט אחר (למשל בלי ``unique``) אינו ההגנה."""
+    original = env.jobs.create_index
+
+    def _without_unique(key, **options):
+        options.pop("unique", None)
+        original(key, **options)
+
+    monkeypatch.setattr(env.jobs, "create_index", _without_unique)
+    assert _post(env.app).status_code == 503
+    assert backup_api._restore_indexes_ready is False
+
+
+# -- שחרור התביעה כשהכתיבה של הסוף נכשלת -----------------------------------------------
+
+
+def test_a_summary_the_job_cannot_hold_is_replaced_by_one_line_and_the_claim_is_released(env):
+    """תביעה שלא שוחררה חוסמת את המשתמש עד ה-TTL. ``DocumentTooLarge`` יורש מ-``bson.errors.InvalidDocument`` ולא
+    מ-``PyMongoError`` — ולכן הוא נתפס בנפרד."""
+    env.service.answer = {"ok": True, "restored": {"files": 3}, "errors": ["שורה"] * 7}
+    env.jobs.update_failures = [DocumentTooLarge("'update' command document too large")]
+    response = _post(env.app)
+
+    assert response.get_json()["errors"] == ["שורה"] * 7  # התשובה עצמה מלאה
+    [job] = env.jobs.docs.values()
+    assert job["status"] == "done"
+    assert job["result"]["restored"] == {"files": 3}
+    assert job["result"]["errors"] == ["הסיכום המלא של השחזור לא נשמר (7 הודעות). מה ששוחזר נמצא בחשבון."]
+    assert _post(env.app).status_code == 200
+
+
+def test_when_both_writes_fail_the_claim_waits_for_the_ttl_and_says_so(env, caplog):
+    env.jobs.update_failures = [PyMongoError("down"), PyMongoError("down")]
+    with caplog.at_level("ERROR", logger=backup_api.logger.name):
+        assert _post(env.app).status_code == 200
+
+    assert _statuses(env.jobs) == ["running"]
+    assert any("stays claimed until the TTL" in r.getMessage() for r in caplog.records)
+
+
+# -- תקרת גוף הבקשה מול תקרת הקובץ ----------------------------------------------------------
+
+
+def test_the_body_cap_leaves_room_for_the_multipart_envelope(env, monkeypatch):
+    """ZIP בגודל התקרה בדיוק עובר; בית אחד מעליה — לא. עד דצמבר 2026 גוף הבקשה נבדק מול תקרת הקובץ עצמה, ולכן ZIP
+    קרוב לתקרה, שהייצוא אישר, נדחה בגלל המעטפת."""
+    monkeypatch.setattr(backup_api, "MAX_UPLOAD_SIZE", 1000)
+    monkeypatch.setattr(backup_api, "_RESTORE_BODY_CAP", 1000 + 4 * 1024, raising=False)
+
+    assert _post(env.app, body=b"x" * 1000).status_code == 200
+    assert _post(env.app, body=b"x" * 1001).status_code == 413
 
 
 # -- אין קורא שלישי שעוקף את התביעה ---------------------------------------------------
