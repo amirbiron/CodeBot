@@ -286,6 +286,8 @@ Highlight (``==מארקר==``)
 
 כמו המארקר והנוסחאות, גם זה קיים רק בצד הלקוח. ב-Reader Mode, ההרחבות ש-``_render_markdown_preview`` (``webapp/app.py``) טוען לא הופכות כתובת חשופה לקישור (נבדק ב-Python-Markdown 3.9), ושם גם ``https://example.com`` נשאר טקסט.
 
+**בפתקים הדביקים** המנוע של הפתק אינו markdown-it, והכלל שם צר יותר: רק כתובת עם ``http://`` או ``https://`` הופכת לקישור, ומייל, ``mailto:``, ``ftp://``, ``//`` וכתובת בסוגריים משולשים נשארים טקסט — :ref:`sticky-notes-autolink`.
+
 .. _markdown-link-target:
 
 קישור נפתח בלשונית חדשה

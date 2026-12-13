@@ -1127,6 +1127,87 @@ check('אינליין: גרש בתוך כתובת של קישור אינו פו�
   eq(inlineDump(fileMgr, '[x](https://a/`b) `c`'), 'link(x|https://a/`b) text( ) code(c)');
 });
 
+// ---------- מארקדאון: כתובת חשופה ----------
+//
+// כתובת שהודבקה כמו שהיא, עם ``http://`` או ``https://``, יוצאת מ-``_parseInline`` כקטע ``link`` רגיל
+// (``_matchInlineAutolink``). הבדיקות כאן הן הכללים של הפתק עצמו — כולל מה שצר מהמסמך בכוונה ומקרי הקצה
+// המתועדים; ההשוואה הישירה מול markdown-it על המקרים הנפוצים נמצאת בסעיף של markdown-it שאחרי.
+
+check('אינליין: כתובת חשופה היא קישור, והטקסט שלו הוא הכתובת כמו שהוקלדה', () => {
+  eq(inlineDump(fileMgr, 'ראו https://example.com/a?b=1&c=2#x עכשיו'),
+     'text(ראו ) link(https://example.com/a?b=1&c=2#x|https://example.com/a?b=1&c=2#x) text( עכשיו)');
+  eq(inlineDump(fileMgr, 'http://example.com:5000/x'), 'link(http://example.com:5000/x|http://example.com:5000/x)');
+  eq(inlineDump(fileMgr, 'HTTP://EXAMPLE.COM/A'), 'link(HTTP://EXAMPLE.COM/A|HTTP://EXAMPLE.COM/A)', 'בכל צירוף של אותיות');
+  eq(inlineDump(fileMgr, 'ב-https://example.com'), 'text(ב-) link(https://example.com|https://example.com)', 'עברית ומקף צמודים לפני');
+  eq(inlineDump(fileMgr, 'https://example.com/עברית'), 'link(https://example.com/עברית|https://example.com/עברית)',
+     'הכתובת כמו שהוקלדה, בלי קידוד — כמו ב-[טקסט](כתובת)');
+  eq(inlineDump(fileMgr, 'https://example.com https://example.org'),
+     'link(https://example.com|https://example.com) text( ) link(https://example.org|https://example.org)');
+});
+
+check('אינליין: כתובת חשופה — בלי ניחוש, ורק http/https', () => {
+  // הכלל של תצוגת המסמך (``md-linkify-plugin.js``): רק כתובת שנכתבה עם סכימה.
+  for (const src of ['www.example.com', 'example.com', 'app.py', 'ראו readme.md']){
+    eq(inlineDump(fileMgr, src), `text(${src})`, `בלי סכימה: ${src}`);
+  }
+  // וצר מהמסמך בכוונה (החלטת המשתמש): מייל, mailto:, ftp://, // וסוגריים משולשים נשארים טקסט.
+  for (const src of ['a@b.com', 'mailto:a@b.com', 'ftp://a.com', '//a.com', '<https://a.com>', 'ראו <https://a.com/x> כאן']){
+    eq(inlineDump(fileMgr, src), `text(${src})`, `צר מהמסמך: ${src}`);
+  }
+  // סכימה בלי כלום אחריה, או רק עם מה שיורד מהסוף.
+  for (const src of ['https://', 'https://.', 'ראו https:// כאן', 'https://).']){
+    eq(inlineDump(fileMgr, src), `text(${src})`, `אין כתובת: ${src}`);
+  }
+  // אות לטינית או ספרה צמודה לפני הסכימה — גם במסמך זה אינו קישור.
+  for (const src of ['abchttps://a.com', '1https://a.com', 'ABChttp://a.com']){
+    eq(inlineDump(fileMgr, src), `text(${src})`, `צמוד לאות או לספרה: ${src}`);
+  }
+});
+
+check('אינליין: כתובת חשופה — פיסוק וסוגר בסוף שייכים למשפט, וסוגריים מאוזנים לכתובת', () => {
+  const L = (u) => `link(${u}|${u})`;
+  for (const p of ['.', ',', '!', '?', ';', ':', "'", '*', '**', '!!', '...']){
+    eq(inlineDump(fileMgr, `ראו https://example.com/a${p}`), `text(ראו ) ${L('https://example.com/a')} text(${p})`, `בסוף: ${p}`);
+  }
+  eq(inlineDump(fileMgr, '(ראו https://example.com/a)'), `text((ראו ) ${L('https://example.com/a')} text())`);
+  eq(inlineDump(fileMgr, '(https://example.com/a).'), `text(() ${L('https://example.com/a')} text().)`);
+  eq(inlineDump(fileMgr, 'https://example.com/a(b)'), L('https://example.com/a(b)'), 'סוגריים מאוזנים בתוך הכתובת');
+  eq(inlineDump(fileMgr, 'https://example.com/a(b))'), `${L('https://example.com/a(b)')} text())`, 'רק הסוגר העודף יוצא');
+  eq(inlineDump(fileMgr, '[ראו https://example.com/a]'), `text([ראו ) ${L('https://example.com/a')} text(])`, 'גם סוגר מרובע');
+  eq(inlineDump(fileMgr, 'https://example.com/[a]'), L('https://example.com/[a]'));
+  eq(inlineDump(fileMgr, 'https://example.com/a.b,c;d'), L('https://example.com/a.b,c;d'), 'פיסוק באמצע נשאר בכתובת');
+  // רווח, ``<``, ``>`` ומרכאה מסיימים את הכתובת.
+  eq(inlineDump(fileMgr, '<b>https://a.com</b>'), `text(<b>) ${L('https://a.com')} text(</b>)`);
+  eq(inlineDump(fileMgr, '"https://a.com"'), `text(") ${L('https://a.com')} text(")`);
+  eq(inlineDump(fileMgr, "'https://a.com'"), `text(') ${L('https://a.com')} text(')`);
+});
+
+check('אינליין: כתובת חשופה נצרכת כיחידה, ומה שנפתח לפניה בשורה מנצח', () => {
+  const L = (u) => `link(${u}|${u})`;
+  // תו בתוך הכתובת אינו פותח דבר — כמו בקוד בשורה.
+  eq(inlineDump(fileMgr, 'https://a.com/x==y== c'), `${L('https://a.com/x==y==')} text( c)`);
+  eq(inlineDump(fileMgr, 'https://a.com/x*y*z'), L('https://a.com/x*y*z'));
+  eq(inlineDump(fileMgr, 'https://a.com/x~~y~~'), L('https://a.com/x~~y~~'));
+  eq(inlineDump(fileMgr, 'https://a.com/`b` `c`'), `${L('https://a.com/`b`')} text( ) code(c)`, 'גרש בתוך הכתובת שייך לה');
+  eq(inlineDump(fileMgr, 'https://a.com/[x](y)'), L('https://a.com/[x](y)'));
+  // מה שנפתח לפני הכתובת מנצח: בתוך קוד היא קוד, ובתוך עיצוב או תווית של קישור היא טקסט.
+  eq(inlineDump(fileMgr, '`https://a.com`'), 'code(https://a.com)');
+  eq(inlineDump(fileMgr, '**ראו https://a.com**'), 'bold(ראו https://a.com)');
+  eq(inlineDump(fileMgr, '*ראו https://a.com*'), 'italic(ראו https://a.com)');
+  eq(inlineDump(fileMgr, '~~https://a.com~~'), 'strike(https://a.com)');
+  eq(inlineDump(fileMgr, '==https://a.com=='), 'mark(https://a.com)');
+  eq(inlineDump(fileMgr, '[https://a.com](https://b.com)'), 'link(https://a.com|https://b.com)', 'קישור אחד, לא שניים');
+  eq(inlineDump(fileMgr, '[x](https://b.com) https://c.com'), `link(x|https://b.com) text( ) ${L('https://c.com')}`);
+  // מקרה הקצה המתועד: עיצוב שנפתח לפני הכתובת נסגר בתו שבתוכה (במסמך הכתובת שלמה ואין נטוי).
+  eq(inlineDump(fileMgr, '*טקסט https://example.com/a*b'), 'italic(טקסט https://example.com/a) text(b)');
+});
+
+check('פתיחה: כתובת חשופה פותחת את התצוגה, וכתובת בלי סכימה לא', () => {
+  // השער נגזר מהפרסר, ולכן פתק של טקסט רגיל שיש בו כתובת עם סכימה עובר לתצוגה.
+  eq(fileMgr._hasRenderableMarkdown(['סתם טקסט', 'ראו https://example.com']), true);
+  eq(fileMgr._hasRenderableMarkdown(['www.example.com', 'example.com ו-app.py', 'a@b.com', '<https://a.com>']), false);
+});
+
 check('פתיחה: קוד בשורה פותח את התצוגה, וגרשיים בלי סוגר לא', () => {
   // השער נגזר מאותו פרסר, ולכן הוא מסכים איתו גם כאן.
   eq(fileMgr._lineHasInline('**א `ב` ג**'), true);
@@ -1211,8 +1292,8 @@ function inlineHtml(segs){
 check('markdown-it: קוד בשורה יוצא בדיוק כמו בתצוגת המסמך', () => {
   // קלטים שבהם הפתק אמור להסכים עם המסמך **על כל ה-HTML**: קוד בתוך כל
   // עיצוב, מפרידים בתוך קוד, קוד שחוצה סוגר, ואורכי רצפים. עיצוב בתוך
-  // עיצוב, ``\`` כתו בריחה, כתובות חשופות ומרכאות טיפוגרפיות אינם כאן —
-  // בהם הפתק שונה מהמסמך בכוונה.
+  // עיצוב, ``\`` כתו בריחה ומרכאות טיפוגרפיות אינם כאן — בהם הפתק שונה
+  // מהמסמך בכוונה. כתובות חשופות נבדקות בבדיקה משלהן, מיד אחרי זו.
   const corpus = [
     ',**מילים עם `קוד` בתוך הדגשה** -  לא מתרנדר, התווים `` מוצגים גולמי',
     '**a `b` c**', '*a `b` c*', '~~a `b` c~~', '==a `b` c==', '[a `b` c](https://x.com)', '**`code`**',
@@ -1225,6 +1306,29 @@ check('markdown-it: קוד בשורה יוצא בדיוק כמו בתצוגת ה
   for (const src of corpus){
     eq(inlineHtml(fileMgr._parseInline(src)), mdDoc.renderInline(src), `קלט: ${src}`);
   }
+});
+
+check('markdown-it: כתובת חשופה יוצאת כמו בתצוגת המסמך', () => {
+  // **המקרים הנפוצים — כאן הפתק מסכים עם המסמך על כל ה-HTML**, כולל ``target`` ו-``rel`` (``md-link-target-plugin.js``
+  // ב-``docViewMarkdownIt``). הכלל של הפתק פשוט מזה של linkify-it (``_matchInlineAutolink``), ולכן מקרי הקצה שבהם
+  // השניים חלוקים אינם כאן, והם מתועדים ב-``docs/dev/sticky_notes_extending_markdown.rst``. הכתובות כאן הן כאלה
+  // שהקידוד לא משנה בהן דבר: המסמך מקודד את ה-``href`` (``normalizeLink`` — עברית, וגם תווי ASCII כמו גרש הפוך, ``[``
+  // ו-``|``) ומפענח את הטקסט המוצג, והפתק כותב את הכתובת כמו שהוקלדה, כמו ב-``[טקסט](כתובת)``.
+  const corpus = [
+    'ראו https://example.com.', 'ראו https://example.com,', 'ראו https://example.com!', 'ראו https://example.com?',
+    'ראו https://example.com;', '(ראו https://example.com/a)', '(https://example.com/a).', 'https://example.com/a(b)',
+    'https://example.com/a(b))', 'https://example.com/path?q=1&b=2#frag', 'https://example.com https://example.org',
+    'ב-https://example.com', 'http://example.com:5000/x', 'HTTP://EXAMPLE.COM/A', 'https://', 'abchttps://example.com',
+    '[x](https://b.com) https://c.com', '[https://a.com](https://b.com)', '[ראו https://example.com/a]',
+    'https://example.com/a.b,c;d', 'https://a.com/x*', 'https://a.com/x**y**', 'https://x/a==b== c', 'https://a.com/x~y',
+    '<b>https://a.com</b>', 'https://a.com/x"y', 'ראו https://example.com/a ו-https://example.org/b, ותגידו',
+    '`https://a.com`', '**ראו** https://a.com', 'www.example.com', 'example.com', 'app.py',
+  ];
+  for (const src of corpus){
+    eq(inlineHtml(fileMgr._parseInline(src)), mdDoc.renderInline(src), `קלט: ${src}`);
+  }
+  // שהמסמך באמת מקשר כאן, ושההשוואה לא עברה על שני צדדים בלי קישור.
+  eq(corpus.filter((src) => mdDoc.renderInline(src).includes('<a ')).length > corpus.length / 2, true, 'ברוב הקלטים יש קישור');
 });
 
 check('markdown-it: אותם קטעי קוד בכל השורות הקצרות', () => {
@@ -1270,8 +1374,15 @@ check('markdown-it: אותם קטעי קוד בכל השורות הקצרות', 
 //: המדידה): בקוד של היום פי 2.9–5.6 (12 הרצות לכל גרסה). כשהזיכרון של
 //: ``_firstOutsideCode`` מנוטרל, הסוגריים הפותחים גדלים פי 21.1–25.9; וכש-
 //: ``_linkDestStop`` סורק מחדש בכל קריאה, הקישורים שלא נסגרים גדלים פי
-//: 14.3–19.3 (3 הרצות לכל אחת, בכל גרסה). כל שורה למטה תופסת את אחת משתי
-//: המוטציות, ורק אותה.
+//: 14.3–19.3 (3 הרצות לכל אחת, בכל גרסה).
+//:
+//: **שתי השורות של הכתובת החשופה** (``_matchInlineAutolink``) נוספו ב-13.12.2026
+//: ונמדדו באותה שיטה, על node 22 בלבד: בקוד של היום ארבע השורות גדלות פי
+//: 3.6–5.5 (6 הרצות לכל שורה). כשהסוגריים נספרים מחדש בכל סוגר שיורד מסוף
+//: הכתובת, "כתובת שנגמרת בהרבה סוגרים" גדלה פי 15.6–17.5; וכשהתו שלפני הכתובת
+//: נבדק אחרי הסריקה קדימה ולא לפניה, "סכימות צמודות לאות" גדלה פי 16.5–20.3
+//: (3 הרצות לכל אחת). ושתי המוטציות הקודמות אינן מזיזות את שתי השורות החדשות
+//: (פי 3.6–4.2). כל שורה למטה תופסת את אחת מארבע המוטציות, ורק אותה.
 const INLINE_LINEAR_GROWTH_LIMIT = 12;
 
 check('אינליין: הסריקה לינארית בשורה באורך תקרת הפתק', () => {
@@ -1297,6 +1408,10 @@ check('אינליין: הסריקה לינארית בשורה באורך תקר�
   const lines = {
     'סוגריים פותחים': (n) => '['.repeat(n - 1) + ']',
     'קישורים שלא נסגרים': (n) => '[a](b'.repeat(Math.floor(n / 5)),
+    // כתובת חשופה (``_matchInlineAutolink``): הסוגריים נספרים פעם אחת, ולא מחדש בכל סוגר שיורד מהסוף.
+    'כתובת שנגמרת בהרבה סוגרים': (n) => 'https://a/' + ')'.repeat(n - 10),
+    // והתו שלפני הכתובת נבדק לפני הסריקה קדימה — אחרת כל סכימה שנדחית סורקת עד סוף השורה.
+    'סכימות צמודות לאות': (n) => 'ahttps://'.repeat(Math.floor(n / 9)),
   };
   for (const [name, line] of Object.entries(lines)){
     const texts = [line(Math.floor(cap / 4)), line(cap)];
@@ -9329,6 +9444,33 @@ check('מנוע: isViewControl ו-sourceOffsetAt — מה לחיצה בתצוג�
     'בכל שאר האלמנטים — הפתק והמנוע עונים אותו דבר');
 });
 
+check('מנוע: כתובת חשופה נבנית בדיוק כמו [כתובת](כתובת) — בפתק, בקריאה בלבד ובתגובה, וכפקד', () => {
+  // **שלושת הצרכנים של המנוע**: הפתק בוובאפ, ``render`` לקריאה בלבד (שעליו התצוגה בתוך Claude בונה, ופותחת את
+  // ``a.sticky-md-link`` דרך המארח אחרי בדיקה מול ``MD_SAFE_LINK``), והתגובות בשרשורים. בכל אחד מהם השורה עם הכתובת
+  // החשופה נבנית אלמנט-אלמנט כמו השורה עם הקישור המפורש — אותו ``a``, אותו ``href``, ``target`` ו-``rel``, ואותו טקסט.
+  const R = sandbox.window.StickyMdRender;
+  const walk = (n, out) => { if (n.tagName){ out.push(n); n.children.forEach((c) => walk(c, out)); } return out; };
+  // בלי סוגריים בכתובת: ב-``[טקסט](כתובת)`` היעד נגמר ב-``)`` הראשון (``_linkDestStop``), ולכן הקישור המפורש היה
+  // נחתך שם — מגבלה של הקישור עם התווית, ולא מה שנבדק כאן. סוגריים מאוזנים בכתובת חשופה נבדקים בכללים שלמעלה.
+  const url = 'https://example.com/a?b=1&c=2#x';
+  const bare = `ראו ${url}, ותגידו`;
+  const explicit = `ראו [${url}](${url}), ותגידו`;
+  const keep = { node: () => false, data: () => false, prop: () => false };
+  const asNote = { node: (n) => n._classes.has('sticky-md-code-copy'), data: () => false, prop: () => false };
+  const noteBare = renderMd(mdMgr, bare).view;
+  eq(noteBare.hidden, false, 'פתק של טקסט רגיל עם כתובת — נפתח לתצוגה ולא נשאר תיבת עריכה');
+  eq(dumpView(noteBare, asNote), dumpView(renderMd(mdMgr, explicit).view, asNote), 'בפתק');
+  eq(dumpView(R.render(new FakeEl('div'), bare, { sourceOffsets: true }), keep),
+     dumpView(R.render(new FakeEl('div'), explicit, { sourceOffsets: true }), keep), 'בקריאה בלבד');
+  const [commentBare, commentExplicit] = threadCommentBodies([bare, explicit]);
+  eq(dumpView(commentBare, keep), dumpView(commentExplicit, keep), 'בתגובה');
+  const link = walk(noteBare, []).find((n) => n._classes.has('sticky-md-link'));
+  eq([link.getAttribute('href'), link.getAttribute('target'), link.getAttribute('rel'), link.textContent].join(' | '),
+     `${url} | _blank | noopener noreferrer | ${url}`, 'הקישור עצמו');
+  eq(R.isViewControl(link) && mdMgr._isViewControl(link), true, 'פקד — לחיצה פותחת אותו ואינה נכנסת לעריכה');
+  eq(R.MD_SAFE_LINK.test(link.getAttribute('href')), true, 'והתצוגה בתוך Claude תפתח אותו — הוא עובר את MD_SAFE_LINK');
+});
+
 check('מנוע: ובפתק — כפתור ההעתקה מגיע מה-hook של המארח, אחרי תווית השפה', () => {
   const { view } = renderMd(mdMgr, '```js\nx\n```');
   const head = view.querySelector('.sticky-md-code-head');
@@ -9377,7 +9519,7 @@ function threadCommentBodies(bodies){
 /** מה שהתגובה מבקשת: Markdown שסוכנים ומשתמשים כותבים בתגובות, ושורה בלי שום מבנה. */
 const THREAD_CORPUS = [
   '**מודגש** ו-==מרקר== ו-`קוד בשורה`', '1. ראשון\n2. שני\n- תבליט\n  - מקונן', '> ציטוט\n---\nאחרי הקו',
-  '::: details פרטים\nבפנים\n:::', 'שורה רגילה בלי שום מבנה',
+  '::: details פרטים\nבפנים\n:::', 'שורה רגילה בלי שום מבנה', 'הפרטים ב-https://example.com/pr/1 (ובדף הקודם).',
 ];
 
 check('תגובה בשרשור: הגוף נבנה כמו הפתק — אותו מבנה מאותו קלט, בלי מה ששייך לעריכה', () => {

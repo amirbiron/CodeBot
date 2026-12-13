@@ -125,22 +125,50 @@
   //: ``==**x**==`` עדיין מציג את הכוכביות. זה נושא נפרד: מה שפותר אותו הוא
   //: ``balance_pairs``, והוא משנה הרבה יותר מקוד בשורה.
   //:
+  //: **כתובת חשופה נצרכת כיחידה, כמו קוד** (``_matchInlineAutolink``): גם שם
+  //: ``linkify`` רץ לפני ``backticks``, ולכן גרש או כוכבית בתוך כתובת שייכים
+  //: לכתובת.
+  //:
   //: הקו התחתון **אינו** נטוי, בכוונה: ``note_id`` ו-``user_id`` נפוצים מדי
   //: בכלי שכולו על קוד.
   //:
   //: רווח אחד בכל קצה של קוד בשורה נחתך, אם יש ביניהם משהו — מילה במילה
   //: מ-``lib/rules_inline/backticks.mjs``.
   const MD_CODE_TRIM_RE = /^ (.+) $/;
-  //: התווים היחידים שיכולים לפתוח משהו בשורה. כל השאר טקסט, והסריקה קופצת
-  //: עליו בבת אחת.
-  const MD_INLINE_START_RE = /[`[*~=]/g;
+  //: **הסכימות שקישור מותר בהן — הגדרה אחת לכל מי ששואל.** קישור נפתח בלשונית
+  //: חדשה, ולכן רק ``http``/``https``. כל סכימה אחרת — ``javascript:``, ``data:``,
+  //: וגם ``mailto:`` ו-``ftp://`` — מרונדרת כטקסט, לא כקישור. שלושה שואלים
+  //: נשענים על ההגדרה הזו: ``[תווית](כתובת)`` (``MD_SAFE_LINK``), כתובת חשופה
+  //: (``MD_INLINE_START_RE`` ו-``MD_LINK_SCHEME_AT_RE``, ראו
+  //: ``_matchInlineAutolink``), והתצוגה בתוך Claude, שבודקת קישור מול
+  //: ``MD_SAFE_LINK`` המיוצא לפני שהיא פותחת אותו. עותק שני של הרשימה היה יכול
+  //: לתת לכתובת חשופה סכימה שהקישור עם התווית דוחה.
+  const MD_LINK_SCHEME_SRC = 'https?:\\/\\/';
+  const MD_SAFE_LINK = new RegExp('^' + MD_LINK_SCHEME_SRC, 'i');
+  //: אותה סכימה, בדיוק במקום שמבקשים (``y``) — ולא בהמשך השורה.
+  const MD_LINK_SCHEME_AT_RE = new RegExp(MD_LINK_SCHEME_SRC, 'iy');
+  //: **מה יכול לפתוח משהו בשורה:** אחד מהתווים ``[`` ``*`` ``~`` ``=`` וגרש, או
+  //: תחילת כתובת עם הסכימה (``http://`` / ``https://``, בכל צירוף של אותיות
+  //: גדולות וקטנות). כל השאר טקסט, והסריקה קופצת עליו בבת אחת. הכתובת נמצאת
+  //: כאן, ולא בתו ה-``:`` שבאמצעה כמו ב-markdown-it, כי כך המקום שבו היא נמצאה
+  //: הוא גם המקום שבו היא מתחילה — כמו כל דבר אחר שהסריקה מוצאת.
+  const MD_INLINE_START_RE = new RegExp('[`[*~=]|' + MD_LINK_SCHEME_SRC, 'gi');
   //: התו שמסיים יעד של קישור: הסוגר, או רווח — ורווח פוסל את הקישור.
   const MD_LINK_DEST_STOP_RE = /[)\s]/;
+  //: מה שמסיים כתובת חשופה: רווח, ``<``, ``>`` או מרכאה (``"``). ``<`` ו-``>``
+  //: מפרידים גם אצל linkify-it (``text_separators`` ב-``lib/re.mjs``), וכך
+  //: ``<b>https://a.com</b>`` נותן קישור ל-``https://a.com`` בלבד.
+  const MD_AUTOLINK_STOP_RE = /[\s<>"]/g;
+  //: תו בסוף כתובת חשופה שאינו שייך לה, אלא למשפט שסביבה — ראו
+  //: ``_matchInlineAutolink``.
+  const MD_AUTOLINK_TRAILING = '.,!?;:\'*';
+  //: סוגר בסוף כתובת שייך לה רק כשהוא סוגר פותח שבתוכה — ראו
+  //: ``_matchInlineAutolink``.
+  const MD_AUTOLINK_CLOSERS = { ')': '(', ']': '[' };
+  //: התו שלפני כתובת שמבטל את הקישור — ראו ``_matchInlineAutolink``.
+  const MD_AUTOLINK_BLOCKED_BEFORE_RE = /[A-Za-z0-9<]/;
   //: מרקר אינו נצמד לרווח — ראו ``_matchInlineMark``.
   const MD_MARK_EDGE_SPACE_RE = /\s/;
-  //: קישור נפתח בלשונית חדשה, ולכן רק ``http``/``https``. כל סכימה אחרת
-  //: — ``javascript:``, ``data:`` — מרונדרת כטקסט, לא כקישור.
-  const MD_SAFE_LINK  = /^https?:\/\//i;
   //: בלוק מכולה: ``::: note`` ... ``:::``. **התחביר אינו שלנו** — הוא של
   //: ``markdown-it-container@4.0.0``, שמרנדר את אותם בלוקים בתצוגת המסמך
   //: ובתצוגה החיה, ולכן הוא הצרכן שהפתק צריך להסכים איתו. הכללים כאן
@@ -214,12 +242,17 @@
        * ``{type:'text'|'code', text}`` הם עלים. ``bold``/``italic``/``strike``/
        * ``mark`` ו-``link`` (שנושא גם ``href``) מחזיקים ``children`` — טקסט
        * וקוד בלבד, כי עיצוב בתוך עיצוב אינו נתמך (ההערה מעל
-       * ``MD_CODE_TRIM_RE``).
+       * ``MD_CODE_TRIM_RE``). ``link`` יוצא משני מקורות: ``[תווית](כתובת)``
+       * (``_matchInlineLink``), וכתובת חשופה עם ``http://``/``https://``
+       * (``_matchInlineAutolink``), שהטקסט שלה הוא הכתובת עצמה.
        *
-       * הסריקה עוברת על השורה פעם אחת, מתחילתה לסופה. בכל תו שיכול לפתוח
-       * משהו: רצף גרשיים נבדק ראשון ונצרך כקטע קוד שלם, ואחרת מנסים את
-       * העיצוב שמתחיל בתו הזה — ``**`` לפני ``*``. ניסיון שנכשל מתקדם בתו
-       * אחד, ומה שנמצא נצרך כולו והסריקה ממשיכה אחריו.
+       * הסריקה עוברת על השורה פעם אחת, מתחילתה לסופה. בכל מקום שיכול לפתוח
+       * משהו (``MD_INLINE_START_RE``): רצף גרשיים נבדק ראשון ונצרך כקטע קוד
+       * שלם, ואחרת מנסים את מה שמתחיל במקום הזה — עיצוב (``**`` לפני ``*``),
+       * קישור עם תווית, או כתובת חשופה. ניסיון שנכשל מתקדם בתו אחד, ומה
+       * שנמצא נצרך כולו והסריקה ממשיכה אחריו. לכן מה שמתחיל ראשון בשורה
+       * מנצח: כתובת בתוך מודגש היא טקסט של המודגש, ו-``*`` בתוך כתובת אינו
+       * פותח נטוי.
        */
       _parseInline(text){
         const src = String(text == null ? '' : text);
@@ -404,9 +437,10 @@
         return out;
       }
 
-      /** העיצוב שמתחיל ב-``i``, או ``null``. ``**`` נבדק לפני ``*``. */
+      /** העיצוב או הכתובת שמתחילים ב-``i``, או ``null``. ``**`` נבדק לפני ``*``. */
       _matchInlineAt(state, i){
         const c = state.src[i];
+        if (c === 'h' || c === 'H') return this._matchInlineAutolink(state, i);
         if (c === '[') return this._matchInlineLink(state, i);
         if (c === '*') return this._matchInlinePair(state, i, '**', 'bold') || this._matchInlinePair(state, i, '*', 'italic');
         if (c === '~') return this._matchInlinePair(state, i, '~~', 'strike');
@@ -472,6 +506,67 @@
           return { end, segs: [{ type: 'link', href, children: label.length ? label : [{ type: 'text', text: href }] }] };
         }
         return { end, segs: [{ type: 'text', text: '[' }, ...label, { type: 'text', text: src.slice(close, end) }] };
+      }
+
+      /**
+       * **כתובת חשופה** — ``https://…`` או ``http://…`` שהודבקה כמו שהיא, בלי ``[תווית](כתובת)`` — כקישור שהטקסט
+       * שלו הוא הכתובת. יוצא קטע ``link`` רגיל, ולכן הבנייה ב-``_appendInlineSegments`` (``a.sticky-md-link``,
+       * ``target``, ``rel``), ``isViewControl`` והשער ``_lineHasInline`` חלים עליו כמו על קישור עם תווית, בלי שום
+       * שינוי. ה-``href`` הוא הכתובת כמו שהוקלדה, כמו ב-``[תווית](כתובת)``.
+       *
+       * **בלי ניחוש:** רק כתובת שנכתבה עם הסכימה (``MD_LINK_SCHEME_SRC``). ``www.example.com``, ``example.com`` ושם
+       * קובץ כמו ``app.py`` נשארים טקסט — זה הכלל של תצוגת המסמך, וההסבר למה הניחוש כבוי שם בראש
+       * ``md-linkify-plugin.js``. וצר מהמסמך בכוונה: מייל, ``mailto:``, ``ftp://`` ו-``//`` נשארים טקסט.
+       *
+       * **כלל פשוט, ולא העתק של linkify-it.** הכתובת היא כל מה שאחרי הסכימה עד ``MD_AUTOLINK_STOP_RE``, ומהסוף שלה
+       * יורדים, שוב ושוב, תו מ-``MD_AUTOLINK_TRAILING`` (פיסוק של סוף משפט), וסוגר מ-``MD_AUTOLINK_CLOSERS`` שיש
+       * בכתובת יותר ממנו מאשר מהפותח שלו. כך ``(ראו https://a.com/x).``
+       * נותן קישור ל-``https://a.com/x``, ו-``https://a.com/a(b)`` משאיר את הסוגריים בכתובת. במקרים הנפוצים זה
+       * מה שתצוגת המסמך נותנת, וזה נבדק מול markdown-it בבדיקה "markdown-it: כתובת חשופה יוצאת כמו בתצוגת המסמך"
+       * ב-``tests/sticky-notes-target.test.js``. מקרי הקצה שבהם התוצאה שונה מתועדים ב-
+       * ``docs/dev/sticky_notes_extending_markdown.rst``, בסעיף "קוד בשורה: יחידה אחת, שקודמת לכל מפריד".
+       *
+       * **תו לפני הכתובת שמבטל אותה** (``MD_AUTOLINK_BLOCKED_BEFORE_RE``): אות לטינית או ספרה — ``abchttps://…``
+       * אינו קישור גם במסמך (``SCHEME_RE`` ב-``lib/rules_inline/linkify.mjs`` של markdown-it@14.1.0 לוקח את כל
+       * רצף האותיות כסכימה) — ו-``<``: כתובת בסוגריים משולשים נשארת טקסט בפתק, החלטת המשתמש (דצמבר 2026).
+       *
+       * **הכתובת נצרכת כולה, כמו קטע קוד:** ``*``, ``~``, ``=``, ``[`` וגרש שבתוכה אינם פותחים דבר. מי שנפתח
+       * בשורה לפניה מנצח: כתובת בתוך קוד היא קוד, וכתובת בתוך מודגש, נטוי, קו חוצה, מרקר או תווית של קישור היא
+       * טקסט, כי התוכן שלהם הוא טקסט וקוד בלבד (``_inlineTextAndCode``).
+       *
+       * **לינארי:** הסוף נמצא בסריקה אחת קדימה, והסוגריים נספרים פעם אחת. כתובת שנדחתה מקדמת את הסריקה בתו אחד
+       * בלבד (``i += 1`` ב-``_parseInline``). הדחייה בגלל התו שלפני הכתובת קודמת לסריקה קדימה, ואחרי הסריקה כתובת
+       * נדחית רק כשכל מה שאחרי הסכימה ירד מהסוף — כלומר כולו תווים מ-``MD_AUTOLINK_TRAILING`` ומסוגרים, ואין
+       * בו סכימה נוספת שתסרוק אותו שוב.
+       */
+      _matchInlineAutolink(state, i){
+        const src = state.src;
+        MD_LINK_SCHEME_AT_RE.lastIndex = i;
+        const scheme = MD_LINK_SCHEME_AT_RE.exec(src);
+        if (!scheme) return null;
+        if (i > 0 && MD_AUTOLINK_BLOCKED_BEFORE_RE.test(src[i - 1])) return null;
+        const bodyStart = i + scheme[0].length;
+        MD_AUTOLINK_STOP_RE.lastIndex = bodyStart;
+        const stop = MD_AUTOLINK_STOP_RE.exec(src);
+        let end = stop ? stop.index : src.length;
+        const brackets = { '(': 0, ')': 0, '[': 0, ']': 0 };
+        for (let k = bodyStart; k < end; k += 1){
+          if (src[k] in brackets) brackets[src[k]] += 1;
+        }
+        while (end > bodyStart){
+          const c = src[end - 1];
+          const opener = MD_AUTOLINK_CLOSERS[c];
+          if (opener ? brackets[c] > brackets[opener] : MD_AUTOLINK_TRAILING.includes(c)){
+            if (opener) brackets[c] -= 1;
+            end -= 1;
+            continue;
+          }
+          break;
+        }
+        // סכימה בלי כלום אחריה (``https://`` לבד, או ``https://.``) אינה כתובת.
+        if (end === bodyStart) return null;
+        const href = src.slice(i, end);
+        return { end, segs: [{ type: 'link', href, children: [{ type: 'text', text: href }] }] };
       }
 
       // מסווג בלוק לשורה בודדת. קוד רב-שורי מטופל בלולאה, לא כאן.
@@ -590,7 +685,9 @@
       // טקסט. סורק שני היה יכול לחלוק עליו — לפתוח תצוגה לשורה שהפרסר
       // מציג כטקסט, או להשאיר כתיבה גולמית לשורה שיש בה קוד. קישור פסול
       // הוא טקסט, ולכן ``[x](javascript:y)`` לבדו אינו פותח את התצוגה, ו-
-      // ``[x](javascript:y) **מ**`` כן — בזכות המודגש.
+      // ``[x](javascript:y) **מ**`` כן — בזכות המודגש. וכתובת חשופה עם
+      // ``https://`` היא קישור (``_matchInlineAutolink``), ולכן פתק של טקסט
+      // רגיל שיש בו כתובת כזו נפתח לתצוגה, ו-``www.example.com`` לא.
       _lineHasInline(content){
         return this._parseInline(content).some((seg) => seg.type !== 'text');
       }
