@@ -249,3 +249,42 @@ def test_collections_come_back_archived_in_order_with_folders_and_item_fields(db
     assert (item["folder"], item["tags"], item["pinned"], item["custom_order"], item["note"]) == (
         "תיקייה", [tag], True, 3, "הערה",
     )
+
+
+def test_the_real_index_lets_one_restore_run_per_user(db, monkeypatch, caplog):
+    """התביעה שמונעת שני שחזורים מקבילים לאותו משתמש (``_claim_restore``) — מול האינדקס האמיתי, ובמקביל.
+
+    ``create_index`` על אינדקס זהה שכבר קיים אינו זורק — ולכן ``_ensure_restore_indexes`` רושם כשל כשגיאה, ולא
+    כ"כבר קיים". קריאה שנייה כאן מוכיחה שזה אינו מייצר רעש בכל עלייה."""
+    import logging
+    import threading
+
+    import webapp.backup_api as backup_api
+
+    monkeypatch.setattr(backup_api, "_get_db", lambda: SimpleNamespace(db=db))
+    with caplog.at_level(logging.ERROR, logger=backup_api.logger.name):
+        backup_api._ensure_restore_indexes()
+        backup_api._ensure_restore_indexes()
+    assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
+    index = db.restore_jobs.index_information()["restore_jobs_one_running_per_user"]
+    assert (index["unique"], index["partialFilterExpression"]) == (True, {"status": "running"})
+
+    barrier = threading.Barrier(8)
+    claims: list = []
+
+    def _claim():
+        barrier.wait()
+        claims.append(backup_api._claim_restore(USER))
+
+    threads = [threading.Thread(target=_claim) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    won = [claim for claim in claims if claim]
+    assert (len(claims), len(won)) == (8, 1)
+
+    assert backup_api._claim_restore(OTHER)  # משתמש אחר — תביעה משלו
+    backup_api._finish_restore_job(won[0], {"ok": True, "restored": {}, "errors": []})
+    assert db.restore_jobs.find_one({"_id": won[0]})["status"] == "done"
+    assert backup_api._claim_restore(USER)

@@ -220,6 +220,36 @@ def test_items_that_cannot_be_restored_are_counted_in_the_summary(manager):
     ]
 
 
+def test_an_id_that_is_not_a_string_does_not_stop_the_restore(manager):
+    """עד דצמבר 2026 מזהה שאינו hashable (רשימה, מגיבוי שנערך ביד) זרק ``TypeError`` מחוץ ל-``try`` של כל רשומה —
+    ו-``restore_user_data`` אינו עוטף את השלב הזה, ולכן הסימניות, הלוחות והפתקים לא שוחזרו בכלל."""
+    data = {
+        "collections": [{"id": ["old"], "name": "מזהה פגום"}, {"id": "ok", "name": "תקין"}],
+        "items": [
+            {"_collection_id": ["old"], "file_name": "a.py"},
+            {"_collection_id": "ok", "file_name": "b.py"},
+        ],
+    }
+    (collections, items), errors, calls = _restore(data)
+
+    assert collections == 2  # האוסף נוצר; רק הפריטים שלו אינם ממופים אליו
+    [(_, cid, sent)] = _calls(calls, "add")
+    assert (cid, [item["file_name"] for item in sent]) == ("new-תקין", ["b.py"])
+    assert errors == ["דילגתי על 1 רשומות פריט פגומות באוספים"]
+
+
+def test_lists_that_are_not_lists_are_reported_instead_of_stopping_the_restore(manager):
+    (collections, items), errors, calls = _restore({"collections": 5, "items": {"a": 1}})
+
+    assert (collections, items, calls) == (0, 0, [])
+    assert errors == [
+        "רשימת האוספים בגיבוי פגומה, והאוספים לא שוחזרו",
+        "רשימת הפריטים של האוספים בגיבוי פגומה, והפריטים לא שוחזרו",
+    ]
+    # חסרות לגמרי (גיבוי בלי אוספים) — אין מה לדווח.
+    assert _restore({})[1] == []
+
+
 def test_items_of_a_refused_collection_are_covered_by_its_line_only(manager):
     manager.create_answer = {"ok": False, "error": "user has reached limit 100"}
     data = {"collections": [{"id": "old", "name": "אוסף"}], "items": [{"_collection_id": "old", "file_name": "a.py"}]}

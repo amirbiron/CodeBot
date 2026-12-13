@@ -1097,6 +1097,14 @@ def _backup_thread_doc(record: Any, *, scope: dict[str, Any]) -> tuple[dict[str,
             return None, "invalid_resolution"
         resolved_by = {key: resolver[key] for key in _AUTHOR_FIELDS}
 
+    # ``created_at`` של השרשור: חסר ← זמן התגובה הראשונה, שהוא אותו רגע (:func:`create_thread` כותב את שניהם מאותו
+    # שעון). **נמצא ואינו זמן תקין ← סירוב**, כמו כל חותמת זמן אחרת כאן: החלפה שקטה הייתה מזיזה את השרשור ברשימה.
+    created_at = comments[0]["created_at"]
+    if record.get("created_at") is not None:
+        created_at = parse_backup_time(record.get("created_at"))
+        if created_at is None:
+            return None, "invalid_thread"
+
     last = comments[-1]
     deleted = sum(1 for comment in comments if is_deleted_comment(comment))
     doc: dict[str, Any] = {
@@ -1110,7 +1118,7 @@ def _backup_thread_doc(record: Any, *, scope: dict[str, Any]) -> tuple[dict[str,
         "comment_count": len(comments),
         "body_bytes": body_bytes,
         "comments": comments,
-        "created_at": parse_backup_time(record.get("created_at")) or comments[0]["created_at"],
+        "created_at": created_at,
     }
     if deleted:
         # כמו ב-:func:`delete_comment`: מסמך שלא נמחקה בו תגובה אינו נושא את השדה (:func:`live_comment_count`).
@@ -1131,7 +1139,11 @@ def restore_threads(
     כ-``restored_from``. ``existing_note=True`` — הפתק כבר היה בחשבון (השחזור זיהה אותו לפי הזהות שלו): השרשורים
     שכבר עליו — לפי ``restored_from``, או לפי ה-``_id`` כששחזרו לאותו חשבון — אינם נכתבים שוב, וכך שחזור חוזר
     משלים רק את מה שחסר. שם רשומה בלי ``backup_id`` אינה נכתבת (``unidentified``): אי אפשר לדעת אם היא כבר שם.
-    לפתק שנכתב עכשיו אין שרשורים, ולכן הבדיקה מדולגת.
+    לפתק שנכתב עכשיו אין שרשורים, ולכן הבדיקה מדולגת. ``backup_id`` שחוזר בתוך הרשימה של אותו פתק נדחה
+    (``duplicate_backup_id``): הייצוא כותב כל שרשור פעם אחת, ולכן זו רשומה פגומה ולא שרשור ששוחזר.
+
+    **הבדיקה היא קריאה ואז כתיבה, בלי אינדקס ייחודי מאחוריה** — היא נכונה כי אין שני שחזורים מקבילים לאותו
+    משתמש: שני הראוטים של השחזור תובעים את ``restore_jobs`` לפני שהם קוראים לשירות (``webapp/backup_api.py``).
 
     הקורא אחראי לכך שהפתק שייך ל-``user_id``.
 
@@ -1153,11 +1165,19 @@ def restore_threads(
     restored = 0
     already = 0
     refused: list[str] = []
+    # הזהויות שכבר הופיעו **בקלט הזה**. זהות שחוזרת בתוך אותו פתק אינה "כבר שוחזר" — הייצוא כותב כל ``_id`` פעם
+    # אחת, ולכן זו רשומה ערוכה או פגומה, ונדחית בסיבה משלה במקום להיספר בשקט ב-``already``.
+    seen: set[str] = set()
     for record in threads:
         identity = _hex_id(record.get("backup_id")) if isinstance(record, Mapping) else None
         if existing_note and identity is None:
             refused.append("unidentified")
             continue
+        if identity is not None:
+            if identity in seen:
+                refused.append("duplicate_backup_id")
+                continue
+            seen.add(identity)
         if identity is not None and identity in known:
             already += 1
             continue

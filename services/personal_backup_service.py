@@ -606,6 +606,11 @@ class PersonalBackupService:
 
         Returns:
             dict עם סיכום: {"ok": bool, "restored": {...}, "errors": [...]}
+
+        **שחזור אחד לכל משתמש בכל רגע — באחריות הקורא.** כל בדיקת "כבר קיים" כאן (זהות של פתק ושל שרשור, כפילות
+        גוף, תקרות, שם תפוס) היא קריאה ואז כתיבה, ושני שחזורים מקבילים לאותו משתמש היו עוברים אותה שניהם וכותבים
+        פעמיים. שני הקוראים — הראוטים ב-``webapp/backup_api.py`` — תובעים קודם את ``restore_jobs``, שהאינדקס
+        הייחודי שלו מתיר שחזור רץ אחד למשתמש (``_claim_restore``). קורא חדש חייב לעבור באותה תביעה.
         """
         if len(zip_bytes) > MAX_RESTORE_ZIP_SIZE:
             return {
@@ -1046,6 +1051,10 @@ class PersonalBackupService:
         **שום דבר לא נדחה בשקט:** אוסף שהיצירה שלו נדחתה (למשל בתקרת 100 האוספים), פריטים שההוספה שלהם
         נדחתה, תיקייה שלא נוצרה, פריט שחזר לשורש כי התיקייה שלו לא קיימת, ופריט שחזר בלי התגיות כי הן
         פסולות — כל אחד מהם נכנס ל-``errors``.
+
+        **המזהים שבגיבוי הם קלט חיצוני** (``_backup_ref``): מזהה אוסף שאינו מחרוזת אינו ממופה, ופריט שההפניה
+        שלו לאוסף אינה מחרוזת נספר כרשומה פגומה. עד דצמבר 2026 מזהה כזה, למשל רשימה, זרק ``TypeError`` מחוץ
+        ל-``try`` — והשחזור כולו נעצר לפני הסימניות, הלוחות והפתקים.
         """
         collections_count = 0
         items_count = 0
@@ -1083,17 +1092,18 @@ class PersonalBackupService:
             # שלא שוחזרו. הכשל בלוג.
             logger.warning("restore: listing the existing collections failed", exc_info=True)
 
-        old_to_new_id = {}  # מיפוי ID ישן → חדש
+        old_to_new_id: Dict[str, str] = {}  # מיפוי ID ישן ← חדש
         names_by_id: Dict[str, str] = {}
         folders_by_id: Dict[str, Set[str]] = {}
         workspace_ids: Set[str] = set()
 
-        for coll in data.get("collections", []):
+        collections = _backup_list(data, "collections", errors, "רשימת האוספים בגיבוי פגומה, והאוספים לא שוחזרו")
+        for coll in collections:
             try:
                 if not isinstance(coll, dict):
                     errors.append("דילגתי על רשומת אוסף פגומה בגיבוי")
                     continue
-                old_id = coll.get("id", "")
+                old_id = _backup_ref(coll.get("id"))
                 coll_name = (coll.get("name") or "אוסף משוחזר").strip()
 
                 # בדיקת כפילות — אם אוסף עם אותו שם כבר קיים, מפה ודלג
@@ -1145,12 +1155,16 @@ class PersonalBackupService:
         items_by_collection: Dict[str, List[Dict]] = {}
         malformed_items = 0
         orphan_items = 0
-        backup_cids = {coll.get("id") for coll in data.get("collections", []) if isinstance(coll, dict)}
-        for item in data.get("items", []):
+        backup_cids = {_backup_ref(coll.get("id")) for coll in collections if isinstance(coll, dict)} - {""}
+        for item in _backup_list(data, "items", errors, "רשימת הפריטים של האוספים בגיבוי פגומה, והפריטים לא שוחזרו"):
             if not isinstance(item, dict):
                 malformed_items += 1
                 continue
-            old_cid = item.get("_collection_id") or item.get("collection_id", "")
+            old_cid = _backup_ref(item.get("_collection_id")) or _backup_ref(item.get("collection_id"))
+            if not old_cid:
+                # הייצוא כותב לכל פריט את האוסף שלו. פריט בלי הפניה כזו, או עם הפניה שאינה מחרוזת, הוא רשומה פגומה.
+                malformed_items += 1
+                continue
             new_cid = old_to_new_id.get(old_cid)
             if not new_cid:
                 # פריט של אוסף שהיצירה שלו נכשלה כבר מכוסה בשורה של האוסף; פריט שהאוסף שלו בכלל לא בגיבוי — לא.
@@ -1847,6 +1861,7 @@ class PersonalBackupService:
         "too_many_comments": "יותר תגובות מהתקרה",
         "thread_too_long": "ארוך מהתקרה",
         "write_failed": "הכתיבה נכשלה",
+        "duplicate_backup_id": "מופיע בגיבוי פעמיים",
     }
 
     def _restore_note_threads(
@@ -1915,7 +1930,11 @@ class PersonalBackupService:
         **פתק שכבר בחשבון מזוהה לפי הזהות שלו** (``backup_id`` ← ``restored_from``, ``_backup_identity``), בשאילתה
         אחת לפני הלולאה (``_known_note_identities``): הפתק המקורי שעוד קיים, או פתק שכבר שוחזר ממנו. פתק כזה אינו
         נכתב שוב, אבל השרשורים שחסרים עליו כן — שחזור שנקטע, או ששרשור בו נכשל, נשלם בהרצה החוזרת. פתק מגיבוי ישן,
-        בלי זהות, נבדק בכפילות של גוף על אותו יעד (``_content_duplicate``), כמו תמיד.
+        בלי זהות, נבדק בכפילות של גוף על אותו יעד (``_content_duplicate``), כמו תמיד. זהות שחוזרת בתוך הגיבוי עצמו
+        היא רשומה פגומה: הפתק השני אינו נכתב, ונכנס לסיכום.
+
+        כל הבדיקות האלה — זהות, כפילות גוף, תקרות — הן קריאה ואז כתיבה. הן נכונות כי אין שני שחזורים מקבילים
+        לאותו משתמש — ראו ``restore_user_data``.
         """
         from sticky_notes_target import mirrored_repo_names
 
@@ -1951,12 +1970,23 @@ class PersonalBackupService:
             ) else {}
             mirrored: Optional[Set[str]] = None
             mirrored_read = False
+            # הזהויות שכבר הופיעו **בגיבוי הזה** — כדי להבדיל בין "כבר בחשבון" (``known``) לבין רשומה שחוזרת בקלט.
+            seen_identities: Set[str] = set()
             for note in notes:
                 try:
                     if not isinstance(note, dict):
                         errors.append("דילגתי על רשומת פתק פגומה בגיבוי")
                         continue
                     identity = _backup_identity(note)
+                    if identity:
+                        if identity in seen_identities:
+                            # הייצוא כותב כל ``_id`` פעם אחת. בלי הבדיקה הפתק השני היה נבלע בשקט, והשרשורים שלו
+                            # היו נכתבים על הפתק הראשון — כאילו שניהם אותו פתק.
+                            errors.append(
+                                f"דילגתי על הפתק '{self._note_label(note)}': המזהה שלו מופיע בגיבוי יותר מפעם אחת"
+                            )
+                            continue
+                        seen_identities.add(identity)
                     if identity and identity in known:
                         threads_restored += self._restore_note_threads(
                             raw_db, uid, note, known[identity], errors, existing_note=True
@@ -2152,6 +2182,30 @@ def _str_to_dt(value) -> Optional[datetime]:
     ל-UTC מוציאה מטווח השנים. העתק מקומי של כלל הוא בדיוק הדפוס שתועד ב-issue #3307.
     """
     return parse_backup_time(value)
+
+
+def _backup_ref(value: Any) -> str:
+    """מזהה שרשומה בגיבוי מפנה אליו (``id`` של אוסף, ``_collection_id`` של פריט) — המחרוזת, או ``""``.
+
+    הייצוא כותב מזהים כמחרוזות. ערך אחר הגיע מעריכה ידנית, ומשמש כאן כמפתח במילון ובקבוצה — ושם ערך שאינו
+    hashable (רשימה) זורק ``TypeError`` במקום "לא נמצא", מחוץ ל-``try`` של כל רשומה, ומפיל את שאר השחזור
+    (``external-input-isinstance`` §7). לכן הבדיקה כאן, בכניסה, ולא בכל שימוש.
+    """
+    return value if isinstance(value, str) else ""
+
+
+def _backup_list(data: Dict[str, Any], key: str, errors: List[str], message: str) -> List[Any]:
+    """הרשימה שתחת ``key`` בקובץ מטא-דאטה מהגיבוי. חסרה ← ריקה; קיימת ואינה רשימה ← ריקה, ו-``message`` לסיכום.
+
+    בלי הבדיקה, ``for`` על ערך כזה זורק מחוץ ל-``try`` של כל רשומה ומפיל את כל שאר השחזור.
+    """
+    value = data.get(key)
+    if value is None and key not in data:
+        return []
+    if not isinstance(value, list):
+        errors.append(message)
+        return []
+    return value
 
 
 def _folder_names(raw: Any) -> Set[str]:

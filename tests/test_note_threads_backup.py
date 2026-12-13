@@ -164,6 +164,33 @@ def test_a_time_that_overflows_utc_is_refused_instead_of_raising():
     assert coll.docs[0]["comments"][0]["body"] == "תקין"
 
 
+def test_a_malformed_thread_created_at_refuses_the_thread_instead_of_replacing_it():
+    """עד דצמבר 2026 ``created_at`` פגום של השרשור הוחלף בשקט בזמן התגובה הראשונה — כל זמן פגום אחר נדחה."""
+    early = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    coll, result = _restore(_record(_comment("א"), created_at="לא תאריך"))
+
+    assert result == {"restored": 0, "already": 0, "refused": ["invalid_thread"]}
+    assert coll.docs == []
+
+    # ``created_at`` חסר — נגזר מהתגובה הראשונה, כי ``create_thread`` כותב את שניהם מאותו שעון.
+    missing = _record({**_comment("ב"), "created_at": early})
+    del missing["created_at"]
+    coll, result = _restore(missing)
+
+    assert result == {"restored": 1, "already": 0, "refused": []}
+    assert coll.docs[0]["created_at"] == early
+
+
+def test_an_identity_repeated_inside_one_note_is_refused_not_counted_as_already():
+    """הייצוא כותב כל ``_id`` פעם אחת; זהות שחוזרת היא רשומה פגומה, ולא "כבר שוחזר" שנבלע בשקט."""
+    first = _record(_comment("א"), backup_id="1" * 24)
+    second = _record(_comment("ב"), backup_id="1" * 24)
+    coll, result = _restore(first, second)
+
+    assert result == {"restored": 1, "already": 0, "refused": ["duplicate_backup_id"]}
+    assert [doc["comments"][0]["body"] for doc in coll.docs] == ["א"]
+
+
 def test_an_existing_note_gets_only_the_threads_it_lacks():
     coll = _Coll([
         {"_id": "f" * 24, "user_id": USER, "note_id": NOTE_ID, "restored_from": "1" * 24, "comments": []},

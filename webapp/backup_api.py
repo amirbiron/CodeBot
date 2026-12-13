@@ -48,7 +48,13 @@ _RESTORE_TTL_SECONDS = 3600  # MongoDB TTL — ניקוי אוטומטי אחר�
 
 
 def _ensure_restore_indexes():
-    """יוצר TTL index + unique partial index על restore_jobs (idempotent)."""
+    """יוצר TTL index + unique partial index על restore_jobs (idempotent).
+
+    **שניהם התנהגות, לא ביצועים.** האינדקס הייחודי הוא מה שמתיר שחזור רץ אחד למשתמש (``_claim_restore``) — ובלעדיו
+    שני שחזורים מקבילים עוברים יחד את בדיקות "כבר קיים" של השירות וכותבים פעמיים. ה-TTL הוא מה שמשחרר תביעה של
+    שחזור שהתהליך שלו מת באמצע — ובלעדיו המשתמש לא יוכל לשחזר שוב לעולם. ``create_index`` על אינדקס זהה שכבר קיים
+    אינו זורק, ולכן חריגה כאן היא כשל אמיתי (התנגשות במפרט, או מסד שאינו זמין), ונרשמת כשגיאה.
+    """
     db = _get_db()
     try:
         db.db.restore_jobs.create_index(
@@ -56,7 +62,7 @@ def _ensure_restore_indexes():
             name="restore_jobs_ttl",
         )
     except Exception:
-        logger.debug("restore_jobs TTL index already exists or DB unavailable")
+        logger.error("restore_jobs: creating the TTL index failed; a stuck restore claim will not expire", exc_info=True)
 
     try:
         # Unique partial index — מונע שני restore-ים במקביל לאותו משתמש
@@ -67,7 +73,40 @@ def _ensure_restore_indexes():
             name="restore_jobs_one_running_per_user",
         )
     except Exception:
-        logger.debug("restore_jobs dedup index already exists or DB unavailable")
+        logger.error(
+            "restore_jobs: creating the one-running-restore-per-user index failed; "
+            "two restores of the same user can run at once",
+            exc_info=True,
+        )
+
+
+#: התשובה כששחזור אחר של אותו משתמש עדיין רץ — אותה בשני הראוטים.
+_RESTORE_RUNNING_ERROR = "שחזור כבר רץ — המתן לסיומו"
+
+
+def _claim_restore(user_id) -> str | None:
+    """תובע את השחזור של המשתמש: מחזיר מזהה של job חדש, או ``None`` כששחזור אחר שלו עדיין רץ.
+
+    **כל ראוט שקורא ל-``restore_user_data`` עובר כאן קודם**, הסינכרוני והאסינכרוני. האכיפה במסד: ``insert_one`` של
+    job ב-``status: running`` נדחה ב-``DuplicateKeyError`` כשכבר יש כזה למשתמש (``restore_jobs_one_running_per_user``).
+    התביעה משתחררת ב-``_finish_restore_job``, או ב-TTL כשהתהליך מת באמצע. עד דצמבר 2026 רק הראוט האסינכרוני תבע,
+    ושחזור דרך ``/api/backup/restore`` יכול היה לרוץ במקביל לשחזור אחר של אותו משתמש — ולכתוב פעמיים כל מה
+    שהשירות בודק לפני שהוא כותב.
+    """
+    restore_id = uuid.uuid4().hex[:12]
+    try:
+        _create_restore_job(restore_id, user_id)
+    except DuplicateKeyError:
+        return None
+    return restore_id
+
+
+def _finish_restore_job(restore_id: str, result) -> None:
+    """משחרר את התביעה: ``done`` כשהשירות החזיר סיכום שאינו ``ok: False``, ואחרת ``error``."""
+    if isinstance(result, dict) and result.get("ok") is not False:
+        _complete_restore_job(restore_id, "done", result, "השחזור הושלם")
+    else:
+        _complete_restore_job(restore_id, "error", result, "שגיאה בשחזור")
 
 
 def _create_restore_job(restore_id: str, user_id) -> None:
@@ -248,6 +287,12 @@ def restore_backup():
     # פרמטרים
     overwrite = request.form.get("overwrite", "false").lower() in ("true", "1", "yes")
 
+    # אותה תביעה של ``restore_backup_async`` — שחזור רץ אחד למשתמש, בשני הראוטים (``_claim_restore``).
+    restore_id = _claim_restore(user_id)
+    if restore_id is None:
+        return jsonify({"ok": False, "error": _RESTORE_RUNNING_ERROR}), 409
+
+    result = None
     try:
         service = _get_backup_service()
         result = service.restore_user_data(int(user_id), zip_bytes, overwrite=overwrite)
@@ -263,6 +308,9 @@ def restore_backup():
         )
         return jsonify({"ok": False, "error": "שגיאה בשחזור הגיבוי"}), 500
 
+    finally:
+        _finish_restore_job(restore_id, result)
+
 
 # --- Async restore ---
 
@@ -271,22 +319,17 @@ def _run_restore_in_background(restore_id: str, user_id: int, zip_bytes: bytes, 
     def _progress(pct: int, step: str):
         _update_restore_progress(restore_id, pct, step)
 
-    restore_ok = False
     result = None
     try:
         service = _get_backup_service()
         result = service.restore_user_data(
             int(user_id), zip_bytes, overwrite=overwrite, progress_cb=_progress,
         )
-        restore_ok = not (isinstance(result, dict) and result.get("ok") is False)
     except Exception as e:
         logger.error(f"שגיאה בשחזור אסינכרוני: {e}")
         result = {"ok": False, "error": str(e)}
 
-    if restore_ok:
-        _complete_restore_job(restore_id, "done", result, "השחזור הושלם")
-    else:
-        _complete_restore_job(restore_id, "error", result, "שגיאה בשחזור")
+    _finish_restore_job(restore_id, result)
 
 
 @backup_bp.route("/api/backup/restore-async", methods=["POST"])
@@ -329,12 +372,10 @@ def restore_backup_async():
 
     overwrite = request.form.get("overwrite", "false").lower() in ("true", "1", "yes")
 
-    # יצירת restore job ב-MongoDB — atomic claim דרך unique partial index
-    restore_id = uuid.uuid4().hex[:12]
-    try:
-        _create_restore_job(restore_id, user_id)
-    except DuplicateKeyError:
-        return jsonify({"ok": False, "error": "שחזור כבר רץ — המתן לסיומו"}), 409
+    # יצירת restore job ב-MongoDB — atomic claim דרך unique partial index (``_claim_restore``)
+    restore_id = _claim_restore(user_id)
+    if restore_id is None:
+        return jsonify({"ok": False, "error": _RESTORE_RUNNING_ERROR}), 409
 
     _restore_executor.submit(_run_restore_in_background, restore_id, int(user_id), zip_bytes, overwrite)
 

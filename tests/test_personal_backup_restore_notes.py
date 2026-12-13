@@ -516,6 +516,34 @@ def test_restoring_into_the_same_account_leaves_the_original_note_alone():
     assert len(db.sticky_notes.docs) == 1 and len(db._threads.docs) == 1
 
 
+def test_an_identity_repeated_in_the_backup_is_reported_and_its_threads_stay_off_the_first_note():
+    """הייצוא כותב כל ``_id`` פעם אחת. עד דצמבר 2026 הפתק השני עם אותה זהות נבלע בשקט, והשרשורים שלו נכתבו על
+    הפתק הראשון — כאילו שניהם אותו פתק."""
+    first = {"backup_id": "a" * 24, "board_name": "לוח עבודה", "content": "ראשון",
+             "threads": [_roundtrip({**_thread("של הראשון"), "backup_id": "1" * 24})]}
+    second = {"backup_id": "a" * 24, "board_name": "לוח עבודה", "content": "שני",
+              "threads": [_roundtrip({**_thread("של השני"), "backup_id": "2" * 24})]}
+    target = _db(OTHER)
+    count, errors, stats = _restore(_service(target), _roundtrip([first, second]))
+
+    assert (count, stats) == (1, {"note_threads": 1})
+    assert [doc["content"] for doc in target.sticky_notes.docs] == ["ראשון"]
+    assert [t["comments"][0]["body"] for t in target._threads.docs] == ["של הראשון"]
+    assert len(errors) == 1 and "שני" in errors[0] and "יותר מפעם אחת" in errors[0]
+
+
+def test_a_thread_repeated_inside_one_note_is_reported_by_name():
+    note = {"backup_id": "a" * 24, "board_name": "לוח עבודה", "content": "גוף", "threads": [
+        _roundtrip({**_thread("א"), "backup_id": "1" * 24}),
+        _roundtrip({**_thread("ב"), "backup_id": "1" * 24}),
+    ]}
+    target = _db(OTHER)
+    count, errors, stats = _restore(_service(target), _roundtrip([note]))
+
+    assert (count, stats) == (1, {"note_threads": 1})
+    assert len(errors) == 1 and "מופיע בגיבוי פעמיים" in errors[0]
+
+
 def test_an_old_backup_without_identities_is_still_deduplicated_by_body():
     target = _db(OTHER)
     note = {"board_name": "לוח עבודה", "content": "גוף"}
