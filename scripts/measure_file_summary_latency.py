@@ -64,7 +64,7 @@ def measure(path: Path, level: str, instructions: str) -> Dict[str, object]:
     full = f"{instructions}\n{LEVEL_INSTRUCTIONS[level]}".strip()
     started = time.monotonic()
     try:
-        result = svc.summarize(full, level, lambda: (text, path.name, "regular"), environ=os.environ)
+        result = svc.summarize(full, level, lambda: text, environ=os.environ)
         out: Dict[str, object] = {"ok": True, "summary_chars": len(result["summary"])}
     except svc.FileSummaryError as exc:
         out = {"ok": False, "code": exc.code, "detail": exc.detail}

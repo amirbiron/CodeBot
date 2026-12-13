@@ -1275,8 +1275,7 @@
         {# "סכם את המסמך" (``md-summary.js``): פותח את החלון של הסיכום. מוסתר עד ש-``md-summary.js`` מכניס את האייקון. #}
         <button class="md-icon-btn md-summary-btn" id="mdSummaryBtn" type="button" hidden
                 title="סכם את המסמך" aria-label="סכם את המסמך" aria-haspopup="dialog"
-                data-summary-url="{{ url_for('api_file_summary', file_id=file.id) }}"
-                data-note-title-max="{{ max_note_title }}"></button>
+                data-summary-url="{{ url_for('api_file_summary', file_id=file.id) }}"></button>
         {% endif %}
         <div class="md-divider"></div>
         <button class="md-icon-btn" id="mdSearchPrev" type="button" title="הקודם">▲</button>
@@ -1294,9 +1293,7 @@
     {% if file_summary_shown and not is_public %}
     {# החלון של "סכם את המסמך" (``md-summary.js``, העיצוב ב-``css/md-summary.css``). ``<dialog>`` שנפתח ב-``showModal()``,
        כדי שיופיע גם במסך מלא. הדוגמאות והרמות נבנות ב-JS, מהרשימות שם. #}
-    <dialog class="md-summary-dialog" id="mdSummaryDialog" aria-labelledby="mdSummaryTitle"
-            data-boards-url="{{ url_for('note_boards.list_user_boards') }}"
-            data-board-notes-url="{{ url_for('sticky_notes.create_board_note', board_id='__BOARD_ID__') }}">
+    <dialog class="md-summary-dialog" id="mdSummaryDialog" aria-labelledby="mdSummaryTitle">
       <div class="md-summary-panel">
         <div class="md-summary-header">
           <h2 class="md-summary-title" id="mdSummaryTitle">סכם את המסמך</h2>
@@ -2356,16 +2353,14 @@ try { if (typeof window !== 'undefined') { window.attachColorSwatches = attachCo
         console.warn('md_preview: md-summary.js did not load; the summary button stays hidden');
         return;
       }
-      const boardNotesUrl = summaryDialog.getAttribute('data-board-notes-url');
       window.MdSummary.create({
         win: window,
         md,
         button: summaryButton,
         dialog: summaryDialog,
         url: summaryButton.getAttribute('data-summary-url'),
-        boardsUrl: summaryDialog.getAttribute('data-boards-url'),
-        boardNotesUrl: (boardId) => boardNotesUrl.replace('__BOARD_ID__', encodeURIComponent(boardId)),
-        titleMax: parseInt(summaryButton.getAttribute('data-note-title-max'), 10),
+        // מנהל הפתקים של העמוד, ברגע השמירה: הוא נוצר רק אחרי ``md:rendered`` (בסוף העמוד), אחרי הבקר הזה.
+        notes: () => window._stickyNotes || null,
         // ההעתקה של העמוד (``copyPlainText``, למטה), בזמן הלחיצה — הפונקציה מוגדרת בבלוק סקריפט מאוחר יותר.
         copyText: (text) => copyPlainText(text),
         agentUi: window.AgentUi || null,

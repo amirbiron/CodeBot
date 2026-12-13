@@ -3,7 +3,7 @@
 הקורא הוא ``POST /api/file/<file_id>/summary`` ב-``webapp/app.py`` (``api_file_summary``, פרימיום ומעלה), כשלוחצים על
 "צור סיכום" בחלון שנפתח מהכפתור שבתיבת החיפוש של תצוגת ה-Markdown (``md_preview.html``,
 ``webapp/static/js/md-summary.js``). הבקשה נושאת את ההנחיות של המשתמש (טקסט חופשי, יכול להיות ריק) ואת רמת הפירוט
-(:data:`LEVELS`, חובה); התשובה היא הסיכום, ושם הקובץ והכתובת שהדפדפן כותב בפתק כשהסיכום נשמר כפתק.
+(:data:`LEVELS`, חובה); התשובה היא הסיכום. כשהסיכום נשמר כפתק, הדפדפן יוצר את הפתק על המסמך שמוצג.
 
 **הקובץ נקרא מהמסד**, ולא נשלח מהדפדפן — באותה דרך בדיוק כמו ב"שאל את המסמך": הקריאה המשותפת
 (``services/user_file_read.py``, עם אותם קודים, שמתורגמים ל-:class:`FileSummaryError`): קובץ רגיל, ``large_files``,
@@ -314,7 +314,7 @@ def _emit(outcome: str, code: Optional[str], model: Optional[str], level: Option
 def summarize(
     instructions: object,
     level: object,
-    read_file: Callable[[], Optional[Tuple[str, str, str]]],
+    read_text: Callable[[], Optional[str]],
     *,
     environ: Optional[Mapping[str, str]] = None,
     client_factory: Optional[Callable[[LlmEndpoint], Any]] = None,
@@ -323,9 +323,9 @@ def summarize(
 ) -> Dict[str, Any]:
     """סיכום של הקובץ, לפי ``instructions`` (יכול להיות ריק) ו-``level`` (:data:`LEVELS`, חובה).
 
-    ``read_file`` הוא של הראוט: ``(text, file_name, kind)`` — הטקסט באותו כלל של התצוגה (``_display_text`` ב-
-    ``webapp/app.py``), ו-``kind`` הוא ``"regular"`` או ``"large"`` — או ``None`` כשאין למשתמש קובץ כזה (``read_user_file``
-    ב-``services/user_file_read.py``, עם הקודים שלו). התשובה: ``{"summary": ..., "file_name": ..., "kind": ...}``.
+    ``read_text`` הוא של הראוט (``_model_file_reader`` ב-``webapp/app.py``, כמו ב"שאל"): הטקסט באותו כלל של התצוגה, או
+    ``None`` כשאין למשתמש קובץ כזה (``read_user_file`` ב-``services/user_file_read.py``, עם הקודים שלו). התשובה:
+    ``{"summary": ...}``.
     ``FileSummaryError`` לכל כשל צפוי, עם קוד יציב, וכל קריאה שמסתיימת באחד מהם שולחת את :data:`EVENT`. הקובץ נקרא רק
     אחרי שההנחיות, הרמה, ההגדרות והתהליך נבדקו, ולכן בקשה שתיכשל ממילא לא פונה למסד. מה שלא נמסר נלקח מהמודול בזמן
     הקריאה: ``os.environ``, ``_openai_client`` ו-``deadline_enforceable``.
@@ -351,7 +351,7 @@ def summarize(
         if not can_enforce_deadline():
             raise FileSummaryError("summary_needs_gevent", 503)
         try:
-            text, file_name, kind = user_file_read.read_user_file(read_file, label=LOG_LABEL)
+            text = user_file_read.read_user_file(read_text, label=LOG_LABEL)
         except user_file_read.FileReadError as exc:
             # החוזה המשותף של הקריאה, באותו קוד ובאותו סטטוס, במחלקה של הפיצ'ר הזה.
             raise FileSummaryError(exc.code, exc.http_status) from exc
@@ -365,4 +365,4 @@ def summarize(
         _emit(llm_call.OUTCOME_FAILED, exc.code, model, chosen_level, started, clock)
         raise
     _emit(OUTCOME_SUMMARIZED, None, model, chosen_level, started, clock)
-    return {"summary": summary, "file_name": file_name, "kind": kind}
+    return {"summary": summary}
