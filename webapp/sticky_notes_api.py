@@ -926,6 +926,22 @@ def _decode_content_b64(value: Any) -> str:
         raise ValueError("invalid utf-8") from exc
 
 
+def _apply_anchor_updates(source: Dict[str, Any], updates: Dict[str, Any]) -> None:
+    """``anchor_id`` / ``anchor_text`` מעדכון (PUT או פריט של batch) אל ``updates`` — דרך ``normalize_note_anchor``.
+
+    **ערך שאינו מחרוזת ואינו ``null`` נשמט, ואינו דורס את העוגן השמור** — אותה מדיניות של צבע פסול כאן: הלקוח
+    שולח עוגן שהוא חישב מהכותרת, ולכן ערך כזה הוא באג אצלנו, ומחיקה שקטה של העוגן הייתה מנתקת את הפתק מהשורה שלו.
+    ``null`` ומחרוזת ריקה מנקים את העוגן, כמו תמיד. ביצירה (``create_note``) אין מה לדרוס, ולכן שם ערך כזה הוא פשוט
+    "אין עוגן".
+    """
+    for field in ('anchor_id', 'anchor_text'):
+        if field not in source:
+            continue
+        value = source.get(field)
+        if value is None or isinstance(value, str):
+            updates[field] = normalize_note_anchor(value)
+
+
 def _mode_update(raw: Any, note: Dict[str, Any]) -> Tuple[Any, Optional[str]]:
     """מאמת ``mode`` שהתקבל בעדכון, ומחזיר את הערך לשמירה.
 
@@ -1981,10 +1997,7 @@ def update_note(note_id: str):
                 updates['line_end'] = int(data.get('line_end'))
             except Exception:
                 updates['line_end'] = None
-        if 'anchor_id' in data:
-            updates['anchor_id'] = normalize_note_anchor(data.get('anchor_id'))
-        if 'anchor_text' in data:
-            updates['anchor_text'] = normalize_note_anchor(data.get('anchor_text'))
+        _apply_anchor_updates(data, updates)
         # שם ריק **מוחק** את השדה ולא שומר ``""``. ראו normalize_note_title.
         unset_fields: Dict[str, Any] = {}
         if 'title' in data:
@@ -2241,10 +2254,7 @@ def batch_update_notes():
                         updates['line_end'] = int(fragment.get('line_end'))
                     except Exception:
                         updates['line_end'] = None
-                if 'anchor_id' in fragment:
-                    updates['anchor_id'] = normalize_note_anchor(fragment.get('anchor_id'))
-                if 'anchor_text' in fragment:
-                    updates['anchor_text'] = normalize_note_anchor(fragment.get('anchor_text'))
+                _apply_anchor_updates(fragment, updates)
                 if 'mode' in fragment:
                     mode_value, mode_error = _mode_update(fragment.get('mode'), note)
                     if mode_error:

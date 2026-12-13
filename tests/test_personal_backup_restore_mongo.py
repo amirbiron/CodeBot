@@ -167,11 +167,48 @@ def test_a_large_file_note_comes_back_on_the_large_file(db):
     assert "scope_id" not in restored
 
 
-def test_the_exported_note_id_is_not_in_the_backup(db):
+def test_the_exported_note_carries_its_id_as_an_identity_and_not_as_a_target(db):
     board = insert_board(db, USER, "לוח")
-    insert_note(db, USER, content="גוף", board_id=board)
+    note_id = insert_note(db, USER, content="גוף", board_id=board)
 
-    assert "_id" not in _export(db)[0]
+    [note] = _export(db)
+    assert "_id" not in note
+    assert note["backup_id"] == note_id
+
+
+def test_restoring_into_the_same_account_skips_the_original_and_fills_in_missing_threads(db):
+    """מול ObjectId אמיתי: הזהות של הפתק המקורי (``str(_id)``) נמצאת בשאילתה של ``_known_note_identities``, ולכן
+    הפתק אינו נכתב שוב; שרשור שנמחק אחרי הגיבוי חוזר אליו, והשרשור שעוד קיים — לא מוכפל."""
+    board = insert_board(db, USER, "לוח")
+    note = insert_note(db, USER, content="גוף", board_id=board)
+    coll = db[nt.NOTE_THREADS_COLLECTION]
+    kept = nt.create_thread(coll, user_id=USER, note_id=note, author=nt.user_author(), body="נשאר", now=NOW)
+    gone = nt.create_thread(coll, user_id=USER, note_id=note, author=nt.user_author(), body="נמחק", now=NOW)
+    exported = _export(db)
+    coll.delete_one({"_id": ObjectId(gone["thread_id"])})
+
+    count, errors, stats = _restore(db, exported, user_id=USER)
+
+    assert (count, errors, stats) == (0, [], {"note_threads": 1})
+    assert db.sticky_notes.count_documents({"user_id": USER}) == 1
+    bodies = sorted(row["comments"][0]["body"] for row in coll.find({"note_id": note}))
+    assert bodies == ["נמחק", "נשאר"]
+    assert coll.find_one({"_id": ObjectId(kept["thread_id"])})["comments"][0]["body"] == "נשאר"
+
+
+def test_a_repeat_restore_into_another_account_writes_nothing_twice(db):
+    board = insert_board(db, USER, "לוח")
+    note = insert_note(db, USER, content="גוף", board_id=board)
+    nt.create_thread(db[nt.NOTE_THREADS_COLLECTION], user_id=USER, note_id=note, author=nt.user_author(), body="א", now=NOW)
+    exported = _export(db)
+    insert_board(db, OTHER, "לוח")
+
+    first = _restore(db, exported)
+    second = _restore(db, exported)
+
+    assert (first[0], first[2], second[0], second[2]) == (1, {"note_threads": 1}, 0, {"note_threads": 0})
+    assert db.sticky_notes.count_documents({"user_id": OTHER}) == 1
+    assert db[nt.NOTE_THREADS_COLLECTION].count_documents({"user_id": OTHER}) == 1
 
 
 def test_an_old_regular_file_note_is_named_by_its_file_id(db):

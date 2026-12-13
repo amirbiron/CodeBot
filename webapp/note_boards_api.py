@@ -34,6 +34,7 @@ except Exception:  # pragma: no cover
 
 from note_boards import (
     DEFAULT_BOARD_NAME,
+    MAX_BOARDS_PER_USER,  # תקרת הלוחות — ההסבר ב-``note_boards``
     board_order,
     ensure_default_board,
     list_boards,
@@ -44,10 +45,6 @@ from sticky_notes_target import any_board_note_filter
 
 note_boards_bp = Blueprint("note_boards", __name__, url_prefix="/api/note-boards")
 
-#: תקרת לוחות למשתמש. האפיון אומר "ללא הגבלת מספר", והכוונה היא שהמשתמש לא
-#: ייתקל בתקרה בשימוש רגיל — לא שאין תקרה בכלל. בלי שום גבול, באג בלקוח
-#: שיוצר לוח בלולאה ימלא את האוסף בשקט.
-MAX_BOARDS_PER_USER = 500
 
 
 def get_db():

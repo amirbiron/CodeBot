@@ -51,6 +51,10 @@ KNOWN_INSERTERS = {
 
 TARGET_KEYS = set().union(*snt.TARGET_FIELDS.values())
 
+#: שדות שרק השחזור כותב, ולכן אינם אצל מסלולי היצירה — ``restored_from``, הזהות של הפתק שממנו שוחזר
+#: (``_backup_identity``). הם מחוץ להשוואה, ונבדקים בנפרד (``test_the_restored_note_carries_its_source_identity``).
+RESTORE_ONLY_KEYS = {"restored_from"}
+
 #: הפונקציות שמחזירות שדות ונפרסות לתוך מסמך הפתק (``**note_position_fields(...)``). המפתחות שלהן נקראים
 #: מהפונקציה עצמה, כדי ששינוי בהן יגיע גם לכאן.
 SPREAD_HELPERS = {
@@ -106,6 +110,7 @@ def _creator_keys(kind: str) -> set[str]:
 
 #: רשומת גיבוי שבה כל שדה אפשרי מלא — כדי ששדה מותנה (``title``) יופיע בפלט.
 FULL_BACKUP_NOTE = {
+    "backup_id": "a" * 24,
     "content": "גוף",
     "title": "שם",
     "color": "yellow",
@@ -128,7 +133,15 @@ def _restored_keys(kind: str) -> set[str]:
     doc = _restored_note_doc(
         dict(FULL_BACKUP_NOTE), kind=kind, target={}, user_id=7, now=datetime(2026, 12, 13, tzinfo=timezone.utc)
     )
-    return set(doc) - TARGET_KEYS
+    return set(doc) - TARGET_KEYS - RESTORE_ONLY_KEYS
+
+
+@pytest.mark.parametrize("kind", ["file", "board", "repo", "archive"])
+def test_the_restored_note_carries_its_source_identity(kind):
+    doc = _restored_note_doc(
+        dict(FULL_BACKUP_NOTE), kind=kind, target={}, user_id=7, now=datetime(2026, 12, 13, tzinfo=timezone.utc)
+    )
+    assert doc["restored_from"] == "a" * 24
 
 
 @pytest.mark.parametrize("kind", sorted(CREATORS))

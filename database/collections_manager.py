@@ -935,6 +935,8 @@ class CollectionsManager:
             pass
         added_count = 0
         updated_count = 0
+        # פריט שלא נכתב — לא בהכנסה ולא בעדכון. עד דצמבר 2026 הוא דולג בשקט, והקורא קיבל ``ok: True`` בלי לדעת.
+        failed_count = 0
         now = _now()
         for it in items:
             try:
@@ -1009,14 +1011,22 @@ class CollectionsManager:
                 except Exception:
                     # במידה והכנסה נכשלה (למשל כפילות נדירה) – נסה עדכון אחרון
                     try:
-                        self.items.update_one(query, {"$set": set_fields})
-                        updated_count += 1
+                        retry = self.items.update_one(query, {"$set": set_fields})
                     except Exception:
-                        # התעלם מפריט בעייתי כדי לא לחסום אחרים
+                        logger.warning("collections add_items: an item was neither inserted nor updated", exc_info=True)
+                        failed_count += 1
                         continue
+                    # עדכון שלא תפס אף פריט אינו עדכון — הפריט לא נכתב.
+                    if int(getattr(retry, "matched_count", 0) or 0) > 0:
+                        updated_count += 1
+                    else:
+                        failed_count += 1
             except ValueError:
                 raise
             except Exception:
+                # פריט בעייתי אינו חוסם את האחרים — אבל נספר ב-``failed``, ולא נעלם בשקט.
+                logger.warning("collections add_items: an item failed", exc_info=True)
+                failed_count += 1
                 continue
         # עדכון מונים באוסף — תחום למשתמש ולאוסף כדי למנוע פגיעה צולבת
         try:
@@ -1030,7 +1040,7 @@ class CollectionsManager:
         except Exception:
             pass
         emit_event("collections_items_add", user_id=int(user_id), collection_id=str(collection_id), count=int(added_count))
-        return {"ok": True, "added": int(added_count), "updated": int(updated_count)}
+        return {"ok": True, "added": int(added_count), "updated": int(updated_count), "failed": int(failed_count)}
 
     def move_item_folder(
         self, user_id: int, collection_id: str,

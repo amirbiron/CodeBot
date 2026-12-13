@@ -452,3 +452,32 @@ def test_update_item_tags_and_metadata(mgr: CollectionsManager):
     meta = mgr.get_tags_metadata()
     assert "allowed_tags" in meta and "metadata" in meta
     assert "🔥" in meta.get("allowed_tags", [])
+
+
+def test_add_items_counts_an_item_that_was_neither_inserted_nor_updated(mgr: CollectionsManager, monkeypatch):
+    """עד דצמבר 2026 פריט שההכנסה שלו נכשלה, והעדכון שאחריה לא תפס או נכשל, דולג בשקט — והקורא קיבל ``ok: True``
+    בלי לדעת. עכשיו הוא נספר ב-``failed``; ושחזור הגיבוי מדווח עליו."""
+    cid = mgr.create_collection(9, "Work")["collection"]["id"]
+
+    def _insert_fails(doc):
+        raise RuntimeError("duplicate")
+
+    monkeypatch.setattr(mgr.items, "insert_one", _insert_fails)
+    monkeypatch.setattr(mgr.items, "update_one", lambda flt, upd, **kw: FakeUpdateResult(matched=0))
+    no_match = mgr.add_items(9, cid, [{"source": "regular", "file_name": "a.py"}])
+
+    def _update_fails(flt, upd, **kw):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(mgr.items, "update_one", _update_fails)
+    update_raises = mgr.add_items(9, cid, [{"source": "regular", "file_name": "b.py"}])
+
+    assert (no_match["ok"], no_match["added"], no_match["updated"], no_match["failed"]) == (True, 0, 0, 1)
+    assert (update_raises["added"], update_raises["updated"], update_raises["failed"]) == (0, 0, 1)
+
+
+def test_add_items_reports_no_failures_when_everything_is_written(mgr: CollectionsManager):
+    cid = mgr.create_collection(10, "Work")["collection"]["id"]
+    result = mgr.add_items(10, cid, [{"source": "regular", "file_name": "a.py"}, {"source": "regular", "file_name": "b.py"}])
+
+    assert (result["added"], result["failed"]) == (2, 0)

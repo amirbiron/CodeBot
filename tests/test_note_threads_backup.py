@@ -38,7 +38,7 @@ def test_a_restored_thread_has_the_shape_of_a_written_one():
     agent = nt.agent_author(client="claude-code", working_on="הגיבוי")
     coll, result = _restore(_record(_comment("שאלה"), _comment("תשובה", author=agent)))
 
-    assert result == {"restored": 1, "refused": []}
+    assert result == {"restored": 1, "already": 0, "refused": []}
     [doc] = coll.docs
     assert (doc["user_id"], doc["note_id"], doc["status"]) == (USER, NOTE_ID, nt.STATUS_OPEN)
     assert doc["comment_count"] == 2
@@ -74,7 +74,7 @@ def test_a_resolved_thread_keeps_who_resolved_it():
 def test_a_resolved_thread_without_a_resolver_is_refused():
     coll, result = _restore(_record(_comment("א"), status=nt.STATUS_RESOLVED))
 
-    assert result == {"restored": 0, "refused": ["invalid_resolution"]}
+    assert result == {"restored": 0, "already": 0, "refused": ["invalid_resolution"]}
     assert coll.docs == []
 
 
@@ -101,7 +101,7 @@ def test_a_thread_whose_last_comment_is_the_placeholder_has_no_last_author():
 def test_one_bad_comment_refuses_the_whole_thread():
     coll, result = _restore(_record(_comment("טובה"), _comment("")), _record(_comment("שרשור אחר")))
 
-    assert result == {"restored": 1, "refused": ["invalid_comment"]}
+    assert result == {"restored": 1, "already": 0, "refused": ["invalid_comment"]}
     assert [doc["comments"][0]["body"] for doc in coll.docs] == ["שרשור אחר"]
 
 
@@ -119,7 +119,7 @@ def test_the_caps_refuse_rather_than_truncate():
     too_heavy = _record(*[_comment(per_comment) for _ in range(nt.MAX_THREAD_BODY_BYTES // nt.body_wire_bytes(per_comment) + 1)])
     coll, result = _restore(too_many, long_body, too_heavy)
 
-    assert result == {"restored": 0, "refused": ["too_many_comments", "invalid_comment", "thread_too_long"]}
+    assert result == {"restored": 0, "already": 0, "refused": ["too_many_comments", "invalid_comment", "thread_too_long"]}
     assert coll.docs == []
 
 
@@ -136,8 +136,77 @@ def test_duplicate_or_malformed_comment_ids_are_replaced():
 def test_records_that_are_not_threads_are_refused():
     _coll, result = _restore("x", {"status": "maybe", "comments": [_comment("א")]}, {"status": "open", "comments": []})
 
-    assert result == {"restored": 0, "refused": ["invalid_thread", "invalid_status", "invalid_comments"]}
+    assert result == {"restored": 0, "already": 0, "refused": ["invalid_thread", "invalid_status", "invalid_comments"]}
 
 
 # הלוך-חזור מול הכותבים האמיתיים (``create_thread`` ו-``add_comment`` צריכים מונגו אמיתי):
 # ``test_threads_written_by_the_real_writers_come_back_with_the_same_shape`` ב-``tests/test_personal_backup_restore_mongo.py``.
+
+
+# -- זמנים פגומים, זהות, סדר, ותגובה פגומה במסד -----------------------------------
+
+
+def test_a_malformed_edited_at_refuses_the_thread_instead_of_dropping_the_edit():
+    """עד דצמבר 2026 ``edited_at`` פגום נשמט בשקט, והתגובה חזרה כאילו לא נערכה."""
+    _coll, result = _restore(_record(_comment("א", edited_at="לא תאריך")))
+
+    assert result == {"restored": 0, "already": 0, "refused": ["invalid_comment"]}
+
+
+def test_a_time_that_overflows_utc_is_refused_instead_of_raising():
+    """``0001-01-01T00:00+05:00`` נקרא, וההמרה ל-UTC יוצאת מטווח השנים (``OverflowError``). השרשור נדחה כמו כל
+    זמן פגום, ושאר השרשורים של הפתק ממשיכים."""
+    bad = _record({"id": str(ObjectId()), "author": nt.user_author(), "body": "א",
+                   "created_at": "0001-01-01T00:00:00+05:00"})
+    coll, result = _restore(bad, _record(_comment("תקין")))
+
+    assert result == {"restored": 1, "already": 0, "refused": ["invalid_comment"]}
+    assert coll.docs[0]["comments"][0]["body"] == "תקין"
+
+
+def test_an_existing_note_gets_only_the_threads_it_lacks():
+    coll = _Coll([
+        {"_id": "f" * 24, "user_id": USER, "note_id": NOTE_ID, "restored_from": "1" * 24, "comments": []},
+        {"_id": "2" * 24, "user_id": USER, "note_id": NOTE_ID, "comments": []},  # המקורי — שחזור לאותו חשבון
+    ])
+    records = [_record(_comment(body), backup_id=bid) for body, bid in (("א", "1" * 24), ("ב", "2" * 24), ("ג", "3" * 24))]
+    result = nt.restore_threads(coll, user_id=USER, note_id=NOTE_ID, threads=records, existing_note=True)
+
+    assert result == {"restored": 1, "already": 2, "refused": []}
+    assert coll.docs[-1]["restored_from"] == "3" * 24
+    assert coll.docs[-1]["comments"][0]["body"] == "ג"
+
+
+def test_an_existing_note_does_not_take_a_thread_it_cannot_identify():
+    coll = _Coll()
+    result = nt.restore_threads(coll, user_id=USER, note_id=NOTE_ID, threads=[_record(_comment("א"))], existing_note=True)
+
+    assert result == {"restored": 0, "already": 0, "refused": ["unidentified"]}
+    assert coll.docs == []
+
+
+class _NoSortColl(_Coll):
+    """``find`` שמחזיר רשימה רגילה, בלי ``sort`` — מיון במסד היה נופל כאן."""
+
+    def find(self, query, projection=None):
+        return list(super().find(query, projection))
+
+
+def test_threads_for_backup_orders_by_creation_without_sorting_in_the_database():
+    early, late = datetime(2026, 1, 1, tzinfo=timezone.utc), datetime(2026, 2, 1, tzinfo=timezone.utc)
+    coll = _NoSortColl([
+        {"_id": "3" * 24, "user_id": USER, "note_id": NOTE_ID, "status": "open", "created_at": late, "comments": []},
+        {"_id": "2" * 24, "user_id": USER, "note_id": NOTE_ID, "status": "open", "created_at": early, "comments": []},
+        {"_id": "1" * 24, "user_id": USER, "note_id": NOTE_ID, "status": "open", "created_at": early, "comments": []},
+    ])
+    exported = nt.threads_for_backup(coll, user_id=USER, note_ids=[NOTE_ID])
+
+    assert [record["backup_id"] for record in exported[NOTE_ID]] == ["1" * 24, "2" * 24, "3" * 24]
+
+
+def test_a_stored_comment_that_is_not_a_mapping_fails_the_export():
+    """השמטה הייתה מייצרת גיבוי שחסרה בו תגובה, ומדווח כהצלחה."""
+    import pytest
+
+    with pytest.raises(TypeError):
+        nt.thread_backup_record({"_id": "1" * 24, "status": "open", "comments": [_comment("א"), "not a comment"]})

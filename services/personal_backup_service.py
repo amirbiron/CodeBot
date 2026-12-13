@@ -11,7 +11,8 @@ from io import BytesIO
 from typing import Any, Callable, Dict, List, Optional, Set
 
 from drive_owner import WEBAPP as DRIVE_OWNER_WEBAPP
-from file_dates import as_utc
+from file_dates import parse_backup_time
+from note_boards import MAX_BOARDS_PER_USER
 
 logger = logging.getLogger(__name__)
 
@@ -56,8 +57,8 @@ MAX_SINGLE_FILE_SIZE = 50 * 1024 * 1024
 # מגבלות ייצוא כדי להימנע מ-OOM
 BOOKMARKS_EXPORT_LIMIT = 5000
 STICKY_NOTES_EXPORT_LIMIT = 5000
-#: תואם ל-``MAX_BOARDS_PER_USER`` ב-``webapp/note_boards_api``.
-BOARDS_EXPORT_LIMIT = 500
+#: כל הלוחות שמשתמש יכול להחזיק — ``note_boards.MAX_BOARDS_PER_USER``, ולא עותק מוקלד שלו.
+BOARDS_EXPORT_LIMIT = MAX_BOARDS_PER_USER
 
 # שדות מותריים לשחזור ב-user_preferences (allowlist)
 USER_PREFERENCES_ALLOWLIST = {
@@ -70,6 +71,34 @@ USER_PREFERENCES_ALLOWLIST = {
         "show_missing_tags",
     }
 }
+
+
+class BackupNotRestorable(ValueError):
+    """הגיבוי שנבנה גדול מכפי ש-``restore_user_data`` מקבל — ולכן הוא אינו גיבוי.
+
+    הייצוא בודק את אותן שלוש תקרות שהשחזור בודק (``MAX_RESTORE_ZIP_SIZE``, ``MAX_UNCOMPRESSED_SIZE``,
+    ``MAX_SINGLE_FILE_SIZE``), באותו כיוון, ונכשל בקול: גיבוי שמדווח כהצלחה ונדחה כולו בשחזור הוא הכשל הגרוע מכולם —
+    המשתמש סומך עליו. הקוראים (``backup_api``, ``backup_scheduler``) מדווחים חריגה מהייצוא ככשל. ההודעה נושאת גדלים
+    ושם של קובץ מטא-דאטה בלבד — לא שם של קובץ של המשתמש, שמגיע ללוג.
+    """
+
+
+def _check_restorable_members(zf: zipfile.ZipFile) -> None:
+    """כל קובץ בארכיון עד ``MAX_SINGLE_FILE_SIZE`` והסך עד ``MAX_UNCOMPRESSED_SIZE`` — בדיוק מה ש-``restore_user_data``
+    בודק לפי ה-header, באותו אי-שוויון. הקובץ שבסיכון בפועל הוא ``metadata/sticky_notes.json`` עם שרשורי התגובות:
+    קובץ של המשתמש יושב במסמך אחד במסד, כלומר עד 16MB."""
+    total = 0
+    for info in zf.infolist():
+        if info.file_size > MAX_SINGLE_FILE_SIZE:
+            name = info.filename if info.filename.startswith("metadata/") else "a user file"
+            raise BackupNotRestorable(
+                f"{name} is {info.file_size} bytes; restore accepts at most {MAX_SINGLE_FILE_SIZE} per member"
+            )
+        total += info.file_size
+    if total > MAX_UNCOMPRESSED_SIZE:
+        raise BackupNotRestorable(
+            f"backup is {total} bytes uncompressed; restore accepts at most {MAX_UNCOMPRESSED_SIZE}"
+        )
 
 
 class PersonalBackupService:
@@ -143,7 +172,12 @@ class PersonalBackupService:
                 "boards_count": len(boards_data),
             }
             zf.writestr("backup_info.json", _to_json(backup_info))
+            _check_restorable_members(zf)
 
+        if buffer.getbuffer().nbytes > MAX_RESTORE_ZIP_SIZE:
+            raise BackupNotRestorable(
+                f"backup ZIP is {buffer.getbuffer().nbytes} bytes; restore accepts at most {MAX_RESTORE_ZIP_SIZE}"
+            )
         buffer.seek(0)
         emit_event(
             "personal_backup_export",
@@ -465,8 +499,8 @@ class PersonalBackupService:
             return []
 
         # שני הצעדים האלה מחוץ ל-``except`` הגורף שלמעלה, במכוון: הוא מחליף כל כשל ברשימה ריקה — כלומר גיבוי
-        # בלי אף פתק שמדווח כהצלחה. כשל מסד בהם נתפס בתוכם (``PyMongoError``) והפתקים יוצאים בלעדיהם; כל
-        # חריגה אחרת היא באג, ומכשילה את הגיבוי כולו בקול — כמו ``_export_regular_files``.
+        # בלי אף פתק שמדווח כהצלחה. כאן כל כשל, גם של המסד, מכשיל את הגיבוי כולו בקול — כמו
+        # ``_export_regular_files``: גיבוי חלקי שמדווח כהצלחה גרוע מגיבוי שנכשל.
         self._attach_note_files(raw_db, int(user_id), notes)
         self._attach_note_threads(raw_db, int(user_id), notes)
         return notes
@@ -499,23 +533,28 @@ class PersonalBackupService:
 
     @staticmethod
     def _attach_note_threads(raw_db, user_id: int, notes: List[Dict[str, Any]]) -> None:
-        """שרשורי התגובות של כל פתק, לתוך הרשומה שלו (``threads``) — שאילתה אחת לכל הפתקים, ואז ה-``_id``
-        של הפתק יורד מהרשומה: הוא חסר ערך בחשבון אחר, והשחזור משייך את השרשורים לפי מקומם בתוך הפתק.
+        """שרשורי התגובות של כל פתק, לתוך הרשומה שלו (``threads``) — שאילתה אחת לכל הפתקים — וה-``_id`` של
+        הפתק, לתוך ``backup_id``.
+
+        **``backup_id`` הוא הזהות של הפתק, ולא יעד.** השחזור משייך פתק לפי היעד שלו (שם הקובץ, שם הלוח), ולפי
+        הזהות הוא יודע אם הפתק כבר בחשבון: אותו פתק שעוד קיים (שחזור לאותו חשבון), או פתק שכבר שוחזר ממנו
+        (``restored_from``). כך שני פתקים שונים עם אותו גוף על אותו יעד חוזרים שניהם, ושחזור חוזר אינו מכפיל.
 
         ``note_id`` של שרשור הוא תמיד ה-``_id`` הקנוני של הפתק (``note_threads.is_canonical_note_id``), ולכן
         פתק שה-``_id`` שלו בצורה אחרת לא יכול היה לקבל שרשור, ואינו נשאל.
+
+        **כשל בקריאת השרשורים מכשיל את הגיבוי** (עולה לקורא, כמו ``_export_regular_files``): גיבוי בלי השרשורים
+        שמדווח כהצלחה היה גיבוי חלקי, והגיבוי המתוזמן היה מנקה בגללו גיבויים ישנים ושלמים.
         """
         import note_threads as nt
 
         note_ids = [str(note.get("_id")) for note in notes if nt.is_canonical_note_id(str(note.get("_id")))]
-        try:
-            threads = nt.threads_for_backup(raw_db[nt.NOTE_THREADS_COLLECTION], user_id=user_id, note_ids=note_ids)
-        except PyMongoError:
-            # הפתקים יוצאים בלי השרשורים, והכשל בלוג — עדיף על גיבוי שנכשל כולו בגלל שרשורים.
-            logger.warning("personal backup: exporting the note threads failed; the notes are exported without them", exc_info=True)
-            threads = {}
+        threads = nt.threads_for_backup(raw_db[nt.NOTE_THREADS_COLLECTION], user_id=user_id, note_ids=note_ids)
         for note in notes:
-            thread_records = threads.get(str(note.pop("_id", None)))
+            note_id = note.pop("_id", None)
+            if note_id is not None:
+                note["backup_id"] = str(note_id)
+            thread_records = threads.get(str(note_id))
             if thread_records:
                 note["threads"] = thread_records
 
@@ -1104,21 +1143,34 @@ class PersonalBackupService:
 
         # שחזור פריטים
         items_by_collection: Dict[str, List[Dict]] = {}
+        malformed_items = 0
+        orphan_items = 0
+        backup_cids = {coll.get("id") for coll in data.get("collections", []) if isinstance(coll, dict)}
         for item in data.get("items", []):
             if not isinstance(item, dict):
+                malformed_items += 1
                 continue
             old_cid = item.get("_collection_id") or item.get("collection_id", "")
             new_cid = old_to_new_id.get(old_cid)
             if not new_cid:
+                # פריט של אוסף שהיצירה שלו נכשלה כבר מכוסה בשורה של האוסף; פריט שהאוסף שלו בכלל לא בגיבוי — לא.
+                if old_cid not in backup_cids:
+                    orphan_items += 1
                 continue
             items_by_collection.setdefault(new_cid, []).append(item)
+        if malformed_items:
+            errors.append(f"דילגתי על {malformed_items} רשומות פריט פגומות באוספים")
+        if orphan_items:
+            errors.append(f"דילגתי על {orphan_items} פריטים שהאוסף שלהם אינו בגיבוי")
 
         for new_cid, items in items_by_collection.items():
             coll_name = names_by_id.get(new_cid, "")
             try:
-                add_items, to_root, without_tags = _restored_collection_items(
+                add_items, to_root, without_tags, malformed = _restored_collection_items(
                     mgr, items, folders=folders_by_id.get(new_cid, set()), is_workspace=new_cid in workspace_ids,
                 )
+                if malformed:
+                    errors.append(f"דילגתי על {malformed} פריטים באוסף '{coll_name}': אין להם שם קובץ")
                 if to_root:
                     errors.append(
                         f"{to_root} פריטים באוסף '{coll_name}' חזרו לשורש האוסף: התיקייה שלהם אינה קיימת בו"
@@ -1133,6 +1185,9 @@ class PersonalBackupService:
                         )
                         continue
                     items_count += int(result.get("added", 0) or 0)
+                    failed = int(result.get("failed", 0) or 0)
+                    if failed:
+                        errors.append(f"{failed} פריטים באוסף '{coll_name}' לא נכתבו")
             except Exception as e:
                 try:
                     logger.exception("שגיאה בהוספת פריטים לאוסף בשחזור", exc_info=True)
@@ -1164,6 +1219,7 @@ class PersonalBackupService:
         for folder in sorted((f for f in raw_folders if isinstance(f, dict)), key=_order):
             name = folder.get("name")
             if not isinstance(name, str) or not name.strip():
+                errors.append(f"דילגתי על תיקייה בלי שם באוסף '{coll_name}'")
                 continue
             icon = folder.get("icon")
             result = mgr.create_folder(user_id, collection_id, name, icon if isinstance(icon, str) else None)
@@ -1316,7 +1372,6 @@ class PersonalBackupService:
             # אחרי שקבצים, אוספים וסימניות כבר נכתבו — בעוד שכל שלב אחר
             # מתנוון ל-``errors`` וממשיך.
             from note_boards import board_order, ensure_default_board, normalize_board_name
-            from webapp.note_boards_api import MAX_BOARDS_PER_USER
 
             raw_db = getattr(self.db, "db", None)
             if raw_db is None:
@@ -1454,6 +1509,21 @@ class PersonalBackupService:
                 f"דילגתי על הפתק '{self._note_label(note)}': כבר יש {cap:,} פתקים {where}, וזו התקרה"
             ) from exc
 
+    @staticmethod
+    def _content_duplicate(raw_db, target_query: Dict[str, Any], doc: Dict[str, Any]) -> bool:
+        """האם על אותו יעד כבר יש פתק עם אותו גוף — הכפילות של גיבוי **שאין בו זהות** לפתקים.
+
+        פתק מגיבוי חדש נושא ``restored_from`` (``_backup_identity``), והבדיקה שלו לפי הזהות כבר רצה בלולאה
+        (``_restore_sticky_notes``). כאן נשארת הכפילות מול פתקים **בלי** זהות — פתקים שנוצרו בחשבון, או ששוחזרו
+        מגיבוי ישן — ולכן ``restored_from: None`` נכנס לשאילתה: בלעדיו שני פתקים שונים עם אותו גוף על אותו יעד,
+        מאותו גיבוי, היו נראים כפולים, והשני — עם השם והשרשורים שלו — היה מדולג בשקט. שוויון ל-``None`` תופס גם
+        שדה חסר. פתק מגיבוי ישן (בלי זהות) נבדק מול כל הפתקים, כמו תמיד.
+        """
+        query = {**target_query, "content": doc["content"]}
+        if doc.get("restored_from"):
+            query["restored_from"] = None
+        return raw_db.sticky_notes.find_one(query, {"_id": 1}) is not None
+
     def _insert_restored_note(
         self, raw_db, doc: Dict[str, Any], errors: List[str], *, title_taken: bool, where: str
     ) -> Any:
@@ -1537,9 +1607,7 @@ class PersonalBackupService:
         doc = _restored_note_doc(
             note, kind="board", target=build_note_target(board_id=target_board_id), user_id=uid, now=now
         )
-        if raw_db.sticky_notes.find_one(
-            {"user_id": uid, "board_id": str(target_board_id), "content": doc["content"]}, {"_id": 1}
-        ):
+        if self._content_duplicate(raw_db, {"user_id": uid, "board_id": str(target_board_id)}, doc):
             return None
 
         self._quota_check(
@@ -1650,7 +1718,7 @@ class PersonalBackupService:
         now = datetime.now(timezone.utc)
         target = build_note_target(archived_at=_str_to_dt(note.get("archived_at")) or now)
         doc = _restored_note_doc(note, kind="archive", target=target, user_id=uid, now=now)
-        if raw_db.sticky_notes.find_one({**archived_notes_filter(uid), "content": doc["content"]}, {"_id": 1}):
+        if self._content_duplicate(raw_db, archived_notes_filter(uid), doc):
             return None
         self._quota_check(
             self._count_notes(raw_db, archived_notes_filter(uid)), MAX_ARCHIVED_NOTES_PER_USER, note, "בארכיון"
@@ -1699,7 +1767,7 @@ class PersonalBackupService:
         now = datetime.now(timezone.utc)
         doc = _restored_note_doc(note, kind="repo", target=target, user_id=uid, now=now)
         scope = repo_notes_filter(uid, repo_name, repo_path)
-        if raw_db.sticky_notes.find_one({**scope, "content": doc["content"]}, {"_id": 1}):
+        if self._content_duplicate(raw_db, scope, doc):
             return None
         # התקרה לקובץ נאכפת גם על אדמין (``MAX_NOTES_PER_REPO_FILE``), ו-``_quota_check`` ממילא אינו פוטר אף אחד.
         self._quota_check(self._count_notes(raw_db, scope), MAX_NOTES_PER_REPO_FILE, note, where)
@@ -1767,7 +1835,7 @@ class PersonalBackupService:
         now = datetime.now(timezone.utc)
         doc = _restored_note_doc(note, kind="file", target=target, user_id=uid, now=now)
         # בדיקת כפילות — דלג אם כבר קיימת פתקית עם אותו תוכן על אותו קובץ
-        if raw_db.sticky_notes.find_one({**dup_query, "content": doc["content"]}, {"_id": 1}):
+        if self._content_duplicate(raw_db, dup_query, doc):
             return None
         # תקרת המשתמש חלה על כל הפתקים, כמו ב-``create_note``; עד דצמבר 2026 השחזור לא בדק אותה לפתקי קבצים.
         self._quota_check(self._count_notes(raw_db, active_notes_filter(uid)), MAX_NOTES_PER_USER, note, "בחשבון")
@@ -1781,14 +1849,18 @@ class PersonalBackupService:
         "write_failed": "הכתיבה נכשלה",
     }
 
-    def _restore_note_threads(self, raw_db, user_id: int, note: Dict, note_id: Any, errors: List[str]) -> int:
-        """כותב לפתק ששוחזר את שרשורי התגובות שלו מהגיבוי (``threads``). מחזיר כמה שרשורים נכתבו.
+    def _restore_note_threads(
+        self, raw_db, user_id: int, note: Dict, note_id: Any, errors: List[str], *, existing_note: bool = False
+    ) -> int:
+        """כותב לפתק את שרשורי התגובות שלו מהגיבוי (``threads``). מחזיר כמה שרשורים נכתבו.
 
         הכתיבה עצמה ב-``note_threads.restore_threads`` — הכותב היחיד של האוסף
         (``tests/test_note_threads_single_writer.py``) — שבונה כל שרשור מחדש ובודק אותו. שרשור שנדחה נכנס
         לסיכום עם הסיבה, ולא נחתך.
 
-        פתק שדולג כי הוא כבר קיים אינו מגיע לכאן: השרשורים שלו כבר עליו, וכתיבה נוספת הייתה מכפילה אותם.
+        ``existing_note=True`` — הפתק כבר היה בחשבון, לפי הזהות שלו: ``restore_threads`` כותב רק שרשורים שאינם
+        עליו עדיין (לפי הזהות של כל שרשור), וכך שחזור שנקטע באמצע, או שחזור חוזר, משלים את מה שחסר בלי להכפיל.
+        פתק שדולג בכפילות של גוף (גיבוי ישן, בלי זהות) אינו מגיע לכאן: אי אפשר לדעת אילו שרשורים כבר עליו.
         """
         threads = note.get("threads")
         if threads is None:
@@ -1803,7 +1875,8 @@ class PersonalBackupService:
             errors.append(f"שרשורי התגובות של הפתק '{label}' לא שוחזרו")
             return 0
         result = nt.restore_threads(
-            raw_db[nt.NOTE_THREADS_COLLECTION], user_id=int(user_id), note_id=canonical_id, threads=threads
+            raw_db[nt.NOTE_THREADS_COLLECTION], user_id=int(user_id), note_id=canonical_id, threads=threads,
+            existing_note=existing_note,
         )
         refused = list(result.get("refused") or [])
         if refused:
@@ -1812,6 +1885,20 @@ class PersonalBackupService:
                 f"{len(refused)} שרשורי תגובות של הפתק '{label}' לא שוחזרו ({', '.join(reasons)})"
             )
         return int(result.get("restored") or 0)
+
+    @staticmethod
+    def _known_note_identities(raw_db, user_id: int) -> Dict[str, Any]:
+        """הזהויות של הפתקים שכבר בחשבון ← ה-``_id`` שלהם — שאילתה אחת, עם היטלה של שני שדות.
+
+        לכל פתק שני מפתחות: ה-``_id`` שלו כמחרוזת (שחזור לאותו חשבון, כשהפתק המקורי עוד קיים) ו-``restored_from``
+        (פתק שכבר שוחזר). שאילתה לכל פתק בגיבוי הייתה עבודה שגדלה במכפלה של מספר הפתקים בגיבוי ובחשבון (R8).
+        """
+        known: Dict[str, Any] = {}
+        for doc in raw_db.sticky_notes.find({"user_id": int(user_id)}, {"restored_from": 1}):
+            known[str(doc.get("_id"))] = doc.get("_id")
+            if isinstance(doc.get("restored_from"), str):
+                known[doc["restored_from"]] = doc.get("_id")
+        return known
 
     def _restore_sticky_notes(
         self, user_id: int, notes: List[Any], errors: List[str], *, stats: Optional[Dict[str, int]] = None
@@ -1824,6 +1911,11 @@ class PersonalBackupService:
 
         **רשימת הריפואים הממוררים נקראת פעם אחת**, בפתק הריפו הראשון, ולא לכל פתק. קריאה שנכשלה (``None``)
         אינה "אין ריפואים" — כל פתקי הריפו מדולגים, עם שורה אחת בסיכום (כשל בדיקה נסגר).
+
+        **פתק שכבר בחשבון מזוהה לפי הזהות שלו** (``backup_id`` ← ``restored_from``, ``_backup_identity``), בשאילתה
+        אחת לפני הלולאה (``_known_note_identities``): הפתק המקורי שעוד קיים, או פתק שכבר שוחזר ממנו. פתק כזה אינו
+        נכתב שוב, אבל השרשורים שחסרים עליו כן — שחזור שנקטע, או ששרשור בו נכשל, נשלם בהרצה החוזרת. פתק מגיבוי ישן,
+        בלי זהות, נבדק בכפילות של גוף על אותו יעד (``_content_duplicate``), כמו תמיד.
         """
         from sticky_notes_target import mirrored_repo_names
 
@@ -1846,13 +1938,29 @@ class PersonalBackupService:
                 if isinstance(note, dict) and _note_kind(note) == "file"
                 and not (isinstance(note.get("file_name"), str) and note.get("file_name"))
             ]
-            legacy_files = _resolve_note_files(raw_db, uid, legacy_ids) if legacy_ids else {}
+            legacy_files: Dict[str, tuple] = {}
+            if legacy_ids:
+                try:
+                    legacy_files = _resolve_note_files(raw_db, uid, legacy_ids)
+                except PyMongoError:
+                    # כל אחד מהפתקים האלה ייכנס לסיכום בשורה משלו ("לא מצאתי את הקובץ לפי המזהה"); השורה הזו אומרת למה.
+                    logger.warning("restore: resolving the files of notes from an old backup failed", exc_info=True)
+                    errors.append("לא הצלחתי לחפש לפי המזהה את הקבצים של פתקים מגיבוי ישן")
+            known = self._known_note_identities(raw_db, uid) if any(
+                isinstance(note, dict) and _backup_identity(note) for note in notes
+            ) else {}
             mirrored: Optional[Set[str]] = None
             mirrored_read = False
             for note in notes:
                 try:
                     if not isinstance(note, dict):
                         errors.append("דילגתי על רשומת פתק פגומה בגיבוי")
+                        continue
+                    identity = _backup_identity(note)
+                    if identity and identity in known:
+                        threads_restored += self._restore_note_threads(
+                            raw_db, uid, note, known[identity], errors, existing_note=True
+                        )
                         continue
                     kind = _note_kind(note)
                     if kind == "archive":
@@ -1887,8 +1995,10 @@ class PersonalBackupService:
                     errors.append(f"שגיאה בשחזור הפתק '{label}'" if label else "שגיאה בשחזור פתקית")
                     continue
                 if inserted_id is None:
-                    continue  # אותו פתק כבר קיים — שחזור חוזר אינו מכפיל
+                    continue  # אותו פתק כבר קיים (גיבוי ישן, לפי הגוף) — שחזור חוזר אינו מכפיל
                 count += 1
+                if identity:
+                    known[identity] = inserted_id
                 try:
                     threads_restored += self._restore_note_threads(raw_db, uid, note, inserted_id, errors)
                 except Exception:
@@ -2037,19 +2147,11 @@ def _str_to_dt(value) -> Optional[datetime]:
     ``None`` שקול בדיוק להתנהגות שלפני התיקון, כך שגיבוי ישן או פגום
     מתנהג כמו קודם במקום להפיל את השחזור.
 
-    התוצאה תמיד timezone-aware ב-UTC, דרך ``file_dates.as_utc`` — הכלל
-    הקנוני היחיד לנרמול תאריכי קובץ בריפו. העתק מקומי שלו היה נדרש
-    לתחזוקה במקביל, וזה בדיוק הדפוס שתועד ב-issue #3307.
+    הפענוח עצמו ב-``file_dates.parse_backup_time`` — המקום היחיד שמפרש זמן מגיבוי, גם בשביל שחזור השרשורים
+    (``note_threads``). עד דצמבר 2026 היו כאן ושם שני עותקים, ושניהם זרקו ``OverflowError`` על זמן שההמרה
+    ל-UTC מוציאה מטווח השנים. העתק מקומי של כלל הוא בדיוק הדפוס שתועד ב-issue #3307.
     """
-    if isinstance(value, datetime):
-        return as_utc(value)
-    if not isinstance(value, str) or not value.strip():
-        return None
-    try:
-        parsed = datetime.fromisoformat(value.strip())
-    except ValueError:
-        return None
-    return as_utc(parsed)
+    return parse_backup_time(value)
 
 
 def _folder_names(raw: Any) -> Set[str]:
@@ -2066,19 +2168,22 @@ def _folder_names(raw: Any) -> Set[str]:
 def _restored_collection_items(
     mgr: Any, items: List[Dict[str, Any]], *, folders: Set[str], is_workspace: bool
 ) -> tuple:
-    """הפריטים של אוסף אחד מהגיבוי, בצורה ש-``add_items`` מקבל — ``(פריטים, כמה_לשורש, כמה_בלי_תגיות)``.
+    """הפריטים של אוסף אחד מהגיבוי, בצורה ש-``add_items`` מקבל — ``(פריטים, כמה_לשורש, כמה_בלי_תגיות, כמה_פגומים)``.
 
     כל ערך הוא קלט חיצוני, ונבדק לפני שהוא עובר: **תיקייה** רק אם היא קיימת באוסף (``folders``), אחרת
     הפריט חוזר לשורש; **תגיות** דרך הבדיקה של ``add_items`` עצמו (``_validate_tags``) — פסולות ← הפריט חוזר
     בלי תגיות, במקום ש-``add_items`` יזרוק על כל הפריטים של האוסף יחד, כמו שקרה עד היום; **נעיצה** רק
-    ``True`` מפורש; **סדר** רק מספר שלם; **מצב עבודה** רק בשולחן העבודה, שם בלבד יש לו משמעות.
+    ``True`` מפורש; **סדר** רק מספר שלם או ``None``; **מצב עבודה** רק בשולחן העבודה, שם בלבד יש לו משמעות.
+    פריט בלי שם קובץ אינו נכתב, ונספר ב"פגומים" — הקורא מדווח עליו.
     """
     out: List[Dict[str, Any]] = []
     to_root = 0
     without_tags = 0
+    malformed = 0
     for item in items:
         file_name = item.get("file_name")
         if not isinstance(file_name, str) or not file_name.strip():
+            malformed += 1
             continue
         entry: Dict[str, Any] = {
             "source": item.get("source", "regular"),
@@ -2101,14 +2206,16 @@ def _restored_collection_items(
                 without_tags += 1
         if "pinned" in item:
             entry["pinned"] = item.get("pinned") is True
+        # ``None`` מגיבוי הוא "אין סדר מותאם", ונכנס כמו שהוא — כך פריט שכבר קיים ביעד מקבל את מה שהיה בגיבוי.
+        # מפתח שחסר (גיבוי ישן) אינו נוגע בסדר שביעד.
         order = item.get("custom_order")
-        if isinstance(order, int) and not isinstance(order, bool):
+        if "custom_order" in item and (order is None or (isinstance(order, int) and not isinstance(order, bool))):
             entry["custom_order"] = order
         if is_workspace and "workspace_state" in item:
             # ``add_items`` מנרמל את הערך (``_normalize_workspace_state``) — ערך פסול הופך לברירת המחדל.
             entry["workspace_state"] = item.get("workspace_state")
         out.append(entry)
-    return out, to_root, without_tags
+    return out, to_root, without_tags, malformed
 
 
 class _NoteRestoreSkipped(Exception):
@@ -2149,6 +2256,23 @@ def _note_kind(note: Dict[str, Any]) -> str:
     return ""
 
 
+#: אורך מרבי של ``backup_id`` שנקרא מגיבוי. ``str(ObjectId)`` הוא 24 תווים; התקרה רק חוסמת ערך ערוך.
+_BACKUP_ID_MAX_CHARS = 64
+
+
+def _backup_identity(note: Dict[str, Any]) -> Optional[str]:
+    """הזהות של פתק בגיבוי — ``backup_id``, ה-``_id`` שלו בחשבון שממנו גובה — או ``None`` (גיבוי ישן, או ערך פגום).
+
+    קלט חיצוני: רק מחרוזת לא ריקה ועד :data:`_BACKUP_ID_MAX_CHARS` תווים. היא נשמרת על הפתק המשוחזר
+    כ-``restored_from`` (``_restored_note_doc``), ולפיה ``_restore_sticky_notes`` יודע שפתק כבר בחשבון.
+    """
+    value = note.get("backup_id")
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value if 0 < len(value) <= _BACKUP_ID_MAX_CHARS else None
+
+
 def _resolve_note_files(raw_db: Any, user_id: int, file_ids: List[str]) -> Dict[str, tuple]:
     """``file_id`` של פתק ← ``(שם הקובץ, FILE_SOURCE_REGULAR או FILE_SOURCE_LARGE)``, לפי מסמכי הקבצים של המשתמש.
 
@@ -2157,8 +2281,8 @@ def _resolve_note_files(raw_db: Any, user_id: int, file_ids: List[str]) -> Dict[
     הוא לפי ``_id`` **בלי** ``is_active``, כי מה שנדרש הוא השם — והשם של גרסה ישנה, או של קובץ גדול שהבוט
     העלה מחדש (``save_large_file`` מוחק ומכניס, כלומר ``_id`` חדש), הוא השם של אותו קובץ.
 
-    מזהה שאינו ObjectId חוקי אינו נשאל. כשל מסד באוסף אחד נרשם בלוג, והמזהים שלו נשארים בלי שם — השחזור
-    מדווח עליהם, ולא נעלם שום פתק בשקט.
+    מזהה שאינו ObjectId חוקי אינו נשאל. **כשל מסד עולה לקורא**: בייצוא הוא מכשיל את הגיבוי (פתק בלי שם קובץ
+    היה נעלם בשחזור), ובשחזור הקורא מדווח עליו (``_restore_sticky_notes``).
     """
     try:
         from bson import ObjectId
@@ -2179,14 +2303,11 @@ def _resolve_note_files(raw_db: Any, user_id: int, file_ids: List[str]) -> Dict[
         coll = getattr(raw_db, coll_name, None)
         if not pending or coll is None:
             continue
-        try:
-            for doc in coll.find({"_id": {"$in": pending}, "user_id": int(user_id)}, {"file_name": 1}):
-                name = doc.get("file_name") if isinstance(doc, dict) else None
-                fid = by_oid.get(doc.get("_id")) if isinstance(doc, dict) else None
-                if fid and isinstance(name, str) and name:
-                    found[fid] = (name, source)
-        except PyMongoError:
-            logger.warning("personal backup: resolving the files of sticky notes in %s failed", coll_name, exc_info=True)
+        for doc in coll.find({"_id": {"$in": pending}, "user_id": int(user_id)}, {"file_name": 1}):
+            name = doc.get("file_name") if isinstance(doc, dict) else None
+            fid = by_oid.get(doc.get("_id")) if isinstance(doc, dict) else None
+            if fid and isinstance(name, str) and name:
+                found[fid] = (name, source)
     return found
 
 
@@ -2270,6 +2391,10 @@ def _restored_note_doc(
             anchor_id=normalize_note_anchor(note.get("anchor_id")),
             anchor_text=normalize_note_anchor(note.get("anchor_text")),
         )
+    identity = _backup_identity(note)
+    if identity:
+        # הזהות של הפתק שממנו שוחזר — רק השחזור כותב וקורא אותה (``_restore_sticky_notes``).
+        doc["restored_from"] = identity
     doc.update(target)
     return doc
 

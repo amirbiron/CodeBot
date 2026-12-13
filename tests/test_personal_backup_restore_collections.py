@@ -199,6 +199,67 @@ def test_a_refused_folder_is_reported(manager):
     assert errors == ["התיקייה 'ב' באוסף 'אוסף' לא שוחזרה: מקסימום תיקיות"]
 
 
+def test_items_that_cannot_be_restored_are_counted_in_the_summary(manager):
+    data = {
+        "collections": [{"id": "old", "name": "אוסף"}],
+        "items": [
+            "not an item",
+            {"_collection_id": "nowhere", "file_name": "x.py"},
+            {"_collection_id": "old", "file_name": ""},
+            {"_collection_id": "old", "file_name": "a.py"},
+        ],
+    }
+    (_c, items), errors, calls = _restore(data)
+
+    [(_, _cid, sent)] = _calls(calls, "add")
+    assert [item["file_name"] for item in sent] == ["a.py"]
+    assert errors == [
+        "דילגתי על 1 רשומות פריט פגומות באוספים",
+        "דילגתי על 1 פריטים שהאוסף שלהם אינו בגיבוי",
+        "דילגתי על 1 פריטים באוסף 'אוסף': אין להם שם קובץ",
+    ]
+
+
+def test_items_of_a_refused_collection_are_covered_by_its_line_only(manager):
+    manager.create_answer = {"ok": False, "error": "user has reached limit 100"}
+    data = {"collections": [{"id": "old", "name": "אוסף"}], "items": [{"_collection_id": "old", "file_name": "a.py"}]}
+    _result, errors, _calls_ = _restore(data)
+
+    assert errors == ["האוסף 'אוסף' לא שוחזר: user has reached limit 100"]
+
+
+def test_items_that_add_items_could_not_write_are_reported(manager):
+    manager.add_answer = {"ok": True, "added": 1, "updated": 0, "failed": 2}
+    data = {"collections": [{"id": "old", "name": "אוסף"}],
+            "items": [{"_collection_id": "old", "file_name": f"{n}.py"} for n in "abc"]}
+    (_c, items), errors, _calls_ = _restore(data)
+
+    assert items == 1
+    assert errors == ["2 פריטים באוסף 'אוסף' לא נכתבו"]
+
+
+def test_a_folder_without_a_name_is_reported(manager):
+    data = {"collections": [{"id": "old", "name": "אוסף", "folders": [{"name": "  "}, {"name": "תקינה"}]}], "items": []}
+    _result, errors, calls = _restore(data)
+
+    assert [c[2] for c in _calls(calls, "folder")] == ["תקינה"]
+    assert errors == ["דילגתי על תיקייה בלי שם באוסף 'אוסף'"]
+
+
+def test_a_null_custom_order_is_restored_and_a_missing_one_is_left_alone(manager):
+    data = {"collections": [{"id": "old", "name": "אוסף"}], "items": [
+        {"_collection_id": "old", "file_name": "a.py", "custom_order": None},
+        {"_collection_id": "old", "file_name": "b.py"},
+        {"_collection_id": "old", "file_name": "c.py", "custom_order": True},
+    ]}
+    _result, _errors, calls = _restore(data)
+
+    [(_, _cid, sent)] = _calls(calls, "add")
+    assert ("custom_order" in sent[0], sent[0].get("custom_order")) == (True, None)
+    assert "custom_order" not in sent[1]
+    assert "custom_order" not in sent[2]  # ``bool`` אינו סדר
+
+
 # -- קבצים: שמירה שנכשלה ---------------------------------------------------------
 
 

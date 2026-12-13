@@ -418,20 +418,21 @@ def test_the_export_reads_all_threads_in_one_query():
     assert sum(1 for call in source._threads.calls if call[0] == "find") == 1
 
 
-def test_a_database_failure_reading_threads_still_exports_the_notes():
+def test_a_database_failure_reading_threads_fails_the_export():
+    """כשל מסד בקריאת השרשורים מכשיל את הגיבוי, ולא מייצא את הפתקים בלעדיהם: גיבוי חלקי שמדווח כהצלחה היה גורם
+    לגיבוי המתוזמן לנקות גיבויים ישנים ושלמים בגללו."""
+    from pymongo.errors import PyMongoError
+
     source = _db()
     source.sticky_notes.docs.append({"_id": "a" * 24, "user_id": USER, "board_id": "d" * 24, "content": "גוף"})
 
     class _Down(_Coll):
         def find(self, query, projection=None):
-            from pymongo.errors import PyMongoError
             raise PyMongoError("down")
 
     source._threads = _Down()
-    exported = _service(source)._export_sticky_notes(USER)
-
-    assert [note["content"] for note in exported] == ["גוף"]
-    assert "threads" not in exported[0]
+    with pytest.raises(PyMongoError):
+        _service(source)._export_sticky_notes(USER)
 
 
 def test_a_bug_reading_threads_fails_the_export_instead_of_dropping_every_note():
@@ -447,3 +448,140 @@ def test_a_bug_reading_threads_fails_the_export_instead_of_dropping_every_note()
     source._threads = _Broken()
     with pytest.raises(TypeError):
         _service(source)._export_sticky_notes(USER)
+
+
+# -- זהות הפתק: שני פתקים עם אותו גוף, שחזור חוזר, שחזור לאותו חשבון ---------------------
+
+
+def test_two_notes_with_the_same_body_on_the_same_board_both_come_back():
+    """עד דצמבר 2026 הכפילות נבדקה לפי גוף ויעד בלבד, והפתק השני — עם השם שלו — דולג בשקט."""
+    source = _db()
+    for i, title in enumerate(("ראשון", "שני")):
+        source.sticky_notes.docs.append(
+            {"_id": f"{i + 1:024x}", "user_id": USER, "board_id": "d" * 24, "content": "", "title": title}
+        )
+    exported = _roundtrip(_service(source)._export_sticky_notes(USER))
+    assert [note["backup_id"] for note in exported] == ["0" * 23 + "1", "0" * 23 + "2"]
+
+    target = _db(OTHER)
+    count, errors, _ = _restore(_service(target), exported)
+
+    assert (count, errors) == (2, [])
+    assert sorted(doc["title"] for doc in target.sticky_notes.docs) == ["ראשון", "שני"]
+    assert {doc["restored_from"] for doc in target.sticky_notes.docs} == {"0" * 23 + "1", "0" * 23 + "2"}
+
+
+def test_a_repeat_restore_fills_in_only_the_threads_that_did_not_make_it():
+    note = {"backup_id": "a" * 24, "board_name": "לוח עבודה", "content": "גוף", "threads": [
+        _roundtrip({**_thread("ראשון"), "backup_id": "1" * 24}),
+        _roundtrip({**_thread("שני"), "backup_id": "2" * 24}),
+    ]}
+    target = _db(OTHER)
+
+    class _FailsOnce(_Coll):
+        def insert_one(self, doc):
+            from pymongo.errors import PyMongoError
+            if doc.get("restored_from") == "2" * 24 and not getattr(self, "failed", False):
+                self.failed = True
+                raise PyMongoError("blip")
+            return super().insert_one(doc)
+
+    target._threads = _FailsOnce()
+    count, errors, stats = _restore(_service(target), _roundtrip([note]))
+    assert (count, stats) == (1, {"note_threads": 1})
+    assert len(errors) == 1 and "הכתיבה נכשלה" in errors[0]
+
+    count, errors, stats = _restore(_service(target), _roundtrip([note]))
+    assert (count, errors, stats) == (0, [], {"note_threads": 1})
+    assert sorted(t["restored_from"] for t in target._threads.docs) == ["1" * 24, "2" * 24]
+
+    count, errors, stats = _restore(_service(target), _roundtrip([note]))
+    assert (count, errors, stats) == (0, [], {"note_threads": 0})
+    assert len(target.sticky_notes.docs) == 1 and len(target._threads.docs) == 2
+
+
+def test_restoring_into_the_same_account_leaves_the_original_note_alone():
+    """הפתק המקורי עוד קיים (אותו ``_id``): השחזור אינו כותב עותק — גם אם הגוף נערך מאז הגיבוי — ואינו מכפיל את
+    השרשורים שעליו."""
+    db = _db(USER)
+    note_id = "a" * 24
+    db.sticky_notes.docs.append({"_id": note_id, "user_id": USER, "board_id": "d" * 24, "content": "גוף"})
+    db._threads.docs.append({**_thread("תגובה"), "_id": "1" * 24, "note_id": note_id})
+    exported = _roundtrip(_service(db)._export_sticky_notes(USER))
+    db.sticky_notes.docs[0]["content"] = "גוף שנערך אחרי הגיבוי"
+
+    count, errors, stats = _restore(_service(db), exported, user_id=USER)
+
+    assert (count, errors, stats) == (0, [], {"note_threads": 0})
+    assert len(db.sticky_notes.docs) == 1 and len(db._threads.docs) == 1
+
+
+def test_an_old_backup_without_identities_is_still_deduplicated_by_body():
+    target = _db(OTHER)
+    note = {"board_name": "לוח עבודה", "content": "גוף"}
+    _restore(_service(target), [note])
+    count, errors, _ = _restore(_service(target), [note])
+
+    assert (count, errors) == (0, [])
+    assert len(target.sticky_notes.docs) == 1
+
+
+def test_a_note_from_a_new_backup_does_not_duplicate_one_restored_from_an_old_backup():
+    """פתק ששוחזר פעם מגיבוי ישן (בלי ``restored_from``) תופס את הגוף, ולכן הגיבוי החדש אינו מכפיל אותו."""
+    target = _db(OTHER)
+    _restore(_service(target), [{"board_name": "לוח עבודה", "content": "גוף"}])
+    count, errors, _ = _restore(_service(target), [{"backup_id": "a" * 24, "board_name": "לוח עבודה", "content": "גוף"}])
+
+    assert (count, errors) == (0, [])
+    assert len(target.sticky_notes.docs) == 1
+
+
+# -- גיבוי שהשחזור לא יקבל — נכשל בייצוא --------------------------------------------
+
+
+def _export_service(db):
+    manager = SimpleNamespace(
+        db=db,
+        iter_latest_active_snippets=lambda uid, projection=None: iter(()),
+        iter_latest_active_large_files=lambda uid, projection=None: iter(()),
+        get_drive_prefs=lambda uid, owner=None: {},
+    )
+    return PersonalBackupService(manager)
+
+
+def test_an_export_that_restore_would_refuse_fails_loudly(monkeypatch):
+    import services.personal_backup_service as pbs
+
+    db = _db()
+    db.sticky_notes.docs.append({"_id": "a" * 24, "user_id": USER, "board_id": "d" * 24, "content": "א" * 400})
+    monkeypatch.setattr(pbs, "MAX_SINGLE_FILE_SIZE", 300)
+
+    with pytest.raises(pbs.BackupNotRestorable, match="metadata/sticky_notes.json"):
+        _export_service(db).export_user_data(USER)
+
+
+@pytest.mark.parametrize("limit", ["MAX_UNCOMPRESSED_SIZE", "MAX_RESTORE_ZIP_SIZE"])
+def test_the_total_and_zip_limits_of_restore_apply_to_the_export(monkeypatch, limit):
+    import services.personal_backup_service as pbs
+
+    db = _db()
+    db.sticky_notes.docs.append({"_id": "a" * 24, "user_id": USER, "board_id": "d" * 24, "content": "גוף"})
+    monkeypatch.setattr(pbs, limit, 100)
+
+    with pytest.raises(pbs.BackupNotRestorable):
+        _export_service(db).export_user_data(USER)
+
+
+def test_an_export_within_the_limits_restores_whole():
+    import zipfile as _zipfile
+
+    db = _db()
+    db.sticky_notes.docs.append({"_id": "a" * 24, "user_id": USER, "board_id": "d" * 24, "content": "גוף", "title": "שם"})
+    buffer = _export_service(db).export_user_data(USER)
+    with _zipfile.ZipFile(buffer) as zf:
+        assert "metadata/sticky_notes.json" in zf.namelist()
+
+    target = _db(OTHER)
+    restored = _service(target).restore_user_data(OTHER, buffer.getvalue())
+    assert restored["ok"] and restored["restored"]["sticky_notes"] == 1, restored["errors"]
+    assert target.sticky_notes.docs[0]["title"] == "שם"
