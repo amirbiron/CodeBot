@@ -9881,6 +9881,120 @@ check('פתק שנפתח מעל עמוד: התיבה שלו נושאת את או
   } finally { stopSaveTimers(m); await m.destroy(); }
 });
 
+// ---------- פתק חדש מקוד: ``createNote`` עם שם ותוכן, והתשובה לקורא ----------
+//
+// "שמור כפתק" של "סכם את המסמך" (``md-summary.js``) יוצר את הפתק על המסמך דרך ``createNote``, כדי שיקבל את הנתיב,
+// המיקום, הגודל ומצב המיקום של פתק מ-➕. כאן ננעלים מה נשלח, מה נכנס למשטח, והתשובה שהקורא מקבל. בעמוד האמיתי —
+// ``tests/test_md_summary_browser.py``.
+
+/** מנהל של קובץ בסנדבוקס עם DOM מדומה, אחרי ש-``_init`` טען את הרשימה (ריקה) — ראו ``stackOf``. */
+async function fileManagerForCreate() {
+  const sb = fakeDomSandbox();
+  const m = new sb.window.StickyNotesManager('create-file');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const renders = [];
+  const render = m._renderNote.bind(m);
+  m._renderNote = (note, focus) => { renders.push({ id: note.id, focus }); return render(note, focus); };
+  return { sb, m, renders };
+}
+
+/** תשובת יצירה בצורה של ``Response`` אמיתי — ``ok``, ``status`` ו-``json``. */
+const createdResponse = (id) => ({ ok: true, status: 201, json: async () => ({ ok: true, id, updated_at: 'T1' }) });
+
+check('פתק חדש מקוד: השם והתוכן נשלחים, וכל השאר כמו בפתק מ-➕', async () => {
+  const { sb, m } = await fileManagerForCreate();
+  const sent = [];
+  sb.fetch = async (url, opts) => {
+    sent.push({ url, opts });
+    return createdResponse(`code-${sent.length}`);
+  };
+  await m.createNote();
+  await m.createNote({ title: 'סיכום', content: '# כותרת\n\nגוף' }, { focus: false });
+  const [plus, code] = sent;
+  const [plusBody, codeBody] = [JSON.parse(plus.opts.body), JSON.parse(code.opts.body)];
+  eq(code.url, plus.url, `אותו נתיב — ${plus.url}`);
+  eq(codeBody.title, 'סיכום', 'השם');
+  eq(sentContent(code), '# כותרת\n\nגוף', 'התוכן');
+  eq('title' in plusBody, false, '➕ — בלי שם');
+  eq(sentContent(plus), '', '➕ — ריק');
+  for (const key of ['size', 'color', 'anchor_id', 'line_start', 'position']) {
+    eq(JSON.stringify(codeBody[key]), JSON.stringify(plusBody[key]), `${key} — כמו ב-➕`);
+  }
+  eq(plusBody.anchor_id, '__floating__', 'בקרה: פתק על קובץ נולד צף');
+});
+
+check('פתק חדש מקוד: נכנס למשטח עם השם והתוכן, בלי פוקוס, והתשובה היא המזהה מהשרת', async () => {
+  const { sb, m, renders } = await fileManagerForCreate();
+  sb.fetch = async () => createdResponse('code-1');
+  const out = await m.createNote({ title: 'סיכום', content: 'גוף' }, { focus: false });
+  eq(JSON.stringify(out), JSON.stringify({ ok: true, id: 'code-1' }), 'התשובה');
+  const entry = m.notes.get('code-1');
+  eq(!!entry, true, 'הפתק על המשטח');
+  eq(`${entry.data.title}|${entry.data.content}`, 'סיכום|גוף', 'עם השם והתוכן');
+  eq(renders.map((r) => `${r.id}:${r.focus}`).join(), 'code-1:false', 'רונדר פעם אחת, בלי פוקוס');
+  sb.fetch = async () => createdResponse('plus-1');
+  await m.createNote();
+  eq(renders[1] && renders[1].focus, true, '➕ — עם פוקוס, כמו קודם');
+});
+
+check('פתק חדש מקוד: סירוב של השרת חוזר לקורא עם הסטטוס והגוף, ושום פתק לא נכנס', async () => {
+  const { sb, m, renders } = await fileManagerForCreate();
+  sb.fetch = async () => ({ ok: false, status: 409, json: async () => ({ ok: false, error: 'note_quota_exceeded' }) });
+  const out = await m.createNote({ title: 'סיכום', content: 'גוף' }, { focus: false });
+  eq(out.ok, false, 'לא נוצר');
+  eq(out.res && out.res.status, 409, 'הסטטוס');
+  eq(out.data && out.data.error, 'note_quota_exceeded', 'הקוד');
+  eq(renders.length, 0, 'ואין פתק על המשטח');
+});
+
+check('פתק חדש מקוד: גוף שאינו JSON הוא תשובה בלי יצירה; ביטול ורשת אינם תשובה', async () => {
+  const { sb, m, renders } = await fileManagerForCreate();
+  const failure = (name) => Object.assign(new Error(name), { name });
+  sb.fetch = async () => ({ ok: false, status: 502, json: async () => { throw failure('SyntaxError'); } });
+  const html = await m.createNote({ content: 'x' }, { focus: false });
+  eq(`${html.ok}|${html.res && html.res.status}|${html.data}`, 'false|502|null', 'דף שגיאה — הסטטוס, ו-data ריק');
+  sb.fetch = async () => { throw failure('AbortError'); };
+  const aborted = await m.createNote({ content: 'x' }, { focus: false });
+  eq(`${aborted.ok}|${aborted.error && aborted.error.name}|${'res' in aborted}`, 'false|AbortError|false', 'ביטול לפני תשובה');
+  sb.fetch = async () => ({ ok: true, status: 201, json: async () => { throw failure('TypeError'); } });
+  const cut = await m.createNote({ content: 'x' }, { focus: false });
+  eq(`${cut.ok}|${cut.error && cut.error.name}`, 'false|TypeError', 'רשת שנקטעה באמצע הגוף');
+  eq(renders.length, 0, 'ואף פתק לא נכנס');
+});
+
+check('פתק חדש מקוד: "נוצר" רק עם מזהה מהשרת — ומה שמוצג בלי מזהה לא השתנה', async () => {
+  // הענף שבו השרת עונה ``{"ok": true}`` בלי מזהה נפתח בכוונה ב-``test_a_note_the_server_gave_no_id_says_not_saved_and_copies_nothing``:
+  // הפתק מוצג, ו"העתק מזהה" אומר שהוא עוד לא נשמר. לקורא התשובה היא שהפתק לא נוצר (K11).
+  const { sb, m, renders } = await fileManagerForCreate();
+  sb.fetch = async () => ({ ok: true, status: 201, json: async () => ({ ok: true }) });
+  const out = await m.createNote({ content: 'x' }, { focus: false });
+  eq(out.ok, false, 'לא "נוצר"');
+  eq(renders.length, 1, 'והפתק מוצג, כמו קודם');
+});
+
+check('פתק חדש מקוד: פתק שהדגימה כבר הביאה בזמן הבקשה לא נכנס פעם שנייה', async () => {
+  // נופל בלי הבדיקה ``this.notes.has`` ב-``createNote``: שני רינדורים לאותו מזהה, ושני אלמנטים על המשטח.
+  const { sb, m, renders } = await fileManagerForCreate();
+  sb.fetch = async () => {
+    m._addNewNote({ id: 'code-1', content: 'גוף', title: 'סיכום', position: { x: 0, y: 0 } }, false);
+    return createdResponse('code-1');
+  };
+  const out = await m.createNote({ title: 'סיכום', content: 'גוף' }, { focus: false });
+  eq(renders.filter((r) => r.id === 'code-1').length, 1, 'רונדר פעם אחת');
+  eq(out && out.ok, true, 'ונוצר');
+});
+
+check('פתק חדש מקוד: הסיגנל של הקורא מגיע לבקשה, ו-➕ שולח בלעדיו', async () => {
+  const { sb, m } = await fileManagerForCreate();
+  const inits = [];
+  sb.fetch = async (_url, init) => { inits.push(init); return createdResponse(`n-${inits.length}`); };
+  const signal = new AbortController().signal;
+  await m.createNote({ content: 'x' }, { focus: false, signal });
+  await m.createNote();
+  eq(inits[0].signal, signal, 'הסיגנל של הקורא');
+  eq('signal' in inits[1], false, '➕ — בלי סיגנל, כמו קודם');
+});
+
 (async () => {
   await Promise.all(pending);
   console.log(`\n${passed} עברו, ${failed} נכשלו`);

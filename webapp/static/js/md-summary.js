@@ -15,11 +15,11 @@
  * **סגירה באמצע ריצה מבטלת** (החלטת המשתמש מ-10.12.2026): הבקשה נעצרת בדפדפן, התוצאה לא תוצג, ופתיחה מחדש מתחילה
  * מטופס ריק. הקריאה למודל בשרת אינה נעצרת. **אחרי שהסיכום הגיע**, סגירה שומרת אותו: פתיחה מחדש מציגה את הטופס והסיכום.
  *
- * **"שמור כפתק"** יוצר פתק בלוח ברירת המחדל (``is_default`` מ-``GET /api/note-boards``) דרך הנתיב שממשק הלוחות יוצר בו
- * פתקים (``POST /api/sticky-notes/board/<id>``), עם הגוף בצורה שהלוחות שולחים (``StickyNotesTransport`` מ-
- * ``sticky-notes.js``). השם הוא "סיכום: <שם הקובץ>"; שם שתפוס בלוח (``duplicate_title`` — האינדקס הייחודי על שם הפתק)
- * מקבל מספר בסוף (:func:`noteTitle`), אלא אם שמירה קודמת של הסיכום הזה, שלא הגיעה ממנה תשובה ברורה, כבר יצרה אותו
- * (``createNote``). השורה הראשונה בגוף היא קישור למסמך (:func:`noteLinkLine`), ואחריה הסיכום.
+ * **"שמור כפתק"** יוצר פתק על המסמך שסוכם, באותו עמוד, דרך מנהל הפתקים של העמוד (``createNote`` של
+ * ``StickyNotesManager`` ב-``sticky-notes.js``) — אותו נתיב (``POST /api/sticky-notes/<file_id>``), אותו מקום ואותו גודל
+ * כמו פתק מ-➕, והפתק מופיע בעמוד מיד. השם הוא :data:`NOTE_TITLE` והגוף הוא הסיכום בלבד (החלטות המשתמש מ-13.12.2026).
+ * אין הגנה מפני פתק כפול: שמירה שהתשובה שלה אבדה משאירה את הכפתור לחיץ, ולחיצה נוספת יכולה ליצור פתק שני — מקרה קצה,
+ * ופתק כפול נמחק בלחיצה (החלטת המשתמש מאותו יום).
  *
  * **הסיכום הוא קלט לא מהימן**: הוא מרונדר באותו מופע markdown-it של העמוד (``html: false``) לתוך ``template``, ומשם
  * עובר לחלון — בלי ¶, ועם קידומת לכל מזהה, כדי שלא יתנגשו בכותרות ובהערות השוליים של המסמך ושהקישורים הפנימיים של
@@ -36,13 +36,18 @@
   var SUMMARY_DEADLINE_MS = 200000;
 
   /**
-   * ההמתנה לכל בקשה של השמירה כפתק (רשימת הלוחות, יצירת הפתק). הכפתור חסום בזמן השמירה, ולכן בלי תקרה משלה בקשה
-   * שנתקעת הייתה משאירה אותו חסום (``wait-without-own-deadline``).
+   * ההמתנה לבקשת היצירה של הפתק, מהשליחה ועד סוף קריאת התשובה. הכפתור חסום בזמן השמירה, ולכן בלי תקרה משלה בקשה
+   * שנתקעת הייתה משאירה אותו חסום (``wait-without-own-deadline``). ``createNote`` של מנהל הפתקים אינו מגביל בעצמו, ולכן
+   * התקרה עוברת אליו כסיגנל.
    */
   var NOTE_DEADLINE_MS = 20000;
 
-  /** כמה שמות לנסות כשהשם תפוס בלוח: "סיכום: x.md", ואחריו "(2)" עד המספר הזה. */
-  var MAX_TITLE_ATTEMPTS = 20;
+  /**
+   * השם של פתק הסיכום. הפתק יושב על המסמך, ולכן שם הקובץ לא נכנס לשם. לפתקים על קובץ אין שם ייחודי — שני האינדקסים
+   * הייחודיים על שם, ``ONE_TITLE_PER_BOARD_INDEX`` ו-``ONE_TITLE_PER_REPO_FILE_INDEX`` ב-``sticky_notes_target.py``, חלים רק
+   * על פתקי לוח ועל פתקי ריפו — ולכן כל הסיכומים של מסמך נקראים כך, בלי מספור (החלטת המשתמש מ-13.12.2026).
+   */
+  var NOTE_TITLE = 'סיכום';
 
   /**
    * רמות הפירוט, מהקצרה לארוכה. ``instruction`` הוא המשפט שנכנס לשדה ההנחיות ונשלח למודל — מהטבלה שהמשתמש כתב
@@ -92,21 +97,18 @@
   };
 
   /**
-   * ההודעות של "שמור כפתק": הקודים של נתיבי הפתקים והלוחות (``create_board_note`` ב-``webapp/sticky_notes_api.py``,
-   * ``list_user_boards`` ב-``webapp/note_boards_api.py``), וכשלים של השמירה עצמה. ``content_too_long`` נבנה מה-``max``
-   * שבתשובה (:func:`noteFailureMessage`), כדי שהמספר לא ייכתב פעם שנייה כאן.
+   * ההודעות של "שמור כפתק": הקודים של הנתיב שיוצר פתק על קובץ (``create_note`` ב-``webapp/sticky_notes_api.py``), וכשלים
+   * של השמירה עצמה. ``content_too_long`` נבנה מה-``max`` שבתשובה (:func:`noteFailureMessage`), כדי שהמספר לא ייכתב פעם
+   * שנייה כאן. לפתקים על קובץ אין תקרה לקובץ, רק תקרת הפתקים של המשתמש (``check_note_quota`` באותו נתיב), ולכן
+   * ``note_quota_exceeded`` מדבר רק עליה. ``notes_unavailable`` — מנהל הפתקים לא נטען בעמוד.
    */
   var NOTE_MESSAGES = {
-    no_default_board: 'לא נמצא הלוח הראשי שלכם. פתחו את עמוד הלוחות ונסו שוב.',
-    boards_failed: 'לא הצלחתי לטעון את הלוחות. נסו שוב.',
-    board_not_found: 'הלוח הראשי לא נמצא. נסו שוב.',
+    notes_unavailable: 'הפתקים לא נטענו בעמוד הזה. רעננו את העמוד ונסו שוב.',
     content_too_long: 'הסיכום ארוך מדי לפתק.',
-    note_quota_exceeded: 'אין מקום לפתק חדש: הלוח הראשי מלא, או שהגעתם לתקרת הפתקים.',
+    note_quota_exceeded: 'אין מקום לפתק חדש: הגעתם לתקרת הפתקים.',
     note_quota_unknown: 'לא הצלחתי לבדוק אם יש מקום לפתק חדש. נסו שוב.',
-    duplicate_title: 'יש כבר יותר מדי סיכומים של הקובץ הזה בלוח הראשי.',
     invalid_content: 'תוכן הפתק לא תקין.',
     invalid_content_b64: 'תוכן הפתק לא תקין.',
-    invalid_mode: 'הבקשה לא תקינה.',
     http_429: 'הגעתם למגבלת הבקשות. נסו שוב מאוחר יותר.',
     failed: 'השמירה כפתק נכשלה. נסו שוב.',
     timeout: 'השמירה לא הסתיימה בזמן. נסו שוב.',
@@ -187,74 +189,6 @@
       return next ? next.key : null;
     }
     return null;
-  }
-
-  // ------------------------------------------------------------------------------------------------
-  // הפתק: השם והגוף
-  // ------------------------------------------------------------------------------------------------
-
-  /**
-   * קטע קוד בשורה שמציג את ``text`` כמו שהוא: גדר של גרשיים הפוכים ארוכה ברצף אחד מהרצף הארוך ביותר שבטקסט, ורווח
-   * משני הצדדים כשהטקסט מתחיל או נגמר בגרש — הכללים של CommonMark, שגם מנוע הפתקים מקיים (``_inlineCodeAt`` ו-
-   * ``MD_CODE_TRIM_RE`` ב-``sticky-md-render.js``; ``tests/md-summary.test.js`` מרנדר דרכו).
-   */
-  function codeSpan(text) {
-    var runs = String(text).match(/`+/g) || [];
-    var longest = 0;
-    for (var i = 0; i < runs.length; i += 1) longest = Math.max(longest, runs[i].length);
-    var fence = new Array(longest + 2).join('`');
-    var pad = /^`|`$/.test(text) ? ' ' : '';
-    return fence + pad + text + pad + fence;
-  }
-
-  /**
-   * שם הקובץ כתווית של קישור בפתק. בתווית מנוע הפתקים מפרש רק קוד בשורה, ו-``]`` שמחוץ לקוד סוגר אותה
-   * (``_matchInlineLink`` ב-``sticky-md-render.js``) — ולפתק אין תו בריחה. לכן שם עם ``]`` או עם גרש הפוך נכתב כקוד, וכל
-   * שם אחר כטקסט.
-   */
-  function linkLabel(fileName) {
-    return /[\]`]/.test(fileName) ? codeSpan(fileName) : fileName;
-  }
-
-  /**
-   * שם הקובץ כשורה בלי קישור (קובץ של ``large_files``). בשורה מלאה מנוע הפתקים מפרש גם הדגשה (``*``, ``~~``, ``==``),
-   * קישור (``[``) וקוד, ושורה שמתחילה ב-``#``, ``>``, ``-``, ``+``, ``*``, ``|`` או במספר ונקודה היא כותרת, ציטוט,
-   * רשימה או טבלה. שם שיש בו אחד מאלה נכתב כקוד, שמציג אותו כמו שהוא; כל שם אחר כטקסט.
-   */
-  function literalName(fileName) {
-    if (/[[\]*~=`|\\<>]/.test(fileName) || /^\s*(#|>|[-+*]\s|\d+[.)](\s|$))/.test(fileName)) return codeSpan(fileName);
-    return fileName;
-  }
-
-  /**
-   * השורה הראשונה בגוף הפתק: ``[שם הקובץ](כתובת)`` כשיש כתובת, ושם הקובץ בלבד כשאין — קובץ של ``large_files``, שהקישור
-   * לפי שם אינו מוצא (החלטת המשתמש מ-10.12.2026). את הכתובת השרת בונה מלאה, עם השם מקודד (``_summary_file_url``).
-   */
-  function noteLinkLine(fileName, fileUrl) {
-    if (typeof fileUrl === 'string' && /^https?:\/\//i.test(fileUrl)) {
-      return '[' + linkLabel(fileName) + '](' + fileUrl + ')';
-    }
-    return literalName(fileName);
-  }
-
-  /** גוף הפתק: השורה של הקישור, שורה ריקה, והסיכום. */
-  function noteContent(fileName, fileUrl, summary) {
-    return noteLinkLine(fileName, fileUrl) + '\n\n' + summary;
-  }
-
-  /**
-   * שם הפתק: "סיכום: <שם הקובץ>", ומ-``attempt`` 2 ומעלה עם המספר בסוף — "(2)". השם לא ארוך מ-``max`` (``MAX_NOTE_TITLE``,
-   * שמגיע מהשרת): כשהוא ארוך, שם הקובץ מתקצר עם ``…`` כך שהמספר תמיד נשאר — השרת חותך שם ארוך (``normalize_note_title``),
-   * ומספר שנחתך היה מחזיר את אותו שם תפוס. **הספירה בתווים של יוניקוד** (``Array.from``) ולא ביחידות של JavaScript, כמו
-   * ``len`` בשרת, וחיתוך לא נוחת באמצע תו כמו אימוג'י.
-   */
-  function noteTitle(fileName, attempt, max) {
-    var prefix = 'סיכום: ';
-    var suffix = attempt > 1 ? ' (' + attempt + ')' : '';
-    var name = Array.from(String(fileName || ''));
-    var room = max - Array.from(prefix).length - Array.from(suffix).length;
-    if (name.length > room) name = name.slice(0, Math.max(0, room - 1)).concat('…');
-    return prefix + name.join('') + suffix;
   }
 
   // ------------------------------------------------------------------------------------------------
@@ -366,9 +300,10 @@
 
   /**
    * גוף התשובה כ-JSON — או ``null`` כשהתשובה אינה JSON (``Content-Type``), או כשהיא JSON פגום, ואז הקורא מטפל בה לפי
-   * הסטטוס. משותף לסיכום ולבקשות של השמירה כפתק. **רק JSON פגום הופך ל-``null``** (``SyntaxError``): כשל בקריאת הגוף
-   * עצמו — ביטול (``AbortError``, גם מהתקרה) או רשת (``TypeError``), החריגות של ``Response.json()`` לפי MDN — ממשיך
-   * לעלות, ומגיע לקורא כ"לא הסתיים בזמן" או "אין חיבור", ולא ככשל של תשובה תקינה.
+   * הסטטוס. של בקשת הסיכום; את התשובה של יצירת הפתק קורא מנהל הפתקים (``createNote``). **רק JSON פגום הופך
+   * ל-``null``** (``SyntaxError``): כשל בקריאת הגוף עצמו — ביטול (``AbortError``, גם מהתקרה) או רשת (``TypeError``),
+   * החריגות של ``Response.json()`` לפי MDN — ממשיך לעלות, ומגיע לקורא כ"לא הסתיים בזמן" או "אין חיבור", ולא ככשל של
+   * תשובה תקינה.
    */
   async function readJson(res) {
     if ((res.headers.get('content-type') || '').indexOf('application/json') === -1) return null;
@@ -389,8 +324,10 @@
    *
    * - ``win``, ``md`` (מופע markdown-it של העמוד), ``button`` (הכפתור בתיבת החיפוש), ``dialog`` (``#mdSummaryDialog``,
    *   ``<dialog>``).
-   * - ``url`` — הנתיב של הסיכום; ``boardsUrl`` — רשימת הלוחות; ``boardNotesUrl(boardId)`` — יצירת פתק בלוח.
-   * - ``titleMax`` — ``MAX_NOTE_TITLE`` מהשרת. ``copyText(text)`` — הבטחה ל-``true`` / ``false`` (ההעתקה של העמוד).
+   * - ``url`` — הנתיב של הסיכום.
+   * - ``notes()`` — מנהל הפתקים של העמוד (``window._stickyNotes``), או ``null``. פונקציה ולא ערך, כי המנהל נוצר רק
+   *   אחרי שהתצוגה סיימה לרנדר (``md:rendered`` ב-``md_preview.html``), אחרי שהבקר הזה כבר נוצר.
+   * - ``copyText(text)`` — הבטחה ל-``true`` / ``false`` (ההעתקה של העמוד).
    * - ``agentUi`` (``AgentUi``), ``animUtils`` (``AnimUtils``) — יכולים להיות ``null``.
    * - ``ready`` — הבטחה שמתקיימת כשהתצוגה סיימה לרנדר; הכפתור מוצג רק אחריה.
    */
@@ -416,7 +353,7 @@
     var level = null; // הרמה שבחורה עכשיו בטופס
     var seq = 0;
     var pending = null; // {controller, timer} של הסיכום שרץ
-    var last = null; // {instructions, level, summary, fileName, fileUrl} — הסיכום שמוצג
+    var last = null; // {instructions, level, summary} — הסיכום שמוצג
     var saveState = 'idle'; // 'idle' | 'saving' | 'saved' — של הסיכום שמוצג
     var saveSeq = 0;
     var radios = [];
@@ -574,9 +511,6 @@
         instructions: instructions,
         level: chosen,
         summary: data.summary,
-        fileName: typeof data.file_name === 'string' ? data.file_name : '',
-        fileUrl: typeof data.file_url === 'string' ? data.file_url : null,
-        unsure: [], // בקשות יצירה של פתק לסיכום הזה שהסתיימו בלי תשובה ברורה (``createNote``)
       });
     }
 
@@ -602,36 +536,11 @@
       setStatus(resultStatusEl, ok ? COPIED_TEXT : COPY_FAILED_TEXT);
     }
 
-    /** ``fetch`` עם תקרה משלו (:data:`NOTE_DEADLINE_MS`) על הבקשה ועל קריאת הגוף, ו-JSON כשהתשובה היא JSON (:func:`readJson`). */
-    async function noteRequest(url, init) {
-      var controller = new win.AbortController();
-      var timedOut = false;
-      var timer = win.setTimeout(function () { timedOut = true; controller.abort(); }, NOTE_DEADLINE_MS);
-      try {
-        var res = await fetchImpl(url, Object.assign({ credentials: 'same-origin', signal: controller.signal }, init));
-        return { res: res, data: await readJson(res) };
-      } catch (err) {
-        return { error: timedOut ? 'timeout' : 'network' };
-      } finally {
-        win.clearTimeout(timer);
-      }
-    }
-
     function noteFailureMessage(code, data) {
       if (code === 'content_too_long' && data && typeof data.max === 'number') {
         return 'הסיכום ארוך מדי לפתק: עד ' + data.max.toLocaleString('he-IL') + ' תווים.';
       }
       return NOTE_MESSAGES[code] || NOTE_MESSAGES.failed;
-    }
-
-    /** הגוף של הבקשה ליצירת הפתק, בצורה שהלוחות שולחים (``StickyNotesTransport.withContentB64``). */
-    function notePayload(title, content) {
-      var payload = { title: title, content: content };
-      var transport = win.StickyNotesTransport;
-      if (transport && typeof transport.withContentB64 === 'function') return transport.withContentB64(payload);
-      // הכרעה סטטית על היעדר יכולת: ``sticky-notes.js`` נטען בכל תצוגה של Markdown, ובלעדיו הגוף נשלח כמו שהוא.
-      console.warn('md-summary: sticky-notes.js did not load; the note body is sent as plain content');
-      return payload;
     }
 
     async function save() {
@@ -656,122 +565,44 @@
     }
 
     /**
-     * הפתקים שבלוח (``GET`` לאותו נתיב, ``list_board_notes`` ב-``webapp/sticky_notes_api.py``): מערך של ``{title, content}``,
-     * או ההודעה למשתמש כשהרשימה לא נטענה. פתק שאינו בצורה הזו (כותרת ותוכן שהם מחרוזות) לא נכלל — התשובה מגיעה מחוץ
-     * לדפדפן.
-     */
-    async function boardNotes(boardId) {
-      var listed = await noteRequest(opts.boardNotesUrl(boardId), { method: 'GET', headers: { 'Accept': 'application/json' } });
-      if (listed.error) return NOTE_MESSAGES[listed.error];
-      if (listed.res.status === 401 || listed.res.redirected) {
-        goToLogin();
-        return NOTE_MESSAGES.failed;
-      }
-      if (!listed.res.ok || !listed.data || listed.data.ok !== true || !Array.isArray(listed.data.notes)) {
-        return failureCode(listed.res, listed.data) === 'http_429' ? NOTE_MESSAGES.http_429 : NOTE_MESSAGES.failed;
-      }
-      return listed.data.notes.filter(function (n) {
-        return n && typeof n.title === 'string' && typeof n.content === 'string';
-      });
-    }
-
-    /** האם יש ב-``notes`` פתק בשם ``title`` עם הגוף ``content`` בדיוק — השרת שומר את הגוף כמו שנשלח (``_note_content_from_request``). */
-    function hasNote(notes, title, content) {
-      return notes.some(function (n) { return n.title === title && n.content === content; });
-    }
-
-    /** האם בקשת יצירה של הסיכום הזה, בשם ``title`` בלוח ``boardId``, הסתיימה בלי תשובה ברורה (:func:`createNote`). */
-    function isUnsure(summary, boardId, title) {
-      return summary.unsure.some(function (u) { return u.boardId === boardId && u.title === title; });
-    }
-
-    function rememberUnsure(summary, boardId, title) {
-      if (!isUnsure(summary, boardId, title)) summary.unsure.push({ boardId: boardId, title: title });
-    }
-
-    /**
-     * האם אחת מבקשות היצירה של הסיכום הזה שהסתיימו בלי תשובה ברורה (``summary.unsure``) — או רק הבקשה ``only``, כשהוא
-     * נמסר — נשמרה בכל זאת: לכל לוח שבו הייתה בקשה כזו נטענים הפתקים שלו (:func:`boardNotes`), ומחפשים בהם את השם שנשלח
-     * עם הגוף (:func:`hasNote`). מחזיר ``true`` או ``false``, או את ההודעה למשתמש כשרשימה לא נטענה.
-     */
-    async function savedEarlier(summary, content, only) {
-      var titlesByBoard = Object.create(null);
-      summary.unsure.forEach(function (u) {
-        if (only && (u.boardId !== only.boardId || u.title !== only.title)) return;
-        (titlesByBoard[u.boardId] = titlesByBoard[u.boardId] || []).push(u.title);
-      });
-      for (var boardId in titlesByBoard) {
-        var notes = await boardNotes(boardId);
-        if (typeof notes === 'string') return notes;
-        if (titlesByBoard[boardId].some(function (t) { return hasNote(notes, t, content); })) return true;
-      }
-      return false;
-    }
-
-    /**
-     * יוצר את הפתק. מחזיר ``null`` כשהפתק נוצר — או כשהוא כבר נוצר בשמירה קודמת של אותו סיכום — ואחרת את ההודעה למשתמש.
+     * יוצר את הפתק על המסמך, דרך מנהל הפתקים של העמוד (``createNote`` של ``StickyNotesManager`` ב-``sticky-notes.js``):
+     * אותו נתיב, אותו מקום ואותו גודל כמו פתק מ-➕, והפתק נכנס לעמוד מיד, בלי פוקוס — החלון פתוח מעליו. מחזיר ``null``
+     * כשהפתק נוצר, ואחרת את ההודעה למשתמש.
      *
-     * **בקשה בלי תשובה ברורה נזכרת, ונבדקת לפני שיוצרים פתק נוסף.** בקשת יצירה יכולה להישמר בשרת בזמן שהתשובה שלה לא
-     * הגיעה, והכפתור חוזר להיות "שמור כפתק". לכן השם והלוח של כל בקשה כזו נשמרים על הסיכום שמוצג (``summary.unsure``):
-     * כשלא הגיעה תשובה (התקרה, רשת), וכשהגיעה תשובה שאינה סירוב — כל מה שאינו בטווח 4xx, שהנתיב עונה בו רק לפני
-     * הכתיבה (``create_board_note``: הלוח, הגוף, התקרות, והשם התפוס, גם מהאינדקס הייחודי). בשמירה הבאה של אותו סיכום
-     * הם נבדקים פעמיים (:func:`savedEarlier`): לפני הבקשה הראשונה — אולי השם הראשון התפנה בינתיים, והבקשה הייתה יוצרת
-     * פתק שני — ובכל התנגשות בשם שנזכר, עם רשימה טרייה, כי בקשה איטית יכולה להישמר רק אחרי הבדיקה הראשונה. הזהות היא של
-     * הסיכום שמוצג, ולא של התוכן: סיכום אחר, גם אם הטקסט שלו זהה, נשמר בפתק משלו. רשימה שלא נטענה עוצרת את השמירה עם
-     * הודעה, ולא ממשיכה: בלעדיה אי אפשר לדעת שהפתק לא כבר שם.
+     * - **בלי מנהל בעמוד** (``sticky-notes.js`` לא נטען) — הודעה. אין נפילה לבקשה משלנו או ללוח: פתק שנוצר בלי המנהל לא
+     *   היה מופיע בעמוד עד הדגימה הבאה, ובמקום אחר מפתק ידני. זו הכרעה סטטית על היעדר יכולת, ולא על כשל.
+     * - **נוצר רק כשהמנהל אומר שנוצר** — ``ok: true``, שהמנהל נותן רק עם מזהה מהשרת (K11).
+     * - **תקרת זמן משלו** (:data:`NOTE_DEADLINE_MS`), שעוברת למנהל כסיגנל ומבטלת גם את קריאת התשובה.
+     * - **בלי הגנה מפני פתק כפול** (החלטת המשתמש מ-13.12.2026): בקשה שלא הגיעה ממנה תשובה יכולה להישמר בשרת, והכפתור
+     *   חוזר להיות לחיץ. אם היא נשמרה, הפתק נכנס לעמוד בדגימה הבאה של המנהל.
      */
     async function createNote(summary) {
-      var boards = await noteRequest(opts.boardsUrl, { method: 'GET', headers: { 'Accept': 'application/json' } });
-      if (boards.error) return NOTE_MESSAGES[boards.error];
-      if (boards.res.status === 401 || boards.res.redirected) {
+      var notes = typeof opts.notes === 'function' ? opts.notes() : null;
+      if (!notes || typeof notes.createNote !== 'function') return NOTE_MESSAGES.notes_unavailable;
+      var controller = new win.AbortController();
+      var timedOut = false;
+      var timer = win.setTimeout(function () { timedOut = true; controller.abort(); }, NOTE_DEADLINE_MS);
+      var out;
+      try {
+        out = await notes.createNote(
+          { title: NOTE_TITLE, content: summary.summary },
+          { focus: false, signal: controller.signal }
+        );
+      } finally {
+        win.clearTimeout(timer);
+      }
+      if (out && out.ok === true) return null;
+      if (!out || !out.res) {
+        // לא הגיעה תשובה: התקרה, או ``TypeError`` — מה ש-``fetch`` נדחה בו בכשל רשת (MDN, ``Window.fetch``, Exceptions). כל
+        // חריגה אחרת היא באג, והמנהל כבר רשם אותה בקונסול.
+        if (timedOut) return NOTE_MESSAGES.timeout;
+        return out && out.error && out.error.name === 'TypeError' ? NOTE_MESSAGES.network : NOTE_MESSAGES.failed;
+      }
+      if (out.res.status === 401 || out.res.redirected) {
         goToLogin();
         return NOTE_MESSAGES.failed;
       }
-      if (!boards.res.ok || !boards.data || boards.data.ok !== true || !Array.isArray(boards.data.boards)) {
-        return failureCode(boards.res, boards.data) === 'http_429' ? NOTE_MESSAGES.http_429 : NOTE_MESSAGES.boards_failed;
-      }
-      var board = null;
-      for (var i = 0; i < boards.data.boards.length; i += 1) {
-        var b = boards.data.boards[i];
-        if (b && b.is_default === true && typeof b.id === 'string' && b.id) board = b;
-      }
-      if (!board) return NOTE_MESSAGES.no_default_board;
-      var content = noteContent(summary.fileName, summary.fileUrl, summary.summary);
-      if (summary.unsure.length) {
-        var before = await savedEarlier(summary, content, null);
-        if (before !== false) return before === true ? null : before;
-      }
-      for (var attempt = 1; attempt <= MAX_TITLE_ATTEMPTS; attempt += 1) {
-        var title = noteTitle(summary.fileName, attempt, opts.titleMax);
-        var created = await noteRequest(opts.boardNotesUrl(board.id), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-          body: JSON.stringify(notePayload(title, content)),
-        });
-        if (created.error) {
-          rememberUnsure(summary, board.id, title);
-          return NOTE_MESSAGES[created.error];
-        }
-        var res = created.res;
-        var data = created.data;
-        if (res.status === 401 || res.redirected) {
-          goToLogin();
-          return NOTE_MESSAGES.failed;
-        }
-        // **נוצר רק כשהשרת אומר שנוצר**, עם מזהה (K11): תשובה אחרת אינה "נשמר".
-        if (res.ok && data && data.ok === true && typeof data.id === 'string' && data.id) return null;
-        var code = failureCode(res, data);
-        if (code === 'duplicate_title') {
-          if (isUnsure(summary, board.id, title)) {
-            var mine = await savedEarlier(summary, content, { boardId: board.id, title: title });
-            if (mine !== false) return mine === true ? null : mine;
-          }
-          continue;
-        }
-        if (!(res.status >= 400 && res.status < 500)) rememberUnsure(summary, board.id, title);
-        return noteFailureMessage(code, data);
-      }
-      return NOTE_MESSAGES.duplicate_title;
+      return noteFailureMessage(failureCode(out.res, out.data), out.data);
     }
 
     // ------------------------------------------------------------------ החלון
@@ -922,7 +753,7 @@
   var api = Object.freeze({
     SUMMARY_DEADLINE_MS: SUMMARY_DEADLINE_MS,
     NOTE_DEADLINE_MS: NOTE_DEADLINE_MS,
-    MAX_TITLE_ATTEMPTS: MAX_TITLE_ATTEMPTS,
+    NOTE_TITLE: NOTE_TITLE,
     LEVELS: LEVELS,
     EXAMPLES: EXAMPLES,
     MESSAGES: MESSAGES,
@@ -930,10 +761,6 @@
     appendLine: appendLine,
     withLevel: withLevel,
     adjacentLevel: adjacentLevel,
-    codeSpan: codeSpan,
-    noteLinkLine: noteLinkLine,
-    noteContent: noteContent,
-    noteTitle: noteTitle,
     renderSummary: renderSummary,
     readJson: readJson,
     create: create,

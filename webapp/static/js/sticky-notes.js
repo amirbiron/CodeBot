@@ -1720,7 +1720,28 @@
       } catch(_) { return null; }
     }
 
-    async createNote(){
+    /**
+     * **פתק חדש על המשטח.** כאן עובר גם ➕ (``_createFab``) וגם "שמור כפתק" של "סכם את המסמך" (``md-summary.js``),
+     * כדי שפתק שנוצר מקוד יקבל בדיוק מה שפתק ידני מקבל: אותו נתיב (``_scopeUrl``), אותו גודל, צבע ומצב מיקום,
+     * אותו מקום מול העיניים (``_newNotePosition``), ואותה כניסה למשטח (``_addNewNote``).
+     *
+     * - ``fields`` — רשות: ``title`` ו-``content`` של הפתק. בלעדיהם הפתק ריק ובלי שם, כמו ב-➕.
+     * - ``opts.focus`` — ``false``: הפתק לא מקבל פוקוס. ברירת המחדל — מקבל, כמו ב-➕.
+     * - ``opts.signal`` — ``AbortSignal`` של הקורא, לתקרת זמן משלו. ➕ שולח בלעדיו, כמו קודם.
+     *
+     * **מחזיר תשובה, ואינו זורק** (➕ אינו מחכה לה):
+     *
+     * - ``{ok: true, id}`` — השרת ענה שהפתק נוצר, ונתן לו מזהה. לא פחות מזה (K11).
+     * - ``{ok: false, res, data}`` — השרת ענה בלי לאשר יצירה. ``data`` הוא גוף ה-JSON, או ``null`` כשהגוף אינו JSON.
+     * - ``{ok: false, error}`` — לא הגיעה תשובה שלמה (ביטול, רשת), או חריגה בדרך. נרשם בקונסול.
+     *
+     * **מה מוצג על המשטח לא השתנה:** פתק נכנס כשהתשובה היא JSON שאינו ``ok: false``, גם בלי מזהה — הענף ש-
+     * ``test_a_note_the_server_gave_no_id_says_not_saved_and_copies_nothing`` פותח בכוונה. רק התשובה לקורא מחמירה.
+     */
+    async createNote(fields, opts){
+      const focus = !(opts && opts.focus === false);
+      let payload;
+      let resp;
       try {
         const isMobile = (typeof window !== 'undefined') && ((window.matchMedia && window.matchMedia(`(max-width: ${NEW_NOTE_PHONE_MAX_VW}px)`).matches) || (window.innerWidth <= NEW_NOTE_PHONE_MAX_VW));
         // המרחק מהפינה של מה שרואים. הנחתה קלה למובייל כדי למנוע קפיצה עם
@@ -1730,7 +1751,7 @@
           ? { width: NEW_NOTE_PHONE_W, height: NEW_NOTE_PHONE_H }
           : { width: NEW_NOTE_W, height: NEW_NOTE_H };
 
-        const payload = this._modeInField ? {
+        payload = this._modeInField ? {
           content: '',
           size,
           color: DEFAULT_NOTE_COLOR_ID,
@@ -1784,25 +1805,56 @@
         //   ``.board-surface``. והערך מעוגל, כמו בכל מסלולי השמירה האחרים.
         // - **ריפו**: זה התיקון. הקונטיינר אינו נגלל, והגלילה קורית בתוך
         //   הגולל הפנימי — בשני הצירים, כי שורות ארוכות נגללות לרוחב.
+        // השם והתוכן של הקורא — לפני המיקום, ובלי לגעת בשדות שקובעים אותו (מצב המיקום והגודל).
+        if (fields && typeof fields.title === 'string') payload.title = fields.title;
+        if (fields && typeof fields.content === 'string') payload.content = fields.content;
         payload.position = this._newNotePosition(payload, inset);
-        const resp = await fetch(this._scopeUrl, {
+        const init = {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(withContentB64(payload))
-        });
-        const data = await resp.json();
-        if (!data || data.ok === false) return;
-        const target = this.boardId
-          ? { board_id: this.boardId }
-          : (this.repoTarget
-            ? { repo_name: this.repoTarget.repo, repo_path: this.repoTarget.path }
-            : { file_id: this.fileId });
-        // האסימון מתשובת היצירה (``_stored_now`` בשרת) — הבסיס של הפתק החדש. בלעדיו הדגימה הראשונה
-        // הייתה רואה אסימון שאינו שלנו, ומציגה "יש עדכון חדש" על פתק שהמשתמש רק התחיל לכתוב.
-        const note = Object.assign({ id: data.id }, target, payload, {
-          is_minimized: false, created_at: null,
-          updated_at: (typeof data.updated_at === 'string' && data.updated_at) || null,
-        });
-        this._addNewNote(note, true);
-      } catch(e){ console.error('createNote error', e); }
+        };
+        if (opts && opts.signal) init.signal = opts.signal;
+        resp = await fetch(this._scopeUrl, init);
+      } catch(e){
+        console.error('createNote error', e);
+        return { ok: false, error: e };
+      }
+      let data = null;
+      try {
+        data = await resp.json();
+      } catch(e){
+        // גוף שאינו JSON (``SyntaxError``) — דף שגיאה של שרת, הפניה לכניסה — הוא תשובה בלי יצירה: ``data`` נשאר
+        // ``null``, והאזהרה שמתחת רושמת אותה. ביטול (``AbortError``) או כשל בקריאת הגוף ובפענוח שלו (``TypeError``) — שתי
+        // החריגות האחרות של ``Response.json()`` לפי MDN — אינם תשובה.
+        if (!(e && e.name === 'SyntaxError')) {
+          console.error('createNote error', e);
+          return { ok: false, error: e };
+        }
+      }
+      const created = !!(resp.ok && data && data.ok === true && typeof data.id === 'string' && data.id);
+      if (!created) console.warn('createNote: the server did not confirm a new note', resp.status, data && data.error);
+      if (!data || data.ok === false) return { ok: false, res: resp, data };
+      // **פתק שכבר על המשטח לא נכנס שוב.** הדגימה (``_applyFetchedNote``) יכולה להביא את הפתק החדש בזמן שהתשובה
+      // הזו עוד בדרך, ושני רינדורים היו משאירים שני אלמנטים עם אותו מזהה.
+      if (!(created && this.notes.has(data.id))) {
+        try {
+          const target = this.boardId
+            ? { board_id: this.boardId }
+            : (this.repoTarget
+              ? { repo_name: this.repoTarget.repo, repo_path: this.repoTarget.path }
+              : { file_id: this.fileId });
+          // האסימון מתשובת היצירה (``_stored_now`` בשרת) — הבסיס של הפתק החדש. בלעדיו הדגימה הראשונה
+          // הייתה רואה אסימון שאינו שלנו, ומציגה "יש עדכון חדש" על פתק שהמשתמש רק התחיל לכתוב.
+          const note = Object.assign({ id: data.id }, target, payload, {
+            is_minimized: false, created_at: null,
+            updated_at: (typeof data.updated_at === 'string' && data.updated_at) || null,
+          });
+          this._addNewNote(note, focus);
+        } catch(e){
+          // הפתק כבר בשרת, ולכן התשובה לקורא נשארת "נוצר". כשל ברינדור הוא באג, והוא נרשם.
+          console.error('createNote error', e);
+        }
+      }
+      return created ? { ok: true, id: data.id } : { ok: false, res: resp, data };
     }
 
     /**

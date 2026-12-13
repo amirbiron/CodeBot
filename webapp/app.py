@@ -198,8 +198,6 @@ from http_sync import request as http_request  # noqa: E402
 # תקרת אורך פתק, לשימוש בתבניות. כמו כל ייבוא ממודול שבשורש הריפו, לא עולה מעל בלוק השם
 # שבראש הקובץ — tests/test_webapp_import_paths.py נופל אם כן.
 from sticky_notes_target import MAX_NOTE_CHARS as MAX_NOTE_CHARS_FOR_TEMPLATES  # noqa: E402
-# ותקרת אורך שם של פתק — מאותה סיבה, לשם שהדפדפן נותן לפתק של "סכם את המסמך" (``md-summary.js``).
-from sticky_notes_target import MAX_NOTE_TITLE as MAX_NOTE_TITLE_FOR_TEMPLATES  # noqa: E402
 # ותקרת אורך תגובה בשרשור על פתק — מאותה סיבה, למונה התווים של החלונית.
 from note_threads import MAX_COMMENT_CHARS as MAX_THREAD_COMMENT_CHARS_FOR_TEMPLATES  # noqa: E402
 from note_reminder_state import active_reminder_filter  # noqa: E402
@@ -2653,9 +2651,6 @@ def inject_globals():
         # תקרת תגובה בשרשור על פתק (``note_threads.MAX_COMMENT_CHARS``) — מונה התווים
         # בחלונית קורא אותה מכאן, באותו נימוק כמו ``max_note_chars`` שמעל.
         'max_thread_comment_chars': MAX_THREAD_COMMENT_CHARS_FOR_TEMPLATES,
-        # תקרת אורך שם של פתק (``sticky_notes_target.MAX_NOTE_TITLE``) — "סכם את המסמך" מקצר אליה את שם הפתק, כדי שהמספר
-        # שמבדיל בין שני סיכומים של אותו קובץ לא ייחתך בשרת. באותו נימוק כמו ``max_note_chars`` שמעל.
-        'max_note_title': MAX_NOTE_TITLE_FOR_TEMPLATES,
         # ימי השהות בסל — מאותה סיבה בדיוק: המודאל בעמוד הקובץ הבטיח "30
         # יום" כמספר מוקלד, ולכן שינוי בקונפיג לא היה מגיע אליו.
         'recycle_ttl_days': RECYCLE_TTL_DAYS,
@@ -18354,7 +18349,7 @@ def _premium_or_admin(user_id: Any) -> bool:
 
 def _model_file_reader(user_id: Any, file_id: str):
     """הקריאה של הקובץ שמוצג, לשירות של פיצ'ר שקורא למודל שפה (``read_user_file`` ב-``services/user_file_read.py``):
-    פונקציה שמחזירה ``(doc, kind)``, או ``None`` כשאין למשתמש קובץ כזה.
+    פונקציה שמחזירה את הטקסט שלו באותו כלל של התצוגה (``_display_text``), או ``None`` כשאין למשתמש קובץ כזה.
 
     **המסד נלקח רק כשהשירות קורא את הקובץ** — אחרי שהבקשה, ההגדרות והתהליך נבדקו. כך בקשה לא תקינה או הגדרות חסרות
     מקבלות את הקוד שלהן גם כשהמסד בצינון (``get_db`` מחזיר ``None``), ולא ``database_unavailable``; את הכשל הזה הפונקציה
@@ -18369,8 +18364,8 @@ def _model_file_reader(user_id: Any, file_id: str):
         if db_failure is not None:
             payload, status = db_failure
             raise FileReadError(payload['error'], status)
-        doc, kind = _find_user_any_file_by_id(db, user_id, file_id)
-        return (doc, kind) if doc else None
+        doc, _kind = _find_user_any_file_by_id(db, user_id, file_id)
+        return _display_text(doc) if doc else None
 
     return read
 
@@ -18417,30 +18412,11 @@ def api_file_ask(file_id):
         payload, status = failure
         return failed(payload, status)
 
-    read_file = _model_file_reader(user_id, file_id)
-
-    def read_text():
-        found = read_file()
-        return _display_text(found[0]) if found else None
-
     try:
-        result = file_ask.ask(body.get('question'), read_text)
+        result = file_ask.ask(body.get('question'), _model_file_reader(user_id, file_id))
     except file_ask.FileAskError as exc:
         return failed(exc.payload(), exc.http_status)
     return jsonify({'ok': True, **result}), 200
-
-
-def _summary_file_url(file_name: str) -> str:
-    """הכתובת המלאה שהקישור בפתק של "סכם את המסמך" מוביל אליה: ``open_file_by_name`` עם ``view=md``, ולכן לגרסה
-    העדכנית של הקובץ ברגע הלחיצה, ולא לגרסה שסוכמה — כל שמירה יוצרת מסמך עם ``_id`` חדש.
-
-    **השם מקודד במלואו** (``quote`` עם ``safe=''``), ולא ב-``url_for``: Werkzeug 3.1.9 משאיר בפרמטר ``(``, ``)`` ו-``?``
-    בלי קידוד (נבדק: ``a b(1).md`` יוצא ``a+b(1).md``), ומנוע הפתקים מסיים את היעד של קישור בסוגר הראשון או ברווח
-    (``MD_LINK_DEST_STOP_RE`` ב-``sticky-md-render.js``). הכתובת מלאה, עם הסכמה, כי הפתק הופך לקישור רק ``http`` או
-    ``https`` (``MD_SAFE_LINK``); הבסיס מ-:func:`_webapp_base_url`, כי הקישור חוזר לאותו משתמש שביקש."""
-    # ``md`` הוא המפתח של ``md_preview`` ב-``_DIRECT_VIEW_ENDPOINTS``; ``tests/test_file_summary_service.py`` עוקב אחרי
-    # הקישור עד העמוד.
-    return f"{_webapp_base_url()}{url_for('open_file_by_name')}?name={url_quote(file_name, safe='')}&view=md"
 
 
 @app.route('/api/file/<file_id>/summary', methods=['POST'])
@@ -18450,9 +18426,8 @@ def api_file_summary(file_id):
 
     הלוגיקה, הקודים והאירוע ב-``services/file_summary_service.py``. הקובץ נקרא כאן ולא נשלח מהדפדפן
     (:func:`_model_file_reader`, כמו ב-``api_file_ask``), והטקסט באותו כלל של התצוגה (``_display_text``). התשובה:
-    ``{"ok": true, "summary": ..., "file_name": ..., "file_url": ...}`` — ``file_url`` הוא הקישור לפתק
-    (:func:`_summary_file_url`), ו-``null`` לקובץ של ``large_files``: ``open_file_by_name`` מחפש רק ב-``code_snippets``,
-    ולכן קישור כזה היה מחזיר 404 (החלטת המשתמש מ-10.12.2026 — בלי קישור לקובץ גדול).
+    ``{"ok": true, "summary": ...}``. את הפתק יוצר הדפדפן על המסמך שמוצג (``md-summary.js``), ולכן אין בתשובה שם קובץ
+    או קישור.
 
     **ההרשאה נבדקת על הערכים האמיתיים** (:func:`_premium_or_admin`), עם סירוב ב-JSON (``not_premium``, 403). **אין
     מגבלת קצב משלו**, כמו ``api_file_ask``: המגבלה הגורפת של Flask-Limiter חלה עליו.
@@ -18469,22 +18444,12 @@ def api_file_summary(file_id):
         payload, status = failure
         return failed(payload, status)
 
-    read_file = _model_file_reader(user_id, file_id)
-
-    def read_document():
-        found = read_file()
-        if not found:
-            return None
-        doc, kind = found
-        return _display_text(doc), str(doc.get('file_name') or ''), kind
-
     try:
-        result = file_summary.summarize(body.get('instructions'), body.get('level'), read_document)
+        result = file_summary.summarize(body.get('instructions'), body.get('level'),
+                                        _model_file_reader(user_id, file_id))
     except file_summary.FileSummaryError as exc:
         return failed(exc.payload(), exc.http_status)
-    file_url = _summary_file_url(result['file_name']) if result['kind'] == 'regular' else None
-    return jsonify({'ok': True, 'summary': result['summary'], 'file_name': result['file_name'],
-                    'file_url': file_url}), 200
+    return jsonify({'ok': True, **result}), 200
 
 
 @app.route('/read/<path:filename>')
