@@ -1694,6 +1694,57 @@
   </p>
 
   <style>
+    /* ההודעות שבסיכום השחזור — ``buildRestoreMessages``. הטקסט ב-``--text-primary``: ``--warning`` על הרקע הבהיר של
+       rose-pine-dawn נמוך מ-4.5:1, ולכן הוא צובע רק את האייקון. תכונות לוגיות בלבד, כי העמוד מימין לשמאל. */
+    .restore-messages {
+      margin-top: 0.75rem;
+      border: 1px solid var(--glass-border);
+      border-radius: 12px;
+      background: var(--glass);
+    }
+
+    .restore-messages-toggle {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      width: 100%;
+      padding: 0.6rem 0.75rem;
+      background: none;
+      border: 0;
+      color: var(--text-primary);
+      font: inherit;
+      font-size: 0.9rem;
+      text-align: start;
+      cursor: pointer;
+    }
+
+    .restore-messages-icon {
+      color: var(--warning);
+    }
+
+    .restore-messages-chevron {
+      margin-inline-start: auto;
+    }
+
+    .restore-messages.is-open .restore-messages-chevron {
+      transform: rotate(180deg);
+    }
+
+    .restore-messages-list {
+      list-style: none;
+      margin: 0;
+      padding: 0 0.75rem 0.6rem;
+    }
+
+    .restore-messages-list li {
+      padding: 0.4rem 0;
+      border-top: 1px solid var(--glass-border);
+      color: var(--text-primary);
+      font-size: 0.85rem;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+    }
+
     .badge {
       display: inline-flex;
       align-items: center;
@@ -3989,6 +4040,74 @@ function _esc(s) {
   return d.innerHTML;
 }
 
+/**
+ * ההודעות שהשחזור החזיר (``errors`` של ``restore_user_data``) — כל פתק, קובץ, אוסף או שרשור שלא חזר כמו שהיה, עם
+ * הסיבה — כרשימה שנפתחת במקום: ``expand-card`` של finesse. עד דצמבר 2026 הן הוצגו רק כמספר ("N שגיאות (ראה console)"),
+ * ומטאבלט אין console. הטקסט נכנס ב-``textContent``, ולכן שם של קובץ או של פתק שיש בו HTML מוצג כטקסט.
+ */
+function buildRestoreMessages(messages) {
+  const box = document.createElement('div');
+  box.className = 'restore-messages';
+  box.setAttribute('data-testid', 'restore-messages');
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'restore-messages-toggle';
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.setAttribute('aria-controls', 'restore-messages-list');
+  const icon = document.createElement('i');
+  icon.className = 'fas fa-exclamation-triangle restore-messages-icon';
+  icon.setAttribute('aria-hidden', 'true');
+  const label = document.createElement('span');
+  label.textContent = messages.length === 1 ? 'הודעה אחת על השחזור' : `${messages.length} הודעות על השחזור`;
+  const chevron = document.createElement('i');
+  chevron.className = 'fas fa-chevron-down restore-messages-chevron';
+  chevron.setAttribute('aria-hidden', 'true');
+  toggle.append(icon, label, chevron);
+  const list = document.createElement('ul');
+  list.id = 'restore-messages-list';
+  list.className = 'restore-messages-list';
+  list.hidden = true;
+  messages.forEach((text) => {
+    const row = document.createElement('li');
+    row.textContent = String(text);
+    list.appendChild(row);
+  });
+  box.append(toggle, list);
+  toggle.addEventListener('click', () => toggleRestoreMessages(box));
+  return box;
+}
+
+/**
+ * פותח וסוגר את רשימת ההודעות. המצב (``is-open``, ``hidden``, ``aria-expanded``) משתנה מיד, והאנימציה היא שכבה
+ * מעליו — הכללים של ``AnimUtils``; התזמונים ב-``AnimUtils.MOTION.restore*``. בלי ``AnimUtils`` — רק שינוי המצב.
+ */
+function toggleRestoreMessages(box) {
+  const AU = window.AnimUtils;
+  const toggle = box.querySelector('.restore-messages-toggle');
+  const list = box.querySelector('.restore-messages-list');
+  const chevron = box.querySelector('.restore-messages-chevron');
+  const flip = () => {
+    const open = !box.classList.contains('is-open');
+    box.classList.toggle('is-open', open);
+    list.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+  };
+  if (!AU || !AU.animateHeight) {
+    flip();
+    return;
+  }
+  // הזווית שמצוירת עכשיו, **לפני** ההחלפה — אחריה הסגנון כבר שווה ליעד (``AnimUtils.rotateFrom``).
+  const chevronFrom = AU.rotationOf(chevron);
+  AU.animateHeight(box, flip, Object.assign({ clip: true }, AU.MOTION.restoreFold));
+  AU.rotateFrom(chevron, chevronFrom, AU.MOTION.restoreChevron);
+  if (!box.classList.contains('is-open')) {
+    return;
+  }
+  const rows = Array.from(list.children);
+  AU.play(rows, [{ transform: 'translateY(8px)' }, { transform: 'none' }], AU.MOTION.restoreRow);
+  AU.play(rows, [{ opacity: 0 }, { opacity: 1 }], AU.MOTION.restoreRowFade);
+}
+
 async function exportBackup() {
   const btn = document.getElementById('btn-export-backup');
   const status = document.getElementById('export-status');
@@ -4149,15 +4268,15 @@ async function handleRestoreFile(input) {
     if (r.bookmarks > 0) summary += `סימניות: ${r.bookmarks}<br>`;
     if (r.note_boards > 0) summary += `לוחות פתקים: ${r.note_boards}<br>`;
     if (r.sticky_notes > 0) summary += `פתקיות: ${r.sticky_notes}<br>`;
+    if (r.note_threads > 0) summary += `שרשורי תגובות: ${r.note_threads}<br>`;
     if (r.preferences) summary += `העדפות: שוחזרו<br>`;
     if (r.drive_prefs) summary += `העדפות Drive: שוחזרו<br>`;
 
-    if (finalResult.errors && finalResult.errors.length > 0) {
-      summary += `<br><span style="color: #fbbf24">${finalResult.errors.length} שגיאות (ראה console)</span>`;
-      console.warn('Restore errors:', finalResult.errors);
-    }
-
     status.innerHTML = '<div style="color: #4ade80">' + summary + '</div>';
+    const messages = Array.isArray(finalResult.errors) ? finalResult.errors : [];
+    if (messages.length > 0) {
+      status.appendChild(buildRestoreMessages(messages));
+    }
   } catch (err) {
     status.innerHTML = '<span style="color: #f87171"><i class="fas fa-exclamation-circle"></i> ' + _esc(err.message) + '</span>';
   } finally {

@@ -21,7 +21,7 @@ flask = pytest.importorskip("flask")
 import sticky_notes_target as snt  # noqa: E402
 
 # ``tests`` אינו חבילה — ראה את ה-docstring של ``tests/conftest.py``.
-from _notes_mongo_fake import USER, _Coll, make_client  # noqa: E402
+from _notes_mongo_fake import USER, _Coll, _DB, make_client  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 NOW = dt.datetime(2026, 11, 10, 9, 0, tzinfo=dt.timezone.utc)
@@ -494,8 +494,11 @@ def test_the_export_writes_the_pin_as_iso(monkeypatch):
     from services.personal_backup_service import PersonalBackupService
 
     sticky = _Coll([_board_note(**{FIELD: NOW})])
-    raw = SimpleNamespace(sticky_notes=sticky, note_boards=_Coll([{"_id": "board-1", "user_id": USER, "name": "לוח"}]),
-                          code_snippets=_Coll())
+    # ``_DB`` ולא ``SimpleNamespace``: הייצוא שולף גם את שרשורי התגובות (``db["note_threads"]``), כמו מונגו.
+    raw = _DB()
+    raw.sticky_notes = sticky
+    raw.note_boards = _Coll([{"_id": "board-1", "user_id": USER, "name": "לוח"}])
+    raw.code_snippets = _Coll()
     exported = PersonalBackupService(SimpleNamespace(db=raw))._export_sticky_notes(USER)
 
     assert exported[0][FIELD] == NOW.isoformat()

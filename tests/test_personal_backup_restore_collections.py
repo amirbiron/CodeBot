@@ -1,0 +1,252 @@
+"""שחזור אוספים וקבצים מגיבוי — מה שהגיבוי שמר חוזר, ומה שלא חזר נכתב בסיכום.
+
+עד דצמבר 2026:
+
+- אוסף מאורכב חזר כאוסף רגיל, בלי הסדר ובלי התיקיות שלו, ופריט חזר בלי תיקייה, תגיות, נעיצה וסדר — אף
+  שהייצוא שמר את כולם.
+- אוסף שהיצירה שלו נדחתה (תקרת 100 האוספים) ופריטים שההוספה שלהם נדחתה נעלמו בלי שורה בסיכום, ותגית
+  פסולה אחת הפילה את כל הפריטים של האוסף.
+- ``save_code_snippet`` ו-``save_large_file`` מחזירות ``False`` בכשל ולא זורקות (K11), והשחזור ספר קובץ שלא נשמר
+  כמשוחזר.
+
+``CollectionsManager`` מוחלף כאן בדמה שרושמת את הקריאות: מה שנבדק הוא מה השחזור **מעביר** למנהל, ומה הוא
+עושה עם התשובה שלו. מול המנהל האמיתי ומונגו אמיתי — ``tests/test_personal_backup_restore_mongo.py``.
+"""
+
+from __future__ import annotations
+
+import zipfile
+from io import BytesIO
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+import database.collections_manager as cm
+from services.personal_backup_service import PersonalBackupService, _ZipReadBudget
+
+USER = 7
+
+#: הבדיקה האמיתית של התגיות, שנלכדת **לפני** שהפיקסצ'ר מחליף את ``CollectionsManager`` בדמה.
+_REAL_VALIDATE_TAGS = cm.CollectionsManager._validate_tags
+
+
+class _FakeManager:
+    """מה שהשחזור קורא מ-``CollectionsManager`` — עם התשובות שהטסט קובע."""
+
+    existing: list = []
+    create_answer: dict | None = None
+    add_answer: dict | None = None
+    folder_refused: set = set()
+
+    def __init__(self, raw_db):
+        self.calls = []
+        _FakeManager.last = self
+
+    def list_collections(self, user_id, limit=500, include_archived=False):
+        return {"ok": True, "collections": list(self.existing)}
+
+    def create_collection(self, **kwargs):
+        self.calls.append(("create", kwargs))
+        answer = self.create_answer or {"ok": True, "collection": {"id": f"new-{kwargs['name']}"}}
+        return answer
+
+    def update_collection(self, user_id, collection_id, **fields):
+        self.calls.append(("update", collection_id, fields))
+        return {"ok": True}
+
+    def create_folder(self, user_id, collection_id, name, icon=None):
+        self.calls.append(("folder", collection_id, name, icon))
+        if name in self.folder_refused:
+            return {"ok": False, "error": "מקסימום תיקיות"}
+        return {"ok": True}
+
+    def add_items(self, user_id, collection_id, items):
+        self.calls.append(("add", collection_id, items))
+        return self.add_answer or {"ok": True, "added": len(items)}
+
+    def _validate_tags(self, tags):
+        return _REAL_VALIDATE_TAGS(self, tags)
+
+
+@pytest.fixture
+def manager(monkeypatch):
+    monkeypatch.setattr(cm, "CollectionsManager", _FakeManager)
+    _FakeManager.existing = []
+    _FakeManager.create_answer = None
+    _FakeManager.add_answer = None
+    _FakeManager.folder_refused = set()
+    return _FakeManager
+
+
+def _restore(data):
+    errors: list[str] = []
+    service = PersonalBackupService(SimpleNamespace(db=object()))
+    result = service._restore_collections(USER, data, errors)
+    return result, errors, _FakeManager.last.calls
+
+
+def _calls(calls, kind):
+    return [call for call in calls if call[0] == kind]
+
+
+def test_an_archived_collection_comes_back_archived_in_its_order_with_its_folders(manager):
+    data = {"collections": [{
+        "id": "old", "name": "ישן", "is_archived": True, "sort_order": 4, "mode": "manual",
+        "folders": [{"name": "שני", "icon": "📂", "sort_order": 2}, {"name": "ראשון", "icon": "📁", "sort_order": 1}],
+    }], "items": []}
+    (collections, _items), errors, calls = _restore(data)
+
+    assert (collections, errors) == (1, [])
+    [create] = _calls(calls, "create")
+    assert create[1]["sort_order"] == 4
+    assert "rules" not in create[1]  # אין היום אוסף חכם במוצר
+    assert _calls(calls, "update") == [("update", "new-ישן", {"is_archived": True})]
+    assert [(c[2], c[3]) for c in _calls(calls, "folder")] == [("ראשון", "📁"), ("שני", "📂")]
+
+
+def test_items_come_back_with_their_folder_tags_pin_and_order(manager):
+    tag = sorted(cm.ALLOWED_TAGS)[0]
+    data = {
+        "collections": [{"id": "old", "name": "אוסף", "folders": [{"name": "תיקייה", "sort_order": 1}]}],
+        "items": [{
+            "_collection_id": "old", "source": "large", "file_name": "a.py", "note": "הערה", "folder": "תיקייה",
+            "tags": [tag], "pinned": True, "custom_order": 3, "workspace_state": "done",
+        }],
+    }
+    (_c, items), errors, calls = _restore(data)
+
+    assert (items, errors) == (1, [])
+    [(_, cid, [item])] = _calls(calls, "add")
+    assert cid == "new-אוסף"
+    assert item == {"source": "large", "file_name": "a.py", "note": "הערה", "folder": "תיקייה", "tags": [tag],
+                    "pinned": True, "custom_order": 3}
+
+
+def test_the_work_state_comes_back_only_in_the_workspace_collection(manager):
+    name = cm.WORKSPACE_COLLECTION_NAME
+    manager.existing = [{"id": "ws-id", "name": name, "folders": []}]
+    data = {
+        "collections": [{"id": "old-ws", "name": name}],
+        "items": [{"_collection_id": "old-ws", "file_name": "a.py", "workspace_state": "in_progress"}],
+    }
+    _result, errors, calls = _restore(data)
+
+    assert errors == []
+    [(_, cid, [item])] = _calls(calls, "add")
+    assert cid == "ws-id"
+    assert item["workspace_state"] == "in_progress"
+    assert _calls(calls, "create") == []  # שולחן העבודה כבר קיים — אינו נוצר ואינו משתנה
+
+
+def test_an_item_whose_folder_is_missing_goes_to_the_root_with_a_line(manager):
+    manager.existing = [{"id": "kept", "name": "אוסף", "folders": [{"name": "קיימת"}]}]
+    data = {
+        "collections": [{"id": "old", "name": "אוסף"}],
+        "items": [
+            {"_collection_id": "old", "file_name": "a.py", "folder": "קיימת"},
+            {"_collection_id": "old", "file_name": "b.py", "folder": "אחרת"},
+        ],
+    }
+    _result, errors, calls = _restore(data)
+
+    [(_, _cid, items)] = _calls(calls, "add")
+    assert [item.get("folder") for item in items] == ["קיימת", None]
+    assert errors == ["1 פריטים באוסף 'אוסף' חזרו לשורש האוסף: התיקייה שלהם אינה קיימת בו"]
+
+
+def test_bad_tags_drop_only_the_tags_of_that_item(manager):
+    tag = sorted(cm.ALLOWED_TAGS)[0]
+    data = {
+        "collections": [{"id": "old", "name": "אוסף"}],
+        "items": [
+            {"_collection_id": "old", "file_name": "a.py", "tags": [tag]},
+            {"_collection_id": "old", "file_name": "b.py", "tags": ["לא תגית"]},
+        ],
+    }
+    (_c, items), errors, calls = _restore(data)
+
+    [(_, _cid, sent)] = _calls(calls, "add")
+    assert [item.get("tags") for item in sent] == [[tag], None]
+    assert items == 2
+    assert errors == ["1 פריטים באוסף 'אוסף' חזרו בלי התגיות שלהם: התגיות פסולות"]
+
+
+def test_a_refused_collection_is_reported(manager):
+    manager.create_answer = {"ok": False, "error": "user has reached limit 100"}
+    data = {"collections": [{"id": "old", "name": "אוסף"}], "items": [{"_collection_id": "old", "file_name": "a.py"}]}
+    (collections, items), errors, calls = _restore(data)
+
+    assert (collections, items) == (0, 0)
+    assert errors == ["האוסף 'אוסף' לא שוחזר: user has reached limit 100"]
+    assert _calls(calls, "add") == []
+
+
+def test_refused_items_are_reported(manager):
+    manager.add_answer = {"ok": False, "error": "חרגת מהמגבלה"}
+    data = {"collections": [{"id": "old", "name": "אוסף"}], "items": [{"_collection_id": "old", "file_name": "a.py"}]}
+    (_c, items), errors, _calls_ = _restore(data)
+
+    assert items == 0
+    assert errors == ["הפריטים של האוסף 'אוסף' לא שוחזרו: חרגת מהמגבלה"]
+
+
+def test_a_refused_folder_is_reported(manager):
+    manager.folder_refused = {"ב"}
+    data = {"collections": [{"id": "old", "name": "אוסף", "folders": [{"name": "א"}, {"name": "ב"}]}], "items": []}
+    _result, errors, _calls_ = _restore(data)
+
+    assert errors == ["התיקייה 'ב' באוסף 'אוסף' לא שוחזרה: מקסימום תיקיות"]
+
+
+# -- קבצים: שמירה שנכשלה ---------------------------------------------------------
+
+
+def _zip(**members):
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w") as zf:
+        for name, content in members.items():
+            zf.writestr(name, content)
+    buffer.seek(0)
+    return zipfile.ZipFile(buffer)
+
+
+def test_a_regular_file_that_did_not_save_is_not_counted():
+    db = MagicMock()
+    db.get_file.return_value = None
+    db.save_code_snippet.return_value = False
+    errors: list[str] = []
+    with _zip(**{"files/a.py": "print(1)\n"}) as zf:
+        count = PersonalBackupService(db)._restore_regular_files(
+            zf, USER, [{"file_name": "a.py"}], False, errors, budget=_ZipReadBudget(10**7)
+        )
+
+    assert count == 0
+    assert errors == ["שמירת הקובץ a.py נכשלה"]
+
+
+def test_a_large_file_that_did_not_save_is_not_counted():
+    db = MagicMock()
+    db.get_large_file.return_value = None
+    db.save_large_file.return_value = False
+    errors: list[str] = []
+    with _zip(**{"large_files/big.txt": "x" * 10}) as zf:
+        count = PersonalBackupService(db)._restore_large_files(
+            zf, USER, [{"file_name": "big.txt"}], False, errors, budget=_ZipReadBudget(10**7)
+        )
+
+    assert count == 0
+    assert errors == ["שמירת הקובץ הגדול big.txt נכשלה"]
+
+
+def test_a_file_that_saved_is_counted():
+    db = MagicMock()
+    db.get_file.return_value = None
+    db.save_code_snippet.return_value = True
+    errors: list[str] = []
+    with _zip(**{"files/a.py": "print(1)\n"}) as zf:
+        count = PersonalBackupService(db)._restore_regular_files(
+            zf, USER, [{"file_name": "a.py"}], False, errors, budget=_ZipReadBudget(10**7)
+        )
+
+    assert (count, errors) == (1, [])

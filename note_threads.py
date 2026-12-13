@@ -65,8 +65,11 @@
 ``ProductionBackend.search_notes`` מוריד ממנה פתק ריפו למי שאינו אדמין. ``user_id``
 מגיע תמיד מהזהות המאומתת של הקורא (ב-MCP — הטוקן), ולעולם לא מארגומנט שהלקוח שלח.
 
-**מחיקת פתק.** מחיקת פתק בוובאפ היא מחיקה קשה (``delete_one``), ואין לפתקים סל מחזור,
-ולכן שרשורים אינם "חוזרים" עם פתק משוחזר — גיבוי משחזר פתק עם ``_id`` חדש.
+**גיבוי ושחזור.** הגיבוי האישי מייצא את שרשורי כל פתק יחד עם הפתק (:func:`threads_for_backup`,
+:func:`thread_backup_record`), והשחזור כותב אותם לפתק ששוחזר — שמקבל ``_id`` חדש — דרך
+:func:`restore_threads`, שבונה כל שרשור מחדש ומחשב את המונים שלו מהתגובות.
+
+**מחיקת פתק.** מחיקת פתק בוובאפ היא מחיקה קשה (``delete_one``), ואין לפתקים סל מחזור.
 :func:`delete_note_threads` מוחקת את שרשורי הפתק, וראוט המחיקה בוובאפ
 (``webapp/sticky_notes_api.py:delete_note``) קורא לה **רק אחרי** שמחיקת הפתק עצמו הצליחה
 (``deleted_count == 1``) — בסדר ההפוך, מחיקה שנכשלה הייתה מוחקת שרשורים של פתק שנשאר.
@@ -134,10 +137,13 @@ __all__ = [
     "reopen_thread",
     "resolve_open_threads",
     "resolve_thread",
+    "restore_threads",
     "search_comments",
     "stored_comment",
+    "thread_backup_record",
     "thread_revision",
     "thread_scope",
+    "threads_for_backup",
     "user_author",
     "utf8_encodable",
     "working_on_or_error",
@@ -999,6 +1005,168 @@ def delete_note_threads(coll: Any, *, user_id: int, note_id: str) -> int:
     return int(coll.delete_many(thread_scope(user_id, note_id)).deleted_count)
 
 
+def _backup_time(value: Any) -> datetime | None:
+    """חותמת זמן מתוך רשומת גיבוי — ``datetime``, או מחרוזת ISO — ב-UTC עם אזור זמן (R7). אחרת ``None``.
+
+    הרשומה מגיעה מקובץ ZIP שהמשתמש מעלה ואפשר לערוך ביד, ולכן כל טיפוס אחר הוא "אין זמן" ולא חריגה.
+    """
+    if isinstance(value, datetime):
+        return as_utc(value)
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return as_utc(datetime.fromisoformat(value.strip()))
+    except ValueError:
+        return None
+
+
+def _backup_author(raw: Any) -> dict[str, Any] | None:
+    """כותב מרשומת גיבוי, בנוי מחדש דרך :func:`user_author` / :func:`agent_author` — או ``None`` כשאינו תקין.
+
+    לא :func:`_checked_author` ישירות: שם צורה שגויה היא באג אצל הקורא ונזרקת, וכאן היא קלט חיצוני
+    שמסרבים לו. הבנייה מחדש עוברת באותם מנרמלים שהכתיבה הרגילה עוברת בהם (``working_on_or_error``,
+    ``normalize_client_name``), ולכן הכותב שנשמר זהה בצורתו לכותב שנכתב מהוובאפ או מה-MCP.
+    """
+    if not isinstance(raw, Mapping):
+        return None
+    if raw.get("kind") == AUTHOR_USER:
+        return user_author()
+    if raw.get("kind") != AUTHOR_AGENT:
+        return None
+    working_on = working_on_or_error(raw.get("working_on"))
+    if isinstance(working_on, dict):
+        return None
+    return agent_author(client=raw.get("client"), working_on=working_on)
+
+
+def _backup_thread_doc(record: Any, *, scope: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+    """מסמך שרשור מרשומת גיבוי — ``(מסמך, None)``, או ``(None, סיבת_סירוב)``.
+
+    **אף שדה נגזר אינו נלקח מהגיבוי.** ``comment_count``, ``deleted_count``, ``body_bytes``, ``last_at`` ו-
+    ``last_author_kind`` מחושבים כאן מהתגובות עצמן, כמו שכל כתיבה אחרת במודול מחשבת אותם, כי התקרות נאכפות
+    מולם: מונה שהגיע מקובץ ערוך היה פותח שרשור שעבר את :data:`MAX_THREAD_BODY_BYTES` בלי שאיש יידע.
+
+    **סירוב לשרשור כולו, לא חיתוך** (``silent-truncation-at-sink``): תגובה אחת פסולה, או שרשור שעובר תקרה,
+    מחזירים סיבה — והשרשור לא נכתב. שרשור חתוך היה נראה שלם ולא היה.
+    """
+    if not isinstance(record, Mapping):
+        return None, "invalid_thread"
+    status = record.get("status")
+    if not isinstance(status, str) or status not in _STATUSES:
+        return None, "invalid_status"
+    raw_comments = record.get("comments")
+    if not isinstance(raw_comments, list) or not raw_comments:
+        return None, "invalid_comments"
+    if len(raw_comments) > MAX_COMMENTS_PER_THREAD:
+        return None, "too_many_comments"
+
+    from bson import ObjectId  # נטען כאן: המודול טהור בזמן הייבוא
+
+    comments: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    body_bytes = 0
+    for raw in raw_comments:
+        if not isinstance(raw, Mapping):
+            return None, "invalid_comment"
+        created_at = _backup_time(raw.get("created_at"))
+        if created_at is None:
+            return None, "invalid_comment"
+        comment_id = _hex_id(raw.get("id"))
+        if comment_id is None or comment_id in seen_ids:
+            # מזהה תגובה נדרש רק להיות ייחודי בתוך השרשור (עריכה ומחיקה מאתרות לפיו); אין מי שמחזיק אותו מבחוץ.
+            comment_id = str(ObjectId())
+        seen_ids.add(comment_id)
+        if raw.get("deleted_at") is not None:
+            # "התגובה נמחקה" (:func:`is_deleted_comment`) — אותה צורה ש-:func:`delete_comment` כותב: בלי גוף ובלי כותב.
+            deleted_at = _backup_time(raw.get("deleted_at"))
+            if deleted_at is None:
+                return None, "invalid_comment"
+            comments.append({"id": comment_id, "created_at": created_at, "deleted_at": deleted_at})
+            continue
+        body = raw.get("body")
+        if comment_body_error(body):
+            return None, "invalid_comment"
+        author = _backup_author(raw.get("author"))
+        if author is None:
+            return None, "invalid_comment"
+        comment = {"id": comment_id, "author": author, "body": body, "created_at": created_at}
+        edited_at = _backup_time(raw.get("edited_at"))
+        if edited_at is not None:
+            comment["edited_at"] = edited_at
+        comments.append(comment)
+        body_bytes += body_wire_bytes(body)
+    if body_bytes > MAX_THREAD_BODY_BYTES:
+        return None, "thread_too_long"
+
+    resolved_by: dict[str, Any] | None = None
+    resolved_at: datetime | None = None
+    if status == STATUS_RESOLVED:
+        resolver = _backup_author(record.get("resolved_by"))
+        resolved_at = _backup_time(record.get("resolved_at"))
+        if resolver is None or resolved_at is None:
+            return None, "invalid_resolution"
+        resolved_by = {key: resolver[key] for key in _AUTHOR_FIELDS}
+
+    last = comments[-1]
+    deleted = sum(1 for comment in comments if is_deleted_comment(comment))
+    doc: dict[str, Any] = {
+        **scope,
+        "status": status,
+        "resolved_by": resolved_by,
+        "resolved_at": resolved_at,
+        # "התגובה נמחקה" אינה נושאת כותב — ``None``, כמו ש-:func:`_delete_comment_pipeline` כותב.
+        "last_author_kind": (last.get("author") or {}).get("kind"),
+        "last_at": last["created_at"],
+        "comment_count": len(comments),
+        "body_bytes": body_bytes,
+        "comments": comments,
+        "created_at": _backup_time(record.get("created_at")) or comments[0]["created_at"],
+    }
+    if deleted:
+        # כמו ב-:func:`delete_comment`: מסמך שלא נמחקה בו תגובה אינו נושא את השדה (:func:`live_comment_count`).
+        doc["deleted_count"] = deleted
+    return doc, None
+
+
+def restore_threads(coll: Any, *, user_id: int, note_id: str, threads: Any) -> dict[str, Any]:
+    """כותב לפתק ששוחזר זה עתה את השרשורים שלו מהגיבוי האישי. **הקורא היחיד: שחזור הגיבוי.**
+
+    ``threads`` הוא מה ש-:func:`thread_backup_record` ייצא, אחרי סבב ב-JSON — כלומר קלט חיצוני, ולכן כל
+    רשומה נבנית מחדש ונבדקת (:func:`_backup_thread_doc`). שרשור נכתב עם ``revision: 1`` (:func:`_revised`),
+    כמו כל שרשור חדש, ולא נשלחת עליו התראה: זו לא תגובה חדשה, אלא החזרה של מה שכבר היה.
+
+    הקורא אחראי לכך שהפתק שייך ל-``user_id`` — הוא כתב אותו עכשיו.
+
+    :returns: ``{"restored": <כמה נכתבו>, "refused": [<סיבה לכל שרשור שלא נכתב>]}``. סיבה היא קוד קצר
+        (``invalid_comment``, ``thread_too_long``, ``write_failed``...). כשל מסד בשרשור אחד נרשם בלוג
+        והשאר ממשיכים; כל חריגה אחרת היא באג ועולה.
+    """
+    from pymongo.errors import PyMongoError
+
+    scope = thread_scope(user_id, note_id)
+    if not isinstance(threads, list):
+        return {"restored": 0, "refused": ["invalid_threads"]}
+    restored = 0
+    refused: list[str] = []
+    for record in threads:
+        doc, reason = _backup_thread_doc(record, scope=scope)
+        if doc is None:
+            refused.append(str(reason))
+            continue
+        try:
+            inserted_id = coll.insert_one(_revised(doc)).inserted_id
+        except PyMongoError:
+            # המזהים בלבד, בלי גופים (K13).
+            logger.warning("note_threads: restoring a thread from a backup failed (note_id=%s)", note_id, exc_info=True)
+            refused.append("write_failed")
+            continue
+        if inserted_id is None:
+            refused.append("write_failed")
+            continue
+        restored += 1
+    return {"restored": restored, "refused": refused}
+
+
 # -- קריאה ---------------------------------------------------------------------
 
 
@@ -1047,6 +1215,52 @@ def list_threads_for_notes(
     for group in by_note.values():
         _numbered(group)
     return by_note
+
+
+def threads_for_backup(
+    coll: Any, *, user_id: int, note_ids: Iterable[str]
+) -> dict[str, list[dict[str, Any]]]:
+    """כל השרשורים **המלאים** של הפתקים שמיוצאים לגיבוי האישי — **שאילתה אחת** לכל הרשימה.
+
+    כמו :func:`list_threads_for_notes`, אבל עם התגובות: הגיבוי צריך את כל מה שבשרשור. כל שורה עוברת
+    :func:`thread_backup_record`, ולכן מה שיוצא נבנה מרשימת שדות מפורשת ולא מהמסמך כמו שהוא. סדר השרשורים
+    בכל פתק — סדר היצירה, ``(created_at, _id)``, כמו בכל קורא אחר כאן. פתק בלי שרשורים אינו במילון.
+    כשל של המסד עולה לקורא.
+    """
+    ids = sorted({_canonical_note_id(nid) for nid in note_ids})
+    if not ids:
+        return {}
+    rows = coll.find({"user_id": int(user_id), "note_id": {"$in": ids}}).sort(
+        [("note_id", 1), ("created_at", 1), ("_id", 1)]
+    )
+    by_note: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        by_note.setdefault(row["note_id"], []).append(thread_backup_record(row))
+    return by_note
+
+
+#: השדות של תגובה שנכנסים לגיבוי. ``author`` של "התגובה נמחקה" חסר, וכך גם ``edited_at`` של תגובה שלא נערכה.
+_BACKUP_COMMENT_FIELDS = ("id", "author", "body", "created_at", "edited_at", "deleted_at")
+
+
+def thread_backup_record(row: Mapping[str, Any]) -> dict[str, Any]:
+    """שרשור כרשומת גיבוי — **בלי** המזהים (``_id``, ``user_id``, ``note_id``) ובלי השדות הנגזרים.
+
+    המזהים אינם תקפים בחשבון שמשחזרים אליו: השרשור משויך מחדש לפי מקומו בתוך הפתק שבגיבוי. המונים, ``last_*``
+    ו-``revision`` אינם נשמרים כי :func:`restore_threads` מחשב אותם מחדש מהתגובות (:func:`_backup_thread_doc`).
+    """
+    comments = []
+    for comment in row.get("comments") or []:
+        if not isinstance(comment, Mapping):
+            continue
+        comments.append({key: comment[key] for key in _BACKUP_COMMENT_FIELDS if comment.get(key) is not None})
+    return {
+        "status": row.get("status"),
+        "resolved_by": row.get("resolved_by"),
+        "resolved_at": row.get("resolved_at"),
+        "created_at": row.get("created_at"),
+        "comments": comments,
+    }
 
 
 def live_comment_count(row: Mapping[str, Any]) -> int:
