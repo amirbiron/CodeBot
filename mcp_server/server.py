@@ -371,15 +371,40 @@ _SHOW_NOTE_SECTION_DOC = (
     "scrolls to it and frames the whole section — the heading down to the next heading of the "
     "same or a higher level. Heading matching is exactly codekeeper_get_file section=: a heading "
     "that is not found answers section_not_found with suggestions, one that appears twice "
-    "answers ambiguous_section with candidates, and no view is shown then. Not together with query."
+    "answers ambiguous_section with candidates, and no view is shown then. Not together with query "
+    "or marks."
 )
 _SHOW_NOTE_QUERY_DOC = (
     "When you are explaining a phrase in the note, or the note has no headings: text to mark. The "
     "view marks every occurrence and scrolls to the first; with more than one it shows previous / "
     "next. Matching is exactly codekeeper_get_file query= (plain case-insensitive substring, one "
     "line), except that no occurrence answers no_match — not an empty result — and no view is "
-    "shown then. Not together with section."
+    "shown then. Not together with section or marks."
 )
+# תיאור ``marks`` — כמה סימונים בכרטיס אחד (``handlers._note_marks_answer``). נפתח במתי להשתמש, כמו שני הקודמים,
+# והתקרה נכנסת מהקבוע עצמו (``prose-restates-code-fact``: פרוזה שרצה בזמן ריצה נבנית מהקבוע).
+_SHOW_NOTE_MARKS_DOC = (
+    "When you are explaining several parts of the note at once: a list of marks, each {\"section\": "
+    "heading} or {\"query\": text}, matched exactly as section= and query=. One view frames every "
+    "section and highlights every phrase, and previous / next go through all of them in the note's "
+    f"order. Up to {handlers.SHOW_NOTE_MAX_MARKS} marks. A mark that is not found is listed in "
+    "not_marked by its index in this list, and the view marks the rest; when none is found the "
+    "answer is marks_not_found and no view is shown. A list of one mark answers like section= or "
+    "query=. Not together with section or query."
+)
+
+
+def _marks_item_schema(schema: dict[str, Any]) -> None:
+    """הסכימה של פריט ב-``marks`` — **בענף של הרשימה**, ולא לצד ה-``anyOf``.
+
+    ``list[Any] | None`` נבנה כ-``anyOf`` של רשימה (``"items": {}``) ושל ``null``, ו-``json_schema_extra`` במילון היה
+    מוסיף את ``items`` לצד ה-``anyOf``: תקין ב-JSON Schema, אבל מי שקורא את ענף הרשימה רואה שם "כל ערך". לכן הפונקציה
+    מציבה את ``handlers.MARK_JSON_SCHEMA`` בענף עצמו (נמדד על ``pydantic 2.12.3``: הפונקציה מקבלת את הסכימה של השדה,
+    עם ה-``anyOf``).
+    """
+    for branch in schema.get("anyOf", ()):
+        if isinstance(branch, dict) and branch.get("type") == "array":
+            branch["items"] = handlers.MARK_JSON_SCHEMA
 
 # תיאור הפרמטר ``include_content``, משותף לשני כלי הרשימה שמקבלים אותו
 # (``codekeeper_list_notes`` ו-``codekeeper_list_board_notes``). קבוע אחד,
@@ -4405,8 +4430,8 @@ def build_mcp(
             "full text. A note you do not own answers not_found, and so does a note on a "
             "mirrored repository unless you are the admin. When you explain a specific part of a "
             "note, show it again with section= or query=: the earlier view has scrolled away, and "
-            "the new one opens at that part, marked. layout_debug=true only when the user asks to "
-            "see layout measurements."
+            "the new one opens at that part, marked. Several parts at once: marks=, in one view. "
+            "layout_debug=true only when the user asks to see layout measurements."
         ),
         annotations=_READ_ONLY_TOOL,
         # שני ה-``meta`` יחד: הקישור לתצוגה, ותקרת התשובה — אותה הצהרה של ``codekeeper_get_note``,
@@ -4420,11 +4445,20 @@ def build_mcp(
         layout_debug: Annotated[bool, Field(description=_LAYOUT_DEBUG_PARAM_DOC)] = False,
         section: Annotated[str | None, Field(description=_SHOW_NOTE_SECTION_DOC)] = None,
         query: Annotated[str | None, Field(description=_SHOW_NOTE_QUERY_DOC)] = None,
+        # **``list[Any]`` ולא ``list[SectionMark | QueryMark]``**, כמו ``edits`` של ``codekeeper_multi_edit_file``
+        # (הנימוק שם): ה-SDK בודק רק שזו רשימה, והגוף מאמת כל פריט ועונה ``invalid_mark`` עם האינדקס — בלי להדהד
+        # את הערך. הסכימה של פריט נגזרת מהמודלים שהגוף מאמת לפיהם (``handlers.MARK_JSON_SCHEMA``). ``None`` — "לא
+        # נשלח", כמו ``section`` ו-``query``; רשימה ריקה שנשלחה היא ``missing_marks``.
+        marks: Annotated[
+            list[Any] | None,
+            Field(description=_SHOW_NOTE_MARKS_DOC, json_schema_extra=_marks_item_schema),
+        ] = None,
     ) -> dict:
         user_id = current_user_id(ctx)
         return handlers.show_note(
             backend, user_id, note_id=note_id, is_admin=is_admin_user(user_id),
             can_write=has_write_scope(ctx), layout_debug=layout_debug, section=section, query=query,
+            marks=marks,
         )
 
     # **העריכה מהתצוגה נשמרת דרך כלי שרק הדף מפעיל** (``_meta.ui.visibility: ["app"]``, ראו

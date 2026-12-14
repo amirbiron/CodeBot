@@ -64,6 +64,20 @@
   }
 
   /**
+   * המחטים של קריאה אחת — ``term`` הוא מחרוזת אחת, או **רשימה של מחרוזות** (``highlightWithin`` ו-``rangesWithin``).
+   * כל פריט עובר ``asText``, ומחט ריקה נשמטת: היא אינה מסמנת דבר, כמו מחרוזת ריקה לבדה.
+   */
+  function needlesOf(term) {
+    var list = Array.isArray(term) ? term : [term];
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var needle = asText(list[i]);
+      if (needle) out.push(needle);
+    }
+    return out;
+  }
+
+  /**
    * מפצל טקסט לקטעים ``{ text, hit }`` לפי כל מופע של ``term``.
    *
    * זו הליבה שכל שאר הפונקציות עוברות דרכה. מחט ריקה אינה מסמנת דבר,
@@ -204,12 +218,21 @@
    * האלה לא נמצאו.
    *
    * **ומה עדיין מפריד:** כל מה שאינו בתוך שורה. ביטוי שממשיך לשורה הבאה של פתק, לפסקה הבאה או לתא הבא אינו נמצא.
+   *
+   * **כמה ביטויים בקריאה אחת** — ``term`` יכול להיות רשימה של מחרוזות (:func:`needlesOf`). כל הביטויים מסומנים במעבר אחד,
+   * באותה מחלקה, וחוזרים כהתאמות בסדר המסמך. קריאה נפרדת לכל ביטוי לא הייתה עובדת: כל קריאה מנקה קודם את ההדגשות של
+   * המחלקה, והאחרונה הייתה מוחקת את כל הקודמות. **ביטויים שהמופעים שלהם חופפים, או שאחד מוכל בשני, מסומנים כהתאמה
+   * אחת על האיחוד שלהם** (:func:`matchRanges`) — כך כל תו של כל ביטוי מודגש, והתוצאה אינה תלויה בסדר הרשימה. מופעים
+   * שרק נוגעים זה בזה נשארים שתי התאמות, כמו שני מופעים סמוכים של ביטוי אחד. הצרכן: סימון של כמה ביטויים בתצוגת הפתק
+   * בתוך Claude (``markQueries`` ב-``mcp_server/apps/note_view.js``). **ביטוי יחיד — מחרוזת, או רשימה של פריט אחד — עובר
+   * בדיוק את המסלול שעבר עד שהרשימה נוספה:** המופעים של ביטוי אחד לעולם אינם חופפים (``splitMatches``), ולכן אין מה
+   * לאחד.
    */
   function highlightWithin(root, term, opts) {
     var o = readOptions(opts, 'span');
     clearHighlights(root, o.className);
-    var needle = asText(term);
-    if (!needle) return [];
+    var needles = needlesOf(term);
+    if (!needles.length) return [];
 
     var doc = docOf(root);
     // קודם אוספים, ורק אחר כך מחליפים: החלפה תוך כדי הליכה משנה את העץ שההליכה עוברת עליו.
@@ -217,7 +240,7 @@
     var heads = [];
     var next = { id: 0 };
     for (var r = 0; r < runs.length; r++) {
-      var ranges = matchRanges(runs[r], needle, next);
+      var ranges = matchRanges(runs[r], needles, next);
       if (ranges.length) wrapRanges(doc, runs[r], ranges, o, heads);
     }
     return heads;
@@ -231,17 +254,18 @@
    *
    * בשביל ה-CSS Custom Highlight API (``CSS.highlights``, ``::highlight()``), שמסמן טווח טקסט בלי לעטוף אותו באלמנטים,
    * ומאפשר לשנות רק צבעים, רקע וקו תחתון — ולכן לא יכול לדרוס משקל, גופן או ריפוד של דגש וקוד. הצרכן: הציטוט של "שאל את
-   * המסמך" (``md-ask.js``). ``Range`` חי: שינוי בעץ אחר כך מזיז את הקצוות שלו (DOM, "Live ranges").
+   * המסמך" (``md-ask.js``). ``Range`` חי: שינוי בעץ אחר כך מזיז את הקצוות שלו (DOM, "Live ranges"). ``term`` — מחרוזת או
+   * רשימה, באותו כלל כמו ``highlightWithin``.
    */
   function rangesWithin(root, term, opts) {
-    var needle = asText(term);
-    if (!needle) return [];
+    var needles = needlesOf(term);
+    if (!needles.length) return [];
     var doc = docOf(root);
     var runs = collectRuns(root, skipSelector(opts || {}));
     var out = [];
     var next = { id: 0 };
     for (var r = 0; r < runs.length; r++) {
-      var spans = matchRanges(runs[r], needle, next);
+      var spans = matchRanges(runs[r], needles, next);
       for (var s = 0; s < spans.length; s++) out.push(rangeOver(doc, runs[r], spans[s].start, spans[s].end));
     }
     return out;
@@ -301,17 +325,41 @@
   /**
    * ההתאמות בטקסט המחובר של רצף, כטווחים ``{start, end, id}`` — ממוינים ולא חופפים. הטווחים נגזרים מ-``splitMatches``,
    * ולא מרג'קס שני שיכול לחלוק עליו. ``next.id`` הוא המזהה של ההתאמה הבאה, משותף לכל הרצפים של אותה הדגשה.
+   *
+   * ``needles`` — המחטים של הקריאה (:func:`needlesOf`), אחת לפחות. **מחט אחת — הטווחים כמו ש-``splitMatches`` נותן**,
+   * בלי מיון ובלי איחוד: המופעים של מחט אחת לעולם אינם חופפים. **כמה מחטים** — הטווחים של כולן ממוינים לפי ההתחלה,
+   * וטווח שמתחיל לפני שהקודם לו נגמר מתאחד איתו (חפיפה, או מחט שמוכלת באחרת). טווח שמתחיל בדיוק בסוף הקודם — לא: שני
+   * מופעים שנוגעים זה בזה הם שתי התאמות, כמו שני מופעים סמוכים של מחט אחת. האיחוד הוא קבוצת התווים שמחט כלשהי
+   * מכסה, ולכן אינו תלוי בסדר המחטים; מחט שחוזרת פעמיים, גם ברישיות אחרת, אינה מוסיפה דבר. המזהים ניתנים אחרי
+   * האיחוד, כך שלהתאמה מאוחדת יש מזהה אחד.
    */
-  function matchRanges(nodes, needle, next) {
+  function matchRanges(nodes, needles, next) {
     var text = '';
     for (var n = 0; n < nodes.length; n++) text += nodes[n].nodeValue;
-    var ranges = [];
-    var pos = 0;
-    var parts = splitMatches(text, needle);
-    for (var p = 0; p < parts.length; p++) {
-      if (parts[p].hit) ranges.push({ start: pos, end: pos + parts[p].text.length, id: next.id++ });
-      pos += parts[p].text.length;
+    var found = [];
+    for (var k = 0; k < needles.length; k++) {
+      var pos = 0;
+      var parts = splitMatches(text, needles[k]);
+      for (var p = 0; p < parts.length; p++) {
+        if (parts[p].hit) found.push({ start: pos, end: pos + parts[p].text.length });
+        pos += parts[p].text.length;
+      }
     }
+    if (needles.length > 1) {
+      found.sort(function (a, b) { return a.start - b.start || b.end - a.end; });
+      var merged = [];
+      for (var f = 0; f < found.length; f++) {
+        var last = merged[merged.length - 1];
+        if (last && found[f].start < last.end) {
+          if (found[f].end > last.end) last.end = found[f].end;
+        } else {
+          merged.push({ start: found[f].start, end: found[f].end });
+        }
+      }
+      found = merged;
+    }
+    var ranges = [];
+    for (var r = 0; r < found.length; r++) ranges.push({ start: found[r].start, end: found[r].end, id: next.id++ });
     return ranges;
   }
 

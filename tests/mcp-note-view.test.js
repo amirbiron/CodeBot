@@ -235,19 +235,23 @@ function load(opts = {}) {
   const mdCalls = [];
   const detailsCalls = [];
   // **דמה של מודול ההדגשה** (``utils/text-highlight.js``), בחוזה שלו: ``highlightWithin`` מנקה הדגשות קודמות
-  // ומחזיר עטיפה לכל מופע (כאן — לפי ``_text`` של כל אלמנט, בלי הבדל רישיות), ``hitsWithin`` מוצא אותן מהעץ,
-  // ``setActive`` מסמן אחת. הכללים עצמם (רצפים, דילוג, גלילה) נבדקים על המודול האמיתי — בטסטים שלו ובדפדפן.
+  // ומחזיר עטיפה לכל מופע (כאן — לפי ``_text`` של כל אלמנט, בלי הבדל רישיות), גם לרשימה של ביטויים — עטיפה לכל מופע
+  // של כל ביטוי, בסדר המסמך; ``rangesWithin`` מונה מופעים בלי לגעת בעץ; ``hitsWithin`` מוצא את העטיפות מהעץ,
+  // ``setActive`` מסמן אחת. הכללים עצמם (רצפים, דילוג, איחוד של ביטויים חופפים, גלילה) נבדקים על המודול האמיתי —
+  // בטסטים שלו ובדפדפן — ולכן הבדיקות כאן אינן מעבירות ביטויים חופפים.
   // ``opts.highlighterOmit`` — מודול שחסר בו חלק מהחוזה; ``opts.noHighlighter`` — בלי המודול.
   const hl = { calls: [] };
+  const occurrences = (text, term) => text.toLowerCase().split(String(term).toLowerCase()).length - 1;
   if (!opts.noHighlighter) {
     const highlighter = {
       highlightWithin(root, term, o) {
         hl.calls.push({ fn: 'highlightWithin', root, term, opts: o });
         this.clearHighlights(root, o.className);
+        const terms = Array.isArray(term) ? term : [term];
         const heads = [];
         for (const el of [...root.walk()]) {
           if (el === root || el.isHit || !el._text) continue;
-          const n = el._text.toLowerCase().split(String(term).toLowerCase()).length - 1;
+          const n = terms.reduce((sum, t) => sum + occurrences(el._text, t), 0);
           for (let i = 0; i < n; i += 1) {
             const w = document.createElement('span');
             w.className = o.className;
@@ -257,6 +261,15 @@ function load(opts = {}) {
           }
         }
         return heads;
+      },
+      rangesWithin(root, term, o) {
+        hl.calls.push({ fn: 'rangesWithin', root, term, opts: o });
+        const found = [];
+        for (const el of [...root.walk()]) {
+          if (el === root || el.isHit || !el._text) continue;
+          for (let i = 0; i < occurrences(el._text, term); i += 1) found.push({ el });
+        }
+        return found;
       },
       hitsWithin(root, cls) { return [...root.walk()].filter((el) => el.isHit && el.className.split(/\s+/).indexOf(cls) !== -1); },
       setActive(root, cls, hit) {
@@ -1852,8 +1865,11 @@ console.log('\nסימון קטע — query, והקודם/הבא');
   const content = host.find('ck-content');
   const body = host.find('ck-body');
   const call = hlCalls(host, 'highlightWithin')[0];
-  check('highlightWithin על התוכן — אותה מחלקה ואותו דילוג כמו בחיפוש בתוך פתק בוובאפ',
-    call && call.root === content && call.term === 'tool' && call.opts.className === 'sticky-note-search-hit' && call.opts.skip === '.sticky-md-generated',
+  // ``['tool']`` ולא ``'tool'``: כל הביטויים עוברים בקריאה אחת, ורשימה של אחד היא בדיוק הקריאה עם מחרוזת — זה
+  // נבדק על המודול האמיתי (``test_one_term_in_a_list_is_exactly_the_string_call``).
+  check('highlightWithin על התוכן — אותה מחלקה ואותו דילוג כמו בחיפוש בתוך פתק בוובאפ, וקריאה אחת',
+    call && call.root === content && JSON.stringify(call.term) === '["tool"]' && call.opts.className === 'sticky-note-search-hit'
+      && call.opts.skip === '.sticky-md-generated' && hlCalls(host, 'highlightWithin').length === 1,
     call && [call.term, call.opts]);
   const hits = host.findAll('sticky-note-search-hit');
   check('שלוש התאמות; הראשונה פעילה', hits.length === 3 && hits[0].classList.contains('is-active') && !hits[1].classList.contains('is-active'),
@@ -1864,7 +1880,7 @@ console.log('\nסימון קטע — query, והקודם/הבא');
   check('"הקודם/הבא" מוצגים עם מונה 1/3, והשורה מוצגת בגללם', host.find('ck-mark-nav').hidden === false && host.find('ck-mark-count').textContent === '1/3'
     && host.find('ck-controls').hidden === false, [host.find('ck-mark-nav').hidden, host.find('ck-mark-count').textContent, host.find('ck-controls').hidden]);
   check('כפתורי טקסט, עם הסבר ב-title', host.find('ck-mark-prev').textContent === 'הקודם' && host.find('ck-mark-next').textContent === 'הבא'
-    && host.find('ck-mark-prev').getAttribute('title') === 'ההתאמה הקודמת' && host.find('ck-mark-next').getAttribute('title') === 'ההתאמה הבאה',
+    && host.find('ck-mark-prev').getAttribute('title') === 'הסימון הקודם' && host.find('ck-mark-next').getAttribute('title') === 'הסימון הבא',
     [host.find('ck-mark-prev').textContent, host.find('ck-mark-next').textContent]);
   host.find('ck-mark-next').dispatch('click');
   const scrolls = hlCalls(host, 'scrollIntoViewWithin');
@@ -2004,13 +2020,180 @@ console.log('\nסימון קטע — סירובים של השרת');
   }
 }
 
+// ── כמה סימונים (``marks`` מ-``codekeeper_show_note``) ─────────────────────────────────────────
+
+/** פתק עם ``marks`` — בצורה ש-``_note_marks_answer`` ב-``mcp_server/handlers.py`` מחזיר: כל פריט עם ``index``. */
+const withMarks = (marks, lines = SECTION_LINES, base = NOTE) => ({ ...base, note: { ...base.note, content: lines.join('\n') },
+  marks: marks.map((mark, index) => ({ index, ...mark })) });
+const activeFrames = (host) => host.findAll('ck-section-frame').filter((f) => f.classList.contains('is-active'));
+
+console.log('\nכמה סימונים — שני קטעים');
+{
+  const host = load();
+  initialize(host);
+  host.deliver(toolResult(withMarks([sectionMark(7, 8, 'שימוש'), sectionMark(3, 6)])));
+  const frames = host.findAll('ck-section-frame');
+  const rows = host.findAll('sticky-task-line');
+  check('שתי מסגרות, ושש שורות שעוברות ב-openDetailsAround (4 של "התקנה" ו-2 של "שימוש")', frames.length === 2
+    && JSON.stringify(host.detailsCalls.map((c) => rows.indexOf(c.node)).sort()) === '[2,3,4,5,6,7]',
+    [frames.length, host.detailsCalls.map((c) => rows.indexOf(c.node))]);
+  check('"הקודם/הבא" מוצגים גם בלי אף ביטוי, עם מונה 1/2 על המסגרות', host.find('ck-mark-nav').hidden === false
+    && host.find('ck-mark-count').textContent === '1/2' && host.find('ck-controls').hidden === false,
+    [host.find('ck-mark-nav').hidden, host.find('ck-mark-count').textContent]);
+  // המסגרות נוספות לתוכן בסדר הבקשה (``markSections``): [0] היא "שימוש" ו-[1] היא "התקנה". **הפעילה היא "התקנה" —
+  // הראשונה בפתק**, אף שהתבקשה שנייה.
+  check('מסגרת אחת פעילה — הראשונה בפתק, ולא הראשונה בבקשה', activeFrames(host).length === 1 && frames[1].classList.contains('is-active'),
+    frames.map((f) => f.className));
+  check('קטע אינו מדגיש טקסט', hlCalls(host, 'highlightWithin').length === 0, hlCalls(host, 'highlightWithin').length);
+  host.find('ck-mark-next').dispatch('click');
+  check('"הבא" — 2/2, והמסגרת השנייה בפתק פעילה', host.find('ck-mark-count').textContent === '2/2'
+    && frames[0].classList.contains('is-active') && !frames[1].classList.contains('is-active'), frames.map((f) => f.className));
+  host.find('ck-mark-next').dispatch('click');
+  check('"הבא" מהאחרונה — חוזר לראשונה, במעגל', host.find('ck-mark-count').textContent === '1/2' && frames[1].classList.contains('is-active'),
+    host.find('ck-mark-count').textContent);
+}
+
+console.log('\nכמה סימונים — קטע וביטוי: הסדר בפתק');
+{
+  const host = load();
+  initialize(host);
+  // הקטע התבקש ראשון, אבל הביטוי ("פתיחה", שורה 2) קודם לו בפתק (שורות 7–8).
+  host.deliver(toolResult(withMarks([sectionMark(7, 8, 'שימוש'), queryMark('פתיחה')])));
+  const frames = host.findAll('ck-section-frame');
+  const hits = host.findAll('sticky-note-search-hit');
+  check('מסגרת אחת והתאמה אחת; ההתאמה פעילה, והמסגרת דהויה', frames.length === 1 && hits.length === 1
+    && hits[0].classList.contains('is-active') && activeFrames(host).length === 0, [frames.length, hits.length, frames.map((f) => f.className)]);
+  check('המונה 1/2, והגוף נגלל להתאמה', host.find('ck-mark-count').textContent === '1/2'
+    && hlCalls(host, 'scrollIntoViewWithin').length === 1 && hlCalls(host, 'scrollIntoViewWithin')[0].hit === hits[0],
+    host.find('ck-mark-count').textContent);
+  host.find('ck-mark-next').dispatch('click');
+  check('"הבא" — המסגרת פעילה, וההתאמה כבר לא', host.find('ck-mark-count').textContent === '2/2'
+    && frames[0].classList.contains('is-active') && !hits[0].classList.contains('is-active'), [frames[0].className, hits[0].className]);
+}
+
+console.log('\nכמה סימונים — כמה ביטויים');
+{
+  const host = load();
+  initialize(host);
+  host.deliver(toolResult(withMarks([queryMark('שלב'), queryMark('פרט')])));
+  const calls = hlCalls(host, 'highlightWithin');
+  check('קריאה אחת ל-highlightWithin, עם שני הביטויים — קריאה לכל ביטוי הייתה מוחקת את הקודם',
+    calls.length === 1 && JSON.stringify(calls[0].term) === '["שלב","פרט"]', calls.map((c) => c.term));
+  const hits = host.findAll('sticky-note-search-hit');
+  check('כל ההתאמות של שניהם, והמונה עליהן', hits.length === 3 && host.find('ck-mark-count').textContent === '1/3',
+    [hits.length, host.find('ck-mark-count').textContent]);
+  check('בלי הודעה — כל ביטוי נמצא בטקסט המוצג', host.find('ck-notice').hidden === true, host.find('ck-notice').textContent);
+}
+
+console.log('\nכמה סימונים — קטע בתוך קטע');
+{
+  const host = load();
+  initialize(host);
+  host.deliver(toolResult(withMarks([sectionMark(5, 6, 'פרטים'), sectionMark(3, 6)])));
+  check('קטע שכולו בתוך קטע אחר — מסגרת אחת, החיצונית, ועצירה אחת (בלי "הקודם/הבא")',
+    host.findAll('ck-section-frame').length === 1 && host.find('ck-mark-nav').hidden === true && activeFrames(host).length === 1,
+    [host.findAll('ck-section-frame').length, host.find('ck-mark-nav').hidden]);
+}
+{
+  const host = load();
+  initialize(host);
+  host.deliver(toolResult(withMarks([sectionMark(3, 6), sectionMark(3, 6)])));
+  check('אותו קטע פעמיים — מסגרת אחת', host.findAll('ck-section-frame').length === 1 && host.find('ck-mark-nav').hidden === true,
+    host.findAll('ck-section-frame').length);
+}
+
+console.log('\nכמה סימונים — מה שלא נמצא בטקסט המוצג: הודעה אחת');
+{
+  const host = load();
+  initialize(host);
+  host.deliver(toolResult(withMarks([queryMark('tool'), queryMark('שורה'), sectionMark(20, 21, 'פרק')],
+    ['[קישור](https://example.com/tool)', 'שורה'])));
+  const notice = host.find('ck-notice');
+  check('שורה אחת מתחת לפתק, על שניהם, ושהשאר מסומן', notice.hidden === false
+    && notice.textContent === '"tool", "פרק" לא נמצאו בטקסט המוצג, ולכן לא סומנו.', notice.textContent);
+  const ctx = host.sent.filter((s) => s.message.method === 'ui/update-model-context');
+  const text = ctx.length ? ctx[0].message.params.content[0].text : '';
+  check('הודעה אחת ל-Claude — שני הסימונים, ושהשאר מסומן (כל עדכון מחליף את הקודם)', ctx.length === 1
+    && text.indexOf('the query "tool"') !== -1 && text.indexOf('the section "פרק"') !== -1 && text.indexOf('The view marks the rest.') !== -1,
+    text);
+  check('מה שנמצא מסומן', host.findAll('sticky-note-search-hit').length === 1, host.findAll('sticky-note-search-hit').length);
+}
+{
+  const host = load();
+  initialize(host);
+  host.deliver(toolResult(withMarks([queryMark('tool'), sectionMark(20, 21, 'פרק')], ['[קישור](https://example.com/tool)', 'שורה'])));
+  check('אף אחד לא נמצא בטקסט המוצג — "הפתק מוצג בלי סימון"',
+    host.find('ck-notice').textContent === '"tool", "פרק" לא נמצאו בטקסט המוצג, ולכן הפתק מוצג בלי סימון.'
+      && host.find('ck-mark-nav').hidden === true, host.find('ck-notice').textContent);
+  const ctx = host.sent.filter((s) => s.message.method === 'ui/update-model-context');
+  check('ול-Claude: "The note is shown without a mark."', ctx.length === 1
+    && ctx[0].message.params.content[0].text.indexOf('The note is shown without a mark.') !== -1, ctx.length);
+}
+
+console.log('\nכמה סימונים — במסך מלא');
+{
+  const host = load();
+  initialize(host, { availableDisplayModes: ['inline', 'fullscreen'], displayMode: 'fullscreen' }, EDIT_CAPS);
+  host.deliver(toolResult(withMarks([sectionMark(3, 6), sectionMark(7, 8, 'שימוש')], SECTION_LINES, editNote())));
+  check('שני קטעים בלי ביטוי — השורה מוצגת, ובה רק "הקודם/הבא"', host.find('ck-controls').hidden === false
+    && host.find('ck-mark-nav').hidden === false && host.find('ck-expand').hidden === true && host.find('ck-edit').hidden === true,
+    ['ck-controls', 'ck-mark-nav', 'ck-expand', 'ck-edit'].map((c) => host.find(c).hidden));
+}
+
+console.log('\nכמה סימונים — עריכה מסירה את כולם');
+{
+  const host = editableView({ note: withMarks([sectionMark(1, 1, 'א'), sectionMark(3, 3, 'ג')], LINES, editNote()) });
+  check('לפני העריכה — שתי מסגרות', host.findAll('ck-section-frame').length === 2, host.findAll('ck-section-frame').length);
+  openEditorAt(host, 1, marked(undefined, LINES, editNote()));
+  check('בכניסה לעריכה — שתיהן יוצאות', host.findAll('ck-section-frame').length === 0
+    && !host.find('ck-paper').classList.contains('ck-has-frame'), host.findAll('ck-section-frame').length);
+}
+
+console.log('\nכמה סימונים — צורה שהשרת אינו מייצר');
+{
+  const BAD = [
+    { marks: [] },
+    { marks: 'x' },
+    { marks: [sectionMark(3, 6), { kind: 'section', line_range: [3, 2] }] },
+    { marks: [queryMark('שלב'), queryMark('')] },
+    { marks: [queryMark('שלב')], highlight: queryMark('שלב') },
+  ];
+  for (const bad of BAD) {
+    const host = load();
+    initialize(host);
+    host.deliver(toolResult({ ...NOTE, note: { ...NOTE.note, content: SECTION_LINES.join('\n') }, ...bad }));
+    check(`${JSON.stringify(bad)} — כל הסימון מתבטל, הפתק מוצג, והודעה אומרת את זה`,
+      !!host.find('ck-paper') && host.findAll('ck-section-frame').length === 0 && hlCalls(host, 'highlightWithin').length === 0
+        && host.find('ck-notice').textContent === MARK_INVALID,
+      [!!host.find('ck-paper'), host.findAll('ck-section-frame').length, host.find('ck-notice') && host.find('ck-notice').textContent]);
+  }
+}
+
+console.log('\nכמה סימונים — סירובים של השרת');
+{
+  const TEXTS = {
+    marks_not_found: 'אף אחד מהסימונים שהתבקשו לא נמצא בפתק.',
+    marks_and_section: 'אפשר לבקש רשימת סימונים או כותרת אחת, לא את שתיהן יחד.',
+    marks_and_query: 'אפשר לבקש רשימת סימונים או טקסט אחד, לא את שניהם יחד.',
+    missing_marks: 'רשימת הסימונים שהתבקשה ריקה.',
+    too_many_marks: 'התבקשו יותר סימונים ממה שכרטיס אחד מציג.',
+    invalid_mark: 'אחד הסימונים שהתבקשו אינו בצורה תקינה.',
+  };
+  for (const [code, text] of Object.entries(TEXTS)) {
+    const host = load();
+    initialize(host);
+    host.deliver(toolResult({ ok: false, error: code, not_marked: { 0: { error: 'no_match' } } }));
+    check(`${code} — הודעה בעברית, בלי פתק`, host.main.textContent === text && !host.find('ck-paper'), host.main.textContent);
+  }
+}
+
 console.log('\nסימון קטע — בלי מודול ההדגשה');
 {
   const host = load({ noHighlighter: true });
   initialize(host);
   host.deliver(toolResult(NOTE));
   check('בלי TextHighlight — הודעה, כמו בלי המנוע', host.main.textContent.indexOf('לא נטענה במלואה') !== -1 && !host.find('ck-paper'), host.main.textContent);
-  for (const missing of ['highlightWithin', 'hitsWithin', 'setActive', 'clearHighlights', 'scrollIntoViewWithin', 'isRendered']) {
+  for (const missing of ['highlightWithin', 'rangesWithin', 'setActive', 'clearHighlights', 'scrollIntoViewWithin', 'isRendered']) {
     const h = load({ highlighterOmit: [missing] });
     initialize(h);
     h.deliver(toolResult(NOTE));

@@ -183,6 +183,76 @@ def test_second_call_replaces_instead_of_nesting(page):
     assert result["empty"] == 0 and result["afterEmpty"] == 0, "מונח ריק מנקה"
 
 
+# ===========================================================================
+# כמה ביטויים בקריאה אחת — ``term`` שהוא רשימה
+# ===========================================================================
+
+#: מה ``highlightWithin`` עושה ל-``html`` עם ``terms``: ה-HTML שנוצר, הטקסט של כל התאמה (בסדר המסמך), ו-``data-hl-match``
+#: של כל אחת. ``root`` נבנה מחדש בכל קריאה.
+_HIGHLIGHT_IN = """([html, terms]) => {
+  const root = document.getElementById('root');
+  root.innerHTML = html;
+  const heads = TextHighlight.highlightWithin(root, terms, { className: 'hit' });
+  return { html: root.innerHTML, texts: heads.map(h => h.textContent),
+           ids: heads.map(h => h.getAttribute('data-hl-match')) };
+}"""
+
+
+def test_a_list_of_terms_marks_every_term_in_one_pass(page):
+    """שני ביטויים ברשימה — שניהם מסומנים, באותה מחלקה, ואף אחד מהם לא מוחק את השני. קריאה נפרדת לכל ביטוי באותה
+    מחלקה הייתה משאירה רק את האחרון (``test_second_call_replaces_instead_of_nesting``)."""
+    result = page.evaluate(_HIGHLIGHT_IN, ['<p>alpha beta gamma beta</p><p>Alpha</p>', ["beta", "alpha"]])
+    assert result["texts"] == ["alpha", "beta", "beta", "Alpha"], "כל המופעים של שני הביטויים, בסדר המסמך"
+    assert result["ids"] == ["0", "1", "2", "3"], "מזהה אחד לכל התאמה"
+
+
+def test_one_term_in_a_list_is_exactly_the_string_call(page):
+    """**ביטוי יחיד ברשימה הוא בדיוק הקריאה עם מחרוזת** — אותו HTML, תו בתו, גם בהתאמה שעוברת בין צמתים. כך הצרכנים
+    הקיימים, שמעבירים מחרוזת, לא רואים שום שינוי."""
+    html = '<p>Alpha <b>alp</b>ha alpha</p><p>aaaa</p>'
+    for term in ("alpha", "aa"):
+        as_string = page.evaluate(_HIGHLIGHT_IN, [html, term])
+        as_list = page.evaluate(_HIGHLIGHT_IN, [html, [term]])
+        assert as_list == as_string, term
+
+
+def test_overlapping_and_contained_terms_become_one_match_over_their_union(page):
+    """**חפיפה — התאמה אחת על האיחוד.** ``abc`` ו-``bcd`` ב-``abcd``: ארבעת התווים בהתאמה אחת, ולא רק המופע השמאלי
+    (שהיה משאיר את ``d`` בלי סימון). ``b`` שמוכל ב-``abc``: התאמה אחת, ולא עטיפה בתוך עטיפה. מופעים שרק נוגעים זה בזה
+    (``ab`` ו-``cd``) — שתי התאמות, כמו שני מופעים סמוכים של ביטוי אחד. וביטוי שחוזר ברישיות אחרת אינו מוסיף דבר."""
+    overlap = page.evaluate(_HIGHLIGHT_IN, ["<p>xabcdx</p>", ["abc", "bcd"]])
+    assert overlap["texts"] == ["abcd"] and overlap["html"] == '<p>x<span class="hit" data-hl-match="0">abcd</span>x</p>'
+    contained = page.evaluate(_HIGHLIGHT_IN, ["<p>xabcx</p>", ["b", "abc"]])
+    assert contained["texts"] == ["abc"] and contained["html"].count('class="hit"') == 1, contained
+    touching = page.evaluate(_HIGHLIGHT_IN, ["<p>abcd</p>", ["ab", "cd"]])
+    assert touching["texts"] == ["ab", "cd"] and touching["ids"] == ["0", "1"], touching
+    twice = page.evaluate(_HIGHLIGHT_IN, ["<p>Tool tool</p>", ["tool", "TOOL"]])
+    assert twice == page.evaluate(_HIGHLIGHT_IN, ["<p>Tool tool</p>", "tool"]), twice
+
+
+def test_the_result_does_not_depend_on_the_order_of_the_terms(page):
+    """אותו HTML בכל סדר של הרשימה — גם כשהאיחוד עובר בין צמתים בתוך אותה שורה (``<b>``)."""
+    html = "<p>one <b>abc</b>d two bcd abc</p>"
+    first = page.evaluate(_HIGHLIGHT_IN, [html, ["abc", "bcd", "two"]])
+    for order in (["bcd", "abc", "two"], ["two", "bcd", "abc"]):
+        assert page.evaluate(_HIGHLIGHT_IN, [html, order]) == first, order
+    # ``abc`` שבתוך ה-``<b>`` ו-``bcd`` שממשיך אחריו הם התאמה אחת בשני חלקים, עם מזהה משותף.
+    assert first["texts"] == ["abc", "two", "bcd", "abc"], first
+    assert '<b><span class="hit" data-hl-match="0">abc</span></b><span class="hit" data-hl-match="0" data-hl-continuation="">d</span>' in first["html"], first
+
+
+def test_ranges_within_takes_the_same_list(page):
+    """``rangesWithin`` מקבל את אותה רשימה ומחזיר את אותן התאמות — טווח אחד לכל התאמה של ``highlightWithin``."""
+    result = page.evaluate(
+        """() => {
+          const root = document.getElementById('root');
+          root.innerHTML = '<p>xabcdx abc</p>';
+          return TextHighlight.rangesWithin(root, ['bcd', 'abc']).map(r => r.toString());
+        }"""
+    )
+    assert result == ["abcd", "abc"]
+
+
 def test_clear_restores_the_original_tree(page):
     _reset(page)
     result = page.evaluate(
