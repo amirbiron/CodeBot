@@ -1767,11 +1767,15 @@ def test_dropping_the_high_contrast_panel_rule_breaks_the_test(chromium_executab
     assert c["bg"] != "rgb(0, 0, 0)", c
 
 
-#: השורות שמראות את הסימן: צבע תקין, בלי צבע (פתק שלא נמצא), וערך שאינו ``hex`` — שלא נכנס ל-``style``.
+#: השורות שמראות את הסימן: צבע תקין, בלי צבע (פתק שלא נמצא), ערך שאינו ``hex`` — שלא נכנס ל-``style`` — וצבע
+#: ``legacy`` של 5 ושל 7 ספרות, ש-``note_color_hex`` מחזיר כמו שהוא והדפדפן אינו צובע (CSS Color 4, סעיף 5.2).
 MARK_ITEMS = [
     {"note_id": "n1", "file_id": "", "preview": "ירוק", "color": "#dbffe3", "remind_at": _recent(20)},
     {"note_id": "n2", "file_id": "", "preview": "בלי פתק", "color": "", "remind_at": ""},
     {"note_id": "n3", "file_id": "", "preview": "לא צבע", "color": "red; background: url(x)", "remind_at": "אתמול"},
+    {"note_id": "n4", "file_id": "", "preview": "חמש ספרות", "color": "#12345", "remind_at": ""},
+    {"note_id": "n5", "file_id": "", "preview": "שבע ספרות", "color": "#1234567", "remind_at": ""},
+    {"note_id": "n6", "file_id": "", "preview": "שמונה ספרות", "color": "#dbffe380", "remind_at": ""},
 ]
 MARKS_JS = """() => [...document.querySelectorAll('.notif-popover li.reminder-item')].map((li) => {
   const swatch = li.querySelector('.reminder-link__swatch');
@@ -1783,13 +1787,17 @@ MARKS_JS = """() => [...document.querySelectorAll('.notif-popover li.reminder-it
 
 def test_a_row_shows_the_note_colour_and_how_long_ago(chromium_executable):
     """בכל שורה: ריבוע בצבע הפתק (``color`` מהרשימה), ומתחת לשם כמה זמן עבר מאז שהתזכורת הגיעה
-    (``RelativeTime.format``). בלי צבע, או עם ערך שאינו ``hex`` — אייקון פתק; בלי זמן שאפשר לקרוא — בלי שורת זמן."""
-    marks = _popover_box(chromium_executable, _polling_script(), width=820, height=1180, rows=3, js=MARKS_JS,
-                         items=MARK_ITEMS)
+    (``RelativeTime.format``). בלי צבע, עם ערך שאינו ``hex``, או עם ``hex`` שהדפדפן אינו צובע (5 או 7 ספרות) — אייקון
+    פתק, ולא ריבוע ריק; בלי זמן שאפשר לקרוא — בלי שורת זמן."""
+    marks = _popover_box(chromium_executable, _polling_script(), width=820, height=1180, rows=len(MARK_ITEMS),
+                         js=MARKS_JS, items=MARK_ITEMS)
     assert marks == [
         {"swatch": "rgb(219, 255, 227)", "icon": False, "when": "לפני 20 דק׳"},
         {"swatch": None, "icon": True, "when": None},
         {"swatch": None, "icon": True, "when": None},
+        {"swatch": None, "icon": True, "when": None},
+        {"swatch": None, "icon": True, "when": None},
+        {"swatch": "rgba(219, 255, 227, 0.5)", "icon": False, "when": None},
     ], marks
 
 
