@@ -56,6 +56,16 @@ def test_a_long_title_is_cut_so_the_suffix_fits_the_cap_and_the_result_is_canoni
         assert snt.normalize_note_title(out) == out
 
 
+def test_a_suffix_that_leaves_no_room_for_the_title_is_refused():
+    """``text[:room]`` עם ``room`` שלילי חותך מהסוף — שם ארוך מהתקרה היה עובר הלאה.
+
+    השם ארוך בכוונה: בשם קצר החיתוך מהסוף משאיר מחרוזת ריקה, והבדיקה ``if not text`` שאחריו
+    הייתה דוחה אותו גם בלי השמירה על ``room`` — והטסט לא היה בודק אותה.
+    """
+    with pytest.raises(snt.NoteTargetError):
+        snt.title_with_suffix("א" * snt.MAX_NOTE_TITLE, 10 ** snt.MAX_NOTE_TITLE)
+
+
 def test_the_suffix_refuses_a_number_below_two_and_an_empty_title():
     for bad in (1, 0, True, "2"):
         with pytest.raises(ValueError):
@@ -238,7 +248,56 @@ def test_the_write_is_conditional_on_the_source_and_reports_none_when_it_matched
     )
     assert moved.doc is None
     writes = [c for c in coll.calls if c[0] == "find_one_and_update"]
-    assert writes[0][1] == {"board_id": BOARD_A, "_id": NOTE, "user_id": USER}
+    # המקום שבו הפתק נקרא — **וגם השם שנקרא**, כדי ששינוי שם מקביל לא יידרס בשם הישן
+    assert writes[0][1] == {"board_id": BOARD_A, "_id": NOTE, "user_id": USER, "title": "שם"}
+
+
+def _renamed_before_the_write(coll, monkeypatch, new_title):
+    """לשונית אחרת משנה את השם אחרי שההעברה קראה אותו ולפני הכתיבה — פעם אחת."""
+    real = coll.find_one_and_update
+    done = []
+
+    def renaming(query, update, **kw):
+        if not done:
+            done.append(True)
+            _by_id(coll, NOTE)["title"] = new_title
+        return real(query, update, **kw)
+
+    monkeypatch.setattr(coll, "find_one_and_update", renaming)
+    return done
+
+
+def test_a_rename_between_the_read_and_the_write_is_kept_not_overwritten(monkeypatch):
+    """הבאג מהריוויו: ההעברה כתבה את השם שקראה, ושינוי שם מלשונית אחרת אבד — בלי ש-``updated_at`` יזוז."""
+    coll = _coll(_note(NOTE, BOARD_A, "ישן"))
+    raced = _renamed_before_the_write(coll, monkeypatch, "חדש")
+    moved = note_boards.move_note_to_board(
+        coll, user_id=USER, note_id=NOTE, source_filter={"board_id": BOARD_A},
+        target_board_id=BOARD_B, stored_title="ישן",
+    )
+    assert raced
+    assert _by_id(coll, NOTE)["title"] == "חדש" and _by_id(coll, NOTE)["board_id"] == BOARD_B
+    assert moved.title == "חדש" and moved.suffixed is False
+
+
+def test_a_rename_to_a_name_taken_on_the_target_gets_a_suffix_of_the_new_name(monkeypatch):
+    coll = _coll(_note(NOTE, BOARD_A, "ישן"), _note("c" * 24, BOARD_B, "חדש"))
+    _renamed_before_the_write(coll, monkeypatch, "חדש")
+    moved = note_boards.move_note_to_board(
+        coll, user_id=USER, note_id=NOTE, source_filter={"board_id": BOARD_A},
+        target_board_id=BOARD_B, stored_title="ישן",
+    )
+    assert moved.title == "חדש (2)" and moved.suffixed is True
+
+
+def test_a_note_without_a_title_that_got_one_meanwhile_keeps_it(monkeypatch):
+    coll = _coll(_note(NOTE, BOARD_A))
+    _renamed_before_the_write(coll, monkeypatch, "שם חדש")
+    moved = note_boards.move_note_to_board(
+        coll, user_id=USER, note_id=NOTE, source_filter={"board_id": BOARD_A},
+        target_board_id=BOARD_B, stored_title=None,
+    )
+    assert _by_id(coll, NOTE)["title"] == "שם חדש" and moved.title == "שם חדש"
 
 
 class _DB:
@@ -286,8 +345,30 @@ def test_the_bulk_move_is_proportional_to_the_collisions_not_to_the_notes():
     kinds = [c[0] for c in coll.calls]
     assert kinds.count("find_one_and_update") == 0
     assert kinds.count("update_many") == 2  # בלי שם, ועם שם פנוי
-    # ושום שאילתה אינה שולפת את גוף הפתקים
-    assert all(c[2] is not None for c in coll.calls if c[0] == "find")
+    # ושום שאילתה אינה שולפת את גוף הפתקים — רק המזהה והשם, ולא "היטלה כלשהי"
+    projections = [c[2] for c in coll.calls if c[0] == "find"]
+    assert projections and all(p is not None and set(k for k, v in p.items() if v) <= {"_id", "title"}
+                               for p in projections), projections
+    assert all(d["board_id"] == BOARD_B for d in coll.docs)
+
+
+def test_a_note_whose_title_was_removed_between_the_two_bulk_steps_still_moves(monkeypatch):
+    """השלב הראשון מעביר פתקים בלי שם, והשני קרא עד הריוויו רק פתקים עם שם — פתק שהשם שלו נמחק בין השניים נשאר
+    מאחור. עכשיו השלב השני קורא כל מה שנשאר במקור."""
+    coll = _coll(_note(NOTE, BOARD_A, "שם"), _note(NOTE2, BOARD_A, "אחר"))
+    real_um = coll.update_many
+    first = []
+
+    def remove_title_after_step_one(query, update):
+        result = real_um(query, update)
+        if not first:
+            first.append(True)
+            _by_id(coll, NOTE).pop("title")
+        return result
+
+    monkeypatch.setattr(coll, "update_many", remove_title_after_step_one)
+    unmoved = note_boards.move_notes_to_board(_DB(coll), USER, {"board_id": BOARD_A}, BOARD_B)
+    assert first and unmoved == 0
     assert all(d["board_id"] == BOARD_B for d in coll.docs)
 
 
@@ -572,6 +653,27 @@ def test_a_note_moved_to_the_same_target_meanwhile_is_already_on_board(client, m
     _race(client, monkeypatch, lambda coll: coll.docs[0].update(board_id=BOARD_B))
     res = _move(client, board_id=BOARD_B)
     assert res.status_code == 200 and res.get_json()["already_on_board"] is True
+
+
+def test_a_rename_meanwhile_is_not_reported_as_a_taken_title(client, monkeypatch):
+    """``title_changed`` אומר "קיבל סיומת", ולא "שונה ממה שנקרא" — שם ששונה בלשונית אחרת אינו שם תפוס."""
+    client.db.sticky_notes.docs.append(_note(NOTE, BOARD_A, "ישן"))
+    _renamed_before_the_write(client.db.sticky_notes, monkeypatch, "חדש")
+    res = _move(client, board_id=BOARD_B)
+    body = res.get_json()
+    assert res.status_code == 200, body
+    assert body["note"]["title"] == "חדש" and body["title_changed"] is False
+
+
+def test_a_note_returned_and_archived_again_meanwhile_is_not_restored(client, monkeypatch):
+    """השחזור מותנה ב-``archived_at`` שנקרא: פתק שהוחזר ממקום אחר והועבר לארכיון שוב נשאר בארכיון."""
+    later = NOW + dt.timedelta(minutes=5)
+    client.db.sticky_notes.docs.append(
+        {"_id": NOTE, "user_id": USER, "archived_at": NOW, "title": "שם", "content": "x"})
+    _race(client, monkeypatch, lambda coll: coll.docs[0].update(archived_at=later))
+    res = _move(client, board_id=BOARD_B)
+    assert res.status_code == 409 and res.get_json()["error"] == "note_moved_elsewhere"
+    assert client.db.sticky_notes.docs[0]["archived_at"] == later and "board_id" not in client.db.sticky_notes.docs[0]
 
 
 def test_a_failed_event_does_not_turn_a_written_move_into_a_failure(client, monkeypatch):

@@ -7088,6 +7088,47 @@ check('📋: עריכה בזמן שבקשת ההעברה באוויר נשמרת
   } finally { stopSaveTimers(m); }
 });
 
+check('📋: "כבר בלוח הזה" (העברה מקבילה הקדימה) — המסך מתיישר לפי קריאה טרייה, והפתק יורד מהלוח', async () => {
+  // עד הריוויו התשובה הזו רק הציגה הודעה, והפתק נשאר מוצג בלוח שהוא כבר אינו נמצא בו.
+  const env = archiveSandbox((req) => {
+    if (req.url === '/api/note-boards') return [200, BOARDS_ANSWER];
+    if (req.url.endsWith('/board')) return [200, { ok: true, already_on_board: true, board: { id: 'b2', name: 'עיצוב' } }];
+    if (req.method === 'GET' && req.url.endsWith('/note/mv8')) {
+      return [200, { ok: true, note: { id: 'mv8', board_id: 'b2', content: 'x', title: '' } }];
+    }
+    return [200, { ok: true }];
+  });
+  const { m, el } = await pinnableNote(env, { id: 'mv8', content: 'x' });
+  const { done } = await startMove(m, el);
+  pickerItems(env.sb)[0]._listeners.click(clickEv());
+  await done;
+  eq(env.requests.some((r) => r.method === 'GET' && r.url.endsWith('/note/mv8')), true, 'נקרא מחדש');
+  eq(m.notes.has('mv8'), false, 'הקריאה מראה לוח אחר — הפתק ירד');
+  eq(env.toasts[0].message, 'הפתק כבר בלוח "עיצוב".', 'ההודעה');
+});
+
+check('פיוס: board_id מהשרת מתעדכן ברשומה — ותשובה ישנה אינה מחזירה לוח קודם', async () => {
+  const env = archiveSandbox();
+  const { m } = await openOnFilesPage(env, { id: 'fpb', content: '' });
+  const entry = m.notes.get('fpb');
+  eq(entry.data.board_id, 'b1', 'בקרה: הלוח שבו הפתק נפתח');
+  m._reconcileServerNote({ id: 'fpb', board_id: 'b2', content: '', title: 'נעוץ', color: 'yellow' }, 'poll', 5);
+  eq(entry.data.board_id, 'b2', 'דגימה של פתק שהועבר ממקום אחר — הרשומה זוכרת את הלוח החדש');
+  m._reconcileServerNote({ id: 'fpb', board_id: 'b1', content: '', title: 'נעוץ', color: 'yellow' }, 'poll', 3);
+  eq(entry.data.board_id, 'b2', 'קריאה שיצאה לפני — נזרקת, והלוח אינו חוזר אחורה');
+});
+
+check('📋: שורת הסטטוס בחלון היא div ולא p — ``dark-mode.css`` צובע כל p בערכות הכהות', async () => {
+  const env = archiveSandbox((req) => (req.url === '/api/note-boards' ? [500, { ok: false }] : [200, { ok: true }]));
+  const { m, el } = await pinnableNote(env, { id: 'mv9', content: 'x' });
+  const { done } = await startMove(m, el);
+  const status = env.sb.document.body.querySelector('.sticky-board-picker-status');
+  eq(status.tagName, 'div', 'div');
+  eq(env.sb.document.body.querySelector('.sticky-board-picker-title').tagName, 'div', 'וגם הכותרת');
+  for (const fn of env.docKeys) fn(keyEv('Escape'));
+  await done;
+});
+
 check('📋: פתק עם שמירה שנכשלה אינו זז, וההודעה אומרת למה — לפני שהחלון נפתח', async () => {
   const env = archiveSandbox(moveHandler([200, { ok: true }]));
   const { m, el } = await pinnableNote(env, { id: 'mv7', content: 'גוף' });

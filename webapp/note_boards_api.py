@@ -11,6 +11,7 @@ Note Boards API — יצירה, שינוי שם, ומחיקה של לוחות פ
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from functools import wraps
 from typing import Any, Dict, Optional
@@ -25,6 +26,12 @@ except Exception:  # pragma: no cover
         if len(s) != 24:
             raise ValueError("malformed ObjectId")
         return s
+
+try:  # type: ignore
+    from pymongo.errors import PyMongoError  # type: ignore
+except Exception:  # pragma: no cover
+    class PyMongoError(Exception):  # type: ignore
+        """בלי pymongo אין כשלי מסד לתפוס — המחלקה רק מאפשרת ל-``except`` להתקיים."""
 
 try:  # type: ignore
     from observability import emit_event  # type: ignore
@@ -45,6 +52,7 @@ from note_boards import (
 from sticky_notes_target import any_board_note_filter
 
 note_boards_bp = Blueprint("note_boards", __name__, url_prefix="/api/note-boards")
+logger = logging.getLogger(__name__)
 
 
 
@@ -331,7 +339,13 @@ def delete_board(board_id: str):
             # ``update_many`` בלי בדיקת שם, האינדקס הייחודי דחה אותו, והמחיקה נכשלה ב-500 — בלי שום
             # דרך למחוק את הלוח (נמדד מול מונגו 8.0.4). בלי ``updated_at``: מעבר ללוח ברירת המחדל אינו
             # עריכה של הפתק (``sticky_notes_target.NOTE_EDIT_FIELDS``). והמיקום והגודל לא משתנים.
-            move_notes_to_board(db, user_id, {'board_id': src}, str(default_id))
+            try:
+                move_notes_to_board(db, user_id, {'board_id': src}, str(default_id))
+            except PyMongoError:
+                # כשל של המסד באמצע ההעברה אינו "המחיקה נכשלה" סתמי: חלק מהפתקים אולי כבר עברו. הספירה החוזרת
+                # שמתחת אומרת מה נשאר, והתשובה היא ``notes_move_incomplete`` עם ``remaining`` — והלוח אינו נמחק. רק
+                # ``PyMongoError``: באג אחר עולה ל-``except`` הכללי, ושם הלוח גם אינו נמחק (R10).
+                logger.warning("delete board: moving the notes to the default board failed", exc_info=True)
             try:
                 remaining = int(db.sticky_notes.count_documents(src_query))
             except Exception:

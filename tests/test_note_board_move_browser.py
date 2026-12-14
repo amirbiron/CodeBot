@@ -9,8 +9,8 @@
 
 **מה לא נבדק כאן:** מכשיר אמיתי — זו אמולציה בכרומיום.
 
-מדולג כשאין Chromium (``chromium_executable``), או כשהמשתנה ``MONGODB_URL`` לא הוגדר — ההחלטה מהתצורה ולא מבדיקת
-חיבור (``TESTING-PATTERNS.md`` T4): כתובת שהוגדרה ושרת שאינו עונה מכשילים.
+מדולג כשאין Chromium (``chromium_executable``), או כשאין שרת מונגו נגיש (``mongo_reachable``, כמו
+``tests/test_note_archive_browser.py``). למה לא לפי "המשתנה לא הוגדר" — בראש ``tests/test_note_board_move_mongo.py``.
 """
 
 from __future__ import annotations
@@ -28,9 +28,9 @@ from bson import ObjectId  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 # ``tests`` אינו חבילה — ראה את ה-docstring של ``tests/conftest.py``.
-from _note_threads_harness import MONGO_URL, insert_board, insert_note, temp_database  # noqa: E402
+from _note_threads_harness import insert_board, insert_note, mongo_reachable, temp_database  # noqa: E402
 
-pytestmark = pytest.mark.skipif(not MONGO_URL, reason="דורש MONGODB_URL — בדיקה מול מונגו אמיתי")
+pytestmark = pytest.mark.skipif(not mongo_reachable(), reason="דורש MONGODB_URL עם שרת מונגו נגיש")
 
 #: המשתמש של ``admin_live_server`` (``ADMIN_USER_IDS=1``).
 USER = 1
@@ -208,6 +208,19 @@ def test_the_picker_stays_readable_in_every_theme(theme, admin_live_server, chro
         assert contrast(item.locator(".sticky-board-picker-count")) >= 4.5
         assert contrast(page.locator(".sticky-board-picker-title")) >= 4.5
         assert contrast(picker.locator(".sticky-archive-cancel")) >= 4.5
+
+        # **ושורת הסטטוס**, כשהרשימה לא נטענה. עד הריוויו היא הייתה ``p``, ו-``dark-mode.css`` צובע כל ``p`` בערכות
+        # הכהות — טקסט בהיר על הכרטיס הבהיר. הרשימה נכשלת כאן בכוונה, אחרי שהעמוד עצמו כבר טען את הלוחות.
+        page.keyboard.press("Escape")
+        picker.wait_for(state="detached")
+        page.route("**/api/note-boards", lambda route: route.fulfill(
+            status=500, content_type="application/json", body='{"ok": false}'))
+        board_note(page, note).locator(".sticky-note-more").click()
+        page.locator('.sticky-note-menu-item[aria-label="העבר ללוח אחר"]').click()
+        status = page.locator(".sticky-board-picker-status > span")
+        status.wait_for(state="visible", timeout=10000)
+        assert status.inner_text() == "לא הצלחתי לטעון את הלוחות."
+        assert contrast(status) >= 4.5
 
 
 def test_on_a_phone_the_picker_fits_and_cancel_stays_reachable(admin_live_server, chromium_executable, db):

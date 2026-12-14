@@ -9,8 +9,14 @@
   ``update_many`` בלי בדיקת שם: המחיקה נכשלה ב-500, והיתום נשאר יתום. שוחזר מול מונגו 8.0.4 לפני התיקון.
 - **התוכנית** של השאילתה שבוחרת שם: ``IXSCAN`` על האינדקס הייחודי, בלי לקרוא מסמכים מעבר לשמות שנבדקו (R8).
 
-**מדלגים רק כשהמשתנה** ``MONGODB_URL`` **לא הוגדר** (``TESTING-PATTERNS.md`` T4): הוגדר — כל כשל, כולל שרת שאינו
-עונה, מכשיל את הבדיקה. ההחלטה בלי פנייה לרשת, כדי שהאיסוף לא ייגש למסד.
+**מדלגים כשאין שרת — ב-``mongo_reachable`` המשותף, כמו הקבצים השכנים** (``tests/test_note_archive_mongo.py``,
+``tests/test_files_page_pins_mongo.py``). "המשתנה לא הוגדר" אינו אות שאפשר לדלג לפיו כאן: ``tests/conftest.py`` מציב
+ל-``MONGODB_URL`` ערך ברירת מחדל, ו-``ci.yml`` מגדיר אותו ב-PR לשירות שאינו נגיש (האזהרה שם, ליד
+``NOTE_FONTS_TEST_MONGO_URI``). כלומר הכתובת מוגדרת תמיד, וטסט שהיה מדלג רק כשהיא חסרה היה נופל בכל PR — ועם
+``--maxfail=1`` עוצר את כל ההרצה. הקובץ **רץ בסוויטה שאחרי המיזוג** (``deploy.yml``, מונגו 8.0 עם ``ports``),
+ומקומית מול כל שרת נגיש. ``mongo_reachable`` תופס רק ``ServerSelectionTimeoutError`` ו-``ConnectionFailure``, ולכן
+אימות שגוי מכשיל ולא מדלג; כשל TLS מול שרת נגיש עדיין נראה כאן כמו "אין שרת" — המגבלה ש-``TESTING-PATTERNS.md`` T4
+מתאר, והיא של ה-harness המשותף ולא של הקובץ הזה.
 """
 
 from __future__ import annotations
@@ -28,14 +34,14 @@ flask = pytest.importorskip("flask")
 from bson import ObjectId  # noqa: E402
 
 # ``tests`` אינו חבילה — ראה את ה-docstring של ``tests/conftest.py``.
-from _note_threads_harness import MONGO_URL, insert_board, temp_database  # noqa: E402
+from _note_threads_harness import insert_board, mongo_reachable, temp_database  # noqa: E402
 
 import note_boards  # noqa: E402
 
 USER = 7
 NOW = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
 
-pytestmark = pytest.mark.skipif(not MONGO_URL, reason="דורש MONGODB_URL — בדיקה מול מונגו אמיתי")
+pytestmark = pytest.mark.skipif(not mongo_reachable(), reason="דורש MONGODB_URL עם שרת מונגו נגיש")
 
 
 @pytest.fixture

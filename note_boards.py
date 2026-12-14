@@ -295,11 +295,14 @@ class MovedNote(NamedTuple):
     ``doc`` — הפתק כמו שהכתיבה השאירה אותו (``ReturnDocument.AFTER``), או ``None`` כשהכתיבה המותנית
     לא תפסה כלום: הפתק כבר אינו במקור (נמחק, הועבר ממקום אחר, או אינו של המשתמש). ``None`` אינו
     הצלחה, והקורא מסווג אותו בקריאה חוזרת (K11). ``title`` — השם שנכתב: ``None`` כשהשם לא נכתב
-    (פתק בלי שם), ``""`` כששם ריק נמחק, ואחרת השם — עם סיומת כשהשם המקורי היה תפוס בלוח היעד.
+    (פתק בלי שם), ``""`` כששם ריק נמחק, ואחרת השם — עם סיומת כשהשם היה תפוס בלוח היעד.
+    ``suffixed`` — האם השם **קיבל סיומת** בהעברה. לא "השם שונה ממה שהקורא קרא": שם שהשתנה ממקום אחר בזמן
+    ההעברה נכתב כמו שהוא (ראו :func:`move_note_to_board`), וההודעה למשתמש אינה צריכה לייחס אותו לסיומת.
     """
 
     doc: Optional[Dict[str, Any]]
     title: Optional[str]
+    suffixed: bool = False
 
 
 def _first_free_title(coll: Any, user_id: int, board_id: str, base: str) -> str:
@@ -357,6 +360,10 @@ def move_note_to_board(
       (:func:`_first_free_title`). כשהאינדקס בכל זאת דוחה — השם נתפס בין הקריאה לכתיבה — בוחרים שוב,
       עד :data:`MOVE_TITLE_ATTEMPTS` פעמים, ואז :class:`BoardMoveTitleUnavailable`. פתק בלי שם אינו
       יכול להתנגש, ולכן ``DuplicateKeyError`` שלו הוא באג ועולה כמו שהוא.
+    * **הכתיבה מותנית גם בשם שנקרא** (``title`` שווה ל-``stored_title``, או חסר כשלא היה). השם נכתב
+      בהעברה — לפעמים עם סיומת — ולכן שינוי שם בלשונית אחרת, בין הקריאה לכתיבה, היה נדרס בשם הישן; ו-
+      ``updated_at`` לא זז בהעברה, כך ששום דבר לא היה מסמן שהשינוי אבד. כשהכתיבה לא תפסה, הפתק נקרא שוב **מהמקור**:
+      אם הוא עדיין שם, השם שלו השתנה — ההעברה נבחרת מחדש מול השם העדכני; אם לא — ``doc`` הוא ``None``, והקורא מסווג.
     * ``placement`` — שדות מ-:data:`sticky_notes_target.BOARD_MOVE_PLACEMENT_FIELDS`, למיקום ולגודל
       של פתק חדש בלוח היעד. ``None`` — הפתק נשאר במקום ובגודל שלו.
     * **בלי** ``updated_at`` — :func:`sticky_notes_target.board_move_update`.
@@ -369,26 +376,38 @@ def move_note_to_board(
     from sticky_notes_target import board_move_update, normalize_note_title
 
     uid = int(user_id)
-    if stored_title is None:
-        base, title_arg = "", None
-    else:
-        base = normalize_note_title(stored_title)
-        # שם שהקנוניזציה מרוקנת (רווחים בלבד, טיפוס שאינו מחרוזת) נמחק — שם ריק אינו נשמר כ-``""``.
-        title_arg = None if base else ""
-    write_filter = {**source_filter, "_id": note_id, "user_id": uid}
+    at_source = {**source_filter, "_id": note_id, "user_id": uid}
     for _attempt in range(MOVE_TITLE_ATTEMPTS):
+        if stored_title is None:
+            base, title_arg = "", None
+            # שוויון ל-``None`` תופס גם שדה חסר וגם ``null`` — שניהם "אין שם" (כמו ``active_notes_filter``).
+            title_condition: Dict[str, Any] = {"title": None}
+        else:
+            base = normalize_note_title(stored_title)
+            # שם שהקנוניזציה מרוקנת (רווחים בלבד, טיפוס שאינו מחרוזת) נמחק — שם ריק אינו נשמר כ-``""``.
+            title_arg = None if base else ""
+            title_condition = {"title": stored_title}
         if base:
             title_arg = _first_free_title(coll, uid, target_board_id, base)
         update = board_move_update(board_id=target_board_id, title=title_arg, placement=placement)
         try:
-            doc = coll.find_one_and_update(write_filter, update, return_document=ReturnDocument.AFTER)
+            doc = coll.find_one_and_update(
+                {**at_source, **title_condition}, update, return_document=ReturnDocument.AFTER
+            )
         except DuplicateKeyError:
             if not base:
                 raise
             # השם נתפס בלוח היעד בין הבחירה לכתיבה — בוחרים שוב, מול מה שבלוח עכשיו.
             continue
-        return MovedNote(doc=doc if isinstance(doc, dict) else None, title=title_arg)
-    raise BoardMoveTitleUnavailable("title kept colliding")
+        if isinstance(doc, dict):
+            return MovedNote(doc=doc, title=title_arg, suffixed=bool(base) and title_arg != base)
+        # הכתיבה לא תפסה. הפתק עדיין במקור — כלומר השם שלו השתנה מאז שנקרא: בוחרים מחדש מול השם העדכני.
+        # כבר לא במקור — ``None``, והקורא מסווג (K11).
+        current = coll.find_one(at_source, {"title": 1})
+        if not isinstance(current, dict):
+            return MovedNote(doc=None, title=None)
+        stored_title = current.get("title")
+    raise BoardMoveTitleUnavailable("title kept changing or colliding")
 
 
 def move_notes_to_board(db: Any, user_id: int, source_filter: Dict[str, Any], target_board_id: str) -> int:
@@ -403,9 +422,10 @@ def move_notes_to_board(db: Any, user_id: int, source_filter: Dict[str, Any], ta
 
     1. פתקים בלי שם — ``update_many`` אחד. הם אינם יכולים להתנגש: האינדקס הייחודי מכיל רק פתקים
        שיש להם שם (:data:`sticky_notes_target.ONE_TITLE_PER_BOARD_INDEX`).
-    2. פתקים עם שם — שאילתה אחת למזהים ולשמות (בלי גוף), ושאילתה אחת לשמות האלה בלוח היעד. כל שם
+    2. **כל מה שנשאר במקור** — שאילתה אחת למזהים ולשמות (בלי גוף), ושאילתה אחת לשמות האלה בלוח היעד. כל שם
        פנוי — ופעם אחת בלבד, כי שני פתקים עם אותו שם יכולים להגיע משני לוחות יתומים — עובר
-       ב-``update_many`` אחד.
+       ב-``update_many`` אחד, יחד עם פתק שהשם שלו נמחק בין שני השלבים: הקריאה אינה מסננת לפי שם, ולכן
+       פתק כזה אינו נשאר מאחור. ה-``update_many`` הזה אינו כותב שם, ולכן שינוי שם מקביל אינו נדרס בו.
     3. השאר — ושם שנתפס בין הקריאה לכתיבה, שעליו ``update_many`` נעצר — עוברים אחד-אחד ב-
        :func:`move_note_to_board`, עם סיומת.
 
@@ -428,12 +448,11 @@ def move_notes_to_board(db: Any, user_id: int, source_filter: Dict[str, Any], ta
 
     coll.update_many({**scope, "title": {"$exists": False}}, board_move_update(board_id=target))
 
-    titled = [
-        row for row in coll.find({**scope, "title": {"$exists": True}}, {"_id": 1, "title": 1})
-        if isinstance(row, dict)
-    ]
-    if not titled:
+    remaining = [row for row in coll.find(scope, {"_id": 1, "title": 1}) if isinstance(row, dict)]
+    if not remaining:
         return 0
+    untitled_ids = [row["_id"] for row in remaining if "title" not in row]
+    titled = [row for row in remaining if "title" in row]
     names = sorted({normalize_note_title(row.get("title")) for row in titled} - {""})
     taken = set()
     if names:
@@ -443,7 +462,7 @@ def move_notes_to_board(db: Any, user_id: int, source_filter: Dict[str, Any], ta
                 {"user_id": uid, "board_id": target, "title": {"$in": names}}, {"title": 1, "_id": 0}
             )
         }
-    free_ids: List[Any] = []
+    free_ids: List[Any] = list(untitled_ids)
     rest: List[Dict[str, Any]] = []
     claimed = set()
     for row in titled:

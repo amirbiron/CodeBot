@@ -1341,6 +1341,10 @@ def title_with_suffix(base: Any, n: int) -> str:
         raise NoteTargetError("title_suffix_needs_title")
     suffix = f" ({n})"
     room = MAX_NOTE_TITLE - len(suffix)
+    # **לפני החיתוך**: ``text[:room]`` עם ``room`` שלילי חותך מהסוף ולא נותן "כלום", ושם עם סיומת ארוכה מהתקרה
+    # היה עובר הלאה. סיומת כזו אינה קורית ב-``MAX_TITLE_SUFFIX`` של ``note_boards``, אבל הפונקציה אינה נשענת על הקורא.
+    if room <= 0:
+        raise NoteTargetError("title_suffix_too_long")
     if len(text) > room:
         text = text[:room].rstrip()
     if not text:

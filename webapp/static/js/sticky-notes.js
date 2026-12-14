@@ -4367,9 +4367,11 @@
         const onKey = (ev) => {
           if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); finish(null); }
         };
+        // **שורת הסטטוס היא ``div`` ולא ``p``**, מאותה סיבה כמו הכותרת: ``dark-mode.css`` צובע כל ``p`` בערכות הכהות, והכלל
+        // גובר על הדיו שהמעטפת הקשיחה מורישה — "טוען" ו"לא הצלחתי לטעון" היו יוצאים בהירים על הכרטיס הבהיר.
         const say = (text) => {
           body.textContent = '';
-          const p = createEl('p', 'sticky-board-picker-status');
+          const p = createEl('div', 'sticky-board-picker-status');
           p.textContent = text;
           body.appendChild(p);
           return p;
@@ -4382,8 +4384,8 @@
           if (done) return;
           const raw = res.ok && res.data && Array.isArray(res.data.boards) ? res.data.boards : null;
           if (!raw) {
-            body.textContent = '';
-            const p = createEl('p', 'sticky-board-picker-status');
+            // דרך ``say`` ולא בנייה משלה — שורת הסטטוס נבנית במקום אחד, ולכן גם התג שלה נקבע במקום אחד
+            const p = say('');
             const text = createEl('span');
             text.textContent = 'לא הצלחתי לטעון את הלוחות.';
             const retry = createEl('button', 'sticky-board-picker-retry', { type: 'button' });
@@ -4392,7 +4394,6 @@
             p.appendChild(text);
             p.appendChild(document.createTextNode(' '));
             p.appendChild(retry);
-            body.appendChild(p);
             retry.focus({ preventScroll: true });
             return;
           }
@@ -4445,7 +4446,12 @@
       const boardName = (answer.board && typeof answer.board.name === 'string') ? answer.board.name : board.name;
       if (answer.ok) {
         if (answer.already_on_board === true) {
-          this._notify(`הפתק כבר בלוח "${boardName}".`, 'info');
+          // **העברה מקבילה הקדימה אותנו** (לשונית או מכשיר אחר), והפתק כבר בלוח שנבחר — כלומר המסך כבר אינו נכון:
+          // בלוח הפתק עדיין מוצג, ומעל עמוד הקבצים הוא זוכר את הלוח הקודם. מתיישרים לפי קריאה טרייה שלו, כמו בדגימה
+          // (``_applyFetchedNote``): הוא יורד רק על ראיה ממנו, ופתק בעבודה אינו יורד. ההודעה בכל מקרה — זה מה שקרה.
+          const res = await this._fetchServerNote(id);
+          if (!this._destroyed && this.notes.has(id)) this._applyFetchedNote(id, res);
+          this._notify(`הפתק כבר בלוח "${boardName}".`, 'info', { href: `/note/${encodeURIComponent(id)}`, label: 'ללוח' });
           return;
         }
         this._markServerObserved(this._getEntry(el));
@@ -4453,11 +4459,7 @@
         const done = this.archiveMode ? `הפתק הוחזר ללוח "${boardName}"` : `הפתק הועבר ללוח "${boardName}"`;
         const note = (answer.note && typeof answer.note === 'object') ? answer.note : null;
         if (note && this._noteBelongsHere(note)) {
-          // **הלוח — מהתשובה, ישירות לרשומה.** הפיוס (``_applyFetchedNote``) מחיל שדות עריכה ואת הנעיצה, ולא את
-          // ``board_id``; בלי השורה הזו פתק שנשאר מעל עמוד הקבצים היה זוכר את הלוח הקודם, והחלון הבא היה משמיט
-          // ממנו את הלוח הלא נכון. קלט חיצוני (U3): רק מחרוזת לא ריקה.
-          const entry = this._getEntry(el);
-          if (entry && entry.data && typeof note.board_id === 'string' && note.board_id) entry.data.board_id = note.board_id;
+          // הפיוס מחיל גם את ``board_id`` (``_reconcileServerNote``), ולכן ה-📋 הבא מכיר את הלוח החדש.
           this._applyFetchedNote(id, { ok: true, status: 200, note });
         } else {
           const why = await this._leaveSurfaceAfterServer(el);
@@ -8833,6 +8835,11 @@
         // ההמתנה, הייתה נחשבת: למשל מורידה פתק שהתשובה הזו מראה שהוא שייך (``_applyFetchedNote``). הפיוס שממתין
         // רץ אחר כך עם אותו מספר, ואינו נזרק בגללו (``'stale'`` רק על מספר ישן מהרשום).
         if (hasSeq) entry.readSeq = seq;
+        // **הלוח של הפתק — שדה מקום ולא עריכה, ולכן מוחל תמיד**, כמו הצבע, ורק אחרי בדיקת הסדר שמעל: תשובה ישנה אינה
+        // מחזירה לוח קודם. מכאן שגם דגימה, וגם התשובה של 📋 (``_afterBoardMoveAnswer``), מעדכנות אותו בפתק שנשאר במסך —
+        // פתק לוח מעל עמוד הקבצים שהועבר ממקום אחר. בלי זה הרשומה זכרה את הלוח הקודם, ו-📋 הבא השמיט את הלוח הלא נכון.
+        // ``board_id`` בתשובה הוא מחרוזת תמיד (``_as_note_response``; ריקה לפתק שאינו פתק לוח); ערך אחר הוא קלט פגום (U3).
+        if (entry.data && typeof server.board_id === 'string') entry.data.board_id = server.board_id;
         // לחיצה באמצע — התצוגה שתחת האצבע היא זו שההיסט של הלחיצה מחושב מולה.
         if (this._deferWhilePressed(entry, server, source, seq)) return 'deferred';
         // טיוטה מהאחסון מחכה בפתק להחלטה — התיבה מציגה את מה שהשרת מחזיק, והטיוטה נבדקת מולו מחדש. הפיוס שמתחת, שמשווה

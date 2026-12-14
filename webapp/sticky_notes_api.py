@@ -2622,11 +2622,13 @@ def move_note_to_board(note_id: str):
             **note_size_fields(size.get('width'), size.get('height')),
             'mode': DEFAULT_BOARD_MODE,
         }
-        # התנאי של הכתיבה: איפה הפתק היה כשנקרא. פתק לוח — באותו לוח ולא בארכיון; פתק ארכיון — עדיין שם.
+        # התנאי של הכתיבה: איפה הפתק היה כשנקרא. פתק לוח — באותו לוח ולא בארכיון; פתק ארכיון — **באותה העברה
+        # לארכיון**: ``archived_at`` כמו שנקרא, ולא רק "בארכיון". פתק שהוחזר ממקום אחר והועבר לארכיון שוב בין הקריאה
+        # לכתיבה נושא חותמת אחרת, ושחזור על סמך הקריאה הישנה היה מוציא אותו מהארכיון שהמשתמש בדיוק החזיר אותו אליו.
         if source_kind == 'board':
             source_filter = {**active_notes_filter(user_id), 'board_id': str(note.get('board_id') or '')}
         else:
-            source_filter = archived_notes_filter(user_id)
+            source_filter = {'user_id': user_id, 'archived_at': note.get('archived_at')}
         try:
             moved = _move_note(
                 db.sticky_notes,
@@ -2650,16 +2652,22 @@ def move_note_to_board(note_id: str):
                 return _no_store(jsonify({'ok': True, 'already_on_board': True, 'board': board_out}))
             if source_kind == 'board' and current_kind == 'archive':
                 return _no_store(jsonify({'ok': False, 'error': 'note_archived'})), 409
-            if current_kind != source_kind or (
-                source_kind == 'board' and str(current.get('board_id') or '') != str(note.get('board_id') or '')
-            ):
+            # "עדיין במקור" באותה הגדרה של התנאי שהכתיבה נשאה: אותו לוח, או אותה העברה לארכיון (אותו ``archived_at``).
+            # פתק שהוחזר ממקום אחר והועבר לארכיון שוב — עבר בינתיים, ואינו "במקור".
+            if source_kind == 'board':
+                still_at_source = current_kind == 'board' and str(current.get('board_id') or '') == str(note.get('board_id') or '')
+            else:
+                still_at_source = current_kind == 'archive' and current.get('archived_at') == note.get('archived_at')
+            if not still_at_source:
                 return _no_store(jsonify({'ok': False, 'error': 'note_moved_elsewhere'})), 409
             # הפתק עדיין במקור, ובכל זאת הכתיבה לא תפסה אותו: נתון פגום ולא מרוץ. התשובה אומרת שההעברה
             # לא נכתבה, במקום לדווח הצלחה.
             logger.error("sticky notes: moving %s to a board matched nothing although the note is at its source", oid)
             return _no_store(jsonify({'ok': False, 'error': 'move_not_applied'})), 409
 
-        title_changed = moved.title is not None and moved.title != normalize_note_title(note.get('title'))
+        # **"קיבל סיומת", ולא "שונה ממה שנקרא"**: שם ששונה בלשונית אחרת בזמן ההעברה נכתב כמו שהוא (``move_note_to_board``),
+        # וההודעה למשתמש אינה צריכה לייחס אותו לשם תפוס.
+        title_changed = moved.suffixed
         try:
             emit_event(
                 "sticky_note_moved_to_board", severity="info", user_id=int(user_id), note_id=str(oid),
