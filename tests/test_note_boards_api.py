@@ -1265,6 +1265,28 @@ def test_single_put_clearing_a_title_removes_the_field(client):
     assert "title" not in client.db.sticky_notes.docs[0]
 
 
+@pytest.mark.parametrize("bad", [7, None, {"title": "x"}, ["x"], True])
+def test_a_title_that_is_not_a_string_is_refused_and_keeps_the_saved_one(client, bad):
+    """שם שאינו מחרוזת — ``null``, מספר, מילון, רשימה — נדחה ב-``invalid_title``, ב-PUT וב-batch, **ולא מוחק
+    את השם השמור**. עד דצמבר 2026 ``normalize_note_title`` הפכה אותו ל"אין שם", והעדכון כתב ``$unset``.
+    הלקוח שולח תמיד מחרוזת, ולכן זה הגבול מול בקשה שלא נבנתה בו (``title_update_fields``).
+
+    נופלת אם הבדיקה תצא מ-``title_update_fields``, או אם ראוט יקרא ל-``normalize_note_title`` בעצמו."""
+    client.db.sticky_notes.docs.append(
+        {"_id": 1, "user_id": 7, "board_id": "b1", "content": "x", "title": "שמור", "color": "yellow"}
+    )
+
+    put = client.put("/api/sticky-notes/note/1", json={"title": bad, "color": "green_light"})
+    assert put.status_code == 400 and put.get_json() == {"ok": False, "error": "invalid_title"}, put.get_json()
+
+    batch = client.post("/api/sticky-notes/batch", json={"updates": [{"id": "1", "title": bad, "color": "green_light"}]})
+    result = batch.get_json()["results"][0]
+    assert (result["ok"], result["status"], result["error"]) == (False, 400, "invalid_title"), result
+
+    stored = client.db.sticky_notes.docs[0]
+    assert (stored["title"], stored["color"]) == ("שמור", "yellow"), stored
+
+
 # -- גיבוי לאכיפת השם כשהאינדקס לא אומת --
 
 
