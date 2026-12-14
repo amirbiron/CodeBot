@@ -38,6 +38,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 BASE_TEMPLATE = REPO_ROOT / "webapp" / "templates" / "base.html"
 #: שרשרת הדגימה המשותפת — ``base.html`` טוען אותה ב-head, לפני הבלוק. חלק מהמוטציות תופסות שורות בה.
 VISIBLE_POLL = REPO_ROOT / "webapp" / "static" / "js" / "utils" / "visible-poll.js"
+#: הזמן היחסי ("לפני 20 דק׳") של שורה בחלון — ``base.html`` טוען אותו בגוף העמוד, בלי defer, לפני הבלוק.
+RELATIVE_TIME = REPO_ROOT / "webapp" / "static" / "js" / "utils" / "relative-time.js"
+#: העיצוב — הבלוקים של ``base.html`` וקובצי הערכות שהוא טוען אחריהם, באותו סדר (``high-contrast.css`` ואז
+#: ``dark-mode.css``).
+CSS_DIR = REPO_ROOT / "webapp" / "static" / "css"
 
 #: הגבול שמעליו ``setTimeout`` גולש. ראו את הדוקסטרינג למעלה.
 INT32_MAX_MS = 2147483647
@@ -66,10 +71,10 @@ window.fetch = async function(){
 
 
 def _polling_script() -> str:
-    """הסקריפט האמיתי מתוך ``base.html``, לא העתק שלו — ולפניו שרשרת הדגימה המשותפת, כמו בעמוד.
+    """הסקריפט האמיתי מתוך ``base.html``, לא העתק שלו — ולפניו מה שהעמוד טוען לפניו, כמו בעמוד.
 
-    ``base.html`` טוען את ``utils/visible-poll.js`` ב-head ואת הבלוק בסוף העמוד; כאן שניהם נכנסים
-    ל-``page.evaluate`` אחד, באותו סדר. מוטציה תופסת עוגן שמופיע פעם אחת בדיוק בצירוף.
+    ``base.html`` טוען את ``utils/visible-poll.js`` ב-head, את ``utils/relative-time.js`` בגוף העמוד, ואת הבלוק
+    בסוף; כאן שלושתם נכנסים ל-``page.evaluate`` אחד, באותו סדר. מוטציה תופסת עוגן שמופיע פעם אחת בדיוק בצירוף.
     """
     src = BASE_TEMPLATE.read_text(encoding="utf-8")
     marker = "(function initStickyRemindersIndicator(){"
@@ -77,7 +82,9 @@ def _polling_script() -> str:
     end = src.index("})();", start) + len("})();")
     script = src[start:end]
     assert "{%" not in script and "{{" not in script, "תחביר Jinja דלף לתוך בלוק ה-JS"
-    return VISIBLE_POLL.read_text(encoding="utf-8") + "\n" + script
+    return "\n".join(
+        (VISIBLE_POLL.read_text(encoding="utf-8"), RELATIVE_TIME.read_text(encoding="utf-8"), script)
+    )
 
 
 def _with_fetch_timeout(script: str, ms: int) -> str:
@@ -721,13 +728,16 @@ def test_a_preview_shows_the_note_text_exactly_as_the_note_holds_it(chromium_exe
           const a = document.querySelector('.notif-popover a.reminder-link');
           const name = a.querySelector('.reminder-link__name');
           return {name: name.textContent, nameElements: name.children.length, noteId: a.getAttribute('data-note-id'),
-                  hiddenInLink: [...a.querySelectorAll('[aria-hidden="true"]')].map((e) => e.textContent),
-                  outsideLink: a.parentElement.querySelector('.reminder-item__bullet').textContent};
+                  parts: [...a.children].map((e) => [e.className, e.getAttribute('aria-hidden')]),
+                  rowParts: [...a.parentElement.children].map((e) => e.className)};
         }""")
     # בלי "..." קבוע: ``preview`` הוא שם הפתק כשיש לו, והשרת מוסיף "…" רק כשהוא קיצר. השם לבדו בתוך
-    # ``.reminder-link__name``; החץ בקישור ו-aria-hidden, והתבליט מחוץ לקישור — הקו התחתון מסמן רק את השם.
+    # ``.reminder-link__name``. בקישור: הסימן (צבע או אייקון) והחץ ``aria-hidden``, וביניהם השם והזמן; בשורה — הקישור
+    # וה-✕ בלבד.
     assert link == {
-        "name": preview, "nameElements": 0, "noteId": 'n"1', "hiddenInLink": ["←"], "outsideLink": "•",
+        "name": preview, "nameElements": 0, "noteId": 'n"1',
+        "parts": [["reminder-link__mark", "true"], ["reminder-link__text", None], ["reminder-link__arrow", "true"]],
+        "rowParts": ["reminder-link", "reminder-dismiss"],
     }, link
 
 
@@ -1218,7 +1228,7 @@ def test_one_note_offers_only_the_single_cancel(chromium_executable):
         state = _state(page)
     assert state["rows"] == ["n1"], state
     assert state["cancelAll"] == "בטל התראה" and state["cancelOne"] == 0, state
-    assert state["title"] == "🔔 יש לך פתק אחד שממתין:", state
+    assert state["title"] == "יש לך פתק אחד שממתין:", state
 
 
 def test_several_notes_offer_cancel_all_and_an_x_per_row(chromium_executable):
@@ -1228,7 +1238,7 @@ def test_several_notes_offer_cancel_all_and_an_x_per_row(chromium_executable):
         state = _state(page)
     assert state["cancelAll"] == "בטל התראות" and state["cancelOne"] == 3, state
     assert state["xLabels"] == ["בטל התראה: פתק 1", "בטל התראה: פתק 2", "בטל התראה: פתק 3"], state
-    assert state["title"] == "🔔 יש לך 3 פתקים שממתינים:", state
+    assert state["title"] == "יש לך 3 פתקים שממתינים:", state
 
 
 def test_the_x_cancels_only_its_own_row_and_stays_on_the_page(chromium_executable):
@@ -1240,7 +1250,7 @@ def test_the_x_cancels_only_its_own_row_and_stays_on_the_page(chromium_executabl
         state = _state(page)
         assert _acks(page) == [{"note_id": "n2", "remind_at": OCCURRENCE}], _acks(page)
         assert state["rows"] == ["n1", "n3"] and state["status"] == "", state
-        assert state["title"] == "🔔 יש לך 2 פתקים שממתינים:" and state["bubble"] == "2", state
+        assert state["title"] == "יש לך 2 פתקים שממתינים:" and state["bubble"] == "2", state
         assert state["cancelAll"] == "בטל התראות" and state["cancelOne"] == 2, state
         page.wait_for_function(f"window.__calls.filter((c) => c.url.indexOf('/reminders/summary') !== -1).length > {before}",
                                timeout=8000)
@@ -1255,7 +1265,7 @@ def test_cancelling_down_to_one_note_switches_to_the_single_cancel(chromium_exec
         page.wait_for_function(f"{ROWS} === 1", timeout=8000)
         state = _state(page)
         assert state["rows"] == ["n2"] and state["cancelOne"] == 0 and state["cancelAll"] == "בטל התראה", state
-        assert state["title"] == "🔔 יש לך פתק אחד שממתין:" and state["bubble"] == "1", state
+        assert state["title"] == "יש לך פתק אחד שממתין:" and state["bubble"] == "1", state
         page.click(".notif-popover [data-action='dismiss-all']")
         page.wait_for_function(PANEL_CLOSED, timeout=8000)
         assert page.evaluate(BUBBLE_UP) is False
@@ -1473,13 +1483,14 @@ def _base_css() -> str:
     return template_css(BASE_TEMPLATE)
 
 
-def _geometry_page(css: str | None = None) -> str:
+def _geometry_page(css: str | None = None, html_attrs: str = "") -> str:
     """עמוד RTL עם ה-CSS של ``base.html`` עצמו (או ``css`` — לריצת בקרה), ועוגן "הגדרות" בשמאל ה-navbar — איפה
-    שהוא יושב בטאבלט (נמדד בעמוד האמיתי ברוחב 820: 93..151). בלי קבצי הערכות: את היריבים שבהם בודק
-    ``tests/test_sticky_reminders_link_color.py``."""
+    שהוא יושב בטאבלט (נמדד בעמוד האמיתי ברוחב 820: 93..151). בלי קבצי הערכות, אלא אם ``css`` מביא אותם
+    (``_themed_css``, בבדיקות הצבע); ``html_attrs`` — הערכה על ``<html>``, כמו שהסקריפט שב-head של ``base.html``
+    מציב אותה."""
     css = _base_css() if css is None else css
     return (
-        '<!doctype html><html dir="rtl" lang="he"><head><meta charset="utf-8">'
+        f'<!doctype html><html dir="rtl" lang="he" {html_attrs}><head><meta charset="utf-8">'
         f"<style>{css}</style>"
         # העוגן בתוך מכל ממוקם: ``ensureBubble`` כותב ``position: relative`` על העוגן עצמו, ומיקום ישיר עליו היה
         # נדרס ברגע שהבועה עולה.
@@ -1505,20 +1516,23 @@ POP_BOX_JS = """() => {
 
 def _popover_box(chromium_executable, script: str, *, width: int, height: int, rows: int,
                  scroll_to: int | None = None, color_scheme: str = "light", js: str = POP_BOX_JS,
-                 css: str | None = None):
+                 css: str | None = None, html_attrs: str = "", items: list | None = None):
     """החלון בעמוד עם ה-CSS של ``base.html``. ``scroll_to`` — גלילת העמוד אחרי הפתיחה (ה-navbar אינו sticky, והעוגן
-    עולה מעל המסך); ``js`` — מה נמדד."""
-    listing = {"ok": True, "count": rows, "items": [
-        {"note_id": f"n{i}", "file_id": "", "preview": LONG_NAME if i % 3 == 0 else f"פתק {i}", "remind_at": OCCURRENCE}
-        for i in range(1, rows + 1)
-    ]}
+    עולה מעל המסך); ``js`` — מה נמדד; ``items`` — השורות שהרשימה מחזירה (ברירת המחדל: ``rows`` שורות פשוטות)."""
+    if items is None:
+        items = [
+            {"note_id": f"n{i}", "file_id": "", "preview": LONG_NAME if i % 3 == 0 else f"פתק {i}",
+             "remind_at": OCCURRENCE}
+            for i in range(1, rows + 1)
+        ]
+    listing = {"ok": True, "count": len(items), "items": items}
     with sync_playwright() as p:
         browser = (
             p.chromium.launch(executable_path=chromium_executable) if chromium_executable else p.chromium.launch()
         )
         try:
             page = browser.new_page(viewport={"width": width, "height": height}, color_scheme=color_scheme)
-            page.set_content(_geometry_page(css))
+            page.set_content(_geometry_page(css, html_attrs))
             page.evaluate(CHAIN_HARNESS)
             page.evaluate(f"Object.assign(window, {json.dumps({'__reply': _summary(**_DUE), '__listReply': listing})});")
             page.evaluate(script)
@@ -1585,45 +1599,206 @@ def test_following_the_anchor_off_the_screen_breaks_the_test(chromium_executable
     assert box["top"] < 0, box
 
 
-# --- הצבעים, כמו שהדפדפן מחשב אותם: ה-``@media`` של prefers-color-scheme והסדר בין הכללים ---------------
+# --- הצבעים: החלון הוא משטח של הערכה ----------------------------------------------------------------------
+#
+# עד דצמבר 2026 החלון היה לבן, וכהה (``#2a2a3a``) רק תחת ``prefers-color-scheme: dark`` — לפי מצב הלילה של
+# המכשיר ולא לפי הערכה. היום הרקע הוא ``--card-bg`` של הערכה מונח על ``--bg-primary``, הטקסט ``--text-primary``,
+# והכפתורים בתוכו מקבלים את הצבעים של הערכה בלי כללים משלהם. Classic דורסת את הטוקנים על החלונית (שמנת, כמו
+# חלון בחירת הערכה), ולניגודיות גבוהה כלל ב-``high-contrast.css``. הכול נמדד כאן כמו שהדפדפן מצייר: הצבעים
+# מורכבים על קנבס, כי חלק מהם חצי-שקופים (``--card-bg`` ב-Classic, רקע השורה ב-``color-mix``).
 
-COLORS_JS = """() => {
-  const p = document.querySelector('.notif-popover[data-kind="reminder"]');
+#: שתי ערכות מיובאות, דרך ``parse_vscode_theme`` — כמו שהייבוא בונה אותן (``themes_api.import_theme``). כהה
+#: ובהירה, בגוונים של Everforest Dark ו-Pen Paper Coffee UI. ``editorWidget.background`` הוא ``--card-bg``.
+IMPORTED_THEMES = {
+    "imported-dark": {"type": "dark", "colors": {
+        "editor.background": "#2d353b", "editor.foreground": "#d3c6aa", "editorWidget.background": "#343f44",
+        "sideBar.background": "#343f44", "button.background": "#a7c080", "button.foreground": "#2d353b",
+        "focusBorder": "#7fbbb3",
+    }},
+    "imported-light": {"type": "light", "colors": {
+        "editor.background": "#f8f6f1", "editor.foreground": "#2b3f6a", "editorWidget.background": "#ebe8df",
+        "sideBar.background": "#ebe8df", "button.background": "#e4dcc8", "button.foreground": "#2a120a",
+        "focusBorder": "#6e4e44",
+    }},
+}
+#: הערכות המובנות (``BUILTIN_THEMES`` ב-``services/shared_theme_service.py``) ושתי המיובאות.
+PANEL_THEMES = ("classic", "ocean", "rose-pine-dawn", "dark", "dim", "nebula", "high-contrast", *IMPORTED_THEMES)
+
+
+def _imported_vars(name: str) -> str:
+    """בלוק המשתנים של ערכה מיובאת — מה ש-``<style id="user-custom-theme">`` ב-``base.html`` מציב."""
+    from services.theme_parser_service import parse_vscode_theme, validate_and_sanitize_theme_variables
+
+    variables = validate_and_sanitize_theme_variables(parse_vscode_theme(IMPORTED_THEMES[name])["variables"])
+    return ':root[data-theme="custom"] {' + "".join(f"{k}: {v};" for k, v in variables.items()) + "}"
+
+
+def _themed_css(theme: str, *, base_css: str | None = None, hc_css: str | None = None) -> str:
+    """ה-CSS של העמוד בערכה: הבלוקים של ``base.html``, ואחריהם קובצי הערכות, באותו סדר שהוא טוען אותם, ולערכה
+    מיובאת — המשתנים שלה בסוף. ``base_css`` ו-``hc_css`` — לריצות הבקרה."""
+    hc = (CSS_DIR / "high-contrast.css").read_text(encoding="utf-8") if hc_css is None else hc_css
+    dark = (CSS_DIR / "dark-mode.css").read_text(encoding="utf-8")
+    extra = _imported_vars(theme) if theme in IMPORTED_THEMES else ""
+    return "\n".join((_base_css() if base_css is None else base_css, hc, dark, extra))
+
+
+def _theme_attrs(theme: str) -> str:
+    return 'data-theme="custom" data-theme-type="custom"' if theme in IMPORTED_THEMES else f'data-theme="{theme}"'
+
+
+def _recent(minutes: int) -> str:
+    from datetime import datetime, timedelta, timezone
+
+    return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat(timespec="milliseconds")
+
+
+PANEL_ITEMS = [
+    {"note_id": "n1", "file_id": "", "preview": "פתק ראשון", "color": "#dbffe3", "remind_at": _recent(20)},
+    {"note_id": "n2", "file_id": "", "preview": "פתק שני", "color": "#ffffcc", "remind_at": _recent(90)},
+]
+
+#: הצבעים בחלון כמו שהם מצוירים, ויחסי הניגודיות של כל טקסט בו מול הרקע שמתחתיו (WCAG 2.1, relative luminance).
+#: ``surface`` — הכרטיס של הערכה על הרקע שלה, מהטוקנים של השורש: מה שהחלון אמור להיות.
+PANEL_COLOURS_JS = """() => {
+  const pop = document.querySelector('.notif-popover[data-kind="reminder"]');
+  const cv = document.createElement('canvas'); cv.width = cv.height = 1;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  const over = (paint, under) => {
+    ctx.clearRect(0, 0, 1, 1);
+    ctx.fillStyle = under; ctx.fillRect(0, 0, 1, 1);
+    if (paint) { ctx.fillStyle = paint; ctx.fillRect(0, 0, 1, 1); }
+    const d = ctx.getImageData(0, 0, 1, 1).data; return `rgb(${d[0]}, ${d[1]}, ${d[2]})`;
+  };
+  const lum = (c) => { const m = c.match(/\\d+/g).map(Number).slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]; };
+  const ratio = (a, b) => { const x = lum(a), y = lum(b); return Math.round(((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)) * 100) / 100; };
   const cs = (e) => getComputedStyle(e);
-  return {bg: cs(p).backgroundColor, text: cs(p).color,
-          button: cs(p.querySelector('[data-action="dismiss-all"]')).color,
-          link: cs(p.querySelector('a.reminder-link')).color,
-          name: cs(p.querySelector('.reminder-link__name')).textDecorationLine};
+  const layer = (el, under) => {
+    let bg = over(cs(el).backgroundColor, under);
+    const g = cs(el).backgroundImage.match(/linear-gradient\\((rgba?\\([^)]*\\)|color\\([^)]*\\))/);
+    return g ? over(g[1], bg) : bg;
+  };
+  const root = cs(document.documentElement);
+  const surface = over(root.getPropertyValue('--card-bg').trim(), over(root.getPropertyValue('--bg-primary').trim(), 'rgb(128, 128, 128)'));
+  const bg = layer(pop, 'rgb(128, 128, 128)');
+  const row = pop.querySelector('li.reminder-item');
+  const rowBg = layer(row, bg);
+  const text = (el, under) => ratio(over(cs(el).color, under), under);
+  const button = (b) => { const under = layer(b, bg); return ratio(over(cs(b).color, under), under); };
+  return {
+    bg, surface, rowBg, rowRing: cs(row).boxShadow,
+    luminance: Math.round(lum(bg) * 100) / 100,
+    title: text(pop.querySelector('.notif-popover__title-text'), bg),
+    name: text(pop.querySelector('.reminder-link__name'), rowBg),
+    when: text(pop.querySelector('.reminder-link__when'), rowBg),
+    secondary: button(pop.querySelector('[data-action="dismiss-all"]')),
+    primary: button(pop.querySelector('[data-action="close-ui"]')),
+    decoration: cs(pop.querySelector('.reminder-link__name')).textDecorationLine,
+  };
 }"""
 
-#: כלל הכהה של הכפתור המשני — ב-``@media (prefers-color-scheme: dark)`` אחרי הכלל הבהיר, באותה ספציפיות.
-DARK_SECONDARY = (
-    '.notif-popover[data-kind="reminder"] .btn.btn-secondary { color: #f5f5f5; '
-    'border-color: rgba(148, 163, 184, 0.35); }'
+
+def _panel_colours(chromium_executable, theme: str, *, color_scheme: str = "light", css: str | None = None):
+    return _popover_box(
+        chromium_executable, _polling_script(), width=820, height=1180, rows=2, color_scheme=color_scheme,
+        js=PANEL_COLOURS_JS, css=_themed_css(theme) if css is None else css, html_attrs=_theme_attrs(theme),
+        items=PANEL_ITEMS,
+    )
+
+
+@pytest.mark.parametrize("theme", PANEL_THEMES)
+def test_the_panel_takes_the_theme_colours(chromium_executable, theme):
+    """החלון הוא הכרטיס של הערכה — בכל ערכה מובנית ובערכה מיובאת, כהה ובהירה — וכל טקסט בו קריא: הכותרת, השם,
+    הזמן ושני הכפתורים, 4.5:1 לפחות מול מה שמצויר מתחתם. השם בלי קו תחתון, והשורה בולטת מהחלון (רקע משלה).
+
+    Classic — שמנת בהירה, ולא הכרטיס שלה: לבן על הסגול שלה הוא 3.6:1. ניגודיות גבוהה — שחור."""
+    c = _panel_colours(chromium_executable, theme)
+    if theme == "classic":
+        assert c["luminance"] >= 0.8, c
+    elif theme == "high-contrast":
+        assert c["bg"] == "rgb(0, 0, 0)", c
+    else:
+        assert c["bg"] == c["surface"], c
+    if theme == "high-contrast":
+        # בלי שקיפות: השורה בולטת במסגרת לבנה, ולא ברקע.
+        assert "rgb(255, 255, 255)" in c["rowRing"], c
+    else:
+        assert c["rowBg"] != c["bg"], c
+    assert c["decoration"] == "none", c
+    low = {k: c[k] for k in ("title", "name", "when", "secondary", "primary") if c[k] < 4.5}
+    assert not low, (low, c)
+
+
+@pytest.mark.parametrize("theme", ["rose-pine-dawn", "dark", "imported-light"])
+def test_the_devices_night_mode_does_not_change_the_panel(chromium_executable, theme):
+    """מצב הלילה של המכשיר (``prefers-color-scheme``) אינו קובע דבר — רק הערכה. עד דצמבר 2026 הוא זה שקבע."""
+    assert _panel_colours(chromium_executable, theme, color_scheme="dark") == _panel_colours(
+        chromium_executable, theme, color_scheme="light")
+
+
+#: המשטח של החלונית ב-``base.html``. ריצת הבקרה מחזירה אותו ללבן הקבוע שהיה עד דצמבר 2026.
+PANEL_SURFACE = (
+    "            background-color: var(--bg-primary, #ffffff);\n"
+    "            background-image: linear-gradient(var(--card-bg, transparent), var(--card-bg, transparent));\n"
+    "            color: var(--text-primary, #1f2933);\n"
 )
 
 
-@pytest.mark.parametrize(
-    "scheme,bg,text",
-    [("light", "rgb(255, 255, 255)", "rgb(31, 41, 51)"), ("dark", "rgb(42, 42, 58)", "rgb(245, 245, 245)")],
-)
-def test_the_secondary_button_and_the_links_take_the_panels_colours(chromium_executable, scheme, bg, text):
-    """בשני הרקעים של החלון — "בטל התראות" והקישורים בצבע הטקסט של החלון, והשם עם קו תחתון.
-
-    הבדיקה הטקסטואלית (``test_sticky_reminders_link_color.py``) אינה רואה ``@media``, וכללי הכהה כאן גוברים רק
-    בזכות הסדר — הם באותה ספציפיות כמו הבהירים. נמדד בפיתוח: כשהם נכתבו לפני הבהירים, הכפתור בחלון הכהה יצא
-    כהה על כהה."""
-    colours = _popover_box(chromium_executable, _polling_script(), width=820, height=1180, rows=3,
-                           color_scheme=scheme, js=COLORS_JS)
-    assert colours == {"bg": bg, "text": text, "button": text, "link": text, "name": "underline"}, colours
+def test_a_fixed_white_panel_breaks_the_test(chromium_executable):
+    """ריצת בקרה: החלון הלבן הקבוע — בערכה כהה הוא אינו הכרטיס שלה."""
+    css = _themed_css("dark", base_css=_mutate(_base_css(), PANEL_SURFACE,
+                                               "            background: #ffffff;\n            color: #1f2933;\n"))
+    c = _panel_colours(chromium_executable, "dark", css=css)
+    assert c["bg"] == "rgb(255, 255, 255)" and c["bg"] != c["surface"], c
 
 
-def test_losing_the_dark_button_rule_breaks_the_test(chromium_executable):
-    """ריצת בקרה: בלי כלל הכהה (כמו כשהוא נכתב לפני הבהיר) — הכפתור בחלון הכהה בצבע של הבהיר."""
-    css = _mutate(_base_css(), DARK_SECONDARY, "")
-    colours = _popover_box(chromium_executable, _polling_script(), width=820, height=1180, rows=3,
-                           color_scheme="dark", js=COLORS_JS, css=css)
-    assert colours["button"] == "rgb(31, 41, 51)", colours
+def test_dropping_the_classic_palette_breaks_the_test(chromium_executable):
+    """ריצת בקרה: בלי הטוקנים של Classic על החלונית — הכרטיס החצי-שקוף שלה, ולבן עליו נמוך מ-4.5:1."""
+    css = _themed_css("classic", base_css=_mutate(
+        _base_css(), ':root[data-theme="classic"] .notif-popover {', ':root[data-theme="classic"] .no-such-panel {'))
+    c = _panel_colours(chromium_executable, "classic", css=css)
+    assert c["name"] < 4.5, c
+
+
+def test_dropping_the_high_contrast_panel_rule_breaks_the_test(chromium_executable):
+    """ריצת בקרה: בלי החלונית ברשימת המשטחים של ``high-contrast.css`` — היא אינה שחורה."""
+    hc = _mutate((CSS_DIR / "high-contrast.css").read_text(encoding="utf-8"),
+                 '[data-theme="high-contrast"] .notif-popover,\n', "")
+    c = _panel_colours(chromium_executable, "high-contrast", css=_themed_css("high-contrast", hc_css=hc))
+    assert c["bg"] != "rgb(0, 0, 0)", c
+
+
+#: השורות שמראות את הסימן: צבע תקין, בלי צבע (פתק שלא נמצא), ערך שאינו ``hex`` — שלא נכנס ל-``style`` — וצבע
+#: ``legacy`` של 5 ושל 7 ספרות, ש-``note_color_hex`` מחזיר כמו שהוא והדפדפן אינו צובע (CSS Color 4, סעיף 5.2).
+MARK_ITEMS = [
+    {"note_id": "n1", "file_id": "", "preview": "ירוק", "color": "#dbffe3", "remind_at": _recent(20)},
+    {"note_id": "n2", "file_id": "", "preview": "בלי פתק", "color": "", "remind_at": ""},
+    {"note_id": "n3", "file_id": "", "preview": "לא צבע", "color": "red; background: url(x)", "remind_at": "אתמול"},
+    {"note_id": "n4", "file_id": "", "preview": "חמש ספרות", "color": "#12345", "remind_at": ""},
+    {"note_id": "n5", "file_id": "", "preview": "שבע ספרות", "color": "#1234567", "remind_at": ""},
+    {"note_id": "n6", "file_id": "", "preview": "שמונה ספרות", "color": "#dbffe380", "remind_at": ""},
+]
+MARKS_JS = """() => [...document.querySelectorAll('.notif-popover li.reminder-item')].map((li) => {
+  const swatch = li.querySelector('.reminder-link__swatch');
+  const when = li.querySelector('.reminder-link__when');
+  return {swatch: swatch ? getComputedStyle(swatch).backgroundColor : null,
+          icon: !!li.querySelector('.reminder-link__mark svg'), when: when ? when.textContent : null};
+})"""
+
+
+def test_a_row_shows_the_note_colour_and_how_long_ago(chromium_executable):
+    """בכל שורה: ריבוע בצבע הפתק (``color`` מהרשימה), ומתחת לשם כמה זמן עבר מאז שהתזכורת הגיעה
+    (``RelativeTime.format``). בלי צבע, עם ערך שאינו ``hex``, או עם ``hex`` שהדפדפן אינו צובע (5 או 7 ספרות) — אייקון
+    פתק, ולא ריבוע ריק; בלי זמן שאפשר לקרוא — בלי שורת זמן."""
+    marks = _popover_box(chromium_executable, _polling_script(), width=820, height=1180, rows=len(MARK_ITEMS),
+                         js=MARKS_JS, items=MARK_ITEMS)
+    assert marks == [
+        {"swatch": "rgb(219, 255, 227)", "icon": False, "when": "לפני 20 דק׳"},
+        {"swatch": None, "icon": True, "when": None},
+        {"swatch": None, "icon": True, "when": None},
+        {"swatch": None, "icon": True, "when": None},
+        {"swatch": None, "icon": True, "when": None},
+        {"swatch": "rgba(219, 255, 227, 0.5)", "icon": False, "when": None},
+    ], marks
 
 
 # --- הפוקוס אחרי ביטול שסוגר את החלון -------------------------------------------------------------
