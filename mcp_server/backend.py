@@ -178,8 +178,13 @@ class _NoteFieldRule(_enum.Enum):
     ALWAYS = "always"
     #: הגוף — בקריאה ובתשובה שהתצוגה בתוך Claude קוראת, ולא בתשובת כתיבה לסוכן.
     BODY = "body"
-    #: חוזר רק כשיש בו ערך (לא ``None`` ולא מחרוזת ריקה) — שם, ארכיון, נעיצה.
+    #: חוזר רק כשיש בו ערך (לא ``None`` ולא מחרוזת ריקה) — ארכיון, נעיצה.
     WHEN_SET = "when_set"
+    #: חוזר כשיש בו ערך — **וגם כשהקריאה כתבה אותו**, ואז ``null`` כשנמחק: השם. מי ששלח ``title``
+    #: ב-``codekeeper_update_note`` רואה **בתשובה מוצלחת** מה נשמר אחרי הנירמול, או ``null`` כשהשם נמחק —
+    #: גם כשלא היה שם למחוק — בלי קריאה נוספת (הכרעת המשתמש, 14.12.2026). סירוב (``duplicate_title``) אינו
+    #: נושא ``note`` כלל. בכל קריאה אחרת — כמו ``WHEN_SET``.
+    WHEN_SET_OR_WRITTEN = "when_set_or_written"
     #: הצבע, פעם אחת — ראו :func:`_note_color_fields`.
     COLOR = "color"
     #: עיגון לקובץ — רק בפתק על קובץ, ושם תמיד (``null`` הוא ערך שם).
@@ -209,7 +214,7 @@ class _NoteFieldRule(_enum.Enum):
 #: **``is_minimized`` ו-``mode`` הם מצב ממשק**, שאינו משנה את מה שהסוכן עושה עם הפתק, ולכן הם
 #: חוזרים רק בקריאה שכתבה אותם — שם הסוכן רוצה לראות שהשינוי נקלט.
 _NOTE_FIELDS: dict[str, _NoteFieldRule] = {
-    "title": _NoteFieldRule.WHEN_SET,
+    "title": _NoteFieldRule.WHEN_SET_OR_WRITTEN,
     "color": _NoteFieldRule.COLOR,
     "board_id": _NoteFieldRule.BOARD_TARGET,
     "repo_name": _NoteFieldRule.REPO_TARGET,
@@ -1025,7 +1030,8 @@ def _as_note(
     ``target_inside`` — האם שדות היעד של הלוח והריפו חוזרים בתוך ``note``. ``False`` כשהתשובה
     כבר נושאת את היעד מחוץ לו (``target`` של ``get_note``, ראש הרשימה), ``True`` בתשובת כתיבה,
     שאין בה ``target`` חיצוני. ``color_hex`` — :func:`_note_color_fields`. ``sent`` — שמות
-    השדות שהקריאה עצמה כתבה; מצב ממשק חוזר רק כשהוא ביניהם.
+    השדות שהקריאה עצמה כתבה; מצב ממשק חוזר רק כשהוא ביניהם, והשם חוזר תמיד כשהוא ביניהם
+    (``null`` כשנמחק — :attr:`_NoteFieldRule.WHEN_SET_OR_WRITTEN`).
 
     **פתק שהיעד שלו אינו חוקי** (``unknown`` — חצי יעד ריפו, או שני יעדים) מחזיר בתוך ``note``
     כל שדה יעד ועיגון שיש בו ערך: ``note_target_ref`` שלו אינו נושא שדות, ולכן אין מקום אחר
@@ -1049,6 +1055,8 @@ def _as_note(
             show = body
         elif rule is _NoteFieldRule.WHEN_SET:
             show = value is not None and value != ""
+        elif rule is _NoteFieldRule.WHEN_SET_OR_WRITTEN:
+            show = (value is not None and value != "") or key in written
         elif rule is _NoteFieldRule.COLOR:
             out.update(_note_color_fields(value, as_hex=color_hex))
             continue
@@ -2222,14 +2230,68 @@ class ProductionBackend:
     def _ensure_repo_title_index(self, coll: Any) -> bool:
         """אח מקביל לפתקי ריפו — "שם אחד לכל קובץ בריפו".
 
-        **אינו נקרא מ-**``_notes_coll``, אלא מ-``create_repo_note`` בלבד:
-        ההבטחה ``duplicate_title`` נאמרת רק במסלול הכתיבה, ולכן רק הוא
-        משלם על אימותה. אינדקס הלוח, לעומתו, עדיין נבנה מ-``_notes_coll``
+        **אינו נקרא מ-**``_notes_coll``, אלא ממסלולי הכתיבה שנותנים שם —
+        ``create_repo_note``, ושינוי שם ב-``update_note`` (:meth:`_title_taken_by_code`):
+        ההבטחה ``duplicate_title`` נאמרת רק במסלולי הכתיבה, ולכן רק הם
+        משלמים על אימותה. אינדקס הלוח, לעומתו, עדיין נבנה מ-``_notes_coll``
         גם במסלולי קריאה — חוב קיים שקדם ל-PR הזה ולא נגרר לכאן.
         """
         from sticky_notes_target import ensure_repo_title_index
 
         return self._ensure_enforced_index(coll, _EnforcedIndex.REPO_TITLE, ensure_repo_title_index)
+
+    def _title_taken_by_code(
+        self, coll: Any, user_id: int, note: dict[str, Any], title: str, *, exclude_id: Any
+    ) -> bool:
+        """שם לפתק — חדש או קיים — האם הוא תפוס, **בבדיקת קוד, ורק כשהאינדקס של היעד לא אומת**.
+
+        **המקום היחיד שמחליט** על הגיבוי לאכיפת השם, לשלושת מסלולי הכתיבה שנותנים שם: ``create_board_note``,
+        ``create_repo_note``, ושינוי שם ב-``update_note``. ``note`` הוא הפתק שהשם נכתב אליו — המסמך החדש ביצירה,
+        או הפתק כמו שנקרא בעדכון — וההכרעה לפי סוג היעד שלו (``note_target_kind``, ולא לפי נוכחות שדה
+        בודד — ה-docstring שלה). במצב התקין האינדקס מאומת, הפונקציה מחזירה ``False`` בלי שאילתה, והמסד
+        הוא שדוחה שם תפוס בכתיבה עצמה.
+
+        * **לוח** — :meth:`_ensure_title_index`, ואם לא אומת — ``title_is_taken``.
+        * **ריפו** — :meth:`_ensure_repo_title_index`, ואם לא אומת — ``repo_title_is_taken``. **הקריאה
+          כאן היא גם מה שבונה את האינדקס במסלולי הכתיבה:** ההבטחה ``duplicate_title`` נאמרת בהם, ולכן
+          רק הם משלמים על אימותה (``docs/dev/sticky_notes_extending_backend.rst``, "אכיפה שנבנית רק בצד
+          אחד"). אינדקס הלוח נבנה כבר מ-``_notes_coll``.
+        * **קובץ וארכיון** — אין ייחודיות, ובמכוון: על קובץ אותו שם הוא עוד גרסה, ושני האינדקסים
+          דורשים לוח או קובץ בריפו.
+
+        ``exclude_id`` — הפתק עצמו בעדכון (``None`` ביצירה), בתוך השאילתה (ההסבר ב-``title_is_taken``).
+        כשל שאילתה הוא "תפוס" (fail-closed, שם).
+
+        **ולמה גיבוי ולא דחייה.** ההצעה החוזרת היא לדחות ב-``title_index_unavailable`` כשהאינדקס אינו
+        מאומת, כי בין הבדיקה לכתיבה יש חלון TOCTOU. החלון אמיתי — אבל:
+
+        1. הוובאפ עושה בדיוק את אותו גיבוי (``_title_conflict`` ו-``_repo_title_conflict`` ב-``webapp/sticky_notes_api``).
+           דחייה כאן בלבד הייתה יוצרת פער בין הכותבים, וזה סוג הבאג שכל היעד הזה נבנה כדי לסגור.
+        2. שתי בדיקות הקוד מחזירות ``True`` על כשל שאילתה, ולכן בתקלת מסד הן כבר דוחות. מה שנשאר:
+           אינדקס באמת חסר **וגם** שתי כתיבות מקבילות עם אותו שם — והמחיר שני פתקים עם אותו שם.
+        3. דחייה הופכת תקלת אינדקס חולפת להשבתה מלאה של פתקים עם שם.
+
+        תיקון אמיתי הוא אכיפה אטומית, והיא חייבת לחול על **כל** הכותבים במנגנון אחד. ראו
+        ``_enforce_note_quotas`` לאותה הכרעה בתקרות.
+        """
+        from sticky_notes_target import note_target_kind, repo_title_is_taken, title_is_taken
+
+        kind = note_target_kind(note)
+        if kind == "board":
+            if self._ensure_title_index(coll):
+                return False
+            return title_is_taken(
+                coll, user_id=user_id, board_id=note.get("board_id"), title=title,
+                exclude_id=exclude_id,
+            )
+        if kind == "repo":
+            if self._ensure_repo_title_index(coll):
+                return False
+            return repo_title_is_taken(
+                coll, user_id=user_id, repo_name=note.get("repo_name"),
+                repo_path=note.get("repo_path"), title=title, exclude_id=exclude_id,
+            )
+        return False
 
     # -- מסלול היצירה המשותף ---------------------------------------------
     #
@@ -2724,13 +2786,10 @@ class ProductionBackend:
             mode=mode,
             title=title,
         )
-        # גיבוי לאכיפה כשהאינדקס לא אומת. במצב התקין ``_ensure_title_index``
-        # מחזירה True מיד, ואין כאן שום שאילתה נוספת.
-        if title and not self._ensure_title_index(coll):
-            from sticky_notes_target import title_is_taken
-
-            if title_is_taken(coll, user_id=int(user_id), board_id=canonical, title=title):
-                return {"ok": False, "error": "duplicate_title"}
+        # גיבוי לאכיפה כשהאינדקס לא אומת (:meth:`_title_taken_by_code`). במצב התקין האינדקס
+        # מאומת, ואין כאן שום שאילתה נוספת.
+        if title and self._title_taken_by_code(coll, int(user_id), note, title, exclude_id=None):
+            return {"ok": False, "error": "duplicate_title"}
 
         read_back = self._primary_reader(coll)
         try:
@@ -2866,30 +2925,11 @@ class ProductionBackend:
             mode=mode,
             title=title,
         )
-        # גיבוי לאכיפה כשהאינדקס לא אומת — אח מדויק לזה שב-``create_board_note``.
-        #
-        # **ולמה גיבוי ולא דחייה.** ההצעה החוזרת היא לדחות
-        # ב-``title_index_unavailable`` כשהאינדקס אינו מאומת, כי בין
-        # הבדיקה ל-``insert_one`` יש חלון TOCTOU. החלון אמיתי — אבל:
-        #
-        # 1. ``webapp/sticky_notes_api._repo_title_conflict`` עושה בדיוק את
-        #    אותו גיבוי. דחייה כאן בלבד הייתה יוצרת פער בין הכותבים, וזה
-        #    סוג הבאג שכל היעד הזה נבנה כדי לסגור.
-        # 2. ``repo_title_is_taken`` מחזירה ``True`` על כשל שאילתה, ולכן
-        #    בתקלת מסד היא כבר דוחה. מה שנשאר: אינדקס באמת חסר **וגם** שתי
-        #    בקשות מקבילות עם אותו שם — והמחיר שני פתקים עם אותו שם.
-        # 3. דחייה הופכת תקלת אינדקס חולפת להשבתה מלאה של פתקים עם שם.
-        #
-        # תיקון אמיתי הוא אכיפה אטומית, והיא חייבת לחול על **כל** הכותבים
-        # במנגנון אחד. ראו ``_enforce_note_quotas`` לאותה הכרעה בתקרות.
-        if title and not self._ensure_repo_title_index(coll):
-            from sticky_notes_target import repo_title_is_taken
-
-            if repo_title_is_taken(
-                coll, user_id=int(user_id), repo_name=clean_repo,
-                repo_path=clean_path, title=title,
-            ):
-                return {"ok": False, "error": "duplicate_title"}
+        # גיבוי לאכיפה כשהאינדקס לא אומת — אותה פונקציה של הלוח ושל שינוי שם
+        # (:meth:`_title_taken_by_code`, ושם גם למה גיבוי ולא דחייה). מסלול הכתיבה הזה הוא גם מה
+        # שבונה את אינדקס הריפו.
+        if title and self._title_taken_by_code(coll, int(user_id), note, title, exclude_id=None):
+            return {"ok": False, "error": "duplicate_title"}
 
         read_back = self._primary_reader(coll)
         try:
@@ -3510,6 +3550,10 @@ class ProductionBackend:
         אותו מקסימום ומנסים את אותו ``nxt``; האינדקס הייחודי דוחה את
         השני, וכאן זה מתורגם לקריאה חוזרת של המקסימום וניסיון עם המספר
         הבא — לא לדחיית העריכה כולה.
+
+        **הצילום אינו גוזם.** הגיזום (:meth:`_prune_note_versions`) רץ ב-``update_note`` רק אחרי
+        שהדריסה קרתה: גיזום כאן, לפני הכתיבה, היה מוחק את הגרסה הישנה ביותר גם כשהכתיבה אחריו
+        נדחית והצילום הזה נמחק.
         """
         content = note.get("content")
         if not self._snapshot_worthy(content):
@@ -3545,6 +3589,9 @@ class ProductionBackend:
                         # של הרשימה הרזה; תיאור הכלי והתיעוד נוקבים ביחידה.
                         "length": len(content),
                         "saved_at": _dt.datetime.now(_dt.timezone.utc),
+                        # **ממתין עד שהדריסה קרתה** (:attr:`_SNAPSHOT_PENDING`): ``update_note`` מוריד את
+                        # הדגל רק אחרי כתיבה שהצליחה, והגיזום אינו סופר ואינו מוחק צילום ממתין.
+                        self._SNAPSHOT_PENDING: True,
                     }
                 )
             except _DuplicateKeyError:
@@ -3552,10 +3599,27 @@ class ProductionBackend:
             except Exception:
                 logger.error("note snapshot failed for %s", nid, exc_info=True)
                 return False, None
-            self._prune_note_versions(int(user_id), nid)
             return True, {"user_id": int(user_id), "note_id": nid, "version": nxt}
         logger.error("note snapshot for %s kept colliding on version numbers", nid)
         return False, None
+
+    #: שדה הצילום שאומר "הדריסה שלי עוד לא אושרה". נכתב ``True`` ב-:meth:`_snapshot_note`, יורד ב-
+    #: :meth:`_confirm_snapshot` אחרי דריסה שהצליחה, ומסנן את :meth:`_prune_note_versions`. **הוא כוונה ולא
+    #: מצב** (``state-record-without-state-change``, ה-False positives): הוא יורד רק במסלול שבו הדריסה
+    #: קרתה, ולכן הפער היחיד בינו לבין המצב הוא צילום שנשאר ממתין אחרי דריסה שקרתה — כלומר עודף
+    #: היסטוריה, ולא מחיקה.
+    _SNAPSHOT_PENDING = "pending"
+
+    def _confirm_snapshot(self, ref: dict[str, Any]) -> None:
+        """הדריסה שהצילום הזה נכתב לפניה **קרתה** — מוריד את :attr:`_SNAPSHOT_PENDING`. Best-effort.
+
+        כשל משאיר את הצילום ממתין: הוא נשאר בהיסטוריה וקריא כמו כל גרסה, ורק הגיזום אינו סופר אותו
+        ואינו מוחק אותו — עודף, ולא חוסר. לכן כשל כאן אינו משנה את תשובת הקורא, ונרשם בלוג.
+        """
+        try:
+            self._note_versions_coll().update_one(dict(ref), {"$unset": {self._SNAPSHOT_PENDING: ""}})
+        except _PyMongoError:
+            logger.warning("note snapshot confirm failed; it stays out of pruning: %s", ref, exc_info=True)
 
     def _discard_snapshot(self, ref: dict[str, Any] | None) -> None:
         """מפצה על צילום שהדריסה אחריו לא קרתה. Best-effort.
@@ -3573,22 +3637,32 @@ class ProductionBackend:
     def _prune_note_versions(self, user_id: int, note_id: str) -> None:
         """מוחק גרסאות מעבר ל-:data:`NOTE_VERSION_RETENTION` האחרונות.
 
-        כשל בגיזום אינו מפיל את העדכון: התוצאה היא היסטוריה ארוכה מהתקרה,
-        שהיא **עודף** מידע ולא חוסר. הכיוון ההפוך היה מצדיק עצירה.
+        נקרא מ-:meth:`update_note` **אחרי** דריסה שקרתה, ולא מ-:meth:`_snapshot_note` — ההסבר שם.
+
+        **רק צילומים שהדריסה שלהם אושרה נספרים, ורק הם נמחקים** (:attr:`_SNAPSHOT_PENDING`). צילום ממתין
+        שייך לכתיבה שעוד באוויר — עדכון מקביל של אותו פתק — ואם היא תידחה הוא יימחק. אילו נספר, הגיזום
+        של הכתיבה שהצליחה היה מוחק גרסה ישנה כדי לפנות לו מקום, ואחרי שהוא נמחק ההיסטוריה הייתה יורדת
+        מתחת לתקרה. צילום שנשאר ממתין לתמיד — הכתיבה שלו נכשלה בלי הוכחה שלא קרתה (ה-``except`` הכללי
+        שם), או שהאישור נכשל — אינו נגזם: היסטוריה ארוכה מהתקרה היא **עודף** מידע ולא חוסר. צילום מלפני
+        דצמבר 2026 אינו נושא את השדה, ונחשב מאושר.
+
+        כשל בגיזום אינו מפיל את העדכון, מאותה סיבה: התוצאה היא היסטוריה ארוכה מהתקרה. הכיוון ההפוך היה
+        מצדיק עצירה.
         """
         try:
             coll = self._note_versions_coll()
+            confirmed = {
+                "user_id": int(user_id), "note_id": note_id, self._SNAPSHOT_PENDING: {"$ne": True},
+            }
             keep = list(
-                coll.find({"user_id": int(user_id), "note_id": note_id}, {"version": 1})
+                coll.find(confirmed, {"version": 1})
                 .sort("version", -1)
                 .limit(int(self.NOTE_VERSION_RETENTION))
             )
             if len(keep) < int(self.NOTE_VERSION_RETENTION):
                 return
             floor = int(keep[-1].get("version") or 0)
-            coll.delete_many(
-                {"user_id": int(user_id), "note_id": note_id, "version": {"$lt": floor}}
-            )
+            coll.delete_many({**confirmed, "version": {"$lt": floor}})
         except Exception:
             logger.warning("note version prune failed for %s", note_id, exc_info=True)
 
@@ -3925,15 +3999,22 @@ class ProductionBackend:
         מהמסמך שהכתיבה עצמה החזירה, עם ``note.content_sha256`` ובלי הגוף. וכשהעדכון כתב
         גוף, גם ``stored_as_sent`` — השוואה בין הגוף ששמור לבין
         ``fields["content"]``. השדות שב-``fields`` הם מה שהקריאה כתבה, ולכן מצב ממשק שנשלח
-        (``is_minimized``) חוזר. ``for_note_view`` — :func:`_note_write_answer`.
+        (``is_minimized``) חוזר, וגם השם — ``null`` כשנמחק (:data:`_NOTE_FIELDS`). ``for_note_view`` —
+        :func:`_note_write_answer`.
 
-        **``updated_at`` זז רק כשהגוף משתנה** (``sticky_notes_target.drop_unchanged_edits``): גוף
-        ששווה למה ששמור יוצא מהעדכון, ושינוי צבע, שורה או מזעור אינו עריכה. כשלא נשאר מה לכתוב —
-        אין כתיבה, והתשובה בנויה מהפתק כמו שנקרא.
+        **``updated_at`` זז רק כשהגוף או השם משתנים** (``sticky_notes_target.drop_unchanged_edits``):
+        גוף או שם ששווים למה ששמור יוצאים מהעדכון, ושינוי צבע, שורה או מזעור אינו עריכה. כשלא נשאר
+        מה לכתוב — אין כתיבה, והתשובה בנויה מהפתק כמו שנקרא.
+
+        **השם** (``fields["title"]``) מגיע כבר אחרי ``normalize_note_title`` (``handlers.update_note``).
+        מחרוזת ריקה מוחקת אותו ב-``$unset`` ולא נשמרת כ-``""``, מאותה סיבה כמו ביצירה ובוובאפ (ההסבר
+        ב-``normalize_note_title``), בכל סוג פתק — גם בארכיון. שם חדש על פתק לוח או ריפו כפוף לאינדקס
+        הייחודי של אותו יעד, ושם תפוס נענה ``duplicate_title`` **בלי שום כתיבה**: לא השם, לא שאר
+        השדות, ולא גרסה בהיסטוריה (:meth:`_title_taken_by_code`, ושורת ה-``except`` של הכתיבה).
         """
         from bson import ObjectId  # lazy heavy import
         from pymongo import ReturnDocument
-        from sticky_notes_target import drop_unchanged_edits
+        from sticky_notes_target import NoteTitleTypeError, drop_unchanged_edits, title_update_fields
 
         try:
             oid = ObjectId(str(note_id))
@@ -3965,10 +4046,31 @@ class ProductionBackend:
         # החוצה גרסה ישנה שעוד אפשר היה לשחזר, בתמורה לעותק של מה שכבר
         # יש. שינוי צבע/שורה בלבד ממילא אינו נוגע בגוף.
         snap_ref: dict[str, Any] | None = None
+        # **השם עובר ב-``title_update_fields``** — הנירמול של היצירה, ושם ריק ל-``$unset`` ולא ``""`` —
+        # אותה פונקציה של ``update_note`` ו-``batch`` בוובאפ. ``drop_unchanged_edits`` מוציא אחר כך
+        # מחיקה של שם שאינו שמור, וסופר מחיקה כעריכה רק כשהיה שם למחוק.
+        # שם שאינו מחרוזת נדחה ב-``invalid_title`` — לפני הצילום ולפני כל כתיבה, ולכן אף שדה אחר מאותה
+        # קריאה לא נכתב (ההסבר ב-``title_update_fields``). דרך הכלי pydantic דוחה אותו עוד קודם.
+        set_fields = {k: v for k, v in fields.items() if k != "title"}
+        unset_fields: dict[str, Any] = {}
+        if "title" in fields:
+            try:
+                title_set, title_unset = title_update_fields(fields["title"])
+            except NoteTitleTypeError:
+                return {"ok": False, "error": "invalid_title"}
+            set_fields.update(title_set)
+            unset_fields.update(title_unset)
         # ``drop_unchanged_edits`` — אותו כלל של הוובאפ: שדה עריכה ששווה למה ששמור יוצא מהעדכון
         # (ולא נכתב בחזרה על כתיבה מקבילה), ו-``updated_at`` זז רק כשהתוכן או השם באמת משתנים.
         # שינוי צבע, שורה או מזעור אינו עריכה (``sticky_notes_target.NOTE_EDIT_FIELDS``).
-        edit = drop_unchanged_edits(note, fields)
+        edit = drop_unchanged_edits(note, set_fields, unset_fields)
+        # **שם תפוס נבדק לפני הצילום**, כי אחרי הצילום כבר יש מה לפצות עליו. רק כשהשם באמת משתנה
+        # (שם ששווה למה ששמור כבר יצא מ-``set_fields``), ורק כשהאינדקס של היעד לא אומת — במצב
+        # התקין זו קריאה מהדגל, בלי שאילתה, והמסד הוא שדוחה (ה-``except`` של הכתיבה).
+        if "title" in edit.set_fields and self._title_taken_by_code(
+            coll, int(user_id), note, edit.set_fields["title"], exclude_id=oid
+        ):
+            return {"ok": False, "error": "duplicate_title"}
         content_changes = "content" in edit.edited
         if content_changes:
             ok, snap_ref = self._snapshot_note(int(user_id), note)
@@ -3998,7 +4100,7 @@ class ProductionBackend:
 
         if edit.edited:
             updates["updated_at"] = _dt.datetime.now(_dt.timezone.utc)
-        if not updates:
+        if not updates and not edit.unset_fields:
             # שום דבר לא משתנה — למשל אותו תוכן שנשלח שוב. אין כתיבה (וגם אין צילום: התוכן לא
             # משתנה), והתשובה מתארת את הפתק כמו שנקרא לפני רגע — אותו מסמך שההחלטה נשענה עליו.
             return _note_write_answer(
@@ -4029,11 +4131,29 @@ class ProductionBackend:
         # ``synchronous/collection.py``, ``_find_and_modify``). קריאה נפרדת אחרי
         # הכתיבה הייתה יכולה לתפוס כתיבה מקבילה של הוובאפ לאותו פתק, ולדווח
         # עליה כאילו זה מה שהכלי שמר.
+        #
+        # ``$set`` רק כשיש בו משהו: מחיקת שם בלבד על פתק שאין לו שם היא ``$unset`` לבד (``updated_at``
+        # לא זז, כי לא היה מה למחוק — ``drop_unchanged_edits``).
+        ops: dict[str, Any] = {}
+        if updates:
+            ops["$set"] = updates
+        if edit.unset_fields:
+            ops["$unset"] = dict(edit.unset_fields)
         try:
-            stored = coll.find_one_and_update(
-                write_filter, {"$set": updates}, return_document=ReturnDocument.AFTER
-            )
-        except Exception:
+            stored = coll.find_one_and_update(write_filter, ops, return_document=ReturnDocument.AFTER)
+        except Exception as exc:
+            # **שם תפוס — תשובה של השרת, ולא חיבור שנפל.** האינדקס הייחודי דחה את הכתיבה כולה (pymongo
+            # 4.15.3 מתרגם קוד 11000 ל-``DuplicateKeyError`` גם ב-findAndModify — ``_check_command_response``
+            # ב-``pymongo/helpers_shared.py``), ולכן שום שדה לא נכתב, והצילום מתאר דריסה שלא קרתה: הוא
+            # נמחק בלי קריאה חוזרת, כמו בענף ``stored is None`` שמתחת. **גם ניסיון חוזר של הדרייבר אינו
+            # משנה את זה:** אילו הניסיון הראשון היה נכתב, הפתק הזה היה מחזיק את השם, ואף פתק אחר לא היה
+            # יכול לתפוס אותו לפני הניסיון השני — כלומר הדחייה אומרת שהשם תפוס על ידי פתק אחר, ושהכתיבה
+            # שלנו לא קרתה. נתפס לפי הטיפוס, ורק כשהכתיבה הזו קבעה שם — האינדקסים הייחודיים היחידים על
+            # ``sticky_notes`` הם אינדקסי השם, אבל ``DuplicateKeyError`` בכתיבה שלא נגעה בשם אינו "שם
+            # תפוס", והוא ממשיך במסלול הכללי.
+            if isinstance(exc, _DuplicateKeyError) and "title" in updates:
+                self._discard_snapshot(snap_ref)
+                return {"ok": False, "error": "duplicate_title"}
             # **חריגה אינה ראיה שהכתיבה לא קרתה.** כשל רשת יכול ליפול אחרי
             # שהשרת כבר כתב — ומחיקת הצילום אז משאירה תוכן חדש בלי גרסה
             # לשחזור, בדיוק האובדן שהמנגנון קיים למנוע. מוחקים רק כשקריאה
@@ -4076,6 +4196,12 @@ class ProductionBackend:
                 "ok": False,
                 "error": "conflict" if expected_content is not None else "not_found",
             }
+        # **הגיזום רק עכשיו, אחרי שהדריסה קרתה** — ולא בתוך הצילום. כשההיסטוריה מלאה, גיזום שרץ לפני
+        # הכתיבה מוחק את הגרסה הישנה ביותר; אם הכתיבה אחריו נדחית (שם תפוס, ``conflict``), הצילום החדש
+        # נמחק — וההיסטוריה איבדה גרסה תמורת שום דבר. כאן הוא רץ רק כשנוספה גרסה שבאמת מתארת דריסה.
+        if snap_ref is not None:
+            self._confirm_snapshot(snap_ref)
+            self._prune_note_versions(int(user_id), str(snap_ref["note_id"]))
         return _note_write_answer(
             stored,
             intended=fields["content"] if "content" in fields else None,

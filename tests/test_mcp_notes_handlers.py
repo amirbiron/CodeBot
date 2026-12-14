@@ -342,6 +342,25 @@ def test_update_note_partial_fields_forwarded():
     assert fields == {"content": "new", "is_minimized": True}  # רק מה שנמסר, bool אמיתי
 
 
+def test_update_note_passes_the_name_as_sent_and_leaves_the_rule_to_the_backend():
+    """השם עובר ל-backend כמו שנשלח. הנירמול ו"ריק ← מחיקה" הם ``title_update_fields``, שה-backend מריץ
+    — אותה פונקציה של שני מסלולי העדכון בוובאפ. כאן ה-backend מדומה ורק מתעד את ``fields``; מה שנשמר
+    נבדק מעל ``ProductionBackend`` (``tests/test_mcp_note_rename.py``) ומול מונגו אמיתי
+    (``tests/test_mcp_note_rename_mongo.py``)."""
+    be = _NotesBackend()
+    handlers.update_note(be, 7, note_id="a" * 24, title="  שם   חדש\n ")
+    assert be.calls[0][3] == {"title": "  שם   חדש\n "}
+
+
+def test_update_note_an_empty_name_alone_is_an_update_and_not_no_fields():
+    """שם ריק, או רווחים בלבד, הוא בקשה למחוק את השם — ולכן עדכון, ולא ``no_fields_to_update``."""
+    for empty in ("", "   ", "\n\t"):
+        be = _NotesBackend()
+        out = handlers.update_note(be, 7, note_id="a" * 24, title=empty)
+        assert out.get("error") != "no_fields_to_update", (empty, out)
+        assert be.calls[0][3] == {"title": empty}, empty
+
+
 def test_update_note_rejects_empty_and_oversize_content():
     be = _NotesBackend()
     assert handlers.update_note(be, 7, note_id="a" * 24, content="  ")["error"] == "empty_content"
@@ -1914,16 +1933,37 @@ class _VanishingColl(_NoteColl):
 
 
 class _VersionsColl:
-    """``sticky_note_versions`` מזויף: ``find_one`` עם ``sort``, הכנסה, וגיזום."""
+    """``sticky_note_versions`` מזויף: ``find_one`` עם ``sort``, הכנסה, אישור צילום (``update_one`` עם
+    ``$unset``), וגיזום.
+
+    **``$ne`` מפורש, כמו במונגו** — הגיזום סופר ומוחק רק צילומים שאושרו (``pending: {"$ne": True}``,
+    ``ProductionBackend._prune_note_versions``), ודמה שמתעלמת מהתנאי הייתה סופרת גם צילום ממתין, כלומר
+    בודקת התנהגות אחרת מזו שבייצור. ``$lt`` של הגיזום מטופל ב-``delete_many``. אופרטור אחר אינו נתמך
+    כאן, והתנאי שלו מתעלם — הקוד שנבדק כאן אינו שולח כזה.
+    """
 
     def __init__(self):
         self.rows = []
 
+    @staticmethod
+    def _matches(row, query):
+        for k, v in query.items():
+            if isinstance(v, dict):
+                if "$ne" in v and row.get(k) == v["$ne"]:
+                    return False
+            elif row.get(k) != v:
+                return False
+        return True
+
     def _matching(self, query):
-        return [
-            r for r in self.rows
-            if all(r.get(k) == v for k, v in query.items() if not isinstance(v, dict))
-        ]
+        return [r for r in self.rows if self._matches(r, query)]
+
+    def update_one(self, query, update):
+        for r in self.rows:
+            if self._matches(r, query):
+                for field in update.get("$unset", {}):
+                    r.pop(field, None)
+                return
 
     def find_one(self, query, projection=None, sort=None):
         rows = self._matching(query)
@@ -1940,14 +1980,10 @@ class _VersionsColl:
 
     def delete_many(self, query):
         floor = query.get("version", {}).get("$lt")
+        rest = {k: v for k, v in query.items() if k != "version"}
         self.rows = [
             r for r in self.rows
-            if not (
-                r.get("user_id") == query.get("user_id")
-                and r.get("note_id") == query.get("note_id")
-                and floor is not None
-                and r.get("version") < floor
-            )
+            if not (self._matches(r, rest) and floor is not None and r.get("version") < floor)
         ]
 
     def delete_one(self, query):
