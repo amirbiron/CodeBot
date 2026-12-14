@@ -387,9 +387,11 @@ _SHOW_NOTE_MARKS_DOC = (
     "When you are explaining several parts of the note at once: a list of marks, each {\"section\": "
     "heading} or {\"query\": text}, matched exactly as section= and query=. One view frames every "
     "section and highlights every phrase, and previous / next go through all of them in the note's "
-    f"order. Up to {handlers.SHOW_NOTE_MAX_MARKS} marks. A mark that is not found is listed in "
-    "not_marked by its index in this list, and the view marks the rest; when none is found the "
-    "answer is marks_not_found and no view is shown. A list of one mark answers like section= or "
+    f"order. Up to {handlers.SHOW_NOTE_MAX_MARKS} marks. A mark that is not marked is listed in "
+    "not_marked by its index in this list, with the error section= or query= would give it alone, "
+    "and the view marks the rest. When no mark is marked there is no view: marks_not_found when "
+    "none matches the note (section_not_found, ambiguous_section, no_match), otherwise the error "
+    "of the first other failure, with its index. A list of one mark answers like section= or "
     "query=. Not together with section or query."
 )
 

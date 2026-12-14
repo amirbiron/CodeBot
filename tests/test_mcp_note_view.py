@@ -381,7 +381,10 @@ def test_marks_that_are_not_found_are_reported_by_index_and_the_rest_are_marked(
     _, alone = _show(_SECTIONED, section=asked)
     assert shown["toc"] == alone["toc"] and shown["toc_truncated"] is False, shown
     assert asked not in json.dumps(shown, ensure_ascii=False), "בלי הד של מה שהתבקש — הפריט מזוהה באינדקס"
-    assert shown["hint"].startswith("not_marked lists the marks"), shown
+    assert shown["hint"].startswith("not_marked lists the marks") and "toc" in shown["hint"], shown
+    # בלי קטע שלא נמצא אין מפת כותרות, וה-``hint`` אינו מזכיר אותה.
+    _, no_map = _show(_SECTIONED, marks=[{"query": "tool"}, {"query": "לא קיים"}])
+    assert "toc" not in no_map and "toc" not in no_map["hint"], no_map
 
 
 def test_when_no_mark_is_found_the_answer_is_marks_not_found_without_the_note():
@@ -391,6 +394,72 @@ def test_when_no_mark_is_found_the_answer_is_marks_not_found_without_the_note():
     assert "note" not in shown and "marks" not in shown, shown
     assert set(shown["not_marked"]) == {"0", "1"} and shown["not_marked"]["1"] == {"error": "no_match"}, shown
     assert isinstance(shown["toc"], list) and shown["toc"], shown
+
+
+def test_a_mark_that_failed_for_another_reason_is_not_called_not_found(monkeypatch):
+    """**``marks_not_found`` רק כשכל פריט שלא סומן אינו מתאים לפתק** (``_UNMATCHED_MARK_ERRORS``). פריט שנכשל מסיבה
+    אחרת — הפרסר דוחה את הפתק, כותרת ארוכה מהתקרה — לא נבדק בכלל, ו"לא נמצא" היה שולח את הסוכן לחפש כותרת אחרת.
+    כשאף פריט לא סומן, התשובה היא הסירוב של הראשון מהם בסדר הבקשה, **כמו שהפרמטר היחיד היה עונה עליו**, עם ``index``,
+    והשאר ב-``not_marked``. ולצידם, הבקרה: פריטים שכולם לא מתאימים עדיין ``marks_not_found``."""
+    from services import doc_sections, md_parser
+
+    # 1. הפרסר דוחה את הפתק — כותרת אחת עונה ``too_many_sections``, ולכן גם שתיים.
+    def refuse(*_args, **_kwargs):
+        raise doc_sections.TooManySections(3)
+
+    monkeypatch.setattr(md_parser, "parse_document", refuse)
+    _, alone = _show(_SECTIONED, section="התקנה")
+    _, listed = _show(_SECTIONED, marks=[{"section": "התקנה"}, {"section": "שימוש"}])
+    assert alone["error"] == "too_many_sections", alone
+    assert {k: v for k, v in listed.items() if k not in ("index", "not_marked", "hint")} == alone, listed
+    assert listed["index"] == 0 and set(listed["not_marked"]) == {"1"}, listed
+    assert listed["not_marked"]["1"]["error"] == "too_many_sections", listed
+    monkeypatch.undo()
+    # 2. כותרת ארוכה מהתקרה, אחרי טקסט שאינו בפתק: הסירוב הוא של הכותרת (index 1), ולא "לא נמצא".
+    too_long = "x" * 5000
+    _, mixed = _show(_SECTIONED, marks=[{"query": "לא קיים"}, {"section": too_long}])
+    _, long_alone = _show(_SECTIONED, section=too_long)
+    assert mixed["error"] == long_alone["error"] == "section_too_long" and mixed["index"] == 1, mixed
+    assert mixed["not_marked"] == {"0": {"error": "no_match"}} and "toc" not in mixed["hint"], mixed
+    # 3. וכשמשהו אחר כן סומן — הכרטיס מוצג, והפריט מדווח בקוד שלו.
+    _, partial = _show(_SECTIONED, marks=[{"section": too_long}, {"query": "tool"}])
+    assert partial["ok"] is True and partial["not_marked"]["0"]["error"] == "section_too_long", partial
+    # הבקרה: כל הפריטים לא מתאימים — ``marks_not_found``, כמו שהוחלט.
+    _, unmatched = _show(_SECTIONED + "\n## שימוש", marks=[{"section": "אין כזו"}, {"section": "שימוש"}, {"query": "לא קיים"}])
+    assert unmatched["error"] == handlers.MARKS_NOT_FOUND, unmatched
+    assert [unmatched["not_marked"][k]["error"] for k in ("0", "1", "2")] == ["section_not_found", "ambiguous_section", "no_match"]
+
+
+def test_the_unmatched_codes_are_the_codes_answer_section_returns():
+    """``_UNMATCHED_MARK_ERRORS`` נוקב בקודים של ``docs_handlers.answer_section`` כמחרוזות — כאן הם נגזרים מהפונקציה
+    עצמה (כותרת שאינה בפתק, וכותרת שמופיעה פעמיים), כדי ששינוי שם שם לא ישאיר את הרשימה מאחור בשקט."""
+    from mcp_server import docs_handlers
+    from services import md_parser
+
+    context = {"note_id": _NOTE_ID}
+    doc = docs_handlers.LoadedDocument(docs_handlers.parse_with_refusals(md_parser, "## א\nx\n## א\ny", context), context)
+    codes = {docs_handlers.answer_section(doc, section=s)["error"] for s in ("אין", "א")}
+    assert codes | {handlers.SHOW_NOTE_NO_MATCH} == handlers._UNMATCHED_MARK_ERRORS, codes
+
+
+async def test_a_mark_refusal_that_goes_out_is_in_the_ledger(production_like_mcp, monkeypatch):
+    """**מה שיוצא נרשם, ומה שנזרק לא** (``answer_fit.Attempt``). סירוב של פריט שאינו "לא מתאים" יוצא שלם — בראש התשובה
+    וב-``not_marked`` — ולכן מה שנרשם בו נשמר. כאן כל קטע נענה ``answer_too_large`` (בלי פתק שבאמת מגיע לשם: התשובה
+    של ``answer_section`` מוחלפת), ושני הסירובים יוצאים — והבדיקה של ``tests/conftest.py`` (אחד לאחד בין
+    ``answer_too_large`` בפנקס לבין מה שנשלח) נופלת אם אחד מהם לא נשמר בפנקס."""
+    from mcp_server import answer_fit, docs_handlers
+
+    mcp, backend, _ = production_like_mcp
+    backend.answer = {**backend.answer, "note": {**backend.answer["note"], "content": _SECTIONED, "content_sha256": _sha(_SECTIONED)}}
+    sizes = iter((300_001, 300_002))
+    monkeypatch.setattr(docs_handlers, "answer_section",
+                        lambda *_a, **_k: {"ok": False, "note_id": _NOTE_ID, **answer_fit.too_large(next(sizes))})
+    async with create_connected_server_and_client_session(mcp._mcp_server) as session:
+        result = await session.call_tool("codekeeper_show_note",
+                                         {"note_id": _NOTE_ID, "marks": [{"section": "התקנה"}, {"section": "שימוש"}]})
+    answer = json.loads(result.content[0].text)
+    assert answer["error"] == "answer_too_large" and answer["bytes"] == 300_001 and answer["index"] == 0, answer
+    assert answer["not_marked"]["1"] == {"error": "answer_too_large", "bytes": 300_002, "max": answer_size.OUTPUT_BYTE_BUDGET}
 
 
 def test_marks_with_section_or_query_are_refused_before_the_note_is_read():

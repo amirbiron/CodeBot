@@ -10,6 +10,7 @@ never pass a client-supplied user id here.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as _dt
 import functools
 import itertools
@@ -3289,8 +3290,9 @@ def show_note(
     ``{"section": ...}`` או ``{"query": ...}``, באותן התאמות של ``section`` ו-``query``. הרשימה נבדקת לפני
     קריאת הפתק (:func:`_parse_marks`), וגם הצירוף שלה עם ``section`` או ``query`` (:data:`MARKS_AND_SECTION`,
     :data:`MARKS_AND_QUERY`) — מיזוג היה פותח שאלות של סדר ושל כפילויות (החלטת המשתמש). **כשלפחות פריט אחד
-    נמצא — כרטיס עם מה שנמצא, ודיווח על השאר** בטקסט של התשובה, שהוא מה שהמודל קורא. **כשאף פריט לא נמצא —
-    סירוב בלי כרטיס**, מאותו נימוק כמו בפריט יחיד (החלטת המשתמש). ורשימה של פריט אחד שלא נמצא עונה **בדיוק**
+    סומן — כרטיס עם מה שסומן, ודיווח על השאר** בטקסט של התשובה, שהוא מה שהמודל קורא. **כשאף פריט לא סומן —
+    סירוב בלי כרטיס**, מאותו נימוק כמו בפריט יחיד (החלטת המשתמש): :data:`MARKS_NOT_FOUND` כשכולם אינם מתאימים לפתק,
+    והסירוב של הפריט עצמו כשאחד מהם נכשל מסיבה אחרת. ורשימה של פריט אחד שלא סומן עונה **בדיוק**
     את התשובה של ``section`` או ``query`` היום.
     """
     if section is not None and query is not None:
@@ -3345,7 +3347,8 @@ MISSING_MARKS = "missing_marks"
 TOO_MANY_MARKS = "too_many_marks"
 #: פריט שאינו ``{"section": ...}`` ואינו ``{"query": ...}`` — עם ``index`` ו-``problems``, כמו ``invalid_edit``.
 INVALID_MARK = "invalid_mark"
-#: אף פריט ברשימה של כמה פריטים לא נמצא בפתק — סירוב בלי כרטיס (החלטת המשתמש), עם דיווח לכל פריט.
+#: אף פריט ברשימה של כמה פריטים לא סומן, **וכולם כי אינם מתאימים לפתק** (:data:`_UNMATCHED_MARK_ERRORS`) — סירוב בלי
+#: כרטיס (החלטת המשתמש), עם דיווח לכל פריט. פריט שנכשל מסיבה אחרת אינו "לא נמצא" (:func:`_note_marks_answer`).
 MARKS_NOT_FOUND = "marks_not_found"
 
 #: **כמה סימונים כרטיס אחד נושא** (החלטת המשתמש, 14.12.2026). הסוכן מסמן כך את החלקים של פתק שהוא מסביר בבת אחת;
@@ -3419,11 +3422,24 @@ def _parse_marks(marks: Any) -> list[SectionMark | QueryMark] | dict[str, Any]:
 #: **בלי הד, בכוונה:** הפריט מזוהה ב-``index``, והד של עשרה פריטים ארוכים היה גדל עם הבקשה ולא עם הפתק.
 _MARK_REPORT_DROPS = ("ok", "note_id", "includes", "toc", "toc_truncated", "requested", "hint")
 
-#: מה ש-``not_marked`` אומר לסוכן — פעם אחת בתשובה.
+#: **הקודים שאומרים "הסימון אינו מתאים לפתק"** — ולא "הסימון לא עובד": כותרת שאינה בפתק (``section_not_found``),
+#: כותרת שמופיעה בו יותר מפעם אחת (``ambiguous_section``), וטקסט שאינו בו (:data:`SHOW_NOTE_NO_MATCH`). רק כשכל פריט
+#: שלא סומן נכשל באחד מהם התשובה היא :data:`MARKS_NOT_FOUND` (:func:`_note_marks_answer`). **רשימה סגורה, בכוונה**
+#: (``amir-bug-patterns`` R10, "ענף ברירת המחדל של מסווג"): כל קוד אחר — סירוב של הפרסר (``too_many_sections`` ושאר
+#: ``parse_with_refusals``), ``section_too_long``, ``answer_too_large`` — אומר שהסימון לא נבדק בכלל, ותווית "לא נמצא"
+#: הייתה שולחת את הסוכן לחפש כותרת אחרת במקום לתקן את מה שבאמת נכשל. שני הראשונים הם הקודים של
+#: ``docs_handlers.answer_section``, ו-``test_the_unmatched_codes_are_the_codes_answer_section_returns`` משווה אליהם.
+_UNMATCHED_MARK_ERRORS = frozenset({"section_not_found", "ambiguous_section", SHOW_NOTE_NO_MATCH})
+
+#: מה ש-``not_marked`` אומר לסוכן, פעם אחת בתשובה — לפי מה שהתשובה נושאת (:func:`_not_marked_hint`).
 _NOT_MARKED_HINT = (
-    "not_marked lists the marks that are not in the view, by their index in marks: the view marks the rest. "
-    "toc is the note's heading map."
+    "not_marked lists the marks that are not in the view, by their index in marks: the view marks the rest."
 )
+_NOT_MARKED_OTHERS_HINT = (
+    "This is the refusal of the mark at index, as section= or query= would answer it alone; not_marked lists the other "
+    "marks, by their index in marks."
+)
+_TOC_HINT = "toc is the note's heading map."
 
 
 def _mark_report(refusal: dict[str, Any]) -> dict[str, Any]:
@@ -3431,65 +3447,95 @@ def _mark_report(refusal: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in refusal.items() if key not in _MARK_REPORT_DROPS}
 
 
+def _not_marked_hint(*, refused_alone: bool, toc: bool) -> str:
+    """ה-``hint`` של תשובה עם ``not_marked``: מה ``not_marked`` הוא, ו-``toc`` — רק כשהוא בתשובה."""
+    hint = _NOT_MARKED_OTHERS_HINT if refused_alone else _NOT_MARKED_HINT
+    return f"{hint} {_TOC_HINT}" if toc else hint
+
+
 def _note_marks_answer(out: dict[str, Any], note_id: str, items: list[SectionMark | QueryMark]) -> dict[str, Any]:
     """התשובה של ``codekeeper_show_note`` עם ``marks`` — מ-``out``, התשובה שהכלי היה מחזיר בלי סימון.
 
     כל פריט נענה באותה פונקציה של פריט יחיד (:func:`_mark_results`), ואז:
 
-    - **פריט אחד שלא נמצא — הסירוב שלו, כמו שהוא.** זו התשובה של ``section`` או ``query`` היום (החלטת המשתמש).
-    - **לפחות פריט אחד נמצא** — ``out`` עם ``marks``: מה שנמצא, **בסדר הבקשה**, כל אחד עם ``index`` ועם השדות של
+    - **פריט אחד שלא סומן — הסירוב שלו, כמו שהוא.** זו התשובה של ``section`` או ``query`` היום (החלטת המשתמש).
+    - **לפחות פריט אחד סומן** — ``out`` עם ``marks``: מה שסומן, **בסדר הבקשה**, כל אחד עם ``index`` ועם השדות של
       ``highlight`` (``kind`` ו-``title``/``line_range``, או ``kind`` ו-``query``). הסדר בפתק נקבע בכרטיס: לביטוי
       השרת אינו מחזיר מיקומים, והמופעים שלו מפוזרים בין הקטעים (``applyMark`` ב-``note_view.js``).
-    - **אף פריט לא נמצא** — :data:`MARKS_NOT_FOUND`, בלי הפתק.
-    - **ובשני האחרונים, כשמשהו לא נמצא** — ``not_marked``: לכל פריט, לפי ה-``index`` שלו כמחרוזת, הסירוב שהוא היה
-      מקבל לבדו (:func:`_mark_report`); ומפת הכותרות פעם אחת, כשקטע לא נמצא — היא זהה לכל הקטעים, כי הפתק אחד.
-      ``not_marked`` הוא מילון ולא רשימה כדי שהרשימות שבתוכו — ``suggestions`` ו-``candidates`` — יהיו במסלול של
-      מפתחות, שהוא מה ש-``answer_fit.fit_lists`` חותך.
+    - **אף פריט לא סומן, וכולם כי אינם מתאימים לפתק** (:data:`_UNMATCHED_MARK_ERRORS`) — :data:`MARKS_NOT_FOUND`, בלי
+      הפתק (החלטת המשתמש).
+    - **אף פריט לא סומן, ולפחות אחד מסיבה אחרת** — סירוב של הפרסר, ``section_too_long`` — **הסירוב של הראשון מהם
+      בסדר הבקשה, כמו שהוא**, עם ``index``: התשובה שהפרמטר היחיד היה מקבל עליו. ``marks_not_found`` היה אומר "לא נמצא"
+      על סימון שלא נבדק בכלל — בפתק שהפרסר דוחה, רשימה של שתי כותרות קיימות הייתה עונה "לא נמצא", כשכותרת אחת
+      עונה ``too_many_sections``.
+    - **ובכל אחד מהשלושה האחרונים, כשמשהו לא סומן** — ``not_marked``: לכל פריט אחר, לפי ה-``index`` שלו כמחרוזת, הסירוב
+      שהוא היה מקבל לבדו (:func:`_mark_report`), עם הקוד שלו; ומפת הכותרות פעם אחת, כשקטע לא נמצא — היא זהה לכל
+      הקטעים, כי הפתק אחד. ``not_marked`` הוא מילון ולא רשימה כדי שהרשימות שבתוכו — ``suggestions`` ו-``candidates`` —
+      יהיו במסלול של מפתחות, שהוא מה ש-``answer_fit.fit_lists`` חותך.
 
     **התקרה המוצהרת:** התשובה עוברת ``fit_lists`` — מפת הכותרות נחתכת ראשונה, אחריה ההצעות והמועמדים של כל פריט —
     ובלי חיתוך שקט: כל רשימה שנחתכה נושאת ``*_truncated``. מה שאינו רשימה — הפתק, וההד של הביטויים והכותרות שנמצאו,
     שהכרטיס צריך — אינו נחתך, ותשובה שגם כך אינה נכנסת היא ``answer_too_large`` (``answer_fit.too_large``).
 
     **מה נרשם בפנקס של הקריאה** (הכלל ליד ``answer_fit.Attempt``: רק מה שהלקוח קיבל). בפריט יחיד הסירוב יוצא כמו
-    שהוא, ולכן הוא נבנה מחוץ ל-``attempt`` — כמו היום. ברשימה של כמה פריטים התשובה של כל פריט היא חומר גלם שמעובד
-    לדיווח, ומפת הכותרות של כולם חוץ מאחת נזרקת; לכן הן נבנות בתוך ``attempt`` שאינו נשמר, ומה שנרשם הוא החיתוך של
-    ``fit_lists`` על התשובה שיוצאת. חיתוך שכבר קרה בתשובה של פריט עדיין גלוי ללקוח — ``*_truncated`` עובר לדיווח.
+    שהוא, ולכן הוא נבנה מחוץ ל-``attempt`` — כמו היום. ברשימה של כמה פריטים כל פריט נענה ב-``attempt`` משלו, ומה
+    שנשמר נקבע לפי מה שיוצא: **סירוב שאינו "לא מתאים" יוצא שלם** — בראש התשובה או ב-``not_marked`` — ולכן מה שנרשם
+    בו נשמר, אחרי שידוע שהתשובה נכנסת; **סירוב "לא מתאים" הוא חומר גלם** — מפת הכותרות שלו נזרקת או עוברת לראש
+    התשובה, והרשימות שלו נחתכות שוב — ולכן מה שנרשם בו נזרק, ומה שנרשם הוא החיתוך של ``fit_lists`` על התשובה שיוצאת.
+    חיתוך שכבר קרה בתשובה של פריט עדיין גלוי ללקוח: ``*_truncated`` עובר לדיווח.
     """
     wanted = [("section", item.section) if isinstance(item, SectionMark) else ("query", item.query) for item in items]
     if len(wanted) == 1:
         results = _mark_results(out.get("note"), note_id, wanted)
         if results[0].get("ok") is False:
             return results[0]
+        attempts: list[answer_fit.Attempt] = []
     else:
-        with answer_fit.attempt():
-            results = _mark_results(out.get("note"), note_id, wanted)
+        attempts = []
+        results = _mark_results(out.get("note"), note_id, wanted, attempts=attempts)
     found = [{"index": index, **result["highlight"]}
              for index, result in enumerate(results) if result.get("ok") is not False]
     missing = {str(index): result for index, result in enumerate(results) if result.get("ok") is False}
-    answer: dict[str, Any] = (
-        {**out, "marks": found} if found else {"ok": False, "error": MARKS_NOT_FOUND, "note_id": note_id})
+    failed = [index for index, result in enumerate(results)
+              if result.get("ok") is False and result.get("error") not in _UNMATCHED_MARK_ERRORS]
+    answer: dict[str, Any]
+    if found:
+        answer = {**out, "marks": found}
+    elif failed:
+        answer = {**{key: value for key, value in results[failed[0]].items() if key != "hint"}, "index": failed[0]}
+        del missing[str(failed[0])]
+    else:
+        answer = {"ok": False, "error": MARKS_NOT_FOUND, "note_id": note_id}
     cuts: tuple[answer_fit.Cut, ...] = ()
     if missing:
         answer["not_marked"] = {key: _mark_report(refusal) for key, refusal in missing.items()}
-        answer["hint"] = _NOT_MARKED_HINT
         mapped = next((refusal for refusal in missing.values() if isinstance(refusal.get("toc"), list)), None)
         if mapped is not None:
             answer["toc"] = mapped["toc"]
             answer["toc_truncated"] = mapped.get("toc_truncated") is True
+        answer["hint"] = _not_marked_hint(refused_alone=not found, toc=mapped is not None)
         cuts = (("toc", "toc_truncated"),) + tuple(
             (("not_marked", key, name), f"{name}_truncated")
             for name in ("suggestions", "candidates") for key in answer["not_marked"])
     fitted, size = answer_fit.fit_lists(answer, cuts=cuts, budget=OUTPUT_BYTE_BUDGET, record=True)
     if fitted is None:
         return {"ok": False, "note_id": note_id, **answer_fit.too_large(size)}
+    for index in failed:
+        attempts[index].keep(fitted)
     return fitted
 
 
-def _mark_results(note: Any, note_id: str, wanted: list[tuple[str, str]]) -> list[dict[str, Any]]:
+def _mark_results(
+    note: Any, note_id: str, wanted: list[tuple[str, str]], *, attempts: list[answer_fit.Attempt] | None = None,
+) -> list[dict[str, Any]]:
     """תשובה לכל פריט, בסדר — ``{"ok": True, "highlight": {...}}`` או הסירוב שלו. **הפונקציה האחת** של
     :func:`_note_highlight` (פריט יחיד) ושל :func:`_note_marks_answer` (רשימה), כדי שפריט ברשימה ייענה בדיוק כמו
     הפרמטר היחיד. ``wanted`` — ``("section", כותרת)`` או ``("query", טקסט)``. הפתק מפורסר **פעם אחת לכל הקטעים**, ורק
     כשיש קטע; סירוב של הפרסר הוא התשובה של כל קטע.
+
+    ``attempts`` — רשימה: כל פריט נענה בתוך ``answer_fit.attempt`` משלו, והניסיונות נוספים אליה בסדר הפריטים, כדי
+    שהקורא יחליט לפי מה שיוצא מה מהם נשמר בפנקס (:func:`_note_marks_answer`). ``None`` — הכול נרשם כרגיל, כמו
+    בפריט יחיד.
     """
     content = note.get("content") if isinstance(note, dict) else None
     text = content if isinstance(content, str) else ""
@@ -3497,31 +3543,34 @@ def _mark_results(note: Any, note_id: str, wanted: list[tuple[str, str]]) -> lis
     parsed: Any = None
     results: list[dict[str, Any]] = []
     for kind, value in wanted:
-        if kind == "query":
-            found = scan_file_query(text, value, max_results=1, context_lines=0, byte_budget=OUTPUT_BYTE_BUDGET)
-            if not found["total"]:
-                results.append({
-                    "ok": False, "error": SHOW_NOTE_NO_MATCH, "note_id": note_id,
-                    "hint": "query does not appear in this note — check the text, or show the note without query.",
-                })
+        with (answer_fit.attempt() if attempts is not None else contextlib.nullcontext()) as trial:
+            if kind == "query":
+                found = scan_file_query(text, value, max_results=1, context_lines=0, byte_budget=OUTPUT_BYTE_BUDGET)
+                if not found["total"]:
+                    results.append({
+                        "ok": False, "error": SHOW_NOTE_NO_MATCH, "note_id": note_id,
+                        "hint": "query does not appear in this note — check the text, or show the note without query.",
+                    })
+                else:
+                    results.append({"ok": True, "highlight": {"kind": "query", "query": value}})
             else:
-                results.append({"ok": True, "highlight": {"kind": "query", "query": value}})
-            continue
-        from . import docs_handlers
-        from services import md_parser
+                from . import docs_handlers
+                from services import md_parser
 
-        if parsed is None:
-            parsed = docs_handlers.parse_with_refusals(md_parser, text, context)
-        if isinstance(parsed, dict):
-            results.append(parsed)
-            continue
-        answer = docs_handlers.answer_section(docs_handlers.LoadedDocument(parsed, context), section=value)
-        if answer.get("ok") is False:
-            results.append(answer)
-            continue
-        results.append({"ok": True, "highlight": {
-            "kind": "section", "title": answer["section"], "line_range": list(answer["line_range"]),
-        }})
+                if parsed is None:
+                    parsed = docs_handlers.parse_with_refusals(md_parser, text, context)
+                if isinstance(parsed, dict):
+                    results.append(parsed)
+                else:
+                    answer = docs_handlers.answer_section(docs_handlers.LoadedDocument(parsed, context), section=value)
+                    if answer.get("ok") is False:
+                        results.append(answer)
+                    else:
+                        results.append({"ok": True, "highlight": {
+                            "kind": "section", "title": answer["section"], "line_range": list(answer["line_range"]),
+                        }})
+        if attempts is not None:
+            attempts.append(trial)
     return results
 
 

@@ -321,7 +321,7 @@ Starlette עם ``lifespan=`` משלה, ולכן ``on_startup`` אינו רץ כ�
        למי שאינו אדמין — ``not_found``; פתק שנערך ממש ברגע הקריאה —
        ``conflict``. ראו :ref:`mcp-get-note` ו-:ref:`mcp-note-threads`
    * - ``codekeeper_show_note``
-     - פתק **בודד** לפי ``note_id``, **מוצג למשתמש בתוך השיחה** — כותרת, צבע וגוף — במארח שמציג MCP Apps. אותו שער ואותה צורה של ``codekeeper_get_note``, בלי השרשורים ובלי ``version``; לקוח שאינו מציג תצוגה מקבל את הפתק המלא כטקסט. ``editable`` — האם החיבור יכול לשמור (הרשאת ``write``), כדי שהתצוגה תציע עריכה רק כשהשמירה תעבור. ``layout_debug=true`` — מצב מדידה, רק כשהמשתמש מבקש: מספרים חיים על הפריסה מעל הפתק (:ref:`mcp-note-view-layout-debug`). ``section`` (כותרת) או ``query`` (טקסט) — הפתק מוצג שוב, פתוח על החלק הזה ומסומן; כותרת שלא נמצאה או טקסט שאינו בפתק הם סירוב, ואין תצוגה בלי סימון (:ref:`mcp-note-view-highlight`). ``marks`` — כמה קטעים וביטויים בכרטיס אחד, עד ``SHOW_NOTE_MAX_MARKS``: מה שנמצא מסומן, ומה שלא נמצא מדווח ב-``not_marked`` לפי האינדקס שלו ברשימה; כשאף פריט לא נמצא — ``marks_not_found``, בלי תצוגה (:ref:`mcp-note-view-marks`). ראו :ref:`mcp-apps`
+     - פתק **בודד** לפי ``note_id``, **מוצג למשתמש בתוך השיחה** — כותרת, צבע וגוף — במארח שמציג MCP Apps. אותו שער ואותה צורה של ``codekeeper_get_note``, בלי השרשורים ובלי ``version``; לקוח שאינו מציג תצוגה מקבל את הפתק המלא כטקסט. ``editable`` — האם החיבור יכול לשמור (הרשאת ``write``), כדי שהתצוגה תציע עריכה רק כשהשמירה תעבור. ``layout_debug=true`` — מצב מדידה, רק כשהמשתמש מבקש: מספרים חיים על הפריסה מעל הפתק (:ref:`mcp-note-view-layout-debug`). ``section`` (כותרת) או ``query`` (טקסט) — הפתק מוצג שוב, פתוח על החלק הזה ומסומן; כותרת שלא נמצאה או טקסט שאינו בפתק הם סירוב, ואין תצוגה בלי סימון (:ref:`mcp-note-view-highlight`). ``marks`` — כמה קטעים וביטויים בכרטיס אחד, עד ``SHOW_NOTE_MAX_MARKS``: מה שנמצא מסומן, ומה שלא סומן מדווח ב-``not_marked`` לפי האינדקס שלו ברשימה, עם הקוד שלו; כשאף פריט לא סומן אין תצוגה — ``marks_not_found`` כשכולם אינם מתאימים לפתק, ואחרת הסירוב של הפריט שנכשל (:ref:`mcp-note-view-marks`). ראו :ref:`mcp-apps`
    * - ``codekeeper_note_view_save``
      - **כתיבה, מהתצוגה בלבד:** שמירה של הגוף כולו של פתק שנערך בתצוגה של ``codekeeper_show_note``. ``_meta.ui.visibility: ["app"]`` — המארח מסתיר אותו מהסוכן ומעביר אליו רק קריאות מהדף. ``expected_content_sha256`` חובה: hash שאינו של הגוף שבמסד הוא ``conflict``, ושום דבר לא נכתב. אותו מסלול כתיבה של ``codekeeper_note_str_replace``, עם גרסה בהיסטוריה. ראו :ref:`mcp-note-view-edit` ו-:ref:`mcp-note-history`. דורש ``write``
    * - ``codekeeper_create_note``
@@ -1897,10 +1897,12 @@ Claude Desktop
        ``section``, עם ההצעות והמועמדים; ``no_match`` — הטקסט אינו בגוף הפתק. ראו
        :ref:`mcp-note-view-highlight`
    * - ``marks_not_found`` ב-``codekeeper_show_note``
-     - אף פריט ב-``marks`` לא נמצא בפתק, ולכן אין תצוגה. ``not_marked`` אומר לכל פריט, לפי
-       האינדקס שלו ברשימה, מה הוא היה מקבל לבדו (``section_not_found`` עם ההצעות, ``no_match``
-       וכן הלאה), ו-``toc`` הוא מפת הכותרות של הפתק. כשלפחות פריט אחד נמצא אין סירוב: התצוגה
-       מסמנת אותו, ואותו ``not_marked`` מגיע לצד הפתק. ראו :ref:`mcp-note-view-marks`
+     - אף פריט ב-``marks`` אינו מתאים לפתק — ``section_not_found``, ``ambiguous_section`` או
+       ``no_match`` — ולכן אין תצוגה. ``not_marked`` אומר לכל פריט, לפי האינדקס שלו ברשימה, מה הוא
+       היה מקבל לבדו, ו-``toc`` הוא מפת הכותרות של הפתק. כשלפחות פריט אחד נמצא אין סירוב: התצוגה
+       מסמנת אותו, ואותו ``not_marked`` מגיע לצד הפתק. וכשפריט נכשל מסיבה אחרת — הפרסר דוחה את
+       הפתק (``too_many_sections`` וכו'), ``section_too_long`` — התשובה אינה ``marks_not_found``
+       אלא הסירוב שלו, כמו שהפרמטר היחיד היה מקבל, עם ``index``. ראו :ref:`mcp-note-view-marks`
    * - ``marks_and_section`` / ``marks_and_query`` / ``missing_marks`` / ``too_many_marks`` / ``invalid_mark``
      - הבקשה של ``marks`` נדחית לפני שהפתק נקרא: עם ``section`` או עם ``query`` (שלחו את
        הכותרת או את הטקסט כפריט ברשימה), רשימה ריקה, יותר מ-``SHOW_NOTE_MAX_MARKS`` פריטים
