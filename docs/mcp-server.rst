@@ -329,8 +329,8 @@ Starlette עם ``lifespan=`` משלה, ולכן ``on_startup`` אינו רץ כ�
        לשורת מקור (בלעדיו הפתק צף). ``expected_unicode_escapes`` מסרב לכתוב כש-escape של יוניקוד שנועד להיות טקסט לא הגיע ב-``content`` כטקסט — ראו :ref:`mcp-expected-unicode-escapes`.
        דורש ``write``
    * - ``codekeeper_update_note``
-     - **כתיבה:** עדכון חלקי של פתק לפי ``note_id`` (תוכן/שורה/צבע/מוזער)
-       — דורס במקום, אבל התוכן הקודם נשמר כגרסה. ``expected_unicode_escapes`` מסרב לכתוב כש-escape של יוניקוד שנועד להיות טקסט לא הגיע ב-``content`` כטקסט — ראו :ref:`mcp-expected-unicode-escapes`.
+     - **כתיבה:** עדכון חלקי של פתק לפי ``note_id`` (תוכן/שם/שורה/צבע/מוזער)
+       — דורס במקום, אבל התוכן הקודם נשמר כגרסה. ``title`` משנה את השם, ושם ריק מוחק אותו — ראו :ref:`mcp-note-rename`. ``expected_unicode_escapes`` מסרב לכתוב כש-escape של יוניקוד שנועד להיות טקסט לא הגיע ב-``content`` כטקסט — ראו :ref:`mcp-expected-unicode-escapes`.
        בלי ``content`` ההצהרה נענית ``expected_unicode_escapes_without_content``. דורש ``write``
    * - ``codekeeper_note_str_replace``
      - **כתיבה:** מצא-והחלף מדויק **בתוך פתק** (``old_string`` →
@@ -658,7 +658,7 @@ Starlette עם ``lifespan=`` משלה, ולכן ``on_startup`` אינו רץ כ�
 
 ``content_sha256`` ו-``stored_as_sent`` **אינם** ``status`` **ואינם** ``error``. ``content_sha256`` הוא שדה של ``file``, בכל תשובה של ``codekeeper_get_file``, ובתשובה של כלי כתיבה — רק כשהקריאה החוזרת הצליחה; ובפתקים הוא שדה של ``note`` (:ref:`mcp-note-content-sha256`). גם הסירוב ``conflict`` של כלי העריכה נושא אותו, של הגרסה הנוכחית (:ref:`mcp-expected-content-sha256`). ``stored_as_sent`` מופיע רק בתשובת כתיבה מוצלחת שכתבה גוף, ויש לו שלושה ערכים: ``true`` — מה שנשמר זהה למה שהכלי התכוון לשמור; ``false`` — שונה, ואז לצידו ``content_diff``; ו-``null``, כשהקריאה החוזרת לא הצליחה — הכתיבה עצמה כן קרתה, אבל ``file`` מינימלי ובלי ``content_sha256``, ובפתק ``note`` נושא רק ``id`` (וזה קורה רק ביצירה). ראו :ref:`mcp-content-sha256`, ושם גם השם הקודם של השדה, ``content_changed``, שהערכים שלו היו הפוכים. מאותה משפחה ``file.is_latest``: שדה של ``file``, רק בקריאה לפי ``file_id`` ב-``codekeeper_get_file`` — בכל מצבי הקריאה ובסירובים שנושאים ``file`` — עם ``true``, ``false``, ``null`` כשאי אפשר לקבוע (השאילתה נכשלה, או תיקו על המספר העליון), ובלי השדה כשהגרסה בסל. ראו :ref:`mcp-is-latest`.
 
-**בפתקים ובשרשורים אותו הבדל, לפי הסוג.** שדה שאינו רלוונטי לסוג הפתק או לסוג הכותב **נעדר** — ``line_start`` אינו בפתק לוח, ``client`` אינו בתגובה של משתמש — ו-``null`` הוא ערך ריק בשדה רלוונטי: ``line_start: null`` בפתק קובץ צף, ``client: null`` בתגובה של סוכן ששמו לא ידוע, ``open_threads: null`` כשהספירה נכשלה, ``threads: null`` כשהשרשורים לא נקראו. ההכרעה לפי הסוג ולא לפי הערך, ולכן ``null`` שנושא משמעות אינו נעלם. ראו :ref:`mcp-get-note` ו-:ref:`mcp-note-threads`.
+**בפתקים ובשרשורים אותו הבדל, לפי הסוג.** שדה שאינו רלוונטי לסוג הפתק או לסוג הכותב **נעדר** — ``line_start`` אינו בפתק לוח, ``client`` אינו בתגובה של משתמש — ו-``null`` הוא ערך ריק בשדה רלוונטי: ``line_start: null`` בפתק קובץ צף, ``client: null`` בתגובה של סוכן ששמו לא ידוע, ``open_threads: null`` כשהספירה נכשלה, ``threads: null`` כשהשרשורים לא נקראו. ההכרעה לפי הסוג ולא לפי הערך, ולכן ``null`` שנושא משמעות אינו נעלם. **השם תלוי גם בקריאה:** ``title`` נעדר כשאין לפתק שם, אבל בתשובה מוצלחת של ``codekeeper_update_note`` ששלחה ``title`` הוא חוזר תמיד, ו-``title: null`` שם אומר שהשם נמחק. סירוב, כמו ``duplicate_title``, אינו נושא ``note`` כלל (:ref:`mcp-note-rename`). ראו :ref:`mcp-get-note` ו-:ref:`mcp-note-threads`.
 
 ``description_saved`` גם הוא לא זה ולא זה: שדה של תשובת ``codekeeper_save_file`` מוצלחת שנשלח אליה תיאור, באותם שלושה ערכים: ``true``, ``false`` ו-``null``. מה מגיע לצד כל ערך — ובפרט מתי ``false`` נושא את שדות התקרה ומתי לא — בטבלה ב-:ref:`mcp-description-saved`.
 
@@ -1866,7 +1866,7 @@ Claude Desktop
      - הפתק השתנה בין הקריאה לכתיבה (עריכה מקבילה). קראו אותו מחדש ונסו
        שוב — שום דבר לא נדרס
    * - ``duplicate_title`` בפתק
-     - השם כבר תפוס — על אותו לוח, או על אותו קובץ בריפו
+     - השם כבר תפוס — על אותו לוח, או על אותו קובץ בריפו. גם בשינוי שם ב-``codekeeper_update_note``, ושם שום דבר מהקריאה לא נכתב, גם לא גוף שנשלח איתה (:ref:`mcp-note-rename`)
    * - ``invalid_line_range`` בקריאת קובץ
      - ``lines`` אינו ``[start, end]`` תקין: אורך שונה משניים, ערך אפס או
        שלילי, או ``start`` גדול מ-``end``

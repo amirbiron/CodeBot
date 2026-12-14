@@ -472,7 +472,7 @@ async def test_the_lean_row_keeps_its_shape(server):
 #: ההכרעה על כל שדה במודל של פתק, **כתובה ביד** — לא נגזרת מ-``backend._NOTE_FIELDS``. שדה חדש
 #: ב-``_NOTE_FIELDS`` בלי הכרעה כאן מפיל את ``test_every_note_field_has_a_decision``.
 DECISIONS = {
-    "title": "when_set",
+    "title": "when_set_or_written",
     "color": "color",
     "board_id": "board_target",
     "repo_name": "repo_target",
@@ -521,6 +521,10 @@ async def test_each_decision_holds_in_a_read_and_in_a_write(server):
             elif decision == "when_set":
                 is_set = field != "archived_at" or kind == "archive"
                 expected = {"read": is_set, "write": is_set}
+            elif decision == "when_set_or_written":
+                # השם מלא בכל המסמכים כאן, ולכן חוזר בשתיהן. מה שהכלל מוסיף — ``null`` לקריאה
+                # שכתבה אותו, ורק לה — ב-``test_the_name_comes_back_as_null_only_to_the_call_that_removed_it``.
+                expected = {"read": True, "write": True}
             elif decision == "color":
                 expected = {"read": False, "write": False}  # המזהה: ``color_id`` — למטה
             elif decision == "file_anchor":
@@ -537,6 +541,22 @@ async def test_each_decision_holds_in_a_read_and_in_a_write(server):
         assert read["color_id"] == write["color_id"] == "yellow", (kind, read, write)
         assert read["content"] == "גוף" and read["content_sha256"] == _sha("גוף")
         assert write["content_sha256"] == _sha("חדש " + kind)
+
+
+async def test_the_name_comes_back_as_null_only_to_the_call_that_removed_it(server):
+    """``title`` הוא ``when_set_or_written``: הקריאה ששלחה ``title`` רואה ``null`` אחרי מחיקה — גם כשלא
+    היה שם למחוק — וכל קריאה אחרת רואה פתק בלי השדה, כמו לפני השינוי (הכרעת המשתמש, 14.12.2026)."""
+    board = await server.board()
+    named = server.insert_note(board_id=board, title="שם")
+    nameless = server.insert_note(board_id=board)
+
+    for note_id in (named, nameless):
+        removed = (await server.ok("codekeeper_update_note", note_id=note_id, title=""))["note"]
+        assert removed["id"] == note_id and "title" in removed and removed["title"] is None, removed
+        read = (await server.ok("codekeeper_get_note", note_id=note_id))["note"]
+        assert read["id"] == note_id and "title" not in read, read
+        recoloured = (await server.ok("codekeeper_update_note", note_id=note_id, color="green_light"))["note"]
+        assert recoloured["color_id"] == "green_light" and "title" not in recoloured, recoloured
 
 
 # == 3. שרשורי תגובות ==============================================================

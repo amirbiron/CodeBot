@@ -335,6 +335,26 @@ def _build_note_color_doc() -> str:
 
 _NOTE_COLOR_PARAM_DOC = _build_note_color_doc()
 
+
+# תיאור פרמטר השם של ``codekeeper_update_note``. **נפתח במה שסוכן חייב לדעת לפני שהוא שולח** — שם ריק
+# מוחק, ושם חייב להיות פנוי — כי לקוח שמקצר תיאורי פרמטרים מציג רק את תחילתם. **התקרה נשתלת מ-``MAX_NOTE_TITLE``** ולא מוקלדת
+# (``prose-restates-code-fact``): התיאור רץ בזמן ריצה, ולכן הוא נבנה מהקבוע עצמו. הכללים —
+# ``handlers.update_note`` (הנירמול והמחיקה) ו-``backend.update_note`` (הייחודיות והתשובה).
+def _build_update_note_title_doc() -> str:
+    from sticky_notes_target import MAX_NOTE_TITLE
+
+    return (
+        "New name for the note; an empty string removes it. Must be unique on its board, and "
+        "on its file in a mirrored repo: a taken name is refused as duplicate_title and nothing "
+        "of this call is written. A note on a saved file or in the archive has no such rule. "
+        "Trimmed and joined to one line, then cut to " + str(MAX_NOTE_TITLE) + " characters, as "
+        "on create. A successful answer to a call that sent it carries note.title as stored, "
+        "or null when the name was removed."
+    )
+
+
+_UPDATE_NOTE_TITLE_PARAM_DOC = _build_update_note_title_doc()
+
 # תיאור הפרמטר ``layout_debug`` של ``codekeeper_show_note``. **נפתח במתי להשתמש** — רק כשהמשתמש מבקש,
 # כי זה כלי לבדיקה במכשיר ולא חלק מההצגה — ולקוח שמקצר תיאורי פרמטרים רואה בדיוק את זה.
 _LAYOUT_DEBUG_PARAM_DOC = (
@@ -4100,7 +4120,8 @@ def build_mcp(
         description=(
             "Update an existing sticky note by note_id (from codekeeper_list_notes or "
             "codekeeper_get_note): any "
-            "of content, line, color, anchor_text, is_minimized. Overwrites in place; "
+            "of content, title (rename; empty removes it), line, color, anchor_text, "
+            "is_minimized. Overwrites in place; "
             "when the content changes, the previous body is kept as a version (up to a "
             "fixed number of recent revisions), readable with "
             "codekeeper_list_note_versions. Requires write permission."
@@ -4112,6 +4133,7 @@ def build_mcp(
         ctx: Context,
         note_id: str,
         content: str | None = None,
+        title: Annotated[str | None, Field(description=_UPDATE_NOTE_TITLE_PARAM_DOC)] = None,
         line: int | None = None,
         color: Annotated[str | None, Field(description=_NOTE_COLOR_PARAM_DOC)] = None,
         anchor_text: str | None = None,
@@ -4127,6 +4149,7 @@ def build_mcp(
             current_user_id(ctx),
             note_id=note_id,
             content=content,
+            title=title,
             line=line,
             color=color,
             anchor_text=anchor_text,
