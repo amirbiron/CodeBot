@@ -1401,7 +1401,8 @@ def _reminder_out(doc: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
 
 def _primary_reminders(db: Any) -> Any:
     """``note_reminders`` לקריאה מה-primary — לכל קריאה שהממשק מציג לפיה ⏰ או 🔔: הקריאה החוזרת אחרי קביעה או ביטול
-    (``_reminder_after_write``), וגם ``get_note_reminder``.
+    (``_reminder_after_write``), ``get_note_reminder``, ובועת התזכורות — ``reminders_summary`` ו-``reminders_list``, שהחלון
+    שואל מיד אחרי "בטל התראה".
 
     ``ReadPreference.PRIMARY`` דרך ``Collection.with_options`` (pymongo 4.15.3), כמו הקריאה החוזרת של הפתק ב-
     ``note_reminder_store.arm_note_reminder``: ה-read preference יכול להגיע מ-``MONGODB_URL``, ומשני שמפגר היה מחזיר את
@@ -1627,7 +1628,10 @@ def reminders_summary():
         # ל-``except`` החיצוני ומוחזרת כ-500, והלקוח מבדיל בין "אין" לבין
         # "לא ידוע". זה גם מה שהופך את ``next_in_seconds`` לאמין: לקוח
         # שנרדם לחצי שעה על סמך כשל הוא גרוע מלקוח שדוגם יותר מדי.
-        count_due = int(db.note_reminders.count_documents(due_filter))
+        # מה-primary (``_primary_reminders``): הבועה היא 🔔, וחלון התזכורות שואל כאן מיד אחרי "בטל התראה"
+        # (``refreshAfterWrite``). משני שמפגר היה מחזיר את מה שקדם לביטול, והבועה הייתה חוזרת עם המונה הישן.
+        reminders = _primary_reminders(db)
+        count_due = int(reminders.count_documents(due_filter))
         has_due = count_due > 0
         # מתי כדאי לשאול שוב — בשני המצבים. התזכורת העתידית הקרובה קובעת את
         # המועד; כשיש בועה, התשובה נחתכת ב-BADGE_REFRESH_SECONDS, כי בועה שנוקתה
@@ -1635,7 +1639,7 @@ def reminders_summary():
         # שהדגימה לפי השרת לא נועדה לייצר. זו השאילתה היחידה שנשארה לצד הספירה:
         # היא שואלת על העתיד והספירה על ההווה, ולכן שתי התשובות אינן יכולות
         # לסתור זו את זו — ``has_due`` נגזר מהספירה בלבד.
-        upcoming = db.note_reminders.find_one(
+        upcoming = reminders.find_one(
             dict(base_filter, remind_at={'$gt': now}),
             {'remind_at': 1},
             sort=[('remind_at', 1)],
@@ -1701,8 +1705,9 @@ def reminders_list():
         # ל-``cursor = []`` וענתה ``ok:true, count:0`` — "אין תזכורות" על
         # מסד שלא נקרא. ``reminders_summary`` עונה 500 על אותו מצב, ומסלולי
         # הבועה חייבים חוזה אחד: אחרת הבועה אומרת "3" והחלונית "0".
+        # ומאותו מקור כמו ``reminders_summary`` — ה-primary: פתיחה מחדש מיד אחרי "בטל התראה" לא מציגה שורה שנסגרה.
         cursor = (
-            db.note_reminders
+            _primary_reminders(db)
             .find(dict(
                 active_reminder_filter(),
                 user_id=user_id,

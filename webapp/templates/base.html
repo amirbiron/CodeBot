@@ -1378,14 +1378,80 @@
         /* כאשר רונדר דרך פורטל (מחוץ ל-navbar) נמנע חיתוך ע"י הורה */
         .notif-popover--portal {
             position: fixed;
-            inset: auto; /* מאפשר ל-inline styles של JS להגדיר top/left/right */
+            inset: auto; /* מאפשר ל-inline styles של JS להגדיר top/left */
             z-index: 12000; /* מעל ה-navbar והכרטיסים */
-            max-width: min(92vw, 320px);
+            /* המרווח מקצוות המסך — מקור אחד: הרוחב כאן נגזר ממנו, ו-place() בחלון התזכורות קורא אותו
+               (getPropertyValue) כדי לתחום את המיקום לאותם קצוות. ליטרל ב-px, כי מאפיין מותאם שאינו רשום
+               נקרא כמחרוזת. האחוז של fixed נמדד מול ה-viewport בלי פס הגלילה, כמו clientWidth ש-place() תוחם
+               אליו — ולכן החלון אינו רחב מהמקום שיש לו, והתחימה של המיקום תמיד אפשרית (H7). */
+            --notif-edge: 8px;
+            max-width: min(calc(100% - 2 * var(--notif-edge)), 320px);
         }
 
         @media (prefers-color-scheme: dark) {
             .notif-popover { background: #2a2a3a; color: #f5f5f5; box-shadow: 0 10px 24px rgba(0,0,0,0.35); }
         }
+
+        /* חלון התזכורות (initStickyRemindersIndicator). עמודה: הכותרת והכפתורים תמיד גלויים, ורק הרשימה
+           נגללת כש-place() מגביל את הגובה — במסך נמוך, או כשיש הרבה פתקים. */
+        .notif-popover--reminders[data-open="true"] { display: flex; flex-direction: column; }
+        .notif-popover--reminders .notif-popover__title { flex: none; overflow-wrap: anywhere; }
+        .notif-popover--reminders .notif-popover__body {
+            display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
+        }
+        .notif-popover--reminders .reminder-list {
+            list-style: none; margin: 0; padding: 0; min-height: 0; flex: 1 1 auto; overflow-y: auto;
+        }
+        .notif-popover--reminders .notif-popover__actions { flex: none; flex-wrap: wrap; }
+        /* הכפתור המשני על הרקע הקבוע של החלון. ‎.btn-secondary צבוע בזכוכית (var(--glass)) ובטקסט של העמוד
+           (var(--text-primary)) — שנבחרו לרקע הכהה של העמוד — ועל הלבן של החלון הוא יצא לבן על לבן: נמדד
+           ב-classic, טקסט rgb(255,255,255) על rgba(255,255,255,0.1), כלומר "דחה לאחר"כ" לא נראה בכלל. אותם ערכים
+           כמו ב-‎.community-modal, המשטח הקשיח שלידו. (0,4,0) גובר על כללי dark-mode.css; בניגודיות גבוהה
+           ה-!important של הערכה מנצח, והכפתור שחור עם מסגרת לבנה — נראה על שני הרקעים. */
+        .notif-popover[data-kind="reminder"] .btn.btn-secondary { color: #1f2933; border-color: rgba(15, 23, 42, 0.15); }
+        .notif-popover[data-kind="reminder"] .btn.btn-secondary:hover { background: rgba(102, 126, 234, 0.15); color: #1f2933; }
+        @media (prefers-color-scheme: dark) {
+            /* אחרי הכללים הבהירים, באותה ספציפיות — הסדר מכריע. */
+            .notif-popover[data-kind="reminder"] .btn.btn-secondary { color: #f5f5f5; border-color: rgba(148, 163, 184, 0.35); }
+            .notif-popover[data-kind="reminder"] .btn.btn-secondary:hover { background: rgba(148, 163, 184, 0.25); color: #ffffff; }
+        }
+        .notif-popover[data-kind="reminder"] .btn:disabled { opacity: .6; cursor: default; }
+        .notif-popover--reminders .reminder-status { margin: .4rem 0 0; font-size: .9rem; font-weight: 600; }
+        .notif-popover--reminders .reminder-status:empty { margin: 0; }
+        .notif-popover--reminders .reminder-item { display: flex; align-items: center; gap: .35rem; margin: 2px 0; }
+        .notif-popover--reminders .reminder-item__bullet { flex: none; }
+        /* הקישור: הצבע של החלון בכל ערכה, קו תחתון קבוע על השם (בטאבלט אין ריחוף), וחץ קטן אחריו.
+           החלון הוא משטח קשיח — הרקע שלו קבוע ואינו נגזר מהערכה — ולכן צבע מהערכה היה יוצא לא קריא עליו.
+           היריבים הם כללי ה-a של הערכות: [data-theme="dark"] a וחבריו ב-dark-mode.css, ו-
+           [data-theme="high-contrast"] a / a:hover / a:focus ב-high-contrast.css, שהם !important — צהוב על
+           לבן. בין שתי הצהרות !important מכריעה הספציפיות, ולכן הבורר כאן (0,3,1), ולמצבים (0,4,1), גוברים
+           ממש על (0,2,1). הקו יושב על השם ולא על הקישור: כך התבליט והחץ אינם מסומנים, והקו של הערכה —
+           קיצור text-decoration על ה-a — מבוטל על הקישור עצמו. tests/test_sticky_reminders_link_color.py
+           גוזר את היריבים מקבצי הערכות. */
+        .notif-popover[data-kind="reminder"] a.reminder-link {
+            flex: 1 1 auto; min-width: 0; padding: .45rem 0;
+            color: inherit !important; text-decoration: none !important; opacity: 1;
+        }
+        .notif-popover[data-kind="reminder"] a.reminder-link:hover,
+        .notif-popover[data-kind="reminder"] a.reminder-link:focus {
+            color: inherit !important; text-decoration: none !important; opacity: 1;
+        }
+        .notif-popover[data-kind="reminder"] .reminder-link__name {
+            overflow-wrap: anywhere; text-decoration: underline; text-underline-offset: 3px;
+        }
+        /* inline-block: נצמד למילה האחרונה של השם גם כשהשם נשבר לכמה שורות, ומקבל transform בכיוון ההפוך. */
+        .notif-popover[data-kind="reminder"] .reminder-link__arrow { display: inline-block; margin-inline-start: .3em; font-size: .85em; }
+        .notif-popover[data-kind="reminder"] .reminder-link__arrow:dir(ltr) { transform: scaleX(-1); }
+        /* ✕ — שטח לחיצה של 44×44, כמו הבועות בפתק (sticky_notes_extending_ui). שקוף, בצבע של החלון. */
+        .notif-popover[data-kind="reminder"] .reminder-dismiss {
+            flex: none; inline-size: 44px; block-size: 44px; padding: 0;
+            display: inline-flex; align-items: center; justify-content: center;
+            background: transparent; border: 0; border-radius: 8px;
+            color: inherit; font: inherit; font-size: 1rem; line-height: 1; cursor: pointer;
+        }
+        /* hidden על כפתור: ‎.btn וה-✕ קובעים display משלהם, שגובר על כלל ה-[hidden] של הדפדפן. */
+        .notif-popover[data-kind="reminder"] [hidden] { display: none; }
+        .notif-popover[data-kind="reminder"] .reminder-dismiss:disabled { opacity: .5; cursor: default; }
 
         /* Announcement banner — vertical marquee */
         .announcement-banner {
@@ -4229,6 +4295,71 @@
   function removeDot(){
     document.querySelectorAll('.notif-bubble[data-kind="reminder"]').forEach(el => { try { el.remove(); } catch(_) {} });
   }
+  // המונה שבבועה — כותב אחד לשני המקורות: הדגימה (``count_due`` מהשרת) והחלון, אחרי ביטול התראה.
+  function setBubbleCount(bubble, n){
+    bubble.setAttribute('data-count', String(n || 0));
+    bubble.textContent = String(n || 1);
+  }
+  // אחרי ביטול: המונה יורד במספר המופעים שנסגרו, אבל לא מתחת לשורות שעוד מוצגות בחלון, וכשהוא מגיע לאפס הבועה
+  // יורדת. זה המצב האחרון הידוע פחות מה שנסגר עכשיו — והדגימה שאחרי הכתיבה (``refreshAfterWrite``) מיישרת אותו
+  // מול השרת: הרשימה מוגבלת ל-20, וייתכן שיש תזכורות שלא הוצגו, ולכן "החלון התרוקן" אינו "אין תזכורות".
+  function lowerBubbleCount(closed, remaining){
+    document.querySelectorAll('.notif-bubble[data-kind="reminder"]').forEach(bubble => {
+      const shown = Number(bubble.getAttribute('data-count'));
+      const before = (Number.isFinite(shown) && shown >= 0) ? shown : remaining + closed;
+      const next = Math.max(remaining, before - closed);
+      if (next <= 0) { bubble.remove(); return; }
+      setBubbleCount(bubble, next);
+    });
+  }
+  const ACK_URL = '/api/sticky-notes/reminders/ack';
+  // גוף ה-``ack`` של שורה בחלון — אחד לשני המקורות: כניסה לפתק, וביטול התראה. המועד שהפריט נורה עליו חוזר
+  // לשרת, כדי שהאישור ייקשר אליו ולא ל"איזו שהיא" תזכורת של הפתק — גם כזו שנדרכה מחדש ממכשיר אחר.
+  function ackBodyFor(link){
+    const body = { note_id: link.getAttribute('data-note-id') || '' };
+    const remindAt = link.getAttribute('data-remind-at') || '';
+    if (remindAt) { body.remind_at = remindAt; }
+    return body;
+  }
+  // ביטול ההתראה של שורה אחת — אותו ``ack`` של כניסה לפתק, אבל מחכים לתשובה. מחזיר מה קרה, ואינו זורק:
+  //   'acked'        — השרת סגר את המופע.
+  //   'gone'         — 404 של ``reminders_ack`` (``{"error": "Not found"}``): אין מופע פעיל שנושא את המועד הזה.
+  //                    הוא כבר אושר (מלשונית אחרת, מהתראת הפוש), נדרך מחדש או נדחה, או שהתזכורת בוטלה — כלומר
+  //                    השורה מתארת משהו שכבר אינו ממתין. מופע חדש, אם יש, יחזור בדגימה.
+  //   'unauthorized' — 401: הסשן נגמר.
+  //   'failed'       — כל השאר: רשת, תקרת הזמן, 429, 500, גוף שאינו תשובה. לא ידוע אם נסגר, והשורה נשארת.
+  //                    ניסיון חוזר על מופע שכן נסגר יקבל 404 — ולכן הוא בטוח.
+  async function ackOccurrence(link){
+    // הארגומנטים נבנים מחוץ ל-try: באג כאן הוא באג, ולא "הרשת נפלה".
+    const init = Object.assign(chain.fetchOptions(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(ackBodyFor(link)),
+    });
+    let r;
+    try {
+      r = await fetch(ACK_URL, init);
+    } catch (e) {
+      // fetch נדחה רק כשהבקשה לא הושלמה: רשת, או תקרת הזמן של השרשרת (TimeoutError).
+      console.warn('[sticky-reminders] ack failed:', e);
+      return 'failed';
+    }
+    if (r.status === 401) { return 'unauthorized'; }
+    let j;
+    try {
+      j = await r.json();
+    } catch (e) {
+      // גוף שאינו JSON (דף שגיאה של proxy), או תקרת הזמן שנפלה בזמן קריאת הגוף.
+      console.warn('[sticky-reminders] ack answered without a JSON body:', r.status, e);
+      return 'failed';
+    }
+    const body = (j && typeof j === 'object') ? j : null;
+    if (r.ok && body && body.ok === true) { return 'acked'; }
+    // רק ה-404 של המסלול עצמו, שמזוהה בגוף שלו. 404 אחר אינו ראיה על התזכורת.
+    if (r.status === 404 && body && body.error === 'Not found') { return 'gone'; }
+    console.warn('[sticky-reminders] ack refused:', r.status, body && body.error);
+    return 'failed';
+  }
   function closePopover(){
     try {
       if (removeReminderPopoverListeners) { removeReminderPopoverListeners(); }
@@ -4245,95 +4376,217 @@
     // סגור מופע קודם אם קיים
     closePopover();
     const pop = document.createElement('div');
-    pop.className = 'notif-popover notif-popover--portal';
+    pop.className = 'notif-popover notif-popover--portal notif-popover--reminders';
     pop.setAttribute('data-kind','reminder');
     pop.setAttribute('role','dialog');
     pop.setAttribute('aria-modal','false');
-    pop.style.display = 'block';
     document.body.appendChild(pop);
     // מצב "לא ידוע": הרשימה לא נקראה. ה-summary אמר שיש תזכורות — זו הסיבה
-    // שהבועה קיימת — ולכן לא מציגים "0 פתקים" ולא מציעים לדחות מה שלא נקרא.
+    // שהבועה קיימת — ולכן לא מציגים "0 פתקים" ולא מציעים לבטל התראה של מה שלא נקרא.
     // ומצב "הסשן נגמר": 401 ברשימה — הבועה כבר הוסרה, ואומרים למה.
     const isUnauthorized = !!(data && data.unauthorized);
     const isError = isUnauthorized || !!(data && data.error);
-    const count = Number(data && data.count) || 0;
     const items = isError ? [] : (Array.isArray(data && data.items) ? data.items : []);
-    const title = isUnauthorized
-      ? '🔔 ההתחברות פגה. התחברו מחדש כדי לראות את התזכורות.'
-      : (isError ? '🔔 לא הצלחתי לבדוק את התזכורות כרגע.' : `🔔 יש לך ${count} פתקים שממתינים:`);
     pop.innerHTML = `
       <div class="notif-popover__title"></div>
       <div class="notif-popover__body">
-        <ul style="padding:0; margin:0; max-width: 30ch;"></ul>
+        <ul class="reminder-list"></ul>
+        <p class="reminder-status" role="status"></p>
         <div class="notif-popover__actions">
-          ${isError ? '' : '<button type="button" class="btn btn-secondary" data-action="snooze-ui">דחה לאחר"כ</button>'}
+          ${isError ? '' : '<button type="button" class="btn btn-secondary" data-action="dismiss-all"></button>'}
           <button type="button" class="btn btn-primary" data-action="close-ui">סגור</button>
         </div>
       </div>
     `;
-    pop.querySelector('.notif-popover__title').textContent = title;
+    const titleEl = pop.querySelector('.notif-popover__title');
+    const list = pop.querySelector('.reminder-list');
+    const statusEl = pop.querySelector('.reminder-status');
+    const dismissAllBtn = pop.querySelector('[data-action="dismiss-all"]');
     // השורות נבנות מצמתים, והתצוגה המקדימה נכנסת ב-textContent, כמו בפתק עצמו
     // וב-notes_search.js: היא תוכן הפתק כמו שנשמר, ו-&amp; שהוקלד מוצג כ-&amp;.
     // עד אוקטובר 2026 השורה נבנתה ב-innerHTML עם בריחה של < ו-> בלבד, והדפדפן
     // פענח כל ישות — אותו באג שהשרת עשה בשמירה, רק בתצוגה.
-    const list = pop.querySelector('.notif-popover__body ul');
+    //
+    // השורה: תבליט, קישור — השם עם קו תחתון וחץ אחריו — ו-✕. התבליט והחץ מחוץ לשם ו-aria-hidden: הקו מסמן רק
+    // את השם, וקורא מסך קורא את השם בלבד. ל-✕ שם נגיש משלו, עם שם הפתק.
     items.forEach(it => {
+      // בלי "..." קבוע בסוף: ``preview`` הוא שם הפתק כשיש לו (``note_label`` בשרת), והשרת
+      // כבר מוסיף "…" כשהוא קיצר. עד נובמבר 2026 כל שורה קיבלה "...", גם שורה שלמה.
+      const label = String(it.preview || 'פתק ללא כותרת');
       const li = document.createElement('li');
-      li.style.listStyle = 'none';
-      li.style.margin = '4px 0';
+      li.className = 'reminder-item';
+      const bullet = document.createElement('span');
+      bullet.className = 'reminder-item__bullet';
+      bullet.setAttribute('aria-hidden', 'true');
+      bullet.textContent = '•';
       const a = document.createElement('a');
       a.href = '#';
       a.className = 'reminder-link';
       a.setAttribute('data-note-id', String(it.note_id || ''));
       a.setAttribute('data-file-id', String(it.file_id || ''));
       a.setAttribute('data-remind-at', String(it.remind_at || '').replace(/[^0-9T:+.Z-]/g, ''));
-      a.style.textDecoration = 'none';
-      a.style.color = 'inherit';
-      // בלי "..." קבוע בסוף: ``preview`` הוא שם הפתק כשיש לו (``note_label`` בשרת), והשרת
-      // כבר מוסיף "…" כשהוא קיצר. עד נובמבר 2026 כל שורה קיבלה "...", גם שורה שלמה.
-      a.textContent = '• ' + (it.preview || 'פתק ללא כותרת');
-      li.appendChild(a);
+      const name = document.createElement('span');
+      name.className = 'reminder-link__name';
+      name.textContent = label;
+      const arrow = document.createElement('span');
+      arrow.className = 'reminder-link__arrow';
+      arrow.setAttribute('aria-hidden', 'true');
+      arrow.textContent = '←';
+      a.append(name, arrow);
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'reminder-dismiss';
+      x.setAttribute('data-action', 'dismiss-one');
+      x.setAttribute('aria-label', 'בטל התראה: ' + label);
+      x.title = 'בטל התראה';
+      x.textContent = '✕';
+      li.append(bullet, a, x);
       list.appendChild(li);
     });
     pop.setAttribute('data-open','true');
     pop.setAttribute('aria-hidden','false');
     activeReminderPopover = pop;
 
-    // חישוב מיקום יחסי לאייקון הפעמון (RTL/Responsive)
+    // מיקום החלון: חישוב אחד לשני הכיוונים ולשני הצירים, בקואורדינטות פיזיות — כמו המדידה
+    // (getBoundingClientRect) שהוא נגזר ממנה, ולכן left ו-top ולא תכונות לוגיות.
+    //
+    // הגודל נמדד כש-left הוא 0 ובלי תקרת גובה: לחלון fixed עם width:auto הרוחב הוא shrink-to-fit מול המקום
+    // שנשאר מ-left עד קצה המסך, ומדידה במקום שבו הוא יעמוד הייתה מכווצת אותו. עד דצמבר 2026 ענף ה-RTL קבע
+    // right לפי העוגן בלי שום תחימה: העוגן ("הגדרות") יושב בשמאל ה-navbar, החלון כווץ למקום שבין העוגן לשמאל
+    // המסך, והרוחב המינימלי שלו — שורת הכפתורים — יצא החוצה. נמדד בטאבלט ברוחב 820: הקצה השמאלי ב-‎-46px.
+    //
+    // ואז: ב-RTL הקצה הימני של החלון מול הקצה הימני של העוגן, ב-LTR השמאלי מול השמאלי, ותחימה לשני קצוות
+    // המסך. התחימה תמיד אפשרית, כי ה-max-width של ``.notif-popover--portal`` כבר מצמצם את הרוחב למקום שיש
+    // (H7: קודם גודל, אחר כך מיקום). ולגובה: מתחת לעוגן כשיש מקום, מעליו כשרק שם יש, ואחרת בצד הגדול יותר עם
+    // max-height — הרשימה נגללת, והכותרת והכפתורים נשארים במסך. עד דצמבר 2026 החלון נצמד לראש המסך וגלש
+    // מתחתיתו: עם 20 פתקים בטאבלט לרוחב (1280×800) — 169px מתחת לקצה, ו"סגור" בתוכם.
     const place = () => {
-      try {
-        const rect = anchor.getBoundingClientRect();
-        const vw = window.innerWidth || document.documentElement.clientWidth || 0;
-        const vh = window.innerHeight || document.documentElement.clientHeight || 0;
-        const gap = 8;
-        // יישור אופקי לפי כיוון המסמך
-        const rtl = (document.documentElement.getAttribute('dir') || '').toLowerCase() === 'rtl'
-          || (getComputedStyle(document.documentElement).direction || '').toLowerCase() === 'rtl';
-        pop.style.right = 'auto';
-        pop.style.left = 'auto';
-        let top = Math.round(rect.bottom + gap);
-        // הגבלת תחתית המסך – אם אין מקום למטה, נפתח מעל העוגן
-        pop.style.top = top + 'px';
-        // יש למדוד אחרי הצבה
-        const pr = pop.getBoundingClientRect();
-        const popW = Math.round(pr.width || 240);
-        const popH = Math.round(pr.height || 140);
-        if (rtl) {
-          const rightPx = Math.max(8, Math.round(vw - rect.right));
-          pop.style.right = rightPx + 'px';
-        } else {
-          let left = Math.round(rect.left);
-          left = Math.max(8, Math.min(left, vw - popW - 8));
-          pop.style.left = left + 'px';
-        }
-        const willOverflowBottom = (top + popH) > (vh - 8);
-        if (willOverflowBottom) {
-          const above = Math.max(8, Math.round(rect.top - gap - popH));
-          pop.style.top = above + 'px';
-        }
-      } catch(_) {}
+      const rect = anchor.getBoundingClientRect();
+      const root = document.documentElement;
+      const vw = root.clientWidth;
+      const vh = root.clientHeight;
+      // המרווח מהקצוות מוגדר פעם אחת, ב-CSS (``--notif-edge``), כי גם ה-max-width נגזר ממנו. בלעדיו — אפס.
+      const declaredEdge = parseFloat(getComputedStyle(pop).getPropertyValue('--notif-edge'));
+      const edge = Number.isFinite(declaredEdge) ? declaredEdge : 0;
+      const gap = 8;
+      const keptScroll = list.scrollTop;
+      pop.style.left = '0px';
+      pop.style.top = '0px';
+      pop.style.maxHeight = '';
+      const natural = pop.getBoundingClientRect();
+      const rtl = getComputedStyle(anchor).direction === 'rtl';
+      const wanted = rtl ? rect.right - natural.width : rect.left;
+      const left = Math.max(edge, Math.min(wanted, vw - edge - natural.width));
+      const below = vh - edge - (rect.bottom + gap);
+      const above = rect.top - gap - edge;
+      let top;
+      let room;
+      if (natural.height <= below) { top = rect.bottom + gap; room = below; }
+      else if (natural.height <= above) { top = rect.top - gap - natural.height; room = above; }
+      else if (below >= above) { top = rect.bottom + gap; room = below; }
+      else { top = edge; room = above; }
+      // ה-navbar אינו sticky (``position: static``), ולכן גלילה של העמוד כשהחלון פתוח מעלה את העוגן מעל המסך —
+      // והחלון, שנמדד ממנו, היה עולה איתו והכותרת והשורות הראשונות נחתכו. נקודת ההתחלה לא עולה מעל הקצה, והגובה
+      // הזמין נמדד ממנה. כשהעוגן גלוי ויש מקום מתחתיו, שום דבר כאן אינו משתנה.
+      if (top < edge) { top = edge; room = vh - 2 * edge; }
+      const maxHeight = natural.height > room ? room : null;
+      pop.style.left = Math.round(left) + 'px';
+      pop.style.top = Math.round(top) + 'px';
+      if (maxHeight !== null) { pop.style.maxHeight = Math.max(0, Math.floor(maxHeight)) + 'px'; }
+      // המדידה בלי תקרה החזירה לרגע את הרשימה לגובה המלא, והדפדפן איפס בה את הגלילה.
+      list.scrollTop = keptScroll;
     };
-    place();
+
+    // ביטול התראה שבאוויר: כל כפתורי הביטול מושבתים עד התשובה — גם ה-✕ של שורה שהכפתור הכללי כבר שולח —
+    // כדי שלא תצא לחיצה כפולה.
+    let busy = false;
+    const rows = () => Array.from(list.querySelectorAll('li.reminder-item'));
+    // הכול נגזר מהשורות שבחלון: הכותרת, הכפתור הכללי והנוסח שלו, וה-✕. פתק אחד — "בטל התראה" בלבד, בלי ✕;
+    // כמה — "בטל התראות", ו-✕ לכל שורה. ואחרי כל שינוי בתוכן החלון ממוקם מחדש: הרוחב והגובה השתנו.
+    function render(){
+      const n = rows().length;
+      titleEl.textContent = isUnauthorized
+        ? '🔔 ההתחברות פגה. התחברו מחדש כדי לראות את התזכורות.'
+        : (isError
+          ? '🔔 לא הצלחתי לבדוק את התזכורות כרגע.'
+          : (n === 1 ? '🔔 יש לך פתק אחד שממתין:' : `🔔 יש לך ${n} פתקים שממתינים:`));
+      if (dismissAllBtn) {
+        dismissAllBtn.hidden = n === 0;
+        dismissAllBtn.textContent = n > 1 ? 'בטל התראות' : 'בטל התראה';
+        dismissAllBtn.disabled = busy;
+      }
+      rows().forEach(li => {
+        const x = li.querySelector('[data-action="dismiss-one"]');
+        x.hidden = n < 2;
+        x.disabled = busy;
+      });
+      place();
+    }
+    // הפוקוס אבד ולא הועבר ביוזמת המשתמש: כפתור מושבת, או כפתור שירד מה-DOM, משאירים אותו על ה-body. אם המשתמש
+    // העביר אותו בזמן הבקשה למקום אחר בעמוד — הוא נשאר שם.
+    const focusWasDropped = () => !document.activeElement || document.activeElement === document.body;
+    // הפוקוס היה בחלון ואבד — הכפתור שנלחץ הושבת בזמן הבקשה, או ירד עם השורה. חוזר לכפתור שנלחץ אם הוא עוד
+    // כאן וגלוי; אחרת ל-✕ של השורה שבאה במקום זו שירדה, ואחרת לכפתור הכללי.
+    function restoreFocus(trigger, index){
+      if (trigger && trigger.isConnected && !trigger.hidden) { trigger.focus(); return; }
+      const left = rows();
+      const row = left[Math.min(index, left.length - 1)];
+      const x = row && row.querySelector('[data-action="dismiss-one"]');
+      const next = (x && !x.hidden) ? x
+        : ((dismissAllBtn && !dismissAllBtn.hidden) ? dismissAllBtn : pop.querySelector('[data-action="close-ui"]'));
+      if (next) { next.focus(); }
+    }
+    // ביטול ההתראה של השורות האלה: ``ack`` לכל אחת — אותה פעולה של כניסה לפתק, קשורה ל-``remind_at`` של השורה
+    // — ומחכים לכולן. רק השורות שמוצגות: תזכורת שהבשילה אחרי שהחלון נפתח לא נראתה, ואסור לסגור אותה.
+    //
+    // בקשה לכל שורה, ולא endpoint שמקבל רשימה: ``reminders_ack`` כבר מחזיר תשובה לכל מופע (נסגר, 404 כשהוא כבר
+    // אינו פעיל), ושורה שנכשלה נשארת בלי לגרור את האחרות; ``update_many`` היה מחזיר רק ספירה כוללת, ולא אילו
+    // נסגרו. לכל היותר 20 בקשות (``limit=20`` של הרשימה), מול ``note_reminders_ack`` של 300 לדקה.
+    async function dismiss(targets, trigger){
+      if (busy || !targets.length) { return; }
+      // לפני ההשבתה: כפתור מושבת מאבד את הפוקוס.
+      const hadFocus = pop.contains(document.activeElement);
+      busy = true;
+      statusEl.textContent = '';
+      render();
+      let outcomes;
+      try {
+        outcomes = await Promise.all(targets.map(li => ackOccurrence(li.querySelector('a.reminder-link'))));
+      } finally {
+        busy = false;
+      }
+      const live = activeReminderPopover === pop;
+      if (outcomes.includes('unauthorized')) {
+        // הסשן נגמר — כמו 401 ברשימה: הבועה יורדת, השרשרת נעצרת, והחלון אומר למה.
+        removeDot();
+        chain.stop();
+        if (live) { openPopover(anchor, { unauthorized: true }); }
+        return;
+      }
+      const closed = targets.filter((li, i) => outcomes[i] === 'acked' || outcomes[i] === 'gone');
+      const failed = outcomes.includes('failed');
+      const firstIndex = closed.length ? rows().indexOf(closed[0]) : -1;
+      closed.forEach(li => li.remove());
+      if (closed.length) { lowerBubbleCount(closed.length, live ? rows().length : 0); }
+      if (live) {
+        if (!rows().length) {
+          closePopover();
+          // החלון ירד יחד עם הכפתור שנלחץ: הפוקוס חוזר לבועה, ואם גם היא ירדה — לעוגן שלה. בלי זה הוא נשאר על
+          // ה-body, וה-Tab הבא היה מתחיל מראש העמוד.
+          if (hadFocus && focusWasDropped()) {
+            const bubble = anchor.querySelector('.notif-bubble[data-kind="reminder"]');
+            (bubble || anchor).focus();
+          }
+        } else {
+          // כשל אינו "אין": השורה נשארת, והבועה איתה.
+          statusEl.textContent = failed ? 'הביטול לא הצליח. אפשר לנסות שוב.' : '';
+          render();
+          if (hadFocus && focusWasDropped()) { restoreFocus(trigger, Math.max(0, firstIndex)); }
+        }
+      }
+      if (closed.length) { chain.refreshAfterWrite(); }
+    }
+    render();
 
     // האזנות: קליק מחוץ/ESC/Resize/Scroll
     const outsideCloser = (e) => {
@@ -4346,7 +4599,12 @@
       } catch(_) {}
     };
     const escCloser = (e) => { if (e.key === 'Escape') { closePopover(); } };
-    const reposer = () => { if (activeReminderPopover) place(); };
+    // גלילה בתוך הרשימה אינה מזיזה את העוגן; ו-place() מודד בלי תקרת גובה, כלומר נוגע לרגע במה שנגלל.
+    const reposer = (e) => {
+      if (!activeReminderPopover) return;
+      if (e && e.type === 'scroll' && e.target instanceof Node && pop.contains(e.target)) return;
+      place();
+    };
     document.addEventListener('click', outsideCloser, true);
     document.addEventListener('keydown', escCloser, true);
     window.addEventListener('resize', reposer);
@@ -4364,12 +4622,8 @@
         ev.preventDefault();
         const noteId = a.getAttribute('data-note-id') || '';
         const fileId = a.getAttribute('data-file-id') || '';
-        // best-effort ack. המועד שהפריט נורה עליו חוזר לשרת, כדי שהאישור ייקשר
-        // אליו ולא ל"איזו שהיא" תזכורת של הפתק — גם כזו שנדרכה מחדש ממכשיר אחר.
-        const remindAt = a.getAttribute('data-remind-at') || '';
-        const ackBody = { note_id: noteId };
-        if (remindAt) { ackBody.remind_at = remindAt; }
-        try { fetch('/api/sticky-notes/reminders/ack', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(ackBody), credentials: 'same-origin' }).catch(()=>{}); } catch(_) {}
+        // best-effort ack — אותו גוף של ביטול התראה (``ackBodyFor``), בלי לחכות: הדף עובר לפתק.
+        try { fetch(ACK_URL, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(ackBodyFor(a)), credentials: 'same-origin' }).catch(()=>{}); } catch(_) {}
         // הפרמלינק /note/<id> מפנה לקובץ או ללוח, לפי מה שהפתק באמת הוא.
         // קודם נבנה כאן /md/<file_id>, ולכן לחיצה על פתק לוח פשוט לא עשתה
         // כלום — התנאי `if (fileId)` לא התקיים.
@@ -4377,11 +4631,13 @@
         else if (fileId) { window.location.href = '/md/' + encodeURIComponent(fileId); }
       });
     });
+    pop.querySelectorAll('[data-action="dismiss-one"]').forEach(x => {
+      x.addEventListener('click', () => { dismiss([x.closest('li.reminder-item')], x); });
+    });
+    if (dismissAllBtn) { dismissAllBtn.addEventListener('click', () => { dismiss(rows(), dismissAllBtn); }); }
     const closeBtn = pop.querySelector('[data-action="close-ui"]');
-    const snoozeBtn = pop.querySelector('[data-action="snooze-ui"]');
     // במצב "לא ידוע" הבועה נכונה — רק הרשימה לא נקראה — ו"סגור" אינו מוחק אותה.
     if (closeBtn) closeBtn.addEventListener('click', () => { closePopover(); if (!isError) { removeDot(); } });
-    if (snoozeBtn) snoozeBtn.addEventListener('click', () => { closePopover(); /* משאיר את הבועה גלויה */ });
   }
   // הניסיון עצמו — ``run`` של השרשרת. מחזירה כמה מילישניות להמתין עד הבדיקה הבאה, או
   // ``VisiblePoll.STOP``. כל כשל — תשובת שגיאה, שגיאת רשת, timeout, JSON פגום — הוא ``ctx.fail``,
@@ -4413,8 +4669,7 @@
     const bubble = ensureBubble(target);
     if (!bubble) { return MAX_POLL_MS; }
     // Update counter
-    try { bubble.setAttribute('data-count', String(j.count_due || 0)); } catch(_) {}
-    bubble.textContent = String(j.count_due || 1);
+    setBubbleCount(bubble, j.count_due);
     bubble.onclick = async (ev) => {
       ev.preventDefault();
       // רשימה שלא נקראה אינה רשימה ריקה. 500, גוף פגום או שגיאת רשת —
