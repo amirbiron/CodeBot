@@ -1,7 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-5 -5 106 106" width="32" height="32">
-  <!-- ה-viewBox רחב ב-5 מכל צד מהציור (0–96): השוליים השקופים של הציור, כמו באימוג'י, כדי שבגודל המשותף של
-       .sticky-note-menu-icon הדיו ייראה בגודל האימוג'ים שבתפריט ⋮. הבדיקה שמודדת:
-       test_the_icon_file_looks_the_size_of_the_emoji_beside_it ב-tests/test_sticky_md_tools_browser.py -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="32" height="32">
   <defs>
     <linearGradient id="mba-wood" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#f6d3a0"/>

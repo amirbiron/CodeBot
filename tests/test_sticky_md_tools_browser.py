@@ -266,12 +266,20 @@ def _ink(png: bytes):
     return (max(xs) - min(xs) + 1, max(ys) - min(ys) + 1) if xs else (0, 0)
 
 
+#: **ציורים שהגודל שלהם נקבע בעין ולא במסגרת הדיו** — ולמה. מסגרת הדיו היא מדד טוב לציור קומפקטי; בציור שחלק ממנו
+#: בולט, מסגרת זהה לזו של 🔔 משאירה את רוב הציור קטן מהשכנים (ההערה מעל ``.sticky-note-menu-icon`` ב-
+#: ``sticky-notes.css``).
+#: ציור כזה נבדק רק שהמסגרת שלו לא כווצה לזו של 🔔 — כלומר שההכרעה לא בוטלה בשקט.
+SIZED_BY_EYE = {
+    "move-board": "הפתק שבדרך בולט מעל הלוח, ובמסגרת של 🔔 הלוח עצמו נראה קטן — הכרעת המשתמש, 14.12.2026",
+}
+
+
 def test_the_icon_file_looks_the_size_of_the_emoji_beside_it(browser):  # noqa: F811
-    """**כל** אייקון מקובץ בתפריט (``iconFile`` — היום "כלי MD" וההעברה ללוח) נטען, וגודל הדיו שלו כגודל הדיו של 🔔
-    שלידו — בפחות מפיקסל, ב-4 פיקסלים למכשיר לכל פיקסל של CSS. גודל הקופסה אינו המדד: באימוג'י ובציור יש שוליים
-    שקופים שונים, וכל ציור נושא את השוליים שלו ב-``viewBox`` (ההערה מעל ``.sticky-note-menu-icon`` ב-
-    ``sticky-notes.css``). הפריטים נאספים מהתפריט עצמו, ולכן ציור חדש נבדק בלי לגעת כאן. הפתק הוא פתק לוח —
-    ההעברה ללוח מוצגת רק שם."""
+    """**כל** אייקון מקובץ בתפריט (``iconFile``) נטען, וגודל הדיו שלו כגודל הדיו של 🔔 שלידו — בפחות מפיקסל, ב-4
+    פיקסלים למכשיר לכל פיקסל של CSS. גודל הקופסה אינו המדד: באימוג'י ובציור יש שוליים שקופים שונים. הפריטים נאספים
+    מהתפריט עצמו, ולכן ציור חדש נבדק בלי לגעת כאן. החריג — ציור שהגודל שלו נקבע בעין (``SIZED_BY_EYE``, עם הסיבה):
+    בו נבדק שהמסגרת שלו גדולה מזו של 🔔 בלפחות פיקסל בשני הכיוונים. הפתק הוא פתק לוח — ההעברה ללוח מוצגת רק שם."""
     scale = 4
     np = NotePage(browser, [note("a", "תוכן", w=400, h=300, x=300, y=200)], viewport=DESKTOP,
                   context_opts={"device_scale_factor": scale})
@@ -294,6 +302,10 @@ def test_the_icon_file_looks_the_size_of_the_emoji_beside_it(browser):  # noqa: 
         for item in items:
             icon = [v / scale for v in _ink(shot(item))]
             assert icon[0] > 0, (item, icon)
+            if item in SIZED_BY_EYE:
+                assert icon[0] - bell[0] > 1 and icon[1] - bell[1] > 1, \
+                    f"{item} {icon} כווץ למסגרת של 🔔 {bell} — {SIZED_BY_EYE[item]}"
+                continue
             assert abs(icon[0] - bell[0]) < 1 and abs(icon[1] - bell[1]) < 1, f"{item} {icon} מול 🔔 {bell}"
     finally:
         np.ctx.close()
