@@ -321,7 +321,7 @@ Starlette עם ``lifespan=`` משלה, ולכן ``on_startup`` אינו רץ כ�
        למי שאינו אדמין — ``not_found``; פתק שנערך ממש ברגע הקריאה —
        ``conflict``. ראו :ref:`mcp-get-note` ו-:ref:`mcp-note-threads`
    * - ``codekeeper_show_note``
-     - פתק **בודד** לפי ``note_id``, **מוצג למשתמש בתוך השיחה** — כותרת, צבע וגוף — במארח שמציג MCP Apps. אותו שער ואותה צורה של ``codekeeper_get_note``, בלי השרשורים ובלי ``version``; לקוח שאינו מציג תצוגה מקבל את הפתק המלא כטקסט. ``editable`` — האם החיבור יכול לשמור (הרשאת ``write``), כדי שהתצוגה תציע עריכה רק כשהשמירה תעבור. ``layout_debug=true`` — מצב מדידה, רק כשהמשתמש מבקש: מספרים חיים על הפריסה מעל הפתק (:ref:`mcp-note-view-layout-debug`). ``section`` (כותרת) או ``query`` (טקסט) — הפתק מוצג שוב, פתוח על החלק הזה ומסומן; כותרת שלא נמצאה או טקסט שאינו בפתק הם סירוב, ואין תצוגה בלי סימון (:ref:`mcp-note-view-highlight`). ראו :ref:`mcp-apps`
+     - פתק **בודד** לפי ``note_id``, **מוצג למשתמש בתוך השיחה** — כותרת, צבע וגוף — במארח שמציג MCP Apps. אותו שער ואותה צורה של ``codekeeper_get_note``, בלי השרשורים ובלי ``version``; לקוח שאינו מציג תצוגה מקבל את הפתק המלא כטקסט. ``editable`` — האם החיבור יכול לשמור (הרשאת ``write``), כדי שהתצוגה תציע עריכה רק כשהשמירה תעבור. ``layout_debug=true`` — מצב מדידה, רק כשהמשתמש מבקש: מספרים חיים על הפריסה מעל הפתק (:ref:`mcp-note-view-layout-debug`). ``section`` (כותרת) או ``query`` (טקסט) — הפתק מוצג שוב, פתוח על החלק הזה ומסומן; כותרת שלא נמצאה או טקסט שאינו בפתק הם סירוב, ואין תצוגה בלי סימון (:ref:`mcp-note-view-highlight`). ``marks`` — כמה קטעים וביטויים בכרטיס אחד, עד ``SHOW_NOTE_MAX_MARKS``: מה שנמצא מסומן, ומה שלא סומן מדווח ב-``not_marked`` לפי האינדקס שלו ברשימה, עם הקוד שלו; כשאף פריט לא סומן אין תצוגה — ברשימה של שניים ומעלה ``marks_not_found`` כשכולם נבדקו מול הפתק ונדחו, ואחרת הסירוב של הפריט שלא נבדק; ורשימה של פריט אחד עונה תמיד כמו הפרמטר היחיד (:ref:`mcp-note-view-marks`). ראו :ref:`mcp-apps`
    * - ``codekeeper_note_view_save``
      - **כתיבה, מהתצוגה בלבד:** שמירה של הגוף כולו של פתק שנערך בתצוגה של ``codekeeper_show_note``. ``_meta.ui.visibility: ["app"]`` — המארח מסתיר אותו מהסוכן ומעביר אליו רק קריאות מהדף. ``expected_content_sha256`` חובה: hash שאינו של הגוף שבמסד הוא ``conflict``, ושום דבר לא נכתב. אותו מסלול כתיבה של ``codekeeper_note_str_replace``, עם גרסה בהיסטוריה. ראו :ref:`mcp-note-view-edit` ו-:ref:`mcp-note-history`. דורש ``write``
    * - ``codekeeper_create_note``
@@ -585,6 +585,9 @@ Starlette עם ``lifespan=`` משלה, ולכן ``on_startup`` אינו רץ כ�
    * - ``MAX_EDIT_PAIRS``
      - 50
      - זוגות בקריאה אחת של ``codekeeper_multi_edit_file``, ב-``mcp_server/handlers.py``. **נדחה ולא נחתך** (``too_many_edits``), כי באץ' שנחתך היה מחיל חלק מהעריכות ומדווח הצלחה. במכסת הקצב הקריאה שוקלת 1, בכל מספר של זוגות. ראו :ref:`mcp-multi-edit`
+   * - ``SHOW_NOTE_MAX_MARKS``
+     - 10
+     - סימונים בכרטיס אחד של ``codekeeper_show_note`` (``marks``), ב-``mcp_server/handlers.py``. **נדחה ולא נחתך** (``too_many_marks``), כי חיתוך היה מסמן חלק מהרשימה, והסוכן היה מניח שסומן הכול. במכסת הקצב הקריאה שוקלת 1: הפתק מפורסר פעם אחת לכל הקטעים. תיאור הפרמטר נבנה מהקבוע. ראו :ref:`mcp-note-view-marks`
    * - ``MIN_NOTE_SEARCH_RESULTS`` · ``DEFAULT_NOTE_SEARCH_RESULTS`` · ``MAX_NOTE_SEARCH_RESULTS``
      - 1 · 20 · 50
      - ``limit`` של ``codekeeper_search_notes``: כמה פגיעות חוזרות. יושבים ב-``mcp_server/handlers.py``. **נצמד ולא נדחה**, ו-``limit`` בתשובה הוא הערך שנאכף, בכל תשובה מוצלחת. אין עמוד הבא, ולכן מעבר לתקרה הדרך היא חיפוש ספציפי יותר ולא בקשה ליותר תוצאות: תשובה ארוכה מזו לא עוזרת לאתר פתק, רק דוחפת דברים אחרים מההקשר. תיאור הפרמטר נבנה מהקבועים (``_build_search_notes_limit_doc`` ב-``mcp_server/server.py``). ראו :ref:`mcp-search-matching`
@@ -1893,6 +1896,21 @@ Claude Desktop
        פתק בלי הסימון שהתבקש. שני הראשונים הם התשובות של ``codekeeper_get_file`` עם
        ``section``, עם ההצעות והמועמדים; ``no_match`` — הטקסט אינו בגוף הפתק. ראו
        :ref:`mcp-note-view-highlight`
+   * - ``marks_not_found`` ב-``codekeeper_show_note``
+     - ברשימה של שניים ומעלה, כל פריט ב-``marks`` נבדק מול הפתק ונדחה — ``section_not_found``,
+       ``ambiguous_section`` (הכותרת בפתק יותר מפעם אחת — סמנו אותה לפי הטקסט) או ``no_match`` —
+       ולכן אין תצוגה. ``not_marked`` אומר לכל פריט, לפי האינדקס שלו ברשימה, מה הוא היה מקבל לבדו,
+       ו-``toc`` הוא מפת הכותרות של הפתק. כשלפחות פריט אחד נמצא אין סירוב: התצוגה מסמנת אותו, ואותו
+       ``not_marked`` מגיע לצד הפתק. וכשפריט לא נבדק — הפרסר דוחה את הפתק (``too_many_sections``
+       וכו'), ``section_too_long`` — התשובה אינה ``marks_not_found`` אלא הסירוב שלו, כמו שהפרמטר
+       היחיד היה מקבל, עם ``index``. רשימה של פריט אחד עונה תמיד כמו הפרמטר היחיד. ראו
+       :ref:`mcp-note-view-marks`
+   * - ``marks_and_section`` / ``marks_and_query`` / ``missing_marks`` / ``too_many_marks`` / ``invalid_mark``
+     - הבקשה של ``marks`` נדחית לפני שהפתק נקרא: עם ``section`` או עם ``query`` (שלחו את
+       הכותרת או את הטקסט כפריט ברשימה), רשימה ריקה, יותר מ-``SHOW_NOTE_MAX_MARKS`` פריטים
+       (``count`` ו-``max`` בתשובה — נדחה ולא נחתך), או פריט שאינו ``{"section": ...}`` ואינו
+       ``{"query": ...}`` (``index`` ו-``problems``). ערך של פריט שהפרמטר היחיד היה דוחה — ריק,
+       רב-שורתי — מקבל את אותו קוד שהפרמטר היחיד מקבל, עם ``index``
    * - ``max_chars_without_section`` / ``offset_without_section``
      - העימוד הוא של סעיף, ולכן בלי ``section`` הוא נדחה — גם עם ``toc=true``
    * - ``max_depth_without_toc``

@@ -304,6 +304,27 @@ _MARK_QUERY = _shown({"id": "6" * 24, "title": "חיפוש", "color": NOTE_COLOR
 _MARK_HIDDEN = _shown({"id": "4" * 24, "title": "קישור", "color": NOTE_COLORS["ivory"]["hex"],
                        "content": "[קישור](https://example.com/tool)\nשורה"}, query="tool")
 
+
+def _shown_marks(note, marks):
+    """כמו :func:`_shown`, עם ``marks`` — התשובה של השרת עצמו, ובלי פריט שלא נמצא."""
+    answer = handlers.show_note(_OneNote(note), 1, note_id=note["id"], is_admin=False, can_write=False, marks=marks)
+    assert answer.get("ok") is True and len(answer["marks"]) == len(marks) and "not_marked" not in answer, answer
+    return answer
+
+
+#: **כמה סימונים בפתק אחד.** ``דוגמה`` מופיע לפני הקטעים (שורה 2) ובתוך ``## התקנה`` (שורה 24); ``## התקנה``
+#: (23–26) ו-``## שימוש`` (27–42) צמודים; ו-``### פרטים`` (25–26) כולו בתוך ``## התקנה``. הבקשה בסדר אחר מהפתק.
+_MARK_MANY_LINES = (["# מדריך", "פתיחה עם דוגמה"] + [f"מילוי {i}" for i in range(1, 21)]
+                    + ["## התקנה", "שלב ראשון עם דוגמה", "### פרטים", "פרט פנימי", "## שימוש"]
+                    + [f"הפעלה {i}" for i in range(1, 16)])
+_MARK_MANY = _shown_marks({"id": "2" * 24, "title": "כמה", "color": NOTE_COLORS["yellow"]["hex"],
+                           "content": "\n".join(_MARK_MANY_LINES)},
+                          [{"section": "שימוש"}, {"query": "דוגמה"}, {"section": "התקנה"}, {"section": "פרטים"}])
+#: שני ביטויים שהמופעים שלהם חופפים בשורה אחת — ``ראשון עם`` ו-``עם דוגמה``.
+_MARK_OVERLAP = _shown_marks({"id": "1" * 24, "title": "חפיפה", "color": NOTE_COLORS["yellow"]["hex"],
+                              "content": "שלב ראשון עם דוגמה\nשורה אחרת"},
+                             [{"query": "עם דוגמה"}, {"query": "ראשון עם"}])
+
 #: מקרה לכל בדיקה: הפתק, ההקשר שהמארח מוסר בלחיצת היד, ורוחב המסגרת. הצורה של
 #: ``containerDimensions`` בתוך השיחה — ``width`` ו-``maxHeight`` — היא מה ש-Claude מוסר שם
 #: (עמוד "Display modes" בתיעוד של Claude, נקרא ב-15.11.2026).
@@ -342,6 +363,10 @@ _CASES = {
     "mark-hidden": (_MARK_HIDDEN, {"containerDimensions": {"width": 600, "maxHeight": 900},
                                    "availableDisplayModes": ["inline"], "displayMode": "inline"}, 600),
     "mark-summary": (_MARK_SUMMARY, {"containerDimensions": {"width": 600, "maxHeight": 900},
+                                     "availableDisplayModes": ["inline"], "displayMode": "inline"}, 600),
+    "mark-many": (_MARK_MANY, {"containerDimensions": {"width": 600, "maxHeight": 900},
+                               "availableDisplayModes": ["inline", "fullscreen"], "displayMode": "inline"}, 600),
+    "mark-overlap": (_MARK_OVERLAP, {"containerDimensions": {"width": 600, "maxHeight": 900},
                                      "availableDisplayModes": ["inline"], "displayMode": "inline"}, 600),
 }
 
@@ -1287,6 +1312,103 @@ def test_a_query_only_in_markdown_syntax_says_so_and_tells_claude(chromium_execu
     assert state["noticeShown"] is True and state["notice"] == '"tool" לא נמצא בטקסט המוצג, ולכן הפתק מוצג בלי סימון.', state
     text = contexts[0]["content"][0]["text"]
     assert '"tool"' in text and "note_id: " + "4" * 24 in text and "codekeeper_show_note" in text, text
+
+
+# ── כמה סימונים (``marks`` מ-``codekeeper_show_note``) ─────────────────────────────────────────
+
+#: המצב של כמה סימונים: המסגרות (מלבן ושקיפות מחושבת, לפי הסדר בפתק), ההתאמות, מי פעיל, המונה, והשורות שמשני
+#: צידי הגבול בין שני הקטעים הצמודים.
+_MANY_STATE = """() => {
+    const r = (el) => { const b = el.getBoundingClientRect(); return {top: b.top, bottom: b.bottom, left: b.left, right: b.right}; };
+    const rows = [...document.querySelectorAll('.ck-content .sticky-task-line')];
+    // שורה שאינה בפתק הזה — ``null`` (הפתק של החפיפה אינו נושא את השורות של הקטעים).
+    const row = (text) => { const el = rows.find((x) => x.textContent.trim() === text); return el ? r(el) : null; };
+    const frames = [...document.querySelectorAll('.ck-section-frame')].map((f) => ({
+        box: r(f), active: f.classList.contains('is-active'), opacity: getComputedStyle(f).opacity}))
+        .sort((a, b) => a.box.top - b.box.top);
+    const hits = [...document.querySelectorAll('.ck-content .sticky-note-search-hit:not([data-hl-continuation])')];
+    const body = document.querySelector('.ck-body');
+    const bb = body.getBoundingClientRect();
+    const top = bb.top + body.clientTop;
+    const gap = parseFloat(getComputedStyle(body).paddingTop);
+    return {frames, gap, bodyTop: top, bodyBottom: top + body.clientHeight,
+            hits: hits.map((h) => ({text: h.textContent, active: h.classList.contains('is-active'),
+                                    outline: getComputedStyle(h).outlineStyle, box: r(h)})),
+            counter: document.querySelector('.ck-mark-count').textContent,
+            nav: getComputedStyle(document.querySelector('.ck-mark-nav')).display !== 'none',
+            install: row('התקנה'), inner: row('פרט פנימי'), usage: row('שימוש'), lastUsage: row('הפעלה 15'),
+            notice: document.querySelector('.ck-notice').textContent};
+}"""
+
+
+def _many_when(view, condition, what):
+    return poll(view, "() => { const s = (" + _MANY_STATE + ")(); s.ok = " + condition + "; return s; }", what)
+
+
+def test_several_marks_frame_and_highlight_and_step_in_the_order_of_the_note(chromium_executable, frame_host):
+    """``marks``: מסגרת לכל קטע, הדגשה לכל ביטוי, ו"הקודם/הבא" עם מונה אחד על כולם — **לפי הסדר בפתק**, ולא לפי סדר
+    הבקשה (החלטות המשתמש). קטע שכולו בתוך קטע אחר — מסגרת אחת, החיצונית. המסגרת הפעילה כמו מסגרת יחידה, והשאר דהויות.
+    ושני קטעים צמודים: אף קו של מסגרת אינו נכנס לשורה של הקטע השני."""
+    from playwright.sync_api import sync_playwright
+
+    assert [m["index"] for m in _MARK_MANY["marks"]] == [0, 1, 2, 3], _MARK_MANY["marks"]
+    assert [m.get("line_range") for m in _MARK_MANY["marks"]] == [[27, 42], None, [23, 26], [25, 26]], _MARK_MANY["marks"]
+    with sync_playwright() as pw:
+        browser, page, view = _open(pw, chromium_executable, f"{frame_host}/mark-many.html")
+        try:
+            _settled(page, view, "the frame took the reported height")
+            first = _many_when(view, "s.counter === '1/4' && s.hits.length === 2 && s.frames.length === 2", "four stops, the first active")
+            states = [first]
+            for counter in ("2/4", "3/4", "4/4", "1/4"):
+                view.click(".ck-mark-next")
+                if counter == "4/4":
+                    # הגלילה רכה — מחכים שראש המסגרת האחרונה יגיע לראש השטח הגלוי.
+                    cond = ("s.counter === '4/4' && s.frames.some((f) => f.active"
+                            " && Math.abs(f.box.top - s.bodyTop) <= 1)")
+                else:
+                    cond = f"s.counter === '{counter}'"
+                states.append(_many_when(view, cond, f"next reached {counter}"))
+        finally:
+            browser.close()
+
+    install, usage = first["frames"]  # לפי הסדר על המסך: "התקנה" למעלה, "שימוש" מתחת
+    # ``### פרטים`` התאחד עם ``## התקנה``: מסגרת אחת, מהכותרת ועד "פרט פנימי".
+    assert abs(install["box"]["top"] - (first["install"]["top"] - first["gap"])) <= 1, first
+    assert abs(install["box"]["bottom"] - (first["inner"]["bottom"] + first["gap"])) <= 1, first
+    assert abs(usage["box"]["top"] - (first["usage"]["top"] - first["gap"])) <= 1, first
+    # צמודים: הקו התחתון של "התקנה" מעל השורה "שימוש", והקו העליון של "שימוש" מתחת לשורה "פרט פנימי".
+    assert install["box"]["bottom"] <= first["usage"]["top"] + 0.5, first
+    assert usage["box"]["top"] >= first["inner"]["bottom"] - 0.5, first
+    # 1/4 — "דוגמה" בשורה 2: ההתאמה פעילה, ושתי המסגרות דהויות.
+    assert [h["text"] for h in first["hits"]] == ["דוגמה", "דוגמה"], first
+    assert first["hits"][0]["active"] and first["hits"][0]["outline"] == "solid", first
+    assert [f["opacity"] for f in first["frames"]] == ["0.3", "0.3"] and first["nav"] is True, first
+    # 2/4 — המסגרת של "התקנה" פעילה (השקיפות של מסגרת יחידה), וההתאמה כבר לא.
+    second = states[1]
+    assert [f["active"] for f in second["frames"]] == [True, False], second
+    assert [f["opacity"] for f in second["frames"]] == ["0.7", "0.3"], second
+    assert not any(h["active"] for h in second["hits"]), second
+    # 3/4 — "דוגמה" שבתוך "התקנה"; 4/4 — המסגרת של "שימוש"; ואחריה — חזרה לראשונה.
+    assert states[2]["hits"][1]["active"] and not any(f["active"] for f in states[2]["frames"]), states[2]
+    assert [f["active"] for f in states[3]["frames"]] == [False, True], states[3]
+    assert states[4]["hits"][0]["active"], states[4]
+
+
+def test_overlapping_phrases_are_one_highlight_over_their_union(chromium_executable, frame_host):
+    """שני ביטויים שהמופעים שלהם חופפים — ``ראשון עם`` ו-``עם דוגמה`` — הדגשה אחת על ``ראשון עם דוגמה``, ועצירה אחת. אף
+    תו של אף ביטוי אינו נשאר בלי הדגשה, ואין הודעה שמשהו לא נמצא."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        browser, page, view = _open(pw, chromium_executable, f"{frame_host}/mark-overlap.html")
+        try:
+            _settled(page, view, "the frame took the reported height")
+            state = _many_when(view, "s.hits.length === 1", "the two phrases were highlighted")
+        finally:
+            browser.close()
+
+    assert [h["text"] for h in state["hits"]] == ["ראשון עם דוגמה"], state
+    assert state["nav"] is False and state["notice"] == "", state
 
 
 # ── עריכה ────────────────────────────────────────────────────────────────────────

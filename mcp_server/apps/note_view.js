@@ -60,9 +60,10 @@
    הקצרה שלו צרה (טלפון) אין עריכה — ``screenAllowsEditing``.
    ו-``layout_debug`` מהכלי מציג מספרים חיים על הפריסה, לבדיקה במכשיר — ``updateDebug``.
 
-   **סימון קטע** (``section`` / ``query`` של הכלי, שהשרת כבר בדק — ``highlight`` בתשובה). קטע מקבל מסגרת
-   מקווקוות אחת סביב כל השורות שלו, ``query`` מקבל את ההדגשה של החיפוש בתוך פתק בוובאפ (``TextHighlight``),
-   והתצוגה נפתחת עליו. הסימון נשאר עד הכניסה לעריכה, ושייך רק לטקסט שהשרת בדק — ``applyMark``. */
+   **סימון** (``section`` / ``query`` של הכלי, או כמה יחד ב-``marks``, שהשרת כבר בדק — ``highlight`` או ``marks``
+   בתשובה). כל קטע מקבל מסגרת מקווקוות אחת סביב כל השורות שלו, הביטויים מקבלים את ההדגשה של החיפוש בתוך פתק בוובאפ
+   (``TextHighlight``), "הקודם/הבא" עוברים על כולם לפי הסדר בפתק, והתצוגה נפתחת על הראשון. הסימון נשאר עד הכניסה
+   לעריכה, ושייך רק לטקסט שהשרת בדק — ``applyMark``. */
 (function (root) {
   'use strict';
 
@@ -138,7 +139,14 @@
     section_not_found: 'הכותרת שהתבקשה לסימון לא נמצאה בפתק.',
     ambiguous_section: 'הכותרת שהתבקשה לסימון מופיעה בפתק יותר מפעם אחת.',
     no_match: 'הטקסט שהתבקש לסימון לא מופיע בפתק.',
-    section_and_query: 'אפשר לסמן כותרת או טקסט, לא את שניהם יחד.'
+    section_and_query: 'אפשר לסמן כותרת או טקסט, לא את שניהם יחד.',
+    // ``marks`` — כמה סימונים בכרטיס אחד (``_note_marks_answer`` ו-``_parse_marks`` ב-``mcp_server/handlers.py``).
+    marks_not_found: 'אף אחד מהסימונים שהתבקשו לא נמצא בפתק.',
+    marks_and_section: 'אפשר לבקש רשימת סימונים או כותרת אחת, לא את שתיהן יחד.',
+    marks_and_query: 'אפשר לבקש רשימת סימונים או טקסט אחד, לא את שניהם יחד.',
+    missing_marks: 'רשימת הסימונים שהתבקשה ריקה.',
+    too_many_marks: 'התבקשו יותר סימונים ממה שכרטיס אחד מציג.',
+    invalid_mark: 'אחד הסימונים שהתבקשו אינו בצורה תקינה.'
   };
 
   function isObject(value) {
@@ -515,7 +523,7 @@
     v.nav.hidden = !navShown;
     // **במסך מלא אין שורת כפתורים** (החלטת המשתמש): הגוף נגלל באצבע או בגלגלת, "מסך מלא" כבר אינו
     // רלוונטי, ועריכה נפתחת בלחיצה על שורה. הפתק מקבל את כל הגובה. **החריג — "הקודם/הבא"** (החלטת
-    // המשתמש): בלעדיהם אין במסך מלא דרך לעבור בין ההתאמות, ולכן השורה מוצגת עם הם בלבד.
+    // המשתמש): בלעדיהם אין במסך מלא דרך לעבור בין הסימונים, ולכן השורה מוצגת עם הם בלבד.
     if (this.hostContext.displayMode === 'fullscreen') {
       v.bar.hidden = !navShown;
       v.expand.hidden = true;
@@ -925,7 +933,7 @@
     }
     if (!isObject(answer.note) || typeof answer.note.content !== 'string') return { error: null };
     return { note: answer.note, editable: answer.editable === true, layoutDebug: answer.layout_debug === true,
-      highlight: readHighlight(answer.highlight) };
+      marks: readMarks(answer) };
   };
 
   /** שורה במקור — מספר שלם מ-1 ומעלה. ``NaN`` עובר כל השוואה כ-``false``, ולכן ``isFinite`` קודם. */
@@ -933,9 +941,10 @@
     return typeof value === 'number' && isFinite(value) && Math.floor(value) === value && value >= 1;
   }
 
-  /** ``highlight`` מתשובת הכלי, אחרי בדיקת צורה (``amir-bug-patterns`` U3): ``undefined`` כשאין שדה, ``null``
-   *  כשהשדה בצורה שהשרת אינו מייצר, ואחרת ``{kind: 'section', lines: [a, b], title}`` או ``{kind: 'query',
-   *  query}`` — בדיוק מה ש-``_note_highlight`` ב-``mcp_server/handlers.py`` מחזיר. ``line_range`` הוא שני שלמים
+  /** סימון אחד מתשובת הכלי — ``highlight``, או פריט של ``marks`` (``readMarks``) — אחרי בדיקת צורה (``amir-bug-patterns``
+   *  U3): ``undefined`` כשאין שדה, ``null`` כשהשדה בצורה שהשרת אינו מייצר, ואחרת ``{kind: 'section', lines: [a, b],
+   *  title}`` או ``{kind: 'query', query}`` — בדיוק מה ש-``_note_highlight`` ב-``mcp_server/handlers.py`` מחזיר (ופריט
+   *  של ``marks`` הוא אותו מילון, עם ``index``). ``line_range`` הוא שני שלמים
    *  חיוביים בסדר עולה; ``query`` מחרוזת לא ריקה. ``title`` נכנס רק להודעה למשתמש, ולכן שדה שאינו מחרוזת אינו
    *  פוסל את הסימון — הוא פשוט לא מוצג. */
   function readHighlight(value) {
@@ -952,6 +961,33 @@
       return { kind: 'query', query: value.query };
     }
     return null;
+  }
+
+  /** **הסימונים שבתשובת הכלי — רשימה, בכל צורה שהשרת אי פעם החזיר.** ``undefined`` כשאין סימון, ``null`` כשהצורה אינה
+   *  של השרת, ואחרת רשימה לא ריקה של פריטים בצורה של ``readHighlight``.
+   *
+   *  - ``marks`` — מ-``codekeeper_show_note`` עם ``marks`` (``_note_marks_answer`` ב-``mcp_server/handlers.py``): רשימה
+   *    לא ריקה, וכל פריט בה נבדק ב-``readHighlight``. ``index`` שהשרת מוסיף לכל פריט שייך למודל, ולא נקרא כאן.
+   *  - ``highlight`` — אובייקט אחד, מ-``section`` או ``query``. **ומכאן החובה:** הדף הנוכחי מוגש גם לשיחות ישנות שטוענות
+   *    מחדש את התצוגה שלהן, עם התוצאה שהכלי החזיר אז (``register_note_view`` ב-``mcp_server/note_view.py``), ולכן הצורה
+   *    הזו נקראת גם כשהשרת כבר אינו מחזיר אותה. היא הופכת לרשימה של פריט אחד, ומשם מסלול אחד.
+   *
+   *  **פריט אחד פגום פוסל את כל הסימון** (החלטת המשתמש): צורה שהשרת אינו מייצר היא באג, וסימון חלקי היה מסתיר אותו.
+   *  ושני השדות יחד — השרת אינו מחזיר אותם יחד — הם צורה כזו. */
+  function readMarks(answer) {
+    if (answer.marks === undefined) {
+      if (answer.highlight === undefined) return undefined;
+      var one = readHighlight(answer.highlight);
+      return one ? [one] : null;
+    }
+    if (answer.highlight !== undefined || !Array.isArray(answer.marks) || !answer.marks.length) return null;
+    var specs = [];
+    for (var i = 0; i < answer.marks.length; i += 1) {
+      var spec = readHighlight(answer.marks[i]);
+      if (!spec) return null;
+      specs.push(spec);
+    }
+    return specs;
   }
 
   /** הודעה למשתמש על סירוב מהשרת — הטקסט הידוע לקוד, או קוד השגיאה עצמו. */
@@ -978,9 +1014,10 @@
     this.current = { note: read.note, editable: read.editable === true };
     // מצב המדידה נקבע מהקריאה של המודל בלבד — הקריאות הטריות של העריכה אינן מבקשות אותו.
     this.layoutDebug = read.layoutDebug === true;
-    // **וכך גם הסימון**, ששייך לטקסט שהשרת בדק בקריאה הזו (``content``) — ``applyMark``.
-    this.mark = read.highlight ? { spec: read.highlight, content: read.note.content, count: 0, active: -1 } : null;
-    if (read.highlight === null) this.setNotice(MARK_INVALID_TEXT, true);
+    // **וכך גם הסימון**, ששייך לטקסט שהשרת בדק בקריאה הזו (``content``) — ``applyMark``. הוא נשמר כבקשה (``specs``,
+    // הסימונים כמו שהשרת החזיר), ולא רק כתוצאה על המסך (``stops``): מה שיחשב אותו מחדש על גרסה אחרת יוצא מהרשימה.
+    this.mark = read.marks ? { specs: read.marks, content: read.note.content, stops: [], active: -1 } : null;
+    if (read.marks === null) this.setNotice(MARK_INVALID_TEXT, true);
     this.render(read.note);
   };
 
@@ -997,15 +1034,15 @@
     // ``window`` — מנוע שעבר את הבדיקה הזו הוא המנוע של כל מה שקורה בפתק עד הרינדור הבא. גם
     // ``isViewControl`` ו-``sourceOffsetAt`` — מה לחיצה בגוף הפתק פוגעת בו (``onBodyClick``) — ו-
     // ``buildStrokeIcon`` לאייקונים של הכפתורים. ולסימון (``applyMark``): ``openDetailsAround`` ו-
-    // ``GENERATED_TEXT_CLASS`` מהמנוע, מודול ההדגשה ``TextHighlight``, ומודול המסגרת ``MarkFrame`` — גם הם נכנסים
-    // לדף ב-``build_note_view``.
+    // ``GENERATED_TEXT_CLASS`` מהמנוע, מודול ההדגשה ``TextHighlight`` (``rangesWithin`` — האם לביטוי יש מופע בטקסט
+    // המוצג, ``markQueries``), ומודול המסגרת ``MarkFrame`` — גם הם נכנסים לדף ב-``build_note_view``.
     var hl = this.win.TextHighlight;
     var frames = this.win.MarkFrame;
     if (!md || typeof md.render !== 'function' || !md.MD_SAFE_LINK || typeof md.MD_SAFE_LINK.test !== 'function'
         || typeof md.isViewControl !== 'function' || typeof md.sourceOffsetAt !== 'function'
         || typeof md.buildStrokeIcon !== 'function' || typeof md.openDetailsAround !== 'function'
         || typeof md.GENERATED_TEXT_CLASS !== 'string'
-        || !hl || typeof hl.highlightWithin !== 'function' || typeof hl.hitsWithin !== 'function'
+        || !hl || typeof hl.highlightWithin !== 'function' || typeof hl.rangesWithin !== 'function'
         || typeof hl.setActive !== 'function' || typeof hl.clearHighlights !== 'function'
         || typeof hl.scrollIntoViewWithin !== 'function' || typeof hl.isRendered !== 'function'
         || !frames || typeof frames.span !== 'function' || typeof frames.revealTop !== 'function') {
@@ -1055,8 +1092,7 @@
     this.view.head = head;
     this.view.debug = debug;
     this.view.title = null;
-    this.view.frame = null;
-    this.view.frameRows = null;
+    this.view.frames = [];
     this.paint(note);
     this.syncNotice();
     host.textContent = '';
@@ -1112,11 +1148,17 @@
     if (this.initialized) this.scheduleSize();
   };
 
-  // -- סימון קטע (``highlight``) ------------------------------------------------------------
+  // -- סימון (``highlight`` / ``marks``) -----------------------------------------------------------
 
   /** **מסמן את מה שהשרת בדק** — ``this.mark``, מ-``renderResult`` — בפתק ש-``render`` בנה עכשיו. הסימון שייך
    *  לטקסט שהשרת בדק בו (``mark.content``): פתק בגרסה אחרת — קריאה טרייה של העריכה שהראתה שינוי — מוצג בלי
-   *  סימון, כי השורות והמופעים שלו אחרים. */
+   *  סימון, כי השורות והמופעים שלו אחרים.
+   *
+   *  **כמה סימונים, ומקום אחד שבו הם נעשים "עצירות"** (``marks`` של הכלי; ``highlight`` ישן הוא רשימה של אחד —
+   *  ``readMarks``): מסגרת לכל קטע (``markSections``), הדגשה אחת לכל הביטויים (``markQueries``), ואז רשימת עצירות
+   *  אחת, לפי הסדר בפתק (``orderStops``), ש"הקודם/הבא" עוברים עליה עם מונה אחד (החלטת המשתמש). **הסדר נקבע כאן ולא
+   *  בשרת:** לביטוי השרת אינו מחזיר מיקומים, והמופעים שלו מפוזרים בין הקטעים. מה שהשרת מצא והטקסט המוצג לא — הודעה
+   *  אחת על כולם (``markMissing``). */
   NoteView.prototype.applyMark = function (note) {
     var mark = this.mark;
     if (!mark || !this.view) return;
@@ -1124,49 +1166,81 @@
       this.clearMark();
       return;
     }
-    if (mark.spec.kind === 'section') this.markSection(note);
-    else this.markQuery();
+    var missing = [];
+    var frames = this.markSections(note, missing);
+    var hits = this.markQueries(missing);
+    mark.stops = this.orderStops(frames, hits);
+    mark.active = mark.stops.length ? 0 : -1;
+    // ההודעה מונה את מה שלא סומן **בסדר הבקשה**, הסדר שהמודל מכיר — ולא בסדר שבו הקטעים והביטויים נבדקו כאן.
+    missing.sort(function (a, b) { return mark.specs.indexOf(a) - mark.specs.indexOf(b); });
+    if (missing.length) this.markMissing(missing, mark.stops.length > 0);
+    this.showStop();
   };
 
-  /** **קטע: מסגרת אחת סביב כל השורות שלו.** ``lines`` הוא ``line_range`` של השרת — מהכותרת ועד לפני הכותרת
-   *  הבאה באותה רמה או גבוהה ממנה, באותה התאמה כמו ``codekeeper_get_file`` עם ``section``. השורות נמצאות לפי
-   *  ההיסט שהמנוע מציב על כל שורה (``sourceOffsets`` ב-``paint``, ``sourceOffsetAt``): תחילת כל שורת מקור מחושבת
-   *  כאן באותו חשבון שבו המנוע מציב אותה — פיצול ב-``'\n'``, ואורך השורה ועוד 1 לכל שורה (``render`` ו-
-   *  ``_renderMarkdownView`` ב-``sticky-md-render.js``) — והשרת מונה שורות באותו פיצול (``md_parser``). כך אין
-   *  כאן פרסור שני של הכותרות. בלוק מתקפל סגור שמסתיר שורה מהקטע נפתח (``openDetailsAround``), כמו בחיפוש
-   *  בתוך פתק בוובאפ. **אלמנט אחד ולא מסגרת לכל שורה:** שורות הקטע יכולות לשבת בתוך רשימה, טבלה או בלוק
-   *  מתקפל, ומסגרות נפרדות לא היו נסגרות לצורה אחת. */
-  NoteView.prototype.markSection = function (note) {
+  /** **קטע: מסגרת אחת סביב כל השורות שלו**, לכל קטע ב-``mark.specs``. ``lines`` הוא ``line_range`` של השרת — מהכותרת
+   *  ועד לפני הכותרת הבאה באותה רמה או גבוהה ממנה, באותה התאמה כמו ``codekeeper_get_file`` עם ``section``. השורות
+   *  נמצאות לפי ההיסט שהמנוע מציב על כל שורה (``sourceOffsets`` ב-``paint``, ``sourceOffsetAt``): תחילת כל שורת מקור
+   *  מחושבת כאן באותו חשבון שבו המנוע מציב אותה — פיצול ב-``'\n'``, ואורך השורה ועוד 1 לכל שורה (``render`` ו-
+   *  ``_renderMarkdownView`` ב-``sticky-md-render.js``) — והשרת מונה שורות באותו פיצול (``md_parser``). כך אין כאן
+   *  פרסור שני של הכותרות. בלוק מתקפל סגור שמסתיר שורה מהקטע נפתח (``openDetailsAround``), כמו בחיפוש בתוך פתק
+   *  בוובאפ. **אלמנט אחד לכל קטע ולא מסגרת לכל שורה:** שורות הקטע יכולות לשבת בתוך רשימה, טבלה או בלוק מתקפל,
+   *  ומסגרות נפרדות לא היו נסגרות לצורה אחת.
+   *
+   *  **קטע שכולו בתוך קטע אחר — מסגרת אחת, החיצונית** (החלטת המשתמש): לכל המסגרות אותו היסט לרוחב
+   *  (``--ck-mark-gap-inline``), ולכן מסגרת פנימית הייתה יוצאת עם צדדים על הקווים של החיצונית, ונראית כמו קו שחוצה
+   *  אותה. ``line_range`` הוא מהכותרת ועד לפני הכותרת הבאה ברמתה, ולכן שני קטעים זרים זה לזה או שאחד כולו בתוך השני —
+   *  אין חפיפה חלקית. ההשוואה היא על השורות המצוירות, ולכן גם קטע שמופיע פעמיים ברשימה הוא מסגרת אחת.
+   *
+   *  קטע שאין לו אף שורה בתצוגה נכנס ל-``missing``. מחזיר את המסגרות, כל אחת ``{el, rows}``. */
+  NoteView.prototype.markSections = function (note, missing) {
     var v = this.view;
     var lines = note.content.split('\n');
-    var first = this.mark.spec.lines[0];
-    var last = Math.min(this.mark.spec.lines[1], lines.length);
-    var from = 0;
-    for (var i = 0; i < first - 1 && i < lines.length; i += 1) from += lines[i].length + 1;
-    var to = from;
-    for (var j = first - 1; j < last - 1; j += 1) to += lines[j].length + 1;
-    var rows = [];
     var all = v.content.querySelectorAll('.sticky-task-line');
-    for (var k = 0; k < all.length; k += 1) {
-      var at = v.md.sourceOffsetAt(all[k]);
-      if (at !== null && at >= from && at <= to) rows.push(all[k]);
+    var found = [];
+    for (var s = 0; s < this.mark.specs.length; s += 1) {
+      var spec = this.mark.specs[s];
+      if (spec.kind !== 'section') continue;
+      var first = spec.lines[0];
+      var last = Math.min(spec.lines[1], lines.length);
+      var from = 0;
+      for (var i = 0; i < first - 1 && i < lines.length; i += 1) from += lines[i].length + 1;
+      var to = from;
+      for (var j = first - 1; j < last - 1; j += 1) to += lines[j].length + 1;
+      var rows = [];
+      for (var k = 0; k < all.length; k += 1) {
+        var at = v.md.sourceOffsetAt(all[k]);
+        if (at !== null && at >= from && at <= to) rows.push(all[k]);
+      }
+      if (rows.length) found.push(rows);
+      else missing.push(spec);
     }
-    if (!rows.length) {
-      this.markMissing();
-      return;
+    var kept = [];
+    for (var a = 0; a < found.length; a += 1) {
+      var inside = false;
+      for (var b = 0; b < found.length && !inside; b += 1) {
+        // ``b`` מכיל את ``a``: כל השורות של ``a`` ב-``b``. בשני קטעים זהים נשאר הראשון (``b < a``).
+        if (a === b || found[b].length < found[a].length) continue;
+        if (found[b].length === found[a].length && b > a) continue;
+        inside = found[a].every(function (row) { return found[b].indexOf(row) !== -1; });
+      }
+      if (!inside) kept.push(found[a]);
     }
-    for (var r = 0; r < rows.length; r += 1) v.md.openDetailsAround(rows[r], v.content);
-    var frame = this.doc.createElement('div');
-    frame.className = 'ck-section-frame';
-    frame.setAttribute('aria-hidden', 'true');
-    v.content.appendChild(frame);
-    // ``ck-has-frame`` — הגוף מפנה מקום למסגרת (``note_view.css``).
-    v.paper.classList.toggle('ck-has-frame', true);
-    v.frame = frame;
-    v.frameRows = rows;
+    var frames = [];
+    for (var f = 0; f < kept.length; f += 1) {
+      for (var r = 0; r < kept[f].length; r += 1) v.md.openDetailsAround(kept[f][r], v.content);
+      var el = this.doc.createElement('div');
+      el.className = 'ck-section-frame';
+      el.setAttribute('aria-hidden', 'true');
+      v.content.appendChild(el);
+      frames.push({ el: el, rows: kept[f] });
+    }
+    // ``ck-has-frame`` — הגוף מפנה מקום למסגרת (``note_view.css``). אחת לכל המסגרות: לכולן אותו היסט לרוחב.
+    if (frames.length) v.paper.classList.toggle('ck-has-frame', true);
+    v.frames = frames;
+    return frames;
   };
 
-  /** **המיקום והגובה של המסגרת** — מראש השורה המצוירת הראשונה של הקטע ועד תחתית האחרונה, יחסית למכל התוכן,
+  /** **המיקום והגובה של כל מסגרת** — מראש השורה המצוירת הראשונה של הקטע ועד תחתית האחרונה, יחסית למכל התוכן,
    *  ב-``--ck-frame-top`` וב-``--ck-frame-height``. המדידה היא ``MarkFrame.span`` (``utils/mark-frame.js``), המשותף
    *  למקומות של "שאל את המסמך" בתצוגת ה-Markdown. **רק אנכי, ורק מדידה:** הרוחב, והמרווח בין המסגרת לשורות, הם
    *  ב-``note_view.css`` (``.ck-section-frame``), בתכונות לוגיות — הנוסחה שם ולא כאן (``amir-bug-patterns`` H7, "שתי
@@ -1174,96 +1248,126 @@
    *  (``TextHighlight.isRendered``). כשאף שורה אינה מצוירת המסגרת מוסתרת, וחוזרת כשהבלוק נפתח. */
   NoteView.prototype.placeFrame = function () {
     var v = this.view;
-    if (!v || !v.frame || !v.frameRows) return;
+    if (!v || !v.frames) return;
     var hl = v.highlighter;
-    var box = v.markFrame.span(v.frameRows, v.content, function (row) {
-      return hl.isRendered(row) ? row.getBoundingClientRect() : null;
-    });
-    if (!box) {
-      v.frame.hidden = true;
-      return;
+    var boxOf = function (row) { return hl.isRendered(row) ? row.getBoundingClientRect() : null; };
+    for (var i = 0; i < v.frames.length; i += 1) {
+      var frame = v.frames[i];
+      var box = v.markFrame.span(frame.rows, v.content, boxOf);
+      if (!box) {
+        frame.el.hidden = true;
+        continue;
+      }
+      frame.el.hidden = false;
+      frame.el.style.setProperty('--ck-frame-top', box.top + 'px');
+      frame.el.style.setProperty('--ck-frame-height', box.height + 'px');
     }
-    v.frame.hidden = false;
-    v.frame.style.setProperty('--ck-frame-top', box.top + 'px');
-    v.frame.style.setProperty('--ck-frame-height', box.height + 'px');
   };
 
-  /** **``query``: כל המופעים בטקסט המוצג, בהדגשה של החיפוש בתוך פתק בוובאפ** — אותו מודול (``TextHighlight``),
-   *  אותה מחלקה ואותו דילוג על טקסט שהמנוע מייצר (``_applyNoteSearch`` ב-``sticky-notes.js``). הראשון פעיל, ובלוק
-   *  מתקפל סגור סביבו נפתח. **ההתאמה כאן היא של הדפדפן** (``splitMatches``: ``RegExp`` עם ``'gi'``), ובשרת
-   *  ``casefold`` (``scan_file_query``); הן חלוקות רק על אותיות נדירות, כמו ``ß`` מול ``ss``. אז, כמו במופע שכולו
-   *  בתחביר של Markdown, השרת מצא והטקסט המוצג לא — ``markMissing``. */
-  NoteView.prototype.markQuery = function () {
+  /** **הביטויים: כל המופעים בטקסט המוצג, בהדגשה של החיפוש בתוך פתק בוובאפ** — אותו מודול (``TextHighlight``), אותה
+   *  מחלקה ואותו דילוג על טקסט שהמנוע מייצר (``_applyNoteSearch`` ב-``sticky-notes.js``). **כל הביטויים בקריאה אחת**
+   *  (``highlightWithin`` עם רשימה): קריאה לכל ביטוי הייתה מוחקת את ההדגשות של הקודמים, כי כל קריאה מנקה את המחלקה.
+   *  ביטויים שהמופעים שלהם חופפים מסומנים כהתאמה אחת על האיחוד — הכלל של המודול, והוא אפשרי כי לכל הביטויים הדגשה
+   *  אחת (החלטת המשתמש). מחזיר את ההתאמות בסדר המסמך.
+   *
+   *  **ביטוי שאין לו אף מופע בטקסט המוצג** נכנס ל-``missing``, ונבדק לבד ב-``rangesWithin`` — אותם כללים בדיוק, בלי
+   *  לגעת בעץ. מופע שמוכל בהתאמה של ביטוי אחר עדיין נספר: ההדגשה מכסה אותו. **ההתאמה כאן היא של הדפדפן**
+   *  (``splitMatches``: ``RegExp`` עם ``'gi'``), ובשרת ``casefold`` (``scan_file_query``); הן חלוקות רק על אותיות
+   *  נדירות, כמו ``ß`` מול ``ss``. אז, כמו במופע שכולו בתחביר של Markdown, השרת מצא והטקסט המוצג לא. */
+  NoteView.prototype.markQueries = function (missing) {
+    var v = this.view;
+    var queries = [];
+    var specs = [];
+    for (var i = 0; i < this.mark.specs.length; i += 1) {
+      if (this.mark.specs[i].kind !== 'query') continue;
+      specs.push(this.mark.specs[i]);
+      queries.push(this.mark.specs[i].query);
+    }
+    if (!queries.length) return [];
+    var opts = { className: MARK_HIT_CLASS, skip: '.' + v.md.GENERATED_TEXT_CLASS };
+    var hits = v.highlighter.highlightWithin(v.content, queries, opts);
+    for (var k = 0; k < specs.length; k += 1) {
+      if (!v.highlighter.rangesWithin(v.content, specs[k].query, { skip: opts.skip }).length) missing.push(specs[k]);
+    }
+    return hits;
+  };
+
+  /** **העצירות של "הקודם/הבא", לפי הסדר בפתק** — המסגרות וההתאמות יחד. מה שקובע הוא שורת התצוגה (``.sticky-task-line``,
+   *  בסדר המסמך) שבה הסימון מתחיל: למסגרת — השורה הראשונה שלה, ולהתאמה — השורה שהיא בתוכה. באותה שורה מסגרת קודמת
+   *  להתאמה, כי היא מתחילה בתחילת השורה, והתאמות נשארות בסדר המסמך שבו המודול החזיר אותן. כל טקסט שהמנוע מצייר יושב
+   *  בשורה כזו (``_setSourceOffset`` ב-``sticky-md-render.js``); התאמה שבכל זאת אינה בתוך שורה — באה בסוף. */
+  NoteView.prototype.orderStops = function (frames, hits) {
+    var lines = this.view.content.querySelectorAll('.sticky-task-line');
+    var lineOf = function (el) {
+      var at = Array.prototype.indexOf.call(lines, el);
+      return at === -1 ? lines.length : at;
+    };
+    var stops = [];
+    for (var f = 0; f < frames.length; f += 1) stops.push({ frame: frames[f], line: lineOf(frames[f].rows[0]), rank: 0, order: f });
+    for (var h = 0; h < hits.length; h += 1) {
+      var row = typeof hits[h].closest === 'function' ? hits[h].closest('.sticky-task-line') : null;
+      stops.push({ hit: hits[h], line: row ? lineOf(row) : lines.length, rank: 1, order: h });
+    }
+    stops.sort(function (a, b) { return a.line - b.line || a.rank - b.rank || a.order - b.order; });
+    return stops;
+  };
+
+  /** **העצירה הפעילה על המסך** — ``mark.active`` מתוך ``mark.stops``: מסגרת פעילה בולטת והשאר דהויות (``.is-active``
+   *  ב-``note_view.css``, כמו המקומות של "שאל את המסמך"), והתאמה פעילה מסומנת בכל החלקים שלה (``setActive``), ובלוק
+   *  מתקפל סגור סביבה נפתח. מסגרת יחידה היא תמיד הפעילה, ולכן נראית כמו לפני שהיו כמה. ``reveal`` — גלילה אליה
+   *  (``revealMark``), במעבר בין עצירות. */
+  NoteView.prototype.showStop = function (reveal) {
     var v = this.view;
     var mark = this.mark;
-    var hits = v.highlighter.highlightWithin(v.content, mark.spec.query, {
-      className: MARK_HIT_CLASS,
-      skip: '.' + v.md.GENERATED_TEXT_CLASS
-    });
-    mark.count = hits.length;
-    mark.active = hits.length ? 0 : -1;
-    if (!hits.length) {
-      this.markMissing();
-      return;
-    }
-    v.highlighter.setActive(v.content, MARK_HIT_CLASS, hits[0]);
-    v.md.openDetailsAround(hits[0], v.content);
+    if (!v || !mark) return;
+    var stop = mark.stops[mark.active] || null;
+    var frames = v.frames || [];
+    for (var i = 0; i < frames.length; i += 1) frames[i].el.classList.toggle('is-active', !!stop && stop.frame === frames[i]);
+    var hasHits = mark.stops.some(function (s) { return !!s.hit; });
+    if (hasHits) v.highlighter.setActive(v.content, MARK_HIT_CLASS, stop && stop.hit ? stop.hit : null);
+    if (stop && stop.hit) v.md.openDetailsAround(stop.hit, v.content);
     this.syncMarkNav();
+    if (reveal) this.revealMark();
   };
 
-  /** ההתאמה הפעילה, מהעץ (``hitsWithin``) — או ``null``. */
-  NoteView.prototype.activeHit = function () {
-    var v = this.view;
-    var mark = this.mark;
-    if (!v || !mark || mark.active < 0) return null;
-    return v.highlighter.hitsWithin(v.content, MARK_HIT_CLASS)[mark.active] || null;
-  };
-
-  /** **התצוגה נפתחת על הסימון** — גלילה של גוף הפתק בלבד, ולא של הדף. קטע: ראש המסגרת לראש השטח הגלוי של
-   *  הגוף, כשהמסגרת אינה גלויה כולה — כך הכותרת גלויה גם כשהקטע ארוך מהגובה. ``query``: ההתאמה הפעילה, דרך
-   *  ``scrollIntoViewWithin`` — כמו בחיפוש בתוך פתק בוובאפ. גלילה אנכית בלבד בקטע; רכה או קופצת לפי
-   *  ``scroll-behavior`` של ``.ck-body``. */
+  /** **התצוגה נפתחת על הסימון** — גלילה של גוף הפתק בלבד, ולא של הדף, אל העצירה הפעילה (בפתיחה — הראשונה בפתק). קטע:
+   *  ראש המסגרת לראש השטח הגלוי של הגוף, כשהמסגרת אינה גלויה כולה — כך הכותרת גלויה גם כשהקטע ארוך מהגובה. ביטוי:
+   *  ההתאמה הפעילה, דרך ``scrollIntoViewWithin`` — כמו בחיפוש בתוך פתק בוובאפ. גלילה אנכית בלבד בקטע; רכה או קופצת
+   *  לפי ``scroll-behavior`` של ``.ck-body``. */
   NoteView.prototype.revealMark = function () {
     var v = this.view;
     var mark = this.mark;
     if (!v || !mark) return;
-    if (mark.spec.kind === 'query') {
-      var hit = this.activeHit();
-      if (hit) v.highlighter.scrollIntoViewWithin(v.body, hit);
+    var stop = mark.stops[mark.active];
+    if (!stop) return;
+    if (stop.hit) {
+      v.highlighter.scrollIntoViewWithin(v.body, stop.hit);
       return;
     }
     this.placeFrame();
-    if (!v.frame || v.frame.hidden) return;
-    v.markFrame.revealTop(v.frame, v.body, 0);
+    if (stop.frame.el.hidden) return;
+    v.markFrame.revealTop(stop.frame.el, v.body, 0);
   };
 
-  /** האם להציג "הקודם/הבא" — ``query`` עם יותר מהתאמה אחת בטקסט המוצג (החלטת המשתמש). */
+  /** האם להציג "הקודם/הבא" — יותר מעצירה אחת: כמה התאמות, כמה קטעים, או קטע וביטוי (החלטת המשתמש). */
   NoteView.prototype.markNavShown = function () {
-    return !!this.mark && this.mark.spec.kind === 'query' && this.mark.count > 1;
+    return !!this.mark && this.mark.stops.length > 1;
   };
 
   NoteView.prototype.syncMarkNav = function () {
     var v = this.view;
     if (!v || !v.count) return;
-    v.count.textContent = this.markNavShown() ? (this.mark.active + 1) + '/' + this.mark.count : '';
+    v.count.textContent = this.markNavShown() ? (this.mark.active + 1) + '/' + this.mark.stops.length : '';
   };
 
-  /** "הקודם" (``-1``) / "הבא" (``1``), במעגל — כמו ``_stepNoteSearch`` בוובאפ. ההתאמות נמצאות מחדש מהעץ
-   *  (``hitsWithin``): התאמה שעוברת בין צמתים עטופה בכמה חלקים, וכל חלק היה נספר כהתאמה. */
+  /** "הקודם" (``-1``) / "הבא" (``1``), במעגל — כמו ``_stepNoteSearch`` בוובאפ — על כל העצירות, מסגרות והתאמות, לפי
+   *  הסדר בפתק. */
   NoteView.prototype.stepMark = function (direction) {
-    var v = this.view;
     var mark = this.mark;
-    if (!v || !this.markNavShown()) return;
-    var hits = v.highlighter.hitsWithin(v.content, MARK_HIT_CLASS);
-    var n = hits.length;
-    if (!n) return;
-    mark.count = n;
+    if (!this.view || !this.markNavShown()) return;
+    var n = mark.stops.length;
     mark.active = (mark.active + direction + n) % n;
-    var hit = hits[mark.active];
-    v.highlighter.setActive(v.content, MARK_HIT_CLASS, hit);
-    v.md.openDetailsAround(hit, v.content);
-    v.highlighter.scrollIntoViewWithin(v.body, hit);
-    this.syncMarkNav();
+    this.showStop(true);
   };
 
   /** מסיר את הסימון מהמסך ומהזיכרון — בכניסה לעריכה, ובפתק בגרסה אחרת מזו שהשרת בדק (``applyMark``). בלוק
@@ -1272,36 +1376,54 @@
     this.mark = null;
     var v = this.view;
     if (!v) return;
-    if (v.frame && v.frame.parentNode) v.frame.parentNode.removeChild(v.frame);
-    v.frame = null;
-    v.frameRows = null;
+    var frames = v.frames || [];
+    for (var i = 0; i < frames.length; i += 1) {
+      if (frames[i].el.parentNode) frames[i].el.parentNode.removeChild(frames[i].el);
+    }
+    v.frames = [];
     if (v.paper) v.paper.classList.toggle('ck-has-frame', false);
     if (v.content && v.highlighter) v.highlighter.clearHighlights(v.content, MARK_HIT_CLASS);
     this.syncMarkNav();
     this.updateControls();
   };
 
-  /** **הסימון לא נמצא בטקסט המוצג**, אף שהשרת מצא אותו במקור — מופע שכולו בתחביר של Markdown (כתובת של קישור,
-   *  סימן של כותרת או רשימה, צ'קבוקס), או שעובר בין חלקים שמוצגים בנפרד. הפתק מוצג בלי סימון, ושני הצדדים
-   *  יודעים: המשתמש בשורה שמתחת לפתק, ו-Claude ב-``ui/update-model-context`` (החלטת המשתמש) — אחרת הוא היה מניח
-   *  שהתצוגה נפתחה על הקטע.
+  /** השם של סימון בהודעות — הביטוי, או שם הכותרת (שיכול להיות ריק: ``readHighlight``). */
+  function markName(spec) {
+    return spec.kind === 'query' ? spec.query : spec.title;
+  }
+
+  /** **מה שהשרת מצא והטקסט המוצג לא — הודעה אחת על כולם** (``missing``, מ-``applyMark``): מופע שכולו בתחביר של
+   *  Markdown (כתובת של קישור, סימן של כותרת או רשימה, צ'קבוקס), או שעובר בין חלקים שמוצגים בנפרד. שני הצדדים יודעים:
+   *  המשתמש בשורה שמתחת לפתק, ו-Claude ב-``ui/update-model-context`` (החלטת המשתמש) — אחרת הוא היה מניח שהתצוגה נפתחה
+   *  על החלק הזה. ``marked`` — האם משהו אחר כן סומן: אז ההודעה אומרת שהשאר מסומן, ולא שהפתק מוצג בלי סימון.
    *
-   *  **רק כשהמקום של הדף אצל המודל עוד פנוי** (``modelSeq`` הוא 0): כל עדכון מחליף את הקודם ("Each request
-   *  overwrites the previous context sent by the View", המפרט), ועדכון של שמירה (``updateModelContext``) נושא את
-   *  הגוף העדכני של הפתק — הודעה על סימון הייתה מוחקת אותו. */
-  NoteView.prototype.markMissing = function () {
-    var spec = this.mark.spec;
-    var name = spec.kind === 'query' ? spec.query : spec.title;
-    this.setNotice((name ? '"' + name + '" ' : '') + 'לא נמצא בטקסט המוצג, ולכן הפתק מוצג בלי סימון.', true);
+   *  **הודעה אחת ולא הודעה לכל סימון:** כל ``ui/update-model-context`` מחליף את הקודם ("Each request overwrites the
+   *  previous context sent by the View", המפרט), ולכן הודעה לכל סימון הייתה משאירה אצל Claude רק את האחרונה. וגם שורת
+   *  ההודעה שמתחת לפתק (``setNotice``) היא אחת. לסימון אחד שתיהן זהות למה שהיו לפני שהיו כמה.
+   *
+   *  **ל-Claude רק כשהמקום של הדף אצל המודל עוד פנוי** (``modelSeq`` הוא 0): עדכון של שמירה (``updateModelContext``)
+   *  נושא את הגוף העדכני של הפתק — הודעה על סימון הייתה מוחקת אותו. */
+  NoteView.prototype.markMissing = function (missing, marked) {
+    var one = missing.length === 1;
+    var names = [];
+    var parts = [];
+    for (var i = 0; i < missing.length; i += 1) {
+      var name = markName(missing[i]);
+      if (name) names.push('"' + name + '"');
+      parts.push((missing[i].kind === 'query' ? 'the query ' : 'the section ') + JSON.stringify(name));
+    }
+    var tail = !marked ? 'ולכן הפתק מוצג בלי סימון.' : (one ? 'ולכן לא סומן.' : 'ולכן לא סומנו.');
+    this.setNotice((names.length ? names.join(', ') + ' ' : '') + (one ? 'לא נמצא' : 'לא נמצאו') + ' בטקסט המוצג, ' + tail, true);
     var note = this.current && this.current.note;
     if (this.modelSeq !== 0 || !note) return;
-    var what = spec.kind === 'query' ? 'the query ' + JSON.stringify(spec.query) : 'the section ' + JSON.stringify(spec.title);
     var lines = ['---', 'note_id: ' + note.id, '---', '',
-      'The note view could not mark ' + what + ': the server found it in the note text, but nothing in the note as '
-      + 'displayed matches it. It is only in Markdown syntax that is not shown as text (a link address, a heading or '
-      + 'list marker, a checkbox), or it spans parts that are displayed separately. The note is shown without a mark. '
-      + 'To point the user at this part, call codekeeper_show_note again with a phrase from the visible text, or with '
-      + 'section= for its heading.'];
+      'The note view could not mark ' + parts.join(', ') + ': the server found ' + (one ? 'it' : 'each of them')
+      + ' in the note text, but nothing in the note as displayed matches ' + (one ? 'it' : 'them') + '. '
+      + (one ? 'It is' : 'Each is') + ' only in Markdown syntax that is not shown as text (a link address, a heading or '
+      + 'list marker, a checkbox), or ' + (one ? 'it spans' : 'spans') + ' parts that are displayed separately. '
+      + (marked ? 'The view marks the rest. ' : 'The note is shown without a mark. ')
+      + 'To point the user at ' + (one ? 'this part' : 'these parts') + ', call codekeeper_show_note again with a phrase '
+      + 'from the visible text, or with section= for its heading.'];
     this.request('ui/update-model-context', { content: [{ type: 'text', text: lines.join('\n') }] }, function () {
       // **התשובה אינה משנה דבר:** שום דבר לא מוחזק בזמן ההמתנה, ושום דבר על המסך אינו תלוי בה — המשתמש כבר
       // רואה שהסימון לא נמצא. סירוב של המארח משאיר את Claude בלי ההודעה, ואין ערוץ אחר להעביר אותה בו.
@@ -1385,9 +1507,10 @@
     down.textContent = '▼';
     group.appendChild(up);
     group.appendChild(down);
-    // **"הקודם" / "הבא" בין ההתאמות של ``query``** — כפתורי טקסט, נפרדים מ-▲▼ שגוללים, ומונה ביניהם בצורה של
-    // החיפוש בתוך פתק בוובאפ ("2/5"). טקסט ולא חץ: חץ כיווני היה צריך להתהפך בפריסה מימין לשמאל
-    // (``rtl-geometry-and-clamp``, סעיף 6). השם שעל הכפתור הוא השם הנגיש שלו, ו-``title`` מפרט.
+    // **"הקודם" / "הבא" בין הסימונים** — מסגרות של קטעים והתאמות של ביטויים, לפי הסדר בפתק (``orderStops``) —
+    // כפתורי טקסט, נפרדים מ-▲▼ שגוללים, ומונה ביניהם בצורה של החיפוש בתוך פתק בוובאפ ("2/5"). טקסט ולא חץ: חץ כיווני
+    // היה צריך להתהפך בפריסה מימין לשמאל (``rtl-geometry-and-clamp``, סעיף 6). השם שעל הכפתור הוא השם הנגיש שלו,
+    // ו-``title`` מפרט.
     var nav = doc.createElement('span');
     nav.className = 'ck-mark-nav';
     var textButton = function (className, text, hint) {
@@ -1398,10 +1521,10 @@
       b.textContent = text;
       return b;
     };
-    var prev = textButton('ck-mark-prev', 'הקודם', 'ההתאמה הקודמת');
+    var prev = textButton('ck-mark-prev', 'הקודם', 'הסימון הקודם');
     var count = doc.createElement('span');
     count.className = 'ck-mark-count';
-    var next = textButton('ck-mark-next', 'הבא', 'ההתאמה הבאה');
+    var next = textButton('ck-mark-next', 'הבא', 'הסימון הבא');
     nav.appendChild(prev);
     nav.appendChild(count);
     nav.appendChild(next);

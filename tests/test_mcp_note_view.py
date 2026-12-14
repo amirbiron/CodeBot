@@ -319,14 +319,296 @@ def test_an_archived_note_is_marked_like_any_other():
 
 
 async def test_section_and_query_reach_the_tool_schema_with_when_to_use_descriptions(production_like_mcp):
-    """דרך הפרוטוקול: שני הפרמטרים אופציונליים (``null``), והתיאור של כל אחד נפתח ב"מתי להשתמש"."""
+    """דרך הפרוטוקול: שלושת הפרמטרים אופציונליים (``null``), והתיאור של כל אחד נפתח ב"מתי להשתמש"."""
     mcp, _, _ = production_like_mcp
     async with create_connected_server_and_client_session(mcp._mcp_server) as session:
         tools = {t.name: t for t in (await session.list_tools()).tools}
     props = tools["codekeeper_show_note"].inputSchema["properties"]
-    for name in ("section", "query"):
+    for name in ("section", "query", "marks"):
         assert props[name].get("default") is None and props[name]["description"].startswith("When you are explaining"), props[name]
         assert name not in tools["codekeeper_show_note"].inputSchema.get("required", []), name
+
+
+# ===========================================================================
+# כמה סימונים — ``marks`` של ``codekeeper_show_note``
+# ===========================================================================
+
+
+def _marks_of(shown):
+    """הסימונים שבתשובה, בלי ``index`` — בצורה של ``highlight`` של פריט יחיד."""
+    return [{k: v for k, v in mark.items() if k != "index"} for mark in shown["marks"]]
+
+
+def test_one_mark_answers_exactly_like_section_or_query():
+    """**רשימה של פריט אחד מתנהגת בדיוק כמו ``section`` או ``query`` היום** (החלטת המשתמש): כשהוא נמצא — אותו פתק
+    ואותו סימון, ברשימה עם ``index`` 0; וכשהוא לא נמצא — **אותה תשובה בדיוק**, כולל מפת הכותרות וההצעות."""
+    for single, mark in ((dict(section="התקנה"), {"section": "התקנה"}), (dict(query="tool"), {"query": "tool"})):
+        _, alone = _show(_SECTIONED, **single)
+        _, listed = _show(_SECTIONED, marks=[mark])
+        assert listed["marks"] == [{"index": 0, **alone["highlight"]}], (listed, alone)
+        assert {k: v for k, v in listed.items() if k != "marks"} == {k: v for k, v in alone.items() if k != "highlight"}
+    for single, mark in ((dict(section="התקנת"), {"section": "התקנת"}), (dict(query="לא קיים"), {"query": "לא קיים"})):
+        assert _show(_SECTIONED, marks=[mark])[1] == _show(_SECTIONED, **single)[1], single
+    body = "## שלבים\nא\n## שלבים\nב"
+    assert _show(body, marks=[{"section": "שלבים"}])[1] == _show(body, section="שלבים")[1]
+
+
+def test_several_marks_are_answered_in_the_order_they_were_asked():
+    """קטעים וביטויים יחד — כל אחד באותה התאמה של הפרמטר היחיד, **בסדר הבקשה** ועם ``index``. הסדר בפתק נקבע
+    בכרטיס: לביטוי השרת אינו מחזיר מיקומים."""
+    _, shown = _show(_SECTIONED, marks=[{"query": "tool"}, {"section": "שימוש"}, {"section": "התקנה"}])
+    assert shown["ok"] is True and shown["note"]["content"] == _SECTIONED, shown
+    assert shown["marks"] == [
+        {"index": 0, "kind": "query", "query": "tool"},
+        {"index": 1, "kind": "section", "title": "שימוש", "line_range": [7, 8]},
+        {"index": 2, "kind": "section", "title": "התקנה", "line_range": [3, 6]},
+    ], shown
+    assert "not_marked" not in shown and "toc" not in shown and "highlight" not in shown, shown
+
+
+def test_marks_that_are_not_found_are_reported_by_index_and_the_rest_are_marked():
+    """**לסמן את מה שנמצא ולדווח על השאר** — בטקסט של התשובה, שהוא מה שהמודל קורא. לכל פריט שלא נמצא: הסירוב
+    שהוא היה מקבל לבדו, לפי ה-``index`` שלו, בלי ההד של מה שהתבקש; ומפת הכותרות פעם אחת, כשקטע לא נמצא."""
+    # קרוב מספיק ל"התקנה" כדי לקבל אותה כהצעה, ואינו מופיע בשום מקום בפתק — כך הד שלו היה נראה בתשובה.
+    asked = "התקנת"
+    _, shown = _show(_SECTIONED, marks=[{"section": asked}, {"query": "tool"}, {"query": "לא קיים"}])
+    assert shown["ok"] is True and _marks_of(shown) == [{"kind": "query", "query": "tool"}], shown
+    assert shown["marks"][0]["index"] == 1, shown
+    reports = shown["not_marked"]
+    assert set(reports) == {"0", "2"}, reports
+    assert reports["0"]["error"] == "section_not_found" and "התקנה" in reports["0"]["suggestions"], reports
+    assert reports["2"] == {"error": "no_match"}, reports
+    _, alone = _show(_SECTIONED, section=asked)
+    assert shown["toc"] == alone["toc"] and shown["toc_truncated"] is False, shown
+    assert asked not in json.dumps(shown, ensure_ascii=False), "בלי הד של מה שהתבקש — הפריט מזוהה באינדקס"
+    assert shown["hint"].startswith("not_marked lists the marks") and "toc" in shown["hint"], shown
+    # בלי קטע שלא נמצא אין מפת כותרות, וה-``hint`` אינו מזכיר אותה.
+    _, no_map = _show(_SECTIONED, marks=[{"query": "tool"}, {"query": "לא קיים"}])
+    assert "toc" not in no_map and "toc" not in no_map["hint"], no_map
+
+
+def test_when_no_mark_is_found_the_answer_is_marks_not_found_without_the_note():
+    """אף פריט לא נמצא — סירוב, **בלי כרטיס** (החלטת המשתמש), עם אותו דיווח לכל פריט."""
+    _, shown = _show(_SECTIONED, marks=[{"section": "אין כזו"}, {"query": "לא קיים"}])
+    assert shown["ok"] is False and shown["error"] == handlers.MARKS_NOT_FOUND, shown
+    assert "note" not in shown and "marks" not in shown, shown
+    assert set(shown["not_marked"]) == {"0", "1"} and shown["not_marked"]["1"] == {"error": "no_match"}, shown
+    assert isinstance(shown["toc"], list) and shown["toc"], shown
+
+
+def test_a_mark_that_failed_for_another_reason_is_not_called_not_found(monkeypatch):
+    """**``marks_not_found`` רק כשכל פריט שלא סומן נבדק מול הפתק ונדחה** (``_CHECKED_MARK_REFUSALS``). פריט שלא נבדק —
+    הפרסר דוחה את הפתק, כותרת ארוכה מהתקרה — אינו "לא נמצא", ו"לא נמצא" היה שולח את הסוכן לחפש כותרת אחרת. כשאף
+    פריט לא סומן, התשובה היא הסירוב של הראשון מהם בסדר הבקשה, **כמו שהפרמטר היחיד היה עונה עליו**, עם ``index``, והשאר
+    ב-``not_marked``. ולצידם, הבקרה: פריטים שכולם נבדקו ונדחו — כולל כותרת שמופיעה פעמיים — עדיין ``marks_not_found``."""
+    from services import doc_sections, md_parser
+
+    # 1. הפרסר דוחה את הפתק — כותרת אחת עונה ``too_many_sections``, ולכן גם שתיים.
+    def refuse(*_args, **_kwargs):
+        raise doc_sections.TooManySections(3)
+
+    monkeypatch.setattr(md_parser, "parse_document", refuse)
+    _, alone = _show(_SECTIONED, section="התקנה")
+    _, listed = _show(_SECTIONED, marks=[{"section": "התקנה"}, {"section": "שימוש"}])
+    assert alone["error"] == "too_many_sections", alone
+    assert {k: v for k, v in listed.items() if k not in ("index", "not_marked", "hint")} == alone, listed
+    assert listed["index"] == 0 and set(listed["not_marked"]) == {"1"}, listed
+    assert listed["not_marked"]["1"]["error"] == "too_many_sections", listed
+    monkeypatch.undo()
+    # 2. כותרת ארוכה מהתקרה, אחרי טקסט שאינו בפתק: הסירוב הוא של הכותרת (index 1), ולא "לא נמצא".
+    too_long = "x" * 5000
+    _, mixed = _show(_SECTIONED, marks=[{"query": "לא קיים"}, {"section": too_long}])
+    _, long_alone = _show(_SECTIONED, section=too_long)
+    assert mixed["error"] == long_alone["error"] == "section_too_long" and mixed["index"] == 1, mixed
+    assert mixed["not_marked"] == {"0": {"error": "no_match"}} and "toc" not in mixed["hint"], mixed
+    # 3. וכשמשהו אחר כן סומן — הכרטיס מוצג, והפריט מדווח בקוד שלו.
+    _, partial = _show(_SECTIONED, marks=[{"section": too_long}, {"query": "tool"}])
+    assert partial["ok"] is True and partial["not_marked"]["0"]["error"] == "section_too_long", partial
+    # הבקרה: כל הפריטים לא מתאימים — ``marks_not_found``, כמו שהוחלט.
+    _, unmatched = _show(_SECTIONED + "\n## שימוש", marks=[{"section": "אין כזו"}, {"section": "שימוש"}, {"query": "לא קיים"}])
+    assert unmatched["error"] == handlers.MARKS_NOT_FOUND, unmatched
+    assert [unmatched["not_marked"][k]["error"] for k in ("0", "1", "2")] == ["section_not_found", "ambiguous_section", "no_match"]
+
+
+def test_the_checked_refusals_are_the_codes_answer_section_returns():
+    """``_CHECKED_MARK_REFUSALS`` נוקב בקודים של ``docs_handlers.answer_section`` כמחרוזות — כאן הם נגזרים מהפונקציה
+    עצמה (כותרת שאינה בפתק, וכותרת שמופיעה פעמיים), כדי ששינוי שם שם לא ישאיר את הרשימה מאחור בשקט."""
+    from mcp_server import docs_handlers
+    from services import md_parser
+
+    context = {"note_id": _NOTE_ID}
+    doc = docs_handlers.LoadedDocument(docs_handlers.parse_with_refusals(md_parser, "## א\nx\n## א\ny", context), context)
+    codes = {docs_handlers.answer_section(doc, section=s)["error"] for s in ("אין", "א")}
+    assert codes | {handlers.SHOW_NOTE_NO_MATCH} == handlers._CHECKED_MARK_REFUSALS, codes
+
+
+async def test_a_mark_refusal_that_goes_out_is_in_the_ledger(production_like_mcp, monkeypatch):
+    """**מה שיוצא נרשם, ומה שנזרק לא** (``answer_fit.Attempt``). סירוב של פריט שלא נבדק מול הפתק יוצא שלם — בראש התשובה
+    וב-``not_marked`` — ולכן מה שנרשם בו נשמר; וכך גם הסירוב של רשימה של פריט אחד, שיוצא כמו שהוא. כאן כל קטע נענה
+    ``answer_too_large`` (בלי פתק שבאמת מגיע לשם: התשובה של ``answer_section`` מוחלפת), והבדיקה של ``tests/conftest.py``
+    (אחד לאחד בין ``answer_too_large`` בפנקס לבין מה שנשלח) נופלת אם סירוב שיצא לא נשמר בפנקס."""
+    from mcp_server import answer_fit, docs_handlers
+
+    mcp, backend, _ = production_like_mcp
+    backend.answer = {**backend.answer, "note": {**backend.answer["note"], "content": _SECTIONED, "content_sha256": _sha(_SECTIONED)}}
+    sizes = iter((300_001, 300_002, 300_003))
+    monkeypatch.setattr(docs_handlers, "answer_section",
+                        lambda *_a, **_k: {"ok": False, "note_id": _NOTE_ID, **answer_fit.too_large(next(sizes))})
+    async with create_connected_server_and_client_session(mcp._mcp_server) as session:
+        result = await session.call_tool("codekeeper_show_note",
+                                         {"note_id": _NOTE_ID, "marks": [{"section": "התקנה"}, {"section": "שימוש"}]})
+        one = await session.call_tool("codekeeper_show_note", {"note_id": _NOTE_ID, "marks": [{"section": "התקנה"}]})
+    answer = json.loads(result.content[0].text)
+    assert answer["error"] == "answer_too_large" and answer["bytes"] == 300_001 and answer["index"] == 0, answer
+    assert answer["not_marked"]["1"] == {"error": "answer_too_large", "bytes": 300_002, "max": answer_size.OUTPUT_BYTE_BUDGET}
+    # רשימה של פריט אחד — הסירוב שלו כמו שהוא, בלי ``index``, ובפנקס.
+    assert json.loads(one.content[0].text) == {"ok": False, "note_id": _NOTE_ID, "error": "answer_too_large",
+                                               "bytes": 300_003, "max": answer_size.OUTPUT_BYTE_BUDGET}
+
+
+def test_a_list_of_one_records_only_the_refusal_it_sends(monkeypatch):
+    """**פריט יחיד שסומן אינו משאיר דבר בפנקס.** מתשובת ``answer_section`` נלקחים רק הכותרת והשורות, ולכן חיתוך של עמוד
+    הקטע — שאינו יוצא — אינו נרשם; וסירוב של פריט יחיד, שיוצא כמו שהוא, נרשם. ``answer_fit.recording`` הוא הפנקס של
+    קריאה אחת, כמו ש-``call_tool`` פותח אותו. החיתוך מוכנס ביד (``cut_then_answer``), כי פתק אמיתי אינו מגיע לחיתוך של
+    עמוד קטע."""
+    from mcp_server import answer_fit, docs_handlers
+
+    real = docs_handlers.answer_section
+
+    def cut_then_answer(*args, **kwargs):
+        answer_fit.cut(returned=1, of=2)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(docs_handlers, "answer_section", cut_then_answer)
+    with answer_fit.recording() as marked_fits:
+        _, marked = _show(_SECTIONED, marks=[{"section": "התקנה"}])
+    with answer_fit.recording() as refused_fits:
+        _, refused = _show(_SECTIONED, marks=[{"section": "אין כזו"}])
+    assert marked["ok"] is True and marked_fits == [], marked_fits
+    assert refused["error"] == "section_not_found" and [code for code, _ in refused_fits] == ["byte_budget"], refused_fits
+
+
+def test_marks_with_section_or_query_are_refused_before_the_note_is_read():
+    """``marks`` עם ``section`` או עם ``query`` — קוד לכל צירוף, **לפני** קריאת הפתק (החלטת המשתמש)."""
+    for params, code in ((dict(section="התקנה"), handlers.MARKS_AND_SECTION), (dict(query="tool"), handlers.MARKS_AND_QUERY)):
+        backend, shown = _show(_SECTIONED, marks=[{"query": "tool"}], **params)
+        assert shown == {"ok": False, "error": code} and backend.calls == [], (shown, backend.calls)
+
+
+def test_the_shape_of_marks_is_refused_before_the_note_is_read():
+    """רשימה שאינה רשימה, ריקה, מעל התקרה, פריט שאינו ``{section}`` או ``{query}``, וערך שהפרמטר היחיד היה דוחה —
+    כולם לפני קריאת הפתק. **מעל התקרה — סירוב ולא חיתוך**, עם המספר שנשלח והתקרה. ופריט פגום אינו מהדהד את הערך."""
+    secret = "ערך-שאסור-שיחזור"
+    cases = [
+        ({"query": "tool"}, handlers.INVALID_MARK),
+        ([], handlers.MISSING_MARKS),
+        ([{"query": "tool"}] * (handlers.SHOW_NOTE_MAX_MARKS + 1), handlers.TOO_MANY_MARKS),
+        ([{"query": "tool"}, {"section": secret, "query": secret}], handlers.INVALID_MARK),
+        ([{"query": "tool"}, {}], handlers.INVALID_MARK),
+        ([{"query": "tool"}, {"query": 5}], handlers.INVALID_MARK),
+        ([{"query": "tool"}, {"query": "  "}], handlers.file_query_error("  ")),
+        ([{"query": "tool"}, {"query": "שתי\nשורות"}], handlers.file_query_error("שתי\nשורות")),
+        ([{"section": " "}], handlers.file_section_error(" ")),
+    ]
+    for marks, code in cases:
+        backend, shown = _show(_SECTIONED, marks=marks)
+        assert shown["ok"] is False and shown["error"] == code and backend.calls == [], (marks, shown)
+        assert secret not in json.dumps(shown, ensure_ascii=False), shown
+    _, too_many = _show(_SECTIONED, marks=[{"query": "tool"}] * (handlers.SHOW_NOTE_MAX_MARKS + 1))
+    assert too_many["count"] == handlers.SHOW_NOTE_MAX_MARKS + 1 and too_many["max"] == handlers.SHOW_NOTE_MAX_MARKS
+    _, at_the_cap = _show(_SECTIONED, marks=[{"query": "tool"}] * handlers.SHOW_NOTE_MAX_MARKS)
+    assert at_the_cap["ok"] is True and len(at_the_cap["marks"]) == handlers.SHOW_NOTE_MAX_MARKS, at_the_cap
+    for marks, index in (([{"query": "tool"}, {}], 1), ([{"query": "tool"}, {"query": "  "}], 1)):
+        assert _show(_SECTIONED, marks=marks)[1]["index"] == index, marks
+
+
+def test_the_documented_marks_cap_is_the_code_cap():
+    """טבלת הקבועים ב-``docs/mcp-server.rst`` נוקבת ב-``SHOW_NOTE_MAX_MARKS``.
+
+    קובץ RST אינו יכול לגזור דבר (``prose-restates-code-fact``), ולכן הערך המצופה מחושב כאן מהקבוע, באותה צורה
+    שהטבלה כותבת — כמו ``test_the_documented_cap_is_the_code_cap`` על ``MAX_EDIT_PAIRS`` ב-
+    ``tests/test_mcp_multi_edit.py``. תיאור הפרמטר ``marks`` אינו צריך טסט כזה: הוא נבנה מהקבוע עצמו
+    (``_SHOW_NOTE_MARKS_DOC``). מוטציה שמפילה: לשנות את הקבוע בלי הטבלה, או להפך.
+    """
+    lines = (_REPO / "docs" / "mcp-server.rst").read_text(encoding="utf-8").splitlines()
+    row = lines.index("   * - ``SHOW_NOTE_MAX_MARKS``")
+    assert lines[row + 1].strip() == f"- {handlers.SHOW_NOTE_MAX_MARKS:,}"
+
+
+def test_the_note_is_parsed_once_for_all_section_marks(monkeypatch):
+    """הפתק מפורסר **פעם אחת לכל הקטעים**, ולא פעם לכל קטע — ולא בכלל כשיש רק ביטויים."""
+    from mcp_server import docs_handlers
+
+    calls = []
+    real = docs_handlers.parse_with_refusals
+    monkeypatch.setattr(docs_handlers, "parse_with_refusals", lambda *a, **k: calls.append(1) or real(*a, **k))
+    _, shown = _show(_SECTIONED, marks=[{"section": "התקנה"}, {"query": "tool"}, {"section": "שימוש"}, {"section": "מדריך"}])
+    assert shown["ok"] is True and len(shown["marks"]) == 4 and len(calls) == 1, (shown, calls)
+    calls.clear()
+    _show(_SECTIONED, marks=[{"query": "tool"}, {"query": "שלב"}])
+    assert calls == []
+
+
+async def test_marks_through_the_protocol_with_the_item_schema(production_like_mcp):
+    """דרך הפרוטוקול: הסכימה של פריט היא ``MARK_JSON_SCHEMA`` (``oneOf`` של שני המודלים, בלי ``$ref``), רשימה
+    שנשלחת עוברת לגוף, וגם רשימה שנשלחה כמחרוזת JSON — כך Claude Desktop שולח רשימות (ההערה ליד ``edits`` של
+    ``codekeeper_multi_edit_file``)."""
+    mcp, backend, _ = production_like_mcp
+    backend.answer = {**backend.answer, "note": {**backend.answer["note"], "content": _SECTIONED, "content_sha256": _sha(_SECTIONED)}}
+    marks = [{"section": "שימוש"}, {"query": "tool"}]
+    async with create_connected_server_and_client_session(mcp._mcp_server) as session:
+        tool = next(t for t in (await session.list_tools()).tools if t.name == "codekeeper_show_note")
+        as_list = await session.call_tool("codekeeper_show_note", {"note_id": _NOTE_ID, "marks": marks})
+        as_text = await session.call_tool("codekeeper_show_note", {"note_id": _NOTE_ID, "marks": json.dumps(marks)})
+    schema = tool.inputSchema["properties"]["marks"]
+    # בענף של הרשימה, ולא לצד ה-``anyOf`` — שם מי שקורא את הענף היה רואה ``"items": {}`` (``_marks_item_schema``).
+    array = next(branch for branch in schema["anyOf"] if branch.get("type") == "array")
+    assert array["items"] == handlers.MARK_JSON_SCHEMA and "items" not in schema, schema
+    assert "$ref" not in json.dumps(schema) and "$defs" not in json.dumps(schema), schema
+    for result in (as_list, as_text):
+        answer = json.loads(result.content[0].text)
+        assert answer["ok"] is True and [m["index"] for m in answer["marks"]] == [0, 1], answer
+
+
+async def test_the_largest_note_with_the_most_marks_stays_within_the_declared_ceiling(production_like_mcp):
+    """**התקרה המוצהרת, עם רשימה בתקרה** (הפתק, "תקרת התשובה"): פתק בתקרת הגודל, בתווים היקרים ביותר כ-JSON,
+    שכולו כותרות — ועשרה סימונים, תשעה מהם קטעים שלא נמצאו, כך שמפת הכותרות וההצעות של כל אחד גדולות מהתקרה. התשובה
+    נכנסת: הפתק שלם, והרשימות נחתכות מהסוף עם ``*_truncated`` — מפת הכותרות קודם. ובלי ``answer_too_large`` של הרשת."""
+    mcp, backend, _sent = production_like_mcp
+    heading = "# " + "\x01" * 200
+    lines = []
+    while len("\n".join(lines + [heading + str(len(lines))])) <= MAX_NOTE_CHARS:
+        lines.append(heading + str(len(lines)))
+    body = "\n".join(lines)
+    backend.answer = {"ok": True, "note": {"id": _NOTE_ID, "title": "\x01" * MAX_NOTE_TITLE, "content": body,
+                                           "anchor_text": "\x01" * 256, "color": "#ffffcc"},
+                      "target": "board", "board_id": _BOARD_ID}
+    marks = [{"query": "\x01"}] + [{"section": "\x01" * 200 + "x" + str(i)} for i in range(handlers.SHOW_NOTE_MAX_MARKS - 1)]
+    async with create_connected_server_and_client_session(mcp._mcp_server) as session:
+        result = await session.call_tool("codekeeper_show_note", {"note_id": _NOTE_ID, "marks": marks})
+    sent = len(result.content[0].text.encode("utf-8"))
+    answer = json.loads(result.content[0].text)
+    assert answer["ok"] is True, answer.get("error")
+    assert answer["note"]["content"] == body and len(answer["marks"]) == 1
+    assert sent <= answer_size.OUTPUT_BYTE_BUDGET
+    assert answer["toc_truncated"] is True and set(answer["not_marked"]) == {str(i) for i in range(1, handlers.SHOW_NOTE_MAX_MARKS)}
+    assert any(report.get("suggestions_truncated") for report in answer["not_marked"].values()), answer["not_marked"]
+
+
+async def test_marks_whose_echo_alone_is_over_the_ceiling_are_refused_as_too_large(production_like_mcp):
+    """מה שאינו רשימה אינו נחתך: הביטויים שנמצאו חוזרים כמו שהם, כי הכרטיס מסמן לפיהם. עשרה ביטויים ארוכים שנמצאו,
+    מעל פתק בתקרה — ``answer_too_large`` מפורש של הכלי, עם ``bytes`` ו-``max``, ולא תשובה חתוכה בשקט."""
+    mcp, backend, _sent = production_like_mcp
+    body = "\x01" * MAX_NOTE_CHARS
+    backend.answer = {"ok": True, "note": {"id": _NOTE_ID, "content": body, "color": "#ffffcc"},
+                      "target": "board", "board_id": _BOARD_ID}
+    marks = [{"query": "\x01" * (MAX_NOTE_CHARS - i)} for i in range(handlers.SHOW_NOTE_MAX_MARKS)]
+    async with create_connected_server_and_client_session(mcp._mcp_server) as session:
+        result = await session.call_tool("codekeeper_show_note", {"note_id": _NOTE_ID, "marks": marks})
+    answer = json.loads(result.content[0].text)
+    assert answer["ok"] is False and answer["error"] == "answer_too_large", answer
+    assert answer["max"] == answer_size.OUTPUT_BYTE_BUDGET and answer["bytes"] > answer["max"], answer
+    assert answer["note_id"] == _NOTE_ID and "note" not in answer, answer
 
 
 async def test_the_largest_possible_note_fits_the_declared_ceiling_whole(production_like_mcp):
