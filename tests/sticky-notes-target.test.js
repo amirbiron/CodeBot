@@ -6810,7 +6810,7 @@ check('עמוד הקבצים: פתק לוח נעוץ נפתח צמוד למסך 
   eq(m._resolveMode({ mode: 'surface', board_id: 'b1' }), 'screen', 'surface');
 });
 
-check('עמוד הקבצים: נפתח כחלון במרכז, בלי 📌, ובתפריט 🔔 📎 🗃️ — ו-📎 מסומן', async () => {
+check('עמוד הקבצים: נפתח כחלון במרכז, בלי 📌, ובתפריט 🔔 📎 📋 🗃️ — ו-📎 מסומן', async () => {
   const env = archiveSandbox();
   const { el } = await openOnFilesPage(env, { id: 'fp1' });
   eq(el.getAttribute('role'), 'dialog', 'role=dialog');
@@ -6820,7 +6820,7 @@ check('עמוד הקבצים: נפתח כחלון במרכז, בלי 📌, וב�
   eq(row.includes('📌'), false, `אין 📌 — ${row.join(' ')}`);
   el.querySelector('.sticky-note-more')._listeners.click(clickEv());
   const items = el.querySelector('.sticky-note-menu').querySelectorAll('.sticky-note-menu-item');
-  eq(menuIds(items), 'md-tools reminder files-page-pin archive', 'הפריטים');
+  eq(menuIds(items), 'md-tools reminder files-page-pin move-board archive', 'הפריטים — 📋 גם כאן: פתק לוח נעוץ עובר לוח גם מעמוד הקבצים');
   eq(menuItem(items, 'files-page-pin').getAttribute('role'), 'menuitemcheckbox', 'מתג');
   eq(menuItem(items, 'files-page-pin').getAttribute('aria-checked'), 'true', 'נעוץ');
 });
@@ -6879,7 +6879,7 @@ check('עמוד הקבצים: הסרה שנכשלה משאירה את הפתק �
 check('📎: מוצע רק בפתק לוח — לא בפתק קובץ, לא בפתק ריפו ולא בארכיון', async () => {
   const env = archiveSandbox();
   const board = await pinnableNote(env, { id: 'pb1', content: '' });
-  eq(menuIds(board.menuItems()), 'md-tools reminder files-page-pin archive', 'פתק לוח');
+  eq(menuIds(board.menuItems()), 'md-tools reminder files-page-pin move-board archive', 'פתק לוח');
   const fileMgr = new env.sb.window.StickyNotesManager('pin-file');
   await tick();
   fileMgr._renderNote({ id: 'pf1', content: '', position: { x: 0, y: 0 }, file_id: 'pin-file' });
@@ -6891,6 +6891,270 @@ check('📎: מוצע רק בפתק לוח — לא בפתק קובץ, לא בפ
   archived.querySelector('.sticky-note-more')._listeners.click(clickEv());
   eq(menuIds(archived.querySelector('.sticky-note-menu').querySelectorAll('.sticky-note-menu-item')),
      'md-tools reminder', 'פתק בארכיון');
+});
+
+// ---------- 📋 העברה ללוח אחר, והחזרה מהארכיון ----------
+//
+// ``_moveNoteToBoard``: flush, חלון בחירה עם הלוחות מהשרת (בלי הנוכחי), ובקשה עם המיקום והגודל של פתק חדש — אותו
+// מקור של ➕ (``newNoteGeometry``). הפתק יורד מהמשטח רק אחרי שהשרת אישר. החלון עצמו בדפדפן אמיתי:
+// ``tests/test_note_board_move_browser.py``, שאינו רץ ב-CI.
+
+const BOARDS_ANSWER = {
+  ok: true,
+  boards: [
+    { id: 'pin-board', name: 'הנוכחי', note_count: 4 },
+    { id: 'b2', name: 'עיצוב', note_count: 1 },
+    { id: 'b3', name: 'עבודה', note_count: 12 },
+    { id: '', name: 'בלי מזהה' },
+    { name: 'גם בלי מזהה' },
+  ],
+};
+
+/** handler לסנדבוקס: רשימת הלוחות, ותשובת ההעברה שהבדיקה קובעת. */
+function moveHandler(moveAnswer, boardsAnswer) {
+  return (req) => {
+    if (req.url === '/api/note-boards') return boardsAnswer || [200, BOARDS_ANSWER];
+    if (req.url.endsWith('/board')) return moveAnswer;
+    return [200, { ok: true }];
+  };
+}
+
+const pickerItems = (sb) => sb.document.body.querySelectorAll('.sticky-board-picker-item');
+const moveRequests = (requests) => requests.filter((r) => r.url.endsWith('/board'));
+
+/**
+ * מתחיל העברה (בלי לחכות לה), ומחכה שהחלון ייטען. **מחזיר ``{ done }`` ולא את ההבטחה עצמה:** פונקציה אסינכרונית
+ * שמחזירה הבטחה מאמצת אותה, ו-``await startMove(...)`` היה מחכה להעברה כולה — שמחכה ללחיצה שעוד לא קרתה.
+ */
+async function startMove(m, el) {
+  const done = m._moveNoteToBoard(el);
+  for (let i = 0; i < 6; i += 1) await tick();
+  return { done };
+}
+
+check('📋: מוצע בפתק לוח ובפתק בארכיון — "החזר ללוח" — ולא בפתק קובץ', async () => {
+  const env = archiveSandbox();
+  const board = await pinnableNote(env, { id: 'mv0', content: '' });
+  const item = menuItem(board.menuItems(), 'move-board');
+  eq(item.getAttribute('aria-label'), 'העבר ללוח אחר', 'השם הנגיש בלוח');
+  eq(item.textContent, '📋', 'האייקון');
+  const { el: archived } = await openArchive(archiveSandbox(), { id: 'mva', board_id: '', archived_at: '2026-12-01T09:00:00+00:00' });
+  archived.querySelector('.sticky-note-more')._listeners.click(clickEv());
+  const archivedItems = archived.querySelector('.sticky-note-menu').querySelectorAll('.sticky-note-menu-item');
+  eq(menuIds(archivedItems), 'md-tools reminder move-board', 'פתק בארכיון');
+  eq(menuItem(archivedItems, 'move-board').getAttribute('aria-label'), 'החזר ללוח', 'בארכיון — "החזר ללוח"');
+});
+
+check('📋 בלוח: החלון מציג את הלוחות בלי הנוכחי, והבחירה שולחת את הלוח, המיקום והגודל של פתק חדש', async () => {
+  const answer = [200, { ok: true, already_on_board: false, title_changed: false,
+    board: { id: 'b2', name: 'עיצוב' }, note: { id: 'mv1', board_id: 'b2', title: '', content: 'x' } }];
+  const env = archiveSandbox(moveHandler(answer));
+  const { m, el } = await pinnableNote(env, { id: 'mv1', content: 'x' });
+  const { done } = await startMove(m, el);
+  const items = pickerItems(env.sb);
+  eq(items.map((i) => i.querySelector('.sticky-board-picker-name').textContent).join(','), 'עיצוב,עבודה',
+     'בלי הלוח הנוכחי, ובלי לוח שאין לו מזהה (U3)');
+  eq(items[0].querySelector('.sticky-board-picker-count').textContent, 'פתק אחד', 'יחיד');
+  eq(items[1].querySelector('.sticky-board-picker-count').textContent, '12 פתקים', 'רבים');
+  items[0]._listeners.click(clickEv());
+  await done;
+  const [req] = moveRequests(env.requests);
+  eq(req.url, '/api/sticky-notes/note/mv1/board', 'הכתובת');
+  eq(req.method, 'POST', 'POST');
+  eq(req.body.board_id, 'b2', 'הלוח שנבחר');
+  // אותו מקור של ➕: ``createNote`` באותו מסך שולח את אותו גודל
+  let createdSize = null;
+  const realFetch = env.sb.fetch;
+  env.sb.fetch = async (url, init) => {
+    if (init && init.method === 'POST' && String(url).startsWith('/api/sticky-notes/board/')) {
+      createdSize = JSON.parse(init.body).size;
+      return { ok: true, status: 201, json: async () => ({ ok: true, id: 'created' }) };
+    }
+    return realFetch(url, init);
+  };
+  m._renderNote = () => {};
+  await m.createNote();
+  eq(JSON.stringify(req.body.size), JSON.stringify(createdSize), 'הגודל — כמו פתק חדש מ-➕');
+  eq(Number.isFinite(req.body.position.x) && Number.isFinite(req.body.position.y), true, 'מיקום מספרי');
+  eq(m.notes.has('mv1'), false, 'הפתק ירד מהלוח הזה');
+  eq(env.toasts[0].type, 'success', 'הודעת הצלחה');
+  eq(env.toasts[0].message, 'הפתק הועבר ללוח "עיצוב".', 'ההודעה');
+  eq(env.toasts[0].opts.link.href, '/note/mv1', 'הקישור — הקישור הקבוע, שנפתח בלוח החדש');
+  eq(pickerItems(env.sb).length, 0, 'החלון נסגר');
+});
+
+check('📋: שם שתפוס בלוח היעד — ההודעה אומרת מה השם החדש', async () => {
+  const answer = [200, { ok: true, already_on_board: false, title_changed: true,
+    board: { id: 'b2', name: 'עיצוב' }, note: { id: 'mv2', board_id: 'b2', title: 'רעיונות (2)', content: 'x' } }];
+  const env = archiveSandbox(moveHandler(answer));
+  const { m, el } = await pinnableNote(env, { id: 'mv2', content: 'x', title: 'רעיונות' });
+  const { done } = await startMove(m, el);
+  pickerItems(env.sb)[0]._listeners.click(clickEv());
+  await done;
+  eq(env.toasts[0].message.includes('"רעיונות (2)"'), true, `השם החדש בהודעה — ${env.toasts[0].message}`);
+});
+
+check('📋: Escape סוגר בלי בקשה, ואפשר לפתוח שוב', async () => {
+  const env = archiveSandbox(moveHandler([200, { ok: true }]));
+  const { m, el } = await pinnableNote(env, { id: 'mv3', content: 'x' });
+  let { done } = await startMove(m, el);
+  for (const fn of env.docKeys) fn(keyEv('Escape'));
+  await done;
+  eq(moveRequests(env.requests).length, 0, 'שום בקשת העברה');
+  eq(m.notes.get('mv3').movingBoard, false, 'הדגל כבה — לחיצה הבאה תעבוד');
+  ({ done } = await startMove(m, el));
+  eq(pickerItems(env.sb).length, 2, 'החלון נפתח שוב');
+  for (const fn of env.docKeys) fn(keyEv('Escape'));
+  await done;
+});
+
+check('📋: רשימה שלא נטענה אומרת שלא נטענה — לא "אין לוחות" — ו"נסו שוב" טוען שוב', async () => {
+  let fail = true;
+  const env = archiveSandbox((req) => {
+    if (req.url === '/api/note-boards') return fail ? [500, { ok: false }] : [200, BOARDS_ANSWER];
+    return [200, { ok: true }];
+  });
+  const { m, el } = await pinnableNote(env, { id: 'mv4', content: 'x' });
+  const { done } = await startMove(m, el);
+  const status = env.sb.document.body.querySelector('.sticky-board-picker-status');
+  eq(status.textContent.startsWith('לא הצלחתי לטעון את הלוחות.'), true, `ההודעה — ${status.textContent}`);
+  eq(pickerItems(env.sb).length, 0, 'אין רשימה');
+  fail = false;
+  env.sb.document.body.querySelector('.sticky-board-picker-retry')._listeners.click(clickEv());
+  for (let i = 0; i < 6; i += 1) await tick();
+  eq(pickerItems(env.sb).length, 2, 'אחרי "נסו שוב" — הלוחות');
+  for (const fn of env.docKeys) fn(keyEv('Escape'));
+  await done;
+});
+
+check('📋: סירוב של השרת נאמר בשמו, והפתק נשאר', async () => {
+  const env = archiveSandbox(moveHandler([409, { ok: false, error: 'board_full', max: 200 }]));
+  const { m, el } = await pinnableNote(env, { id: 'mv5', content: 'x' });
+  const { done } = await startMove(m, el);
+  pickerItems(env.sb)[0]._listeners.click(clickEv());
+  await done;
+  eq(m.notes.has('mv5'), true, 'הפתק נשאר');
+  eq(env.toasts[0].type, 'error', 'שגיאה');
+  eq(env.toasts[0].message, 'בלוח "עיצוב" כבר יש 200 פתקים, וזה המקסימום ללוח.', 'ההודעה');
+});
+
+check('📋 מעמוד הקבצים: הפתק נשאר נעוץ ובמסך, והשם החדש מגיע אליו', async () => {
+  const answer = [200, { ok: true, already_on_board: false, title_changed: true, board: { id: 'b2', name: 'עיצוב' },
+    note: { id: 'fpm', board_id: 'b2', title: 'נעוץ (2)', content: '', color: 'yellow', updated_at: null,
+            files_page_pinned_at: '2026-11-10T09:00:00+00:00', size: { width: 300, height: 240 }, position: { x: 0, y: 0 } } }];
+  const env = archiveSandbox(moveHandler(answer));
+  const { m, el, gone } = await openOnFilesPage(env, { id: 'fpm', content: '' });
+  const { done } = await startMove(m, el);
+  // ``board_id`` של הפתק הוא ``b1`` (``openOnFilesPage``): הוא זה שיורד מהרשימה, ולא לוח אחר
+  eq(pickerItems(env.sb).length, 3, 'בעמוד הקבצים אין "לוח נוכחי" במסך — רק הלוח של הפתק יורד מהרשימה');
+  pickerItems(env.sb)[0]._listeners.click(clickEv());
+  await done;
+  eq(gone.length, 0, 'הכרטיס נשאר — הפתק עדיין נעוץ');
+  eq(m.notes.has('fpm'), true, 'הפתק נשאר במסך');
+  eq(m.notes.get('fpm').data.board_id, 'b2', 'עם הלוח החדש');
+  eq(m.notes.get('fpm').data.title, 'נעוץ (2)', 'והשם החדש, עם הסיומת');
+  eq(env.toasts[0].type, 'success', 'הודעת הצלחה');
+});
+
+check('📋: עריכה בזמן שבקשת ההעברה באוויר נשמרת, ורק אחרי שהשמירה אושרה הפתק יורד מהלוח', async () => {
+  // אותה הגנה של 🗃️ (``_leaveSurfaceAfterServer``): הבדיקה שלפני הבקשה לא ראתה את העריכה, כי היא נעשתה בזמן ההמתנה.
+  // בלי ההמתנה לשמירה, הפתק היה יורד כשהשרת אישר, והתור והטיוטה שלו נמחקים איתו — העריכה אובדת.
+  const env = archiveSandbox((req) => {
+    if (req.url === '/api/note-boards') return [200, BOARDS_ANSWER];
+    if (req.url.endsWith('/board')) {
+      return [200, { ok: true, already_on_board: false, title_changed: false, board: { id: 'b2', name: 'עיצוב' },
+                     note: { id: 'mv6', board_id: 'b2', title: '', content: 'גוף' } }];
+    }
+    if (req.method === 'GET' && req.url.endsWith('/note/mv6')) {
+      return [200, { ok: true, note: { id: 'mv6', board_id: 'b2', content: 'גוף + בזמן ההעברה', updated_at: 'T1' } }];
+    }
+    return [200, { ok: true, updated_at: 'T1' }];
+  });
+  const leave = holdLeaveRequest(env, '/board');
+  const save = holdNoteSave(env, 'mv6');
+  const { m, el } = await pinnableNote(env, { id: 'mv6', content: 'גוף', updated_at: 'T0' });
+  try {
+    const { done } = await startMove(m, el);
+    pickerItems(env.sb)[0]._listeners.click(clickEv());
+    eq(await leave.reached(), true, 'בקרה: בקשת ההעברה יצאה');
+    editNote(m, el, 'גוף + בזמן ההעברה');
+    leave.release();
+    eq(await save.reached(), true, 'השמירה של העריכה יצאה');
+    eq(m.notes.has('mv6'), true, 'וכל עוד היא לא אושרה — הפתק עדיין כאן');
+    save.release();
+    await done;
+    eq(JSON.stringify(savedContents(env.requests, 'mv6')), JSON.stringify(['גוף + בזמן ההעברה']), 'העריכה נשמרה');
+    eq(m.notes.has('mv6'), false, 'השמירה אושרה, והקריאה הטרייה מראה לוח אחר — הפתק ירד');
+  } finally { stopSaveTimers(m); }
+});
+
+check('📋: "כבר בלוח הזה" (העברה מקבילה הקדימה) — המסך מתיישר לפי קריאה טרייה, והפתק יורד מהלוח', async () => {
+  // עד הריוויו התשובה הזו רק הציגה הודעה, והפתק נשאר מוצג בלוח שהוא כבר אינו נמצא בו.
+  const env = archiveSandbox((req) => {
+    if (req.url === '/api/note-boards') return [200, BOARDS_ANSWER];
+    if (req.url.endsWith('/board')) return [200, { ok: true, already_on_board: true, board: { id: 'b2', name: 'עיצוב' } }];
+    if (req.method === 'GET' && req.url.endsWith('/note/mv8')) {
+      return [200, { ok: true, note: { id: 'mv8', board_id: 'b2', content: 'x', title: '' } }];
+    }
+    return [200, { ok: true }];
+  });
+  const { m, el } = await pinnableNote(env, { id: 'mv8', content: 'x' });
+  const { done } = await startMove(m, el);
+  pickerItems(env.sb)[0]._listeners.click(clickEv());
+  await done;
+  eq(env.requests.some((r) => r.method === 'GET' && r.url.endsWith('/note/mv8')), true, 'נקרא מחדש');
+  eq(m.notes.has('mv8'), false, 'הקריאה מראה לוח אחר — הפתק ירד');
+  eq(env.toasts[0].message, 'הפתק כבר בלוח "עיצוב".', 'ההודעה');
+});
+
+check('פיוס: board_id מהשרת מתעדכן ברשומה — ותשובה ישנה אינה מחזירה לוח קודם', async () => {
+  const env = archiveSandbox();
+  const { m } = await openOnFilesPage(env, { id: 'fpb', content: '' });
+  const entry = m.notes.get('fpb');
+  eq(entry.data.board_id, 'b1', 'בקרה: הלוח שבו הפתק נפתח');
+  m._reconcileServerNote({ id: 'fpb', board_id: 'b2', content: '', title: 'נעוץ', color: 'yellow' }, 'poll', 5);
+  eq(entry.data.board_id, 'b2', 'דגימה של פתק שהועבר ממקום אחר — הרשומה זוכרת את הלוח החדש');
+  m._reconcileServerNote({ id: 'fpb', board_id: 'b1', content: '', title: 'נעוץ', color: 'yellow' }, 'poll', 3);
+  eq(entry.data.board_id, 'b2', 'קריאה שיצאה לפני — נזרקת, והלוח אינו חוזר אחורה');
+});
+
+check('📋: שורת הסטטוס בחלון היא div ולא p — ``dark-mode.css`` צובע כל p בערכות הכהות', async () => {
+  const env = archiveSandbox((req) => (req.url === '/api/note-boards' ? [500, { ok: false }] : [200, { ok: true }]));
+  const { m, el } = await pinnableNote(env, { id: 'mv9', content: 'x' });
+  const { done } = await startMove(m, el);
+  const status = env.sb.document.body.querySelector('.sticky-board-picker-status');
+  eq(status.tagName, 'div', 'div');
+  eq(env.sb.document.body.querySelector('.sticky-board-picker-title').tagName, 'div', 'וגם הכותרת');
+  for (const fn of env.docKeys) fn(keyEv('Escape'));
+  await done;
+});
+
+check('📋: פתק עם שמירה שנכשלה אינו זז, וההודעה אומרת למה — לפני שהחלון נפתח', async () => {
+  const env = archiveSandbox(moveHandler([200, { ok: true }]));
+  const { m, el } = await pinnableNote(env, { id: 'mv7', content: 'גוף' });
+  m._hasUnsavedLocalEdits = () => true;
+  m._flushFor = async () => 'failed';
+  // מרוץ מול תקרה, ולא ``await`` ישיר: אילו החלון היה נפתח, ההעברה הייתה מחכה ללחיצה, והבדיקה הייתה נתקעת במקום להיכשל.
+  const outcome = await Promise.race([m._moveNoteToBoard(el).then(() => 'done'), hang(1000)]);
+  eq(outcome, 'done', 'ההעברה נעצרה מיד — בלי לחכות לבחירה');
+  eq(pickerItems(env.sb).length, 0, 'החלון לא נפתח');
+  eq(moveRequests(env.requests).length, 0, 'שום בקשת העברה');
+  eq(env.toasts[0].message.includes('להעביר אותו ללוח אחר'), true, `ההסבר — ${env.toasts[0].message}`);
+});
+
+check('📋 בארכיון: "החזר ללוח" — הכרטיס יורד מהארכיון אחרי שהשרת אישר', async () => {
+  const answer = [200, { ok: true, already_on_board: false, title_changed: false, board: { id: 'b2', name: 'עיצוב' },
+    note: { id: 'arm', board_id: 'b2', title: 'שם', archived_at: null, content: '' } }];
+  const env = archiveSandbox(moveHandler(answer));
+  const { m, el, deleted } = await openArchive(env, { id: 'arm', board_id: '', archived_at: '2026-12-01T09:00:00+00:00' });
+  const { done } = await startMove(m, el);
+  eq(env.sb.document.body.querySelector('.sticky-board-picker-title').textContent, 'לאיזה לוח להחזיר את הפתק?', 'הכותרת');
+  eq(pickerItems(env.sb).length, 3, 'מהארכיון — כל הלוחות');
+  pickerItems(env.sb)[0]._listeners.click(clickEv());
+  await done;
+  eq(deleted.join(), 'arm', 'העמוד קיבל את המזהה — הכרטיס יורד');
+  eq(m.notes.has('arm'), false, 'הפתק ירד');
+  eq(env.toasts[0].message, 'הפתק הוחזר ללוח "עיצוב".', 'ההודעה');
 });
 
 check('📎 בלוח: נועץ, שולח כמה כרטיסים נכנסים במסך, ומתעדכן לפי מה שהשרת ענה', async () => {

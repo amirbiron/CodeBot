@@ -480,6 +480,25 @@ def test_delete_aborts_when_notes_remain(client):
     assert client.db.sticky_notes.docs[0]["board_id"] == other_id
 
 
+def test_a_database_failure_while_moving_the_notes_is_notes_move_incomplete(client, monkeypatch):
+    """כשל של המסד באמצע ההעברה עונה ``notes_move_incomplete`` עם מה שנשאר — ולא "המחיקה נכשלה" סתמי — והלוח שורד."""
+    from pymongo.errors import PyMongoError
+
+    other_id = client.post("/api/note-boards", json={"name": "זמני"}).get_json()["board"]["id"]
+    client.db.sticky_notes.docs.append({"_id": 1, "user_id": 7, "board_id": other_id})
+
+    def down(*a, **k):
+        raise PyMongoError("down")
+
+    monkeypatch.setattr(client.db.sticky_notes, "update_many", down)
+    res = client.delete(f"/api/note-boards/{other_id}")
+    body = res.get_json()
+
+    assert res.status_code == 500
+    assert body["error"] == "notes_move_incomplete" and body["remaining"] == 1
+    assert client.db.note_boards.find_one({"_id": int(other_id)}) is not None
+
+
 def test_delete_of_foreign_board_is_404(client):
     client.db.note_boards.docs.append({"_id": 555, "user_id": 99, "name": "של מישהו אחר"})
 

@@ -2392,7 +2392,7 @@ def _as_archive_card(doc: Dict[str, Any]) -> Dict[str, Any]:
 @notes_rate_limit('note_archive', 60)
 @traced('sticky_notes.archive')
 def archive_note(note_id: str):
-    """מעביר פתק לארכיון — מכל יעד, ובלי דרך חזרה ליעד הקודם.
+    """מעביר פתק לארכיון — מכל יעד. הוא אינו חוזר ליעד הקודם מעצמו: "החזר ללוח" (``move_note_to_board``) מעביר אותו ללוח שבוחרים.
 
     גוף אופציונלי: ``{"title": "..."}`` — השם שהמשתמש אישר בחלון. בלעדיו נשאר השם הקיים,
     ופתק בלי שם אינו עובר (``resolve_archive_title``): הארכיון מנווט לפי שם.
@@ -2503,6 +2503,193 @@ def archive_note(note_id: str):
         }))
     except Exception:
         return _failed('archive_note', 'Failed to archive note')
+
+
+#: ההיטלה של הקריאות בהעברה ללוח — כל שדות היעד (``TARGET_FIELDS``), כדי ש-``note_target_kind`` יכריע על
+#: המסמך כמו שהוא, בלי הגוף.
+_MOVE_TARGET_PROJECTION: Dict[str, int] = {field: 1 for fields in TARGET_FIELDS.values() for field in fields}
+
+
+@sticky_notes_bp.route('/note/<note_id>/board', methods=['POST'])
+@require_auth
+@notes_rate_limit('note_move_board', 60)
+@traced('sticky_notes.move_board')
+def move_note_to_board(note_id: str):
+    """מעביר פתק ללוח אחר של המשתמש — פתק לוח, או פתק מהארכיון (שחזור).
+
+    גוף: ``{"board_id": "...", "position": {"x", "y"}, "size": {"width", "height"}}``. ``position`` ו-``size``
+    הם המיקום והגודל של פתק חדש בלוח היעד, כמו שהדפדפן מחשב אותם ל-➕ (הכרעת המשתמש: הפתק נוחת כמו פתק
+    חדש); הם עוברים את הגבולות של יצירת פתק (``note_position_fields``, ``note_size_fields``), וכשהם חסרים —
+    ברירות המחדל שם. ``mode`` הוא של פתק לוח חדש, ``DEFAULT_BOARD_MODE``.
+
+    הסדר, וכל שלב בו מגן על משהו:
+
+    1. **הקלט** (U3): גוף שאינו אובייקט, ``board_id`` שאינו מחרוזת — ``ObjectId(None)`` מייצר מזהה חדש ו-
+       ``ObjectId(123)`` זורק ``TypeError``, ושניהם היו נראים כמו "לוח לא נמצא" או 500 — ו-``position`` /
+       ``size`` שאינם אובייקט: 400 עם קוד משלו.
+    2. הפתק קיים ושייך למשתמש (404), והוא פתק לוח או פתק בארכיון. פתק על קובץ ופתק בריפו אינם עוברים
+       (``400 not_a_board_note``).
+    3. לוח היעד קיים ושייך למשתמש (``404 board_not_found``; כשל של המסד — 500, ``_resolve_owned_board``).
+       **אותו לוח** ← ``200`` עם ``already_on_board``, בלי כתיבה.
+    4. התקרות, כמו ביצירת פתק: של לוח היעד (``MAX_NOTES_PER_BOARD``), ובשחזור מהארכיון גם של המשתמש
+       (``MAX_NOTES_PER_USER`` — פתק בארכיון אינו נספר בה, ``active_notes_filter``). אדמין פטור משתיהן, כמו
+       ב-``create_board_note``. ספירה שנכשלה נדחית (``check_note_quota``).
+    5. **הכתיבה** — ``note_boards.move_note_to_board``, הפונקציה של כל העברה ללוח: כתיבה מותנית אחת, שתופסת
+       רק פתק שעדיין במקום שבו נקרא (שתי העברות מקבילות — רק אחת כותבת), ושם שתפוס בלוח היעד מקבל
+       סיומת "(2)", "(3)"... ``None`` מהמסד אינו הצלחה (K11): קוראים שוב ומסווגים.
+
+    **מה לא משתנה:** ``updated_at`` (מעבר בין לוחות אינו עריכה), השרשורים, התזכורת — ההתראה והפעמון
+    פותחים את ``/note/<id>``, שנקבע לפי הפתק ברגע הלחיצה — והנעיצה לעמוד הקבצים. שרשורים שנסגרו בהעברה
+    לארכיון נשארים סגורים בשחזור.
+
+    התשובה נבנית מהמסמך שהכתיבה השאירה, ונושאת את השם הסופי (``note.title``) ואת ``title_changed``, כדי
+    שהמסך יציג את השם עם הסיומת.
+    """
+    try:
+        from note_boards import BoardMoveTitleUnavailable
+        from note_boards import move_note_to_board as _move_note
+        from sticky_notes_target import (
+            DEFAULT_BOARD_MODE,
+            NoteQuotaExceeded,
+            NoteQuotaUnknown,
+            board_notes_filter,
+            check_note_quota,
+            note_target_kind,
+        )
+
+        _ensure_indexes()
+        user_id = int(session['user_id'])
+        payload = _json_object()
+        if payload is None:
+            return _no_store(jsonify({'ok': False, 'error': 'invalid_payload'})), 400
+        try:
+            oid = ObjectId(str(note_id))
+        except InvalidId:
+            return _no_store(jsonify({'ok': False, 'error': 'invalid_note_id'})), 400
+        raw_board_id = payload.get('board_id')
+        if not isinstance(raw_board_id, str):
+            return _no_store(jsonify({'ok': False, 'error': 'invalid_board_id'})), 400
+        try:
+            ObjectId(raw_board_id)
+        except InvalidId:
+            return _no_store(jsonify({'ok': False, 'error': 'invalid_board_id'})), 400
+        pos = payload.get('position', {})
+        size = payload.get('size', {})
+        if not isinstance(pos, dict):
+            return _no_store(jsonify({'ok': False, 'error': 'invalid_position'})), 400
+        if not isinstance(size, dict):
+            return _no_store(jsonify({'ok': False, 'error': 'invalid_size'})), 400
+
+        db = get_db()
+        note = db.sticky_notes.find_one({'_id': oid, 'user_id': user_id}, {**_MOVE_TARGET_PROJECTION, 'title': 1})
+        if not note:
+            return _no_store(jsonify({'ok': False, 'error': 'note_not_found'})), 404
+        # כל שדות היעד בהיטלה, ולא רק ``board_id``: פתק פגום שנושא שני יעדים הוא ``unknown`` ולא "פתק לוח".
+        source_kind = note_target_kind(note)
+        if source_kind not in ('board', 'archive'):
+            return _no_store(jsonify({'ok': False, 'error': 'not_a_board_note'})), 400
+
+        board = _resolve_owned_board(db, user_id, raw_board_id)
+        if not board:
+            return _no_store(jsonify({'ok': False, 'error': 'board_not_found'})), 404
+        target_id = str(board['_id'])
+        board_out = {'id': target_id, 'name': str(board.get('name') or '')}
+        if source_kind == 'board' and str(note.get('board_id') or '') == target_id:
+            return _no_store(jsonify({'ok': True, 'already_on_board': True, 'board': board_out}))
+
+        is_admin_user = _current_user_is_admin()
+        try:
+            check_note_quota(
+                _count_or_none(db.sticky_notes, board_notes_filter(user_id, target_id)),
+                MAX_NOTES_PER_BOARD,
+                is_admin=is_admin_user,
+            )
+        except NoteQuotaUnknown:
+            return _no_store(jsonify({'ok': False, 'error': 'note_quota_unknown'})), 409
+        except NoteQuotaExceeded:
+            return _no_store(jsonify({'ok': False, 'error': 'board_full', 'max': MAX_NOTES_PER_BOARD})), 409
+        if source_kind == 'archive':
+            try:
+                check_note_quota(
+                    _count_or_none(db.sticky_notes, active_notes_filter(user_id)),
+                    MAX_NOTES_PER_USER,
+                    is_admin=is_admin_user,
+                )
+            except NoteQuotaUnknown:
+                return _no_store(jsonify({'ok': False, 'error': 'note_quota_unknown'})), 409
+            except NoteQuotaExceeded:
+                return _no_store(jsonify({
+                    'ok': False, 'error': 'note_quota_exceeded', 'max': MAX_NOTES_PER_USER,
+                })), 409
+
+        placement: Dict[str, Any] = {
+            **note_position_fields(pos.get('x'), pos.get('y')),
+            **note_size_fields(size.get('width'), size.get('height')),
+            'mode': DEFAULT_BOARD_MODE,
+        }
+        # התנאי של הכתיבה: איפה הפתק היה כשנקרא. פתק לוח — באותו לוח ולא בארכיון; פתק ארכיון — **באותה העברה
+        # לארכיון**: ``archived_at`` כמו שנקרא, ולא רק "בארכיון". פתק שהוחזר ממקום אחר והועבר לארכיון שוב בין הקריאה
+        # לכתיבה נושא חותמת אחרת, ושחזור על סמך הקריאה הישנה היה מוציא אותו מהארכיון שהמשתמש בדיוק החזיר אותו אליו.
+        if source_kind == 'board':
+            source_filter = {**active_notes_filter(user_id), 'board_id': str(note.get('board_id') or '')}
+        else:
+            source_filter = {'user_id': user_id, 'archived_at': note.get('archived_at')}
+        try:
+            moved = _move_note(
+                db.sticky_notes,
+                user_id=user_id,
+                note_id=oid,
+                source_filter=source_filter,
+                target_board_id=target_id,
+                stored_title=note.get('title'),
+                placement=placement,
+            )
+        except BoardMoveTitleUnavailable:
+            return _no_store(jsonify({'ok': False, 'error': 'title_unavailable'})), 409
+
+        if moved.doc is None:
+            current = db.sticky_notes.find_one({'_id': oid, 'user_id': user_id}, _MOVE_TARGET_PROJECTION)
+            if current is None:
+                return _no_store(jsonify({'ok': False, 'error': 'note_not_found'})), 404
+            current_kind = note_target_kind(current)
+            if current_kind == 'board' and str(current.get('board_id') or '') == target_id:
+                # העברה מקבילה לאותו לוח הקדימה אותנו — זה המצב שהתבקש.
+                return _no_store(jsonify({'ok': True, 'already_on_board': True, 'board': board_out}))
+            if source_kind == 'board' and current_kind == 'archive':
+                return _no_store(jsonify({'ok': False, 'error': 'note_archived'})), 409
+            # "עדיין במקור" באותה הגדרה של התנאי שהכתיבה נשאה: אותו לוח, או אותה העברה לארכיון (אותו ``archived_at``).
+            # פתק שהוחזר ממקום אחר והועבר לארכיון שוב — עבר בינתיים, ואינו "במקור".
+            if source_kind == 'board':
+                still_at_source = current_kind == 'board' and str(current.get('board_id') or '') == str(note.get('board_id') or '')
+            else:
+                still_at_source = current_kind == 'archive' and current.get('archived_at') == note.get('archived_at')
+            if not still_at_source:
+                return _no_store(jsonify({'ok': False, 'error': 'note_moved_elsewhere'})), 409
+            # הפתק עדיין במקור, ובכל זאת הכתיבה לא תפסה אותו: נתון פגום ולא מרוץ. התשובה אומרת שההעברה
+            # לא נכתבה, במקום לדווח הצלחה.
+            logger.error("sticky notes: moving %s to a board matched nothing although the note is at its source", oid)
+            return _no_store(jsonify({'ok': False, 'error': 'move_not_applied'})), 409
+
+        # **"קיבל סיומת", ולא "שונה ממה שנקרא"**: שם ששונה בלשונית אחרת בזמן ההעברה נכתב כמו שהוא (``move_note_to_board``),
+        # וההודעה למשתמש אינה צריכה לייחס אותו לשם תפוס.
+        title_changed = moved.suffixed
+        try:
+            emit_event(
+                "sticky_note_moved_to_board", severity="info", user_id=int(user_id), note_id=str(oid),
+                source=source_kind, title_changed=bool(title_changed),
+            )
+        except Exception:
+            # ההעברה כבר נכתבה: אירוע שלא יצא אינו הופך אותה ל-500, שהלקוח היה מציג ככישלון.
+            logger.warning("sticky notes: emitting sticky_note_moved_to_board for %s failed", oid, exc_info=True)
+        return _no_store(jsonify({
+            'ok': True,
+            'already_on_board': False,
+            'note': _as_note_response(moved.doc),
+            'board': board_out,
+            'title_changed': bool(title_changed),
+        }))
+    except Exception:
+        return _failed('move_note_to_board', 'Failed to move note')
 
 
 @sticky_notes_bp.route('/archive', methods=['GET'])
@@ -2854,15 +3041,19 @@ def _resolve_owned_board(db: Any, user_id: int, board_id: str) -> Optional[Dict[
     בלי הבדיקה הזו אפשר היה ליצור פתקים על ``board_id`` שרירותי — פתקים
     שאינם נראים בשום ממשק אבל כן נספרים בתקרה. ``mcp_server/backend`` עושה
     את המקבילה לקובץ ומחזיר ``file_not_found``.
+
+    **``None`` הוא "אין לוח כזה" בלבד: מזהה שאינו ``ObjectId``, או לוח שאינו קיים או אינו של המשתמש.**
+    כשל של המסד עולה לקורא, וה-``except`` הכללי של הראוט עונה 500 (דצמבר 2026). עד אז גם הוא הפך
+    ל-``None``, והראוט ענה ``404 board_not_found`` — "הלוח לא נמצא" על לוח שקיים, בזמן שהמסד לא ענה
+    (R10). הדגימה בדפדפן מתייחסת ל-404 ול-500 באותה צורה (``_livePollRun`` ב-``sticky-notes.js``), ולכן
+    בטעינה וביצירה לא השתנה דבר שנראה; בהעברה ללוח זה ההבדל בין "הלוח נמחק" ל"נסו שוב".
+    ``ObjectId`` על מחרוזת זורק רק ``InvalidId`` (נבדק במקור של pymongo 4.15.3, ``bson/objectid.py``).
     """
     try:
         oid = ObjectId(str(board_id))
-    except Exception:
+    except InvalidId:
         return None
-    try:
-        doc = db.note_boards.find_one({'_id': oid, 'user_id': int(user_id)})
-    except Exception:
-        return None
+    doc = db.note_boards.find_one({'_id': oid, 'user_id': int(user_id)})
     return doc if isinstance(doc, dict) else None
 
 

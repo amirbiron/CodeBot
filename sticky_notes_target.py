@@ -1311,6 +1311,116 @@ def resolve_archive_title(requested: Any, current: Any, *, requested_given: bool
     return existing, None
 
 
+# ---------------------------------------------------------------------------
+# העברה ללוח — מלוח אחר, מהארכיון, או של פתק שהלוח שלו נמחק
+# ---------------------------------------------------------------------------
+
+#: כמה שמות מועמדים נבדקים בשאילתה אחת, כשהשם של פתק שעובר ללוח כבר תפוס שם
+#: (``note_boards.move_note_to_board``): השם עצמו ועוד הסיומות שאחריו, בשאילתת ``$in`` אחת על
+#: ``(user_id, board_id, title)`` — המפתחות של האינדקס הייחודי של הלוח. לוח שכל המועמדים תפוסים בו
+#: מקבל שאילתה נוספת לסבב הבא, ולכן המספר משפיע על כמות הסבבים ולא על הנכונות.
+TITLE_SUFFIX_BATCH = 32
+
+
+def title_with_suffix(base: Any, n: int) -> str:
+    """השם ``base`` עם הסיומת ``" (n)"`` — לפתק שעובר ללוח שבו השם שלו כבר תפוס (הכרעת המשתמש, דצמבר 2026).
+
+    * **רווח תמיד לפני הסוגריים**, ושם שכבר נגמר ב-"(2)" מקבל סיומת נוספת ("שם (2) (2)") ולא מספור
+      מחדש: הפונקציה אינה מפרשת את השם, ולכן שם שבמקרה נגמר בסוגריים עם מספר אינו מאבד אותם.
+    * **התקרה היא** :data:`MAX_NOTE_TITLE` **כולל הסיומת.** כשהשם עם הסיומת ארוך ממנה, מקצרים את השם
+      המקורי ולא את הסיומת, ומורידים רווח שנשאר בסוף הקיצוץ — כדי שהתוצאה תהיה קנונית
+      (:func:`canonical_title_text`) כמו כל שם שנשמר. האורך בנקודות קוד, כמו בכל מדידה של שם
+      (:func:`normalize_note_title`), ולא בבתים (H6).
+    * ``n`` הוא 2 ומעלה: 1 הוא השם עצמו, בלי סיומת (:func:`title_candidates`). שם ריק אינו מקבל
+      סיומת — לפתק בלי שם אין התנגשות, כי :data:`ONE_TITLE_PER_BOARD_INDEX` מכיל רק פתקים שיש להם שם.
+    """
+    if isinstance(n, bool) or not isinstance(n, int) or n < 2:
+        raise ValueError(f"title suffix must be an int >= 2, got {n!r}")
+    text = canonical_title_text(base)
+    if not text:
+        raise NoteTargetError("title_suffix_needs_title")
+    suffix = f" ({n})"
+    room = MAX_NOTE_TITLE - len(suffix)
+    # **לפני החיתוך**: ``text[:room]`` עם ``room`` שלילי חותך מהסוף ולא נותן "כלום", ושם עם סיומת ארוכה מהתקרה
+    # היה עובר הלאה. סיומת כזו אינה קורית ב-``MAX_TITLE_SUFFIX`` של ``note_boards``, אבל הפונקציה אינה נשענת על הקורא.
+    if room <= 0:
+        raise NoteTargetError("title_suffix_too_long")
+    if len(text) > room:
+        text = text[:room].rstrip()
+    if not text:
+        raise NoteTargetError("title_suffix_too_long")
+    return f"{text}{suffix}"
+
+
+def title_candidates(base: Any, first: int, count: int) -> List[str]:
+    """השמות שנבדקים לפתק שעובר ללוח, לפי הסדר — ``count`` שמות מ-``first`` והלאה.
+
+    ``first`` הוא 1 לשם עצמו (בלי סיומת), ו-2 ומעלה לסיומת של :func:`title_with_suffix`.
+    """
+    if isinstance(first, bool) or not isinstance(first, int) or first < 1:
+        raise ValueError(f"first candidate must be an int >= 1, got {first!r}")
+    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+        raise ValueError(f"candidate count must be an int >= 1, got {count!r}")
+    text = canonical_title_text(base)
+    if not text:
+        raise NoteTargetError("title_suffix_needs_title")
+    return [text if n == 1 else title_with_suffix(text, n) for n in range(first, first + count)]
+
+
+#: שדות המיקום שהעברה ללוח יכולה לקבוע מחדש — המיקום, הגודל ומצב המיקום של פתק חדש בלוח היעד
+#: (הכרעת המשתמש, דצמבר 2026). ההעברה מהממשק שולחת אותם; מחיקת לוח והחזרת יתומים אינן שולחות
+#: אותם, והפתק נשאר במקום ובגודל שלו, כמו עד היום. שדה שאינו כאן נדחה ב-:func:`board_move_update`.
+BOARD_MOVE_PLACEMENT_FIELDS: Tuple[str, ...] = ("position_x", "position_y", "width", "height", "mode")
+
+
+def board_move_update(
+    *,
+    board_id: Any,
+    title: Optional[str] = None,
+    placement: Optional[Mapping[str, Any]] = None,
+) -> Dict[str, Any]:
+    """העדכון שמעביר פתק **קיים** ללוח — ``$set`` ו-``$unset`` לאותה כתיבה.
+
+    שלושה מסלולים כותבים אותו, דרך ``note_boards``: ההעברה מהממשק (מלוח או מהארכיון), מחיקת לוח
+    (הפתקים עוברים ללוח ברירת המחדל), והחזרה של פתקים שהלוח שלהם כבר אינו קיים.
+
+    * **שדות היעד דרך** :func:`build_note_target`, כמו בכל כתיבה של יעד. ושדות היעד של כל סוג אחר
+      נמחקים — **נגזר מ-**:data:`TARGET_FIELDS`, כמו ב-:func:`archive_note_update` ומאותה סיבה: פתק
+      שחוזר מהארכיון מאבד את ``archived_at``, ויעד שיתווסף בעתיד יימחק בלי שמישהו יזכור אותו. בפתק
+      שכבר על לוח המחיקה אינה משנה דבר.
+    * ``title``: ``None`` — השם לא משתנה. מחרוזת — השם שנבחר (``note_boards`` בוחר אותו כשהשם תפוס
+      בלוח היעד), וחייבת להיות קנונית ובתוך :data:`MAX_NOTE_TITLE`; אחרת זה באג של הקורא, ונדחה.
+      ``""`` — השדה נמחק: שם ריק אינו נשמר כ-``""`` (:func:`normalize_note_title`).
+    * ``placement``: שדות מתוך :data:`BOARD_MOVE_PLACEMENT_FIELDS` בלבד. הערכים כבר עברו את הגבולות
+      של הקורא (``note_position_fields``, ``note_size_fields``, :func:`is_valid_board_mode`).
+    * **בלי** ``updated_at``: מעבר בין לוחות אינו עריכה (:data:`NOTE_EDIT_FIELDS`), גם כשהשם קיבל
+      סיומת — כמו שם שניתן בהעברה לארכיון (:func:`archive_note_update`).
+    * **הנעיצה לעמוד הקבצים אינה נוגעת** (:data:`FILES_PAGE_PIN_FIELD`): פתק לוח נשאר פתק לוח, והנעיצה
+      היא שדה לצד היעד. בפתק שחוזר מהארכיון היא כבר נמחקה בהעברה לשם.
+    """
+    to_set: Dict[str, Any] = dict(build_note_target(board_id=board_id))
+    to_unset: Dict[str, str] = {}
+    for kind, fields in TARGET_FIELDS.items():
+        if kind == "board":
+            continue
+        for field in fields:
+            to_unset[field] = ""
+    if title is not None:
+        if not isinstance(title, str) or normalize_note_title(title) != title:
+            raise NoteTargetError("board_move_title_not_canonical")
+        if title:
+            to_set["title"] = title
+        else:
+            to_unset["title"] = ""
+    for field, value in dict(placement or {}).items():
+        if field not in BOARD_MOVE_PLACEMENT_FIELDS:
+            raise NoteTargetError(f"board_move_cannot_set_{field}")
+        if field == "mode" and not is_valid_board_mode(value):
+            raise NoteTargetError("board_move_invalid_mode")
+        to_set[field] = value
+    return {"$set": to_set, "$unset": to_unset}
+
+
 def mirrored_repo_names(db: Any) -> Optional[set]:
     """שמות הריפואים הממוררים, או ``None`` אם השאילתה נכשלה.
 

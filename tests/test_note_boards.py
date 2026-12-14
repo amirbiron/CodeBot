@@ -33,8 +33,18 @@ class _StubColl:
                 return doc
         return None
 
-    def find(self, query):
-        return [d for d in self.docs if all(d.get(k) == v for k, v in query.items())]
+    def find(self, query, projection=None):
+        """כמו ``Collection.find``: פילטר עם האופרטורים של ``_matching``, ו**היטלה** כארגומנט שני.
+
+        עד דצמבר 2026 הדמה קיבלה רק פילטר, בשוויון בלבד. ``move_notes_to_board`` (שהחזרת היתומים עוברת בו)
+        שולח היטלה ואופרטורים (``$exists``, ``$in``), כמו מונגו — ודמה צרה הייתה נופלת עליו ב-``TypeError``
+        או מחזירה את הלא נכון בשקט.
+        """
+        rows = self._matching(query)
+        if not projection:
+            return [dict(d) for d in rows]
+        keep = {k for k, v in projection.items() if v}
+        return [{k: v for k, v in d.items() if k in keep or (k == "_id" and projection.get("_id", 1))} for d in rows]
 
     def insert_one(self, doc):
         self.inserted.append(dict(doc))
@@ -53,6 +63,8 @@ class _StubColl:
         self.updates.append((query, update))
         for doc in self._matching(query):
             doc.update(update.get("$set", {}))
+            for field in update.get("$unset", {}):
+                doc.pop(field, None)
         return type("Res", (), {"modified_count": 1})()
 
     def _matching(self, query):
@@ -63,6 +75,8 @@ class _StubColl:
                 value = doc.get(key)
                 if isinstance(cond, dict):
                     if "$nin" in cond and value in cond["$nin"]:
+                        ok = False
+                    if "$in" in cond and (key not in doc or value not in cond["$in"]):
                         ok = False
                     if "$exists" in cond and (key in doc) != cond["$exists"]:
                         ok = False

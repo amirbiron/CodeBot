@@ -349,6 +349,22 @@
   const NEW_NOTE_W = 494, NEW_NOTE_H = 380;
   const NEW_NOTE_PHONE_W = 200, NEW_NOTE_PHONE_H = 160;
   const NEW_NOTE_PHONE_MAX_VW = 480;
+  /**
+   * **הגודל של פתק חדש, והמרחק שלו מהפינה של מה שרואים** — במסך הזה. מקום אחד לשני הקוראים: ➕ (``createNote``)
+   * וההעברה ללוח (``_boardMoveGeometry``), שבה הפתק נוחת בלוח היעד כמו פתק חדש (הכרעת המשתמש, דצמבר 2026). עד אז
+   * החישוב היה כתוב בתוך ``createNote`` בלבד, ועותק שני שלו בהעברה היה נסחף בשינוי הבא של הגודל (R6).
+   *
+   * בטלפון המרחק קטן יותר, כדי למנוע קפיצה עם הופעת המקלדת.
+   */
+  function newNoteGeometry(){
+    const isMobile = (typeof window !== 'undefined') && ((window.matchMedia && window.matchMedia(`(max-width: ${NEW_NOTE_PHONE_MAX_VW}px)`).matches) || (window.innerWidth <= NEW_NOTE_PHONE_MAX_VW));
+    return {
+      inset: isMobile ? 80 : 120,
+      size: isMobile
+        ? { width: NEW_NOTE_PHONE_W, height: NEW_NOTE_PHONE_H }
+        : { width: NEW_NOTE_W, height: NEW_NOTE_H },
+    };
+  }
   // המרווח בין הפתק לקצה אזור התצוגה. משותף לכל המסלולים שמודדים מול
   // אזור התצוגה, כדי ששינוי מדיניות שוליים לא ייפרד בין מצב למצב.
   const NOTE_EDGE_GAP = 12, NOTE_TOP_GAP = 60, NOTE_BOTTOM_GAP = 20;
@@ -445,7 +461,7 @@
    *
    * ``available`` (אופציונלי) מקבל את המנהל ואת הפתק ומחליט אם הפריט מוצג בכלל — לפי
    * המשטח ולפי הנתונים של הפתק עצמו. פריט בלי ``available`` מוצג תמיד. 🗃️ אינו מוצג בעמוד
-   * הארכיון: הפתק כבר שם, ואין לאן להעביר אותו. 📎 מוצג רק בפתק לוח.
+   * הארכיון: הפתק כבר שם, ואין לאן להעביר אותו. 📎 מוצג רק בפתק לוח, ו-📋 בפתק לוח ובפתק שבארכיון.
    *
    * ``checked`` (אופציונלי) הופך את הפריט למתג: ``role="menuitemcheckbox"`` עם
    * ``aria-checked`` לפי מה שהפונקציה מחזירה (WAI-ARIA, ‏``menuitemcheckbox``). השם הנגיש נשאר
@@ -484,6 +500,14 @@
       available: (mgr, el) => mgr._canPinToFilesPage(el),
       checked: (mgr, el) => mgr._isPinnedToFilesPage(el),
       run: (mgr, el) => mgr._toggleFilesPagePin(el),
+    }),
+    Object.freeze({
+      // **העברה ללוח אחר — ומהארכיון: החזרה ללוח** (דצמבר 2026). רק פתק לוח או פתק בארכיון (``_canMoveToBoard``),
+      // ולכן הפריט מוצג בלוח, בעמוד הארכיון ובפתק לוח שנפתח מעל עמוד הקבצים — ולא בפתק על קובץ או בריפו.
+      id: 'move-board', icon: '📋',
+      label: (mgr) => (mgr.archiveMode ? 'החזר ללוח' : 'העבר ללוח אחר'),
+      available: (mgr, el) => mgr._canMoveToBoard(el),
+      run: (mgr, el) => mgr._moveNoteToBoard(el),
     }),
     Object.freeze({
       id: 'archive', icon: '🗃️', label: 'העבר לארכיון',
@@ -599,6 +623,14 @@
    * מגיעים במקלדת: אין מלכודת מיקוד, ו-Tab יוצא מהחלון אל ⋮ של פתק אחר.
    */
   let cancelOpenArchiveDialog = null;
+  /**
+   * ביטול של חלון בחירת הלוח הפתוח (``_openBoardPickerDialog``), או ``null`` — מאותה סיבה בדיוק כמו
+   * ``cancelOpenArchiveDialog``: חלון חדש מבטל את הקודם דרך הפונקציה, כדי שההבטחה שלו תיפתר
+   * (``entry.movingBoard`` נכבה), הבקשה לרשימת הלוחות תבוטל, ומאזין המקשים שלו יוסר.
+   */
+  let cancelOpenBoardPicker = null;
+  /** רשימת הלוחות של המשתמש — ``webapp/note_boards_api.list_user_boards``. */
+  const BOARDS_LIST_URL = '/api/note-boards';
 
   /**
    * שם פתק בצורה הקנונית — מחרוזת, בלי רווחים בקצוות, ורווחים פנימיים מכווצים לאחד. אותה
@@ -1743,13 +1775,8 @@
       let payload;
       let resp;
       try {
-        const isMobile = (typeof window !== 'undefined') && ((window.matchMedia && window.matchMedia(`(max-width: ${NEW_NOTE_PHONE_MAX_VW}px)`).matches) || (window.innerWidth <= NEW_NOTE_PHONE_MAX_VW));
-        // המרחק מהפינה של מה שרואים. הנחתה קלה למובייל כדי למנוע קפיצה עם
-        // הופעת מקלדת.
-        const inset = isMobile ? 80 : 120;
-        const size = isMobile
-          ? { width: NEW_NOTE_PHONE_W, height: NEW_NOTE_PHONE_H }
-          : { width: NEW_NOTE_W, height: NEW_NOTE_H };
+        // הגודל, והמרחק מהפינה של מה שרואים — ``newNoteGeometry``, אותו מקור של ההעברה ללוח.
+        const { inset, size } = newNoteGeometry();
 
         payload = this._modeInField ? {
           content: '',
@@ -4221,6 +4248,251 @@
         title_required: 'בלי שם הפתק לא עובר לארכיון.',
       };
       this._notify(messages[answer.error] || 'ההעברה לארכיון נכשלה. נסו שוב.', 'error');
+    }
+
+    /**
+     * האם להציע את 📋 בפתק הזה — **פתק לוח, או פתק בעמוד הארכיון** (``move_note_to_board`` בשרת מקבל רק את
+     * שני אלה). ההכרעה לפי הנתונים של הפתק ולא לפי המשטח, כמו ב-📎: פתק לוח מוצג גם בלוח וגם מעל עמוד הקבצים.
+     */
+    _canMoveToBoard(el){
+      const entry = this._getEntry(el);
+      const data = entry && entry.data;
+      if (!data) return false;
+      if (this.archiveMode) return !!data.archived_at;
+      if (data.archived_at) return false;
+      return typeof data.board_id === 'string' && data.board_id !== '';
+    }
+
+    /**
+     * המיקום והגודל שהפתק מקבל בלוח היעד — **של פתק חדש** (הכרעת המשתמש), במסך הזה: ``newNoteGeometry``, אותו
+     * מקור של ➕. המיקום הוא מה ש-➕ נותן בלוח שנפתח מלמעלה, בלי גלילה: ``inset`` מהפינה של המשטח, כי אז הפינה
+     * הנראית היא פינת המשטח (``_newNotePosition``: ``_visibleTopLeft`` פחות ``_positionOrigin``). לוח היעד אינו על
+     * המסך, ולכן אין מה למדוד בו; בעמוד לוח המשטח הנוכחי הוא באותה תבנית ובאותו מסך, ולכן ההצמדה לרוחב
+     * (``_clampToSurface``) רצה מולו — כמו ב-➕, כדי שמה שנשמר הוא מה שיוצג. מעל עמוד הקבצים ובארכיון אין משטח
+     * לוח, והלוח מצמיד את הפתק ברינדור (``_applyPositionMode``).
+     */
+    _boardMoveGeometry(){
+      const { inset, size } = newNoteGeometry();
+      let position = { x: inset, y: inset };
+      if (this.boardId && !this.overlayMode) {
+        position = this._clampToSurface(null, inset, inset, { size, mode: 'surface' }, this._surfaceReach());
+      }
+      return { position, size };
+    }
+
+    /**
+     * 📋 — מעביר את הפתק ללוח אחר, או בארכיון: מחזיר אותו ללוח. הפריט בתפריט ⋮ קורא לכאן.
+     *
+     * אותה זרימה של 🗃️ (``_archiveNote``), כי גם כאן הפתק עוזב את המשטח: **``flush`` קודם**
+     * (``_settleBeforeLeaving``) — פתק עם החלטה פתוחה או עם שמירה שלא נקלטה אינו זז; אחר כך **הבחירה**
+     * (``_openBoardPickerDialog``); ואז **הבקשה** — והפתק יורד מהמשטח רק כשהשרת ענה ``ok``, ורק בלי עבודה שהשרת לא
+     * קיבל (``_leaveSurfaceAfterServer``). פתק לוח שנפתח מעל עמוד הקבצים נשאר שם: הוא עדיין נעוץ.
+     */
+    async _moveNoteToBoard(el){
+      const id = el && el.dataset ? el.dataset.noteId : '';
+      if (!id) return;
+      const entry = this._getEntry(el);
+      if (!entry || entry.movingBoard) return;   // לחיצה כפולה בזמן שהבקשה באוויר
+      entry.movingBoard = true;
+      try {
+        const action = this.archiveMode ? 'להחזיר אותו ללוח' : 'להעביר אותו ללוח אחר';
+        const why = await this._settleBeforeLeaving(el);
+        if (why !== 'ok') {
+          this._explainCannotLeave(why, action);
+          return;
+        }
+        const current = this.archiveMode ? '' : String((entry.data && entry.data.board_id) || '');
+        const board = await this._openBoardPickerDialog(el, current);
+        if (!board) return;
+        const { position, size } = this._boardMoveGeometry();
+        const answer = await this._noteActionRequest(`/api/sticky-notes/note/${encodeURIComponent(id)}/board`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ board_id: board.id, position, size })
+        });
+        await this._afterBoardMoveAnswer(el, answer, board);
+      } finally {
+        entry.movingBoard = false;
+      }
+    }
+
+    /**
+     * חלון בחירת הלוח — הלוחות של המשתמש, **בלי הלוח הנוכחי**, בסדר של עמוד הלוחות (השרת ממיין, ``list_boards``).
+     * מחזיר ``Promise`` של ``{id, name}`` שנבחר, או ``null`` כשבוטל.
+     *
+     * הרשימה נטענת כשהחלון נפתח, ולא נשמרת: לוח שנוצר או נמחק בלשונית אחרת מופיע (או יורד) כבר בפתיחה הבאה.
+     * הבקשה עוברת ב-``_apiFetch``, עם תקרת זמן, ונבטלת כשהחלון נסגר. **כשל אינו "אין לוחות"**: נכתב "לא הצלחתי
+     * לטעון את הלוחות", עם "נסו שוב". הכול בצמתים, בלי ``innerHTML``, כמו חלון השם של הארכיון; ``Escape`` נתפס
+     * בשלב הלכידה, והמיקוד חוזר ל-⋮ בביטול.
+     *
+     * **הרשימה מהשרת היא קלט חיצוני (U3):** לוח שאין לו ``id`` שהוא מחרוזת לא ריקה אינו מוצג, ושם שאינו מחרוזת
+     * מוצג ריק. מספר הפתקים מוצג רק כשהוא מספר שלם — השרת משמיט אותו כשהספירה נכשלה.
+     */
+    _openBoardPickerDialog(el, excludeBoardId){
+      if (cancelOpenBoardPicker) cancelOpenBoardPicker();
+      return new Promise((resolve) => {
+        const modal = createEl('div', 'sticky-board-picker-modal');
+        const backdrop = createEl('div', 'sticky-board-picker-backdrop');
+        const card = createEl('div', 'sticky-board-picker-card', {
+          role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'stickyBoardPickerTitle'
+        });
+        // **``div`` ולא כותרת** (``h3``): ``dark-mode.css`` צובע כל ``h1``–``h6`` בערכות הכהות, והכלל הזה גובר על הדיו
+        // שהכרטיס הקשיח מוריש — נמדד בכרומיום ב-``tests/test_note_board_move_browser.py``: 1.1:1 עד 1.4:1 ב-dark, ‏dim
+        // ו-nebula. חלון השם של הארכיון נמנע מזה באותה דרך (``label``). השם הנגיש של החלון — ``aria-labelledby``.
+        const title = createEl('div', 'sticky-board-picker-title', { id: 'stickyBoardPickerTitle' });
+        title.textContent = this.archiveMode ? 'לאיזה לוח להחזיר את הפתק?' : 'לאיזה לוח להעביר את הפתק?';
+        const body = createEl('div', 'sticky-board-picker-body', { 'aria-live': 'polite' });
+        const row = createEl('div', 'sticky-archive-actions');
+        const cancel = createEl('button', 'sticky-archive-cancel', { type: 'button' });
+        cancel.textContent = 'ביטול';
+        row.appendChild(cancel);
+        card.appendChild(title); card.appendChild(body); card.appendChild(row);
+        modal.appendChild(backdrop); modal.appendChild(card);
+
+        let done = false;
+        let request = null;
+        const finish = (value) => {
+          if (done) return;
+          done = true;
+          if (cancelOpenBoardPicker === cancelThis) cancelOpenBoardPicker = null;
+          if (request) request.abort();
+          document.removeEventListener('keydown', onKey, true);
+          modal.remove();
+          if (value === null) {
+            const back = el && el.querySelector ? el.querySelector('.sticky-note-more') : null;
+            if (back && back.isConnected) back.focus({ preventScroll: true });
+          }
+          resolve(value);
+        };
+        const cancelThis = () => finish(null);
+        const onKey = (ev) => {
+          if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); finish(null); }
+        };
+        // **שורת הסטטוס היא ``div`` ולא ``p``**, מאותה סיבה כמו הכותרת: ``dark-mode.css`` צובע כל ``p`` בערכות הכהות, והכלל
+        // גובר על הדיו שהמעטפת הקשיחה מורישה — "טוען" ו"לא הצלחתי לטעון" היו יוצאים בהירים על הכרטיס הבהיר.
+        const say = (text) => {
+          body.textContent = '';
+          const p = createEl('div', 'sticky-board-picker-status');
+          p.textContent = text;
+          body.appendChild(p);
+          return p;
+        };
+        const load = async () => {
+          say('טוען את הלוחות…');
+          request = this._apiFetch(BOARDS_LIST_URL, { method: 'GET' });
+          const res = await request.result;
+          request = null;
+          if (done) return;
+          const raw = res.ok && res.data && Array.isArray(res.data.boards) ? res.data.boards : null;
+          if (!raw) {
+            // דרך ``say`` ולא בנייה משלה — שורת הסטטוס נבנית במקום אחד, ולכן גם התג שלה נקבע במקום אחד
+            const p = say('');
+            const text = createEl('span');
+            text.textContent = 'לא הצלחתי לטעון את הלוחות.';
+            const retry = createEl('button', 'sticky-board-picker-retry', { type: 'button' });
+            retry.textContent = 'נסו שוב';
+            retry.addEventListener('click', () => { load(); });
+            p.appendChild(text);
+            p.appendChild(document.createTextNode(' '));
+            p.appendChild(retry);
+            retry.focus({ preventScroll: true });
+            return;
+          }
+          const boards = raw.filter((b) => b && typeof b === 'object' && typeof b.id === 'string' && b.id !== ''
+            && b.id !== excludeBoardId);
+          if (!boards.length) {
+            say('אין עוד לוח. אפשר ליצור לוח חדש בעמוד הלוחות.');
+            cancel.focus({ preventScroll: true });
+            return;
+          }
+          body.textContent = '';
+          const list = createEl('div', 'sticky-board-picker-list');
+          for (const b of boards) {
+            const name = typeof b.name === 'string' ? b.name : '';
+            const item = createEl('button', 'sticky-board-picker-item', { type: 'button' });
+            const label = createEl('span', 'sticky-board-picker-name', { dir: 'auto' });
+            label.textContent = name;
+            item.appendChild(label);
+            if (Number.isInteger(b.note_count) && b.note_count >= 0) {
+              const count = createEl('span', 'sticky-board-picker-count');
+              count.textContent = b.note_count === 1 ? 'פתק אחד' : `${b.note_count} פתקים`;
+              item.appendChild(count);
+            }
+            item.addEventListener('click', () => finish({ id: b.id, name }));
+            list.appendChild(item);
+          }
+          body.appendChild(list);
+          const first = list.querySelector('button');
+          if (first) first.focus({ preventScroll: true });
+        };
+        cancel.addEventListener('click', () => finish(null));
+        backdrop.addEventListener('click', () => finish(null));
+        document.addEventListener('keydown', onKey, true);
+        cancelOpenBoardPicker = cancelThis;
+        this._dialogHost().appendChild(modal);
+        load();
+      });
+    }
+
+    /**
+     * מה המשתמש רואה אחרי תשובת ההעברה ללוח — הצלחה, או הסיבה שלא.
+     *
+     * **בהצלחה:** התשובה היא מבט טרי על השרת (``_markServerObserved``). פתק שעדיין שייך למשטח — פתק לוח שנפתח מעל
+     * עמוד הקבצים ונשאר נעוץ — מקבל את הגרסה שבתשובה (``_applyFetchedNote``), ובפרט את השם, שאולי קיבל סיומת;
+     * כל פתק אחר יורד מהמשטח (``_leaveSurfaceAfterServer``). ההודעה נותנת קישור ללוח (``/note/<id>``, הקישור
+     * הקבוע של הפתק, שנפתח בלוח שבו הוא יושב), ואומרת מה השם החדש כשהקודם היה תפוס שם.
+     */
+    async _afterBoardMoveAnswer(el, answer, board){
+      const id = el && el.dataset ? String(el.dataset.noteId || '') : '';
+      const boardName = (answer.board && typeof answer.board.name === 'string') ? answer.board.name : board.name;
+      if (answer.ok) {
+        if (answer.already_on_board === true) {
+          // **העברה מקבילה הקדימה אותנו** (לשונית או מכשיר אחר), והפתק כבר בלוח שנבחר — כלומר המסך כבר אינו נכון:
+          // בלוח הפתק עדיין מוצג, ומעל עמוד הקבצים הוא זוכר את הלוח הקודם. מתיישרים לפי קריאה טרייה שלו, כמו בדגימה
+          // (``_applyFetchedNote``): הוא יורד רק על ראיה ממנו, ופתק בעבודה אינו יורד. ההודעה בכל מקרה — זה מה שקרה.
+          const res = await this._fetchServerNote(id);
+          if (!this._destroyed && this.notes.has(id)) this._applyFetchedNote(id, res);
+          this._notify(`הפתק כבר בלוח "${boardName}".`, 'info', { href: `/note/${encodeURIComponent(id)}`, label: 'ללוח' });
+          return;
+        }
+        this._markServerObserved(this._getEntry(el));
+        const link = { href: `/note/${encodeURIComponent(id)}`, label: 'ללוח' };
+        const done = this.archiveMode ? `הפתק הוחזר ללוח "${boardName}"` : `הפתק הועבר ללוח "${boardName}"`;
+        const note = (answer.note && typeof answer.note === 'object') ? answer.note : null;
+        if (note && this._noteBelongsHere(note)) {
+          // הפיוס מחיל גם את ``board_id`` (``_reconcileServerNote``), ולכן ה-📋 הבא מכיר את הלוח החדש.
+          this._applyFetchedNote(id, { ok: true, status: 200, note });
+        } else {
+          const why = await this._leaveSurfaceAfterServer(el);
+          if (why !== 'ok') {
+            this._explainLeftButKept(why, done);
+            return;
+          }
+        }
+        const renamed = answer.title_changed === true && note && typeof note.title === 'string' && note.title;
+        this._notify(
+          renamed ? `${done}. השם שלו שם הוא "${note.title}", כי השם הקודם כבר היה תפוס בלוח.` : `${done}.`,
+          'success', link
+        );
+        return;
+      }
+      if (answer.status === 404 && answer.error === 'note_not_found') {
+        // הפתק כבר אינו קיים (נמחק ממכשיר אחר) — המסך מתיישר עם המציאות, כמו במחיקה.
+        this._noteLeftSurface(el);
+        this._notify('הפתק כבר לא קיים.', 'info');
+        return;
+      }
+      const messages = {
+        board_not_found: `הלוח "${boardName}" כבר לא קיים. פתחו את החלון שוב ובחרו לוח אחר.`,
+        board_full: `בלוח "${boardName}" כבר יש ${Number(answer.max) || ''} פתקים, וזה המקסימום ללוח.`,
+        note_quota_exceeded: `יש לך כבר ${Number(answer.max) || ''} פתקים, וזה המקסימום. מחקו פתק או העבירו אחד לארכיון, ונסו שוב.`,
+        note_quota_unknown: 'לא הצלחתי לבדוק אם יש מקום בלוח. נסו שוב.',
+        note_archived: 'הפתק הועבר לארכיון בינתיים, ולכן לא הועבר ללוח.',
+        note_moved_elsewhere: 'הפתק הועבר בינתיים למקום אחר, ולכן לא הועבר.',
+        title_unavailable: `לא נמצא לפתק שם פנוי בלוח "${boardName}".`,
+        not_a_board_note: 'אפשר להעביר ללוח רק פתק לוח או פתק מהארכיון.',
+        network: 'לא הצלחתי להעביר את הפתק. בדקו את החיבור ונסו שוב.',
+      };
+      this._notify(messages[answer.error] || 'ההעברה ללוח נכשלה. נסו שוב.', 'error');
     }
 
     /**
@@ -8563,6 +8835,11 @@
         // ההמתנה, הייתה נחשבת: למשל מורידה פתק שהתשובה הזו מראה שהוא שייך (``_applyFetchedNote``). הפיוס שממתין
         // רץ אחר כך עם אותו מספר, ואינו נזרק בגללו (``'stale'`` רק על מספר ישן מהרשום).
         if (hasSeq) entry.readSeq = seq;
+        // **הלוח של הפתק — שדה מקום ולא עריכה, ולכן מוחל תמיד**, כמו הצבע, ורק אחרי בדיקת הסדר שמעל: תשובה ישנה אינה
+        // מחזירה לוח קודם. מכאן שגם דגימה, וגם התשובה של 📋 (``_afterBoardMoveAnswer``), מעדכנות אותו בפתק שנשאר במסך —
+        // פתק לוח מעל עמוד הקבצים שהועבר ממקום אחר. בלי זה הרשומה זכרה את הלוח הקודם, ו-📋 הבא השמיט את הלוח הלא נכון.
+        // ``board_id`` בתשובה הוא מחרוזת תמיד (``_as_note_response``; ריקה לפתק שאינו פתק לוח); ערך אחר הוא קלט פגום (U3).
+        if (entry.data && typeof server.board_id === 'string') entry.data.board_id = server.board_id;
         // לחיצה באמצע — התצוגה שתחת האצבע היא זו שההיסט של הלחיצה מחושב מולה.
         if (this._deferWhilePressed(entry, server, source, seq)) return 'deferred';
         // טיוטה מהאחסון מחכה בפתק להחלטה — התיבה מציגה את מה שהשרת מחזיק, והטיוטה נבדקת מולו מחדש. הפיוס שמתחת, שמשווה
