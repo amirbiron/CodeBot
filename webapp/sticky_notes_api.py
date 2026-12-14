@@ -1673,26 +1673,41 @@ def _reminder_notes(db: Any, user_id: int, note_ids: List[str]) -> Dict[str, Dic
     שהוא ``ObjectId`` תקין מחופש בשתי הצורות, כמו קודם — ``ObjectId`` ומחרוזת — כי פתקים ישנים נשמרו עם ``_id``
     מחרוזת. ואם שתיהן קיימות, ``ObjectId`` גובר, כמו בסדר הישן (קודם ``ObjectId``, ורק בלעדיו המחרוזת).
 
+    **המפתח של התשובה הוא המזהה כמו שהתזכורת נושאת אותו, ולא ``str`` של ה-``_id`` שנמצא.** ``ObjectId`` מקבל
+    hex באותיות גדולות, ו-``str`` שלו תמיד בקטנות; ועד נובמבר 2026 ``set_note_reminder`` שמר את המזהה כמו שהלקוח
+    שלח אותו (``reminder_scope`` ב-``note_reminder_store``), כך שתזכורות ישנות יכולות לשאת ``507F1F77...``. השאילתה
+    מוצאת את הפתק, ומפה לפי ``str(_id)`` לא הייתה מוצאת אותו בחזרה — והשורה יצאה בלי שם ובלי צבע.
+
     כשל של המסד עולה הלאה, ולא נבלע ל"פתק בלי שם": הרשימה עונה 500, כמו על כשל בשאילתת התזכורות עצמה
     (ראו ב-``reminders_list``), והחלון אומר שלא הצליח לבדוק — ולא מציג שורות שאיבדו את השם שלהן בשקט.
     """
     ids = [i for i in dict.fromkeys(note_ids) if i]
     if not ids:
         return {}
-    candidates: List[Any] = []
+    as_object_id: Dict[str, Any] = {}
     for note_id in ids:
         try:
-            candidates.append(ObjectId(note_id))
+            as_object_id[note_id] = ObjectId(note_id)
         except InvalidId:
-            # לא ``ObjectId`` — הפתק נשמר עם ``_id`` מחרוזת, והמחרוזת שמתחת מספיקה.
+            # לא ``ObjectId`` — הפתק נשמר עם ``_id`` מחרוזת, והמחרוזת עצמה מספיקה.
             pass
-        candidates.append(note_id)
-    found: Dict[str, Dict[str, Any]] = {}
+    candidates: List[Any] = [*as_object_id.values(), *ids]
+    # שתי מפות, ולא אחת לפי ``str(_id)``: ``ObjectId`` ומחרוזת עם אותן ספרות הם שני מסמכים שונים. "לא מחרוזת" ולא
+    # ``isinstance(..., ObjectId)``: בסביבת stub ``ObjectId`` הוא פונקציה (ראו בייבוא).
+    by_object_id: Dict[str, Dict[str, Any]] = {}
+    by_string_id: Dict[str, Dict[str, Any]] = {}
     for doc in db.sticky_notes.find({'_id': {'$in': candidates}, 'user_id': user_id}, _REMINDER_NOTE_FIELDS):
-        key = str(doc.get('_id'))
-        # "לא מחרוזת" ולא ``isinstance(..., ObjectId)``: בסביבת stub ``ObjectId`` הוא פונקציה (ראו בייבוא).
-        if key not in found or not isinstance(doc.get('_id'), str):
-            found[key] = doc
+        doc_id = doc.get('_id')
+        (by_string_id if isinstance(doc_id, str) else by_object_id)[str(doc_id)] = doc
+    found: Dict[str, Dict[str, Any]] = {}
+    for note_id in ids:
+        # ``ObjectId`` קודם, ורק בלעדיו המחרוזת — הסדר של ה-``find_one`` הכפול שהיה כאן עד דצמבר 2026.
+        oid = as_object_id.get(note_id)
+        doc = by_object_id.get(str(oid)) if oid is not None else None
+        if doc is None:
+            doc = by_string_id.get(note_id)
+        if doc is not None:
+            found[note_id] = doc
     return found
 
 

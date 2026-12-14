@@ -1317,6 +1317,30 @@ class TestNoteRemindersAPI(unittest.TestCase):
         self.assertIsNotNone(finds[0])
         self.assertNotIn('threads', finds[0])
 
+    def test_a_legacy_upper_case_note_id_still_finds_its_note(self):
+        """תזכורת ישנה נושאת את המזהה כמו שהלקוח שלח אותו — עד נובמבר 2026 ``set_note_reminder`` לא נרמל אותו
+        (``reminder_scope``), ולכן הוא יכול להיות hex באותיות גדולות. ``ObjectId`` מקבל אותו, ו-``str`` שלו בקטנות:
+        השורה חייבת למצוא את הפתק לפי המזהה שהיא נושאת, ולא לפי ``str(_id)`` — אחרת היא יוצאת בלי שם ובלי צבע.
+        ומזהה ששתי הצורות שלו קיימות — ``ObjectId`` ומחרוזת עם אותן ספרות — מקבל את ``ObjectId``, כמו בסדר הישן."""
+        from bson import ObjectId
+        from sticky_notes_target import NOTE_COLORS
+
+        self._login()
+        oid = ObjectId('64b7f1d2e3a4b5c6d7e8f901')
+        self.db.sticky_notes._docs.append({'_id': oid, 'user_id': self.user_id, 'title': 'פתק ישן',
+                                           'color': 'pink_light'})
+        self.db.sticky_notes._docs.append({'_id': '64b7f1d2e3a4b5c6d7e8f901', 'user_id': self.user_id,
+                                           'title': 'מחרוזת עם אותן ספרות'})
+        self._seed_due_for('r1', '64B7F1D2E3A4B5C6D7E8F901', minutes_ago=2)
+        self._seed_due_for('r2', '64b7f1d2e3a4b5c6d7e8f901', minutes_ago=1)
+        r = self.client.get('/api/sticky-notes/reminders/list')
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        rows = [(i['note_id'], i['preview'], i['color']) for i in r.get_json()['items']]
+        self.assertEqual(rows, [
+            ('64B7F1D2E3A4B5C6D7E8F901', 'פתק ישן', NOTE_COLORS['pink_light']['hex']),
+            ('64b7f1d2e3a4b5c6d7e8f901', 'פתק ישן', NOTE_COLORS['pink_light']['hex']),
+        ])
+
     def test_a_failed_note_lookup_answers_500_not_rows_without_names(self):
         """כשל מסד בשליפת הפתקים אינו "פתק בלי שם": הרשימה עונה 500, כמו על כשל בשאילתת התזכורות, והחלונית
         אומרת שלא הצליחה לבדוק. עד דצמבר 2026 כל ``find_one`` נעטף ב-``except Exception`` שהחזיר ``None``, והשורה
