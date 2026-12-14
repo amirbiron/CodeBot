@@ -38,6 +38,7 @@ from note_boards import (
     board_order,
     ensure_default_board,
     list_boards,
+    move_notes_to_board,
     normalize_board_name,
     reattach_orphan_notes,
 )
@@ -325,12 +326,12 @@ def delete_board(board_id: str):
             return jsonify({'ok': False, 'error': 'notes_count_failed'}), 500
 
         if moved_expected:
-            # בלי ``updated_at``: מעבר ללוח ברירת המחדל אינו עריכה של הפתק
-            # (``sticky_notes_target.NOTE_EDIT_FIELDS``), ולכן הפתקים לא קופצים לראש "פתקים אחרונים".
-            db.sticky_notes.update_many(
-                src_query,
-                {'$set': {'board_id': str(default_id)}},
-            )
+            # **דרך ``note_boards.move_notes_to_board``**, הפונקציה של כל העברה ללוח: פתק ששמו כבר תפוס
+            # בלוח ברירת המחדל מקבל סיומת "(2)" במקום לעצור את המחיקה. עד דצמבר 2026 היה כאן
+            # ``update_many`` בלי בדיקת שם, האינדקס הייחודי דחה אותו, והמחיקה נכשלה ב-500 — בלי שום
+            # דרך למחוק את הלוח (נמדד מול מונגו 8.0.4). בלי ``updated_at``: מעבר ללוח ברירת המחדל אינו
+            # עריכה של הפתק (``sticky_notes_target.NOTE_EDIT_FIELDS``). והמיקום והגודל לא משתנים.
+            move_notes_to_board(db, user_id, {'board_id': src}, str(default_id))
             try:
                 remaining = int(db.sticky_notes.count_documents(src_query))
             except Exception:

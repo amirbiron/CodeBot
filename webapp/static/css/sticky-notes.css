@@ -558,18 +558,21 @@
 /* **חלון השם שלפני ההעברה לארכיון חולק את המעטפת** — אותו משטח קשיח, אותו רקע ואותה
    דיו. הבוררים מקובצים ולא משוכפלים: שני עותקים של אותו כרטיס היו נסחפים בשינוי הבא. */
 .sticky-color-modal,
-.sticky-archive-modal{
+.sticky-archive-modal,
+.sticky-board-picker-modal{
   position: fixed; inset: 0; z-index: 99999;
   display: flex; align-items: center; justify-content: center;
 }
 .sticky-color-backdrop,
-.sticky-archive-backdrop{
+.sticky-archive-backdrop,
+.sticky-board-picker-backdrop{
   position: absolute; inset: 0;
   background: rgba(0,0,0,.5);
   backdrop-filter: blur(2px);
 }
 .sticky-color-card,
-.sticky-archive-card{
+.sticky-archive-card,
+.sticky-board-picker-card{
   position: relative;
   background: #f4f5f7;
   color: #2b3f6a;
@@ -626,6 +629,66 @@
 .sticky-archive-cancel:focus-visible{
   outline: 2px solid #1d4ed8;
   outline-offset: 2px;
+}
+
+/* ===== חלון בחירת הלוח — העברה ללוח אחר, והחזרה מהארכיון =====
+ *
+ * אותה מעטפת קשיחה של חלון השם (הבוררים מקובצים למעלה), ואותן שתי שורות של אותה דיו: ``#2b3f6a`` על
+ * ``#ffffff`` בשורת לוח, וגבול באותה דיו ב-``.7`` — הערכים שכבר נמדדו לשדה השם על אותו רקע. כפתור "ביטול"
+ * הוא ``.sticky-archive-cancel`` עצמו, ולא עותק שלו. כל המידות לוגיות (``inline``/``block``), כדי שהחלון
+ * יעמוד גם בכיוון מימין לשמאל וגם בשם לוח באנגלית (``dir="auto"`` על השם). הרשימה נגללת בתוך הכרטיס
+ * כשיש הרבה לוחות, כך שכפתור "ביטול" נשאר תמיד בתוך המסך. */
+.sticky-board-picker-title{
+  margin-block-end: 10px;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.sticky-board-picker-list{
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-block-size: min(50vh, 360px);
+  overflow-y: auto;
+}
+.sticky-board-picker-item{
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  inline-size: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid rgba(43, 63, 106, .7);
+  border-radius: 8px;
+  background: #ffffff;
+  color: #2b3f6a;
+  font: inherit;
+  font-size: 1rem;
+  text-align: start;
+  cursor: pointer;
+}
+.sticky-board-picker-item:focus-visible,
+.sticky-board-picker-retry:focus-visible{
+  outline: 2px solid #1d4ed8;
+  outline-offset: 1px;
+}
+.sticky-board-picker-name{
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.sticky-board-picker-count{
+  flex: none;
+  font-size: .85rem;
+}
+.sticky-board-picker-status{ margin: 0; }
+.sticky-board-picker-retry{
+  border: 1px solid #2b3f6a;
+  border-radius: 8px;
+  padding: 2px 10px;
+  background: transparent;
+  color: #2b3f6a;
+  font: inherit;
+  cursor: pointer;
 }
 .sticky-color-header{
   display: flex; align-items: center; justify-content: space-between;

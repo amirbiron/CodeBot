@@ -25,7 +25,7 @@ from __future__ import annotations
 import logging
 import unicodedata
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 from webapp.file_name_display import has_hebrew
 
@@ -245,26 +245,240 @@ def reattach_orphan_notes(db: Any, user_id: int, known_board_ids: List[str], def
     valid = [str(b) for b in (known_board_ids or []) if str(b)]
     if str(default_board_id) not in valid:
         valid.append(str(default_board_id))
-    orphan_query = {
-        "user_id": uid,
-        "board_id": {"$nin": valid, "$exists": True, "$ne": None},
-    }
+    orphan_source = {"board_id": {"$nin": valid, "$exists": True, "$ne": None}}
+    orphan_query = {"user_id": uid, **orphan_source}
     try:
         before = coll.count_documents(orphan_query)
     except Exception:
         return 0
     if not before:
         return 0
+    # **דרך :func:`move_notes_to_board`, ולא ``update_many`` משלה** (דצמבר 2026): פתק יתום ששמו כבר תפוס
+    # בלוח ברירת המחדל נדחה עד אז באינדקס הייחודי של השם, ה-``update_many`` נעצר עליו, והפתק — ולעיתים
+    # גם הפתקים שאחריו — נשארו יתומים, וניסו שוב בכל טעינה של רשימת הלוחות. נמדד מול מונגו 8.0.4.
+    # **רק כשל של המסד נבלע כאן:** זה ריפוי שרץ בתוך טעינת רשימת הלוחות, והרשימה עדיין נכונה בלעדיו;
+    # ההפרש בספירה שמתחת אומר כמה באמת עברו. כל חריגה אחרת היא באג, ועולה (R10).
+    from pymongo.errors import PyMongoError
+
     try:
-        # בלי ``updated_at``: מעבר בין לוחות אינו עריכה של הפתק (``sticky_notes_target.NOTE_EDIT_FIELDS``).
-        coll.update_many(
-            orphan_query,
-            {"$set": {"board_id": str(default_board_id)}},
-        )
-    except Exception as exc:
-        logger.warning("orphan notes reattach failed: %s", exc)
+        move_notes_to_board(db, uid, orphan_source, str(default_board_id))
+    except PyMongoError:
+        logger.warning("orphan notes reattach failed", exc_info=True)
     try:
         after = coll.count_documents(orphan_query)
     except Exception:
         return 0
     return max(0, before - after)
+
+
+# ---------------------------------------------------------------------------
+# העברת פתקים ללוח — המקום היחיד שכותב ``board_id`` של פתק קיים
+# ---------------------------------------------------------------------------
+
+#: כמה פעמים העברה של פתק אחד בוחרת שם מחדש, אחרי שהאינדקס הייחודי דחה את השם שנבחר — כלומר פתק
+#: אחר תפס אותו בלוח היעד בין הקריאה לכתיבה. מרוץ כזה דורש כתיבה מקבילה לאותו לוח עם אותו שם,
+#: ולכן ניסיון שני כמעט תמיד מספיק; התקרה רק מבטיחה שהלולאה נגמרת.
+MOVE_TITLE_ATTEMPTS = 5
+
+#: תקרת הסיומת (" (n)") שנבדקת לפני שמוותרים — לוח עם עשרת אלפים פתקים באותו שם אינו מצב שקורה,
+#: אבל לולאה בלי גבול על נתון שאינו בשליטתנו היא לולאה בלי גבול.
+MAX_TITLE_SUFFIX = 10_000
+
+
+class BoardMoveTitleUnavailable(RuntimeError):
+    """לא נמצא שם פנוי בלוח היעד — אחרי :data:`MOVE_TITLE_ATTEMPTS` ניסיונות, או מעבר ל-:data:`MAX_TITLE_SUFFIX`."""
+
+
+class MovedNote(NamedTuple):
+    """התוצאה של :func:`move_note_to_board`.
+
+    ``doc`` — הפתק כמו שהכתיבה השאירה אותו (``ReturnDocument.AFTER``), או ``None`` כשהכתיבה המותנית
+    לא תפסה כלום: הפתק כבר אינו במקור (נמחק, הועבר ממקום אחר, או אינו של המשתמש). ``None`` אינו
+    הצלחה, והקורא מסווג אותו בקריאה חוזרת (K11). ``title`` — השם שנכתב: ``None`` כשהשם לא נכתב
+    (פתק בלי שם), ``""`` כששם ריק נמחק, ואחרת השם — עם סיומת כשהשם המקורי היה תפוס בלוח היעד.
+    """
+
+    doc: Optional[Dict[str, Any]]
+    title: Optional[str]
+
+
+def _first_free_title(coll: Any, user_id: int, board_id: str, base: str) -> str:
+    """השם הראשון מ-:func:`sticky_notes_target.title_candidates` שאינו תפוס בלוח ``board_id``.
+
+    שאילתת ``$in`` אחת לכל :data:`sticky_notes_target.TITLE_SUFFIX_BATCH` מועמדים, על המפתחות של
+    האינדקס הייחודי ``(user_id, board_id, title)`` ובהיטלה של השם בלבד — כך שבמצב הרגיל (השם פנוי, או
+    תפוס פעם אחת) זו שאילתה אחת, ושום גוף של פתק אינו נקרא. **זו גם האכיפה כשהאינדקס לא אומת**
+    (``_TITLE_INDEX_OK`` כבוי בוובאפ): השם שנבחר פנוי לפי המסד ברגע הקריאה. את המרוץ שאחרי הקריאה
+    סוגר האינדקס, כשהוא קיים — :func:`move_note_to_board` מנסה שוב על ``DuplicateKeyError``.
+    """
+    from sticky_notes_target import TITLE_SUFFIX_BATCH, title_candidates
+
+    first = 1
+    while first <= MAX_TITLE_SUFFIX:
+        candidates = title_candidates(base, first, TITLE_SUFFIX_BATCH)
+        taken = {
+            row.get("title")
+            for row in coll.find(
+                {"user_id": int(user_id), "board_id": str(board_id), "title": {"$in": candidates}},
+                {"title": 1, "_id": 0},
+            )
+        }
+        for candidate in candidates:
+            if candidate not in taken:
+                return candidate
+        first += TITLE_SUFFIX_BATCH
+    raise BoardMoveTitleUnavailable("no free title suffix")
+
+
+def move_note_to_board(
+    coll: Any,
+    *,
+    user_id: int,
+    note_id: Any,
+    source_filter: Dict[str, Any],
+    target_board_id: str,
+    stored_title: Any,
+    placement: Optional[Dict[str, Any]] = None,
+) -> MovedNote:
+    """מעביר פתק אחד ללוח ``target_board_id`` — בכתיבה מותנית אחת, ועם שם פנוי בלוח היעד.
+
+    **הפונקציה היחידה שמעבירה פתק קיים ללוח**, ושלושת המסלולים עוברים בה: ההעברה מהממשק (מלוח או
+    מהארכיון, ``webapp/sticky_notes_api.move_note_to_board``), ובפתקים ששמם תפוס — גם מחיקת לוח
+    והחזרת יתומים (:func:`move_notes_to_board`). עד דצמבר 2026 השניים האחרונים כתבו ``update_many``
+    משלהם, בלי בדיקת שם, ונעצרו באינדקס הייחודי (נמדד מול מונגו 8.0.4).
+
+    * ``coll`` — אוסף ``sticky_notes``. ``target_board_id`` — המזהה כמו שהוא נשמר בפתק, כלומר
+      ``str`` של ה-``_id`` של לוח שהקורא כבר בדק שקיים ושייך למשתמש.
+    * ``source_filter`` — **התנאי של הכתיבה**: איפה הפתק היה כשנקרא (``{"board_id": "<מקור>"}``,
+      ``archived_notes_filter`` בלי ``user_id``, או התנאי של היתומים). הכתיבה תופסת רק פתק שעדיין שם,
+      ולכן שתי העברות מקבילות של אותו פתק — רק אחת כותבת (U1). ``user_id`` מתווסף כאן תמיד.
+    * ``stored_title`` — השם של הפתק כמו שנקרא. **שם תפוס בלוח היעד מקבל סיומת** "(2)", "(3)"...
+      (:func:`sticky_notes_target.title_with_suffix`, הכרעת המשתמש), שנבחרת לפי מה שבלוח
+      (:func:`_first_free_title`). כשהאינדקס בכל זאת דוחה — השם נתפס בין הקריאה לכתיבה — בוחרים שוב,
+      עד :data:`MOVE_TITLE_ATTEMPTS` פעמים, ואז :class:`BoardMoveTitleUnavailable`. פתק בלי שם אינו
+      יכול להתנגש, ולכן ``DuplicateKeyError`` שלו הוא באג ועולה כמו שהוא.
+    * ``placement`` — שדות מ-:data:`sticky_notes_target.BOARD_MOVE_PLACEMENT_FIELDS`, למיקום ולגודל
+      של פתק חדש בלוח היעד. ``None`` — הפתק נשאר במקום ובגודל שלו.
+    * **בלי** ``updated_at`` — :func:`sticky_notes_target.board_move_update`.
+
+    כשל של המסד (``PyMongoError``) עולה לקורא: הפונקציה אינה מחליטה בשבילו אם הוא "אין".
+    """
+    from pymongo import ReturnDocument
+    from pymongo.errors import DuplicateKeyError
+
+    from sticky_notes_target import board_move_update, normalize_note_title
+
+    uid = int(user_id)
+    if stored_title is None:
+        base, title_arg = "", None
+    else:
+        base = normalize_note_title(stored_title)
+        # שם שהקנוניזציה מרוקנת (רווחים בלבד, טיפוס שאינו מחרוזת) נמחק — שם ריק אינו נשמר כ-``""``.
+        title_arg = None if base else ""
+    write_filter = {**source_filter, "_id": note_id, "user_id": uid}
+    for _attempt in range(MOVE_TITLE_ATTEMPTS):
+        if base:
+            title_arg = _first_free_title(coll, uid, target_board_id, base)
+        update = board_move_update(board_id=target_board_id, title=title_arg, placement=placement)
+        try:
+            doc = coll.find_one_and_update(write_filter, update, return_document=ReturnDocument.AFTER)
+        except DuplicateKeyError:
+            if not base:
+                raise
+            # השם נתפס בלוח היעד בין הבחירה לכתיבה — בוחרים שוב, מול מה שבלוח עכשיו.
+            continue
+        return MovedNote(doc=doc if isinstance(doc, dict) else None, title=title_arg)
+    raise BoardMoveTitleUnavailable("title kept colliding")
+
+
+def move_notes_to_board(db: Any, user_id: int, source_filter: Dict[str, Any], target_board_id: str) -> int:
+    """מעביר ללוח ``target_board_id`` את כל הפתקים של המשתמש שעונים על ``source_filter`` — ושומר על שם
+    אחד לכל לוח, באותו כלל של :func:`move_note_to_board`.
+
+    שני קוראים: מחיקת לוח (``webapp/note_boards_api.delete_board`` — הפתקים עוברים ללוח ברירת המחדל)
+    והחזרת יתומים (:func:`reattach_orphan_notes`). **בשניהם המיקום והגודל לא משתנים**, כמו עד היום:
+    ההכרעה על מיקום של פתק חדש היא של ההעברה מהממשק.
+
+    **העבודה פרופורציונלית להתנגשויות, ולא למספר הפתקים** (R8):
+
+    1. פתקים בלי שם — ``update_many`` אחד. הם אינם יכולים להתנגש: האינדקס הייחודי מכיל רק פתקים
+       שיש להם שם (:data:`sticky_notes_target.ONE_TITLE_PER_BOARD_INDEX`).
+    2. פתקים עם שם — שאילתה אחת למזהים ולשמות (בלי גוף), ושאילתה אחת לשמות האלה בלוח היעד. כל שם
+       פנוי — ופעם אחת בלבד, כי שני פתקים עם אותו שם יכולים להגיע משני לוחות יתומים — עובר
+       ב-``update_many`` אחד.
+    3. השאר — ושם שנתפס בין הקריאה לכתיבה, שעליו ``update_many`` נעצר — עוברים אחד-אחד ב-
+       :func:`move_note_to_board`, עם סיומת.
+
+    מחזירה כמה פתקים לא עברו כי לא נמצא להם שם (:class:`BoardMoveTitleUnavailable`) — מצב שאין לו
+    מסלול אמיתי. **הקורא מאמת בספירה חוזרת** של המקור, ולא סומך על ערך ההחזרה או על
+    ``modified_count``: פתק שעבר בינתיים ממקום אחר אינו נספר כאן, וזה נכון.
+
+    כשל של המסד (``PyMongoError``) עולה לקורא.
+    """
+    from pymongo.errors import DuplicateKeyError
+
+    from sticky_notes_target import board_move_update, normalize_note_title
+
+    coll = _notes_coll(db)
+    if coll is None:
+        raise RuntimeError("sticky_notes collection is unavailable")
+    uid = int(user_id)
+    target = str(target_board_id)
+    scope = {**source_filter, "user_id": uid}
+
+    coll.update_many({**scope, "title": {"$exists": False}}, board_move_update(board_id=target))
+
+    titled = [
+        row for row in coll.find({**scope, "title": {"$exists": True}}, {"_id": 1, "title": 1})
+        if isinstance(row, dict)
+    ]
+    if not titled:
+        return 0
+    names = sorted({normalize_note_title(row.get("title")) for row in titled} - {""})
+    taken = set()
+    if names:
+        taken = {
+            row.get("title")
+            for row in coll.find(
+                {"user_id": uid, "board_id": target, "title": {"$in": names}}, {"title": 1, "_id": 0}
+            )
+        }
+    free_ids: List[Any] = []
+    rest: List[Dict[str, Any]] = []
+    claimed = set()
+    for row in titled:
+        stored = row.get("title")
+        name = normalize_note_title(stored)
+        # רק שם שכבר נשמר בצורה הקנונית עובר בקבוצה: שם אחר נכתב מחדש, וזה תפקיד של המסלול האחד-אחד.
+        if name and stored == name and name not in taken and name not in claimed:
+            free_ids.append(row["_id"])
+            claimed.add(name)
+        else:
+            rest.append(row)
+    if free_ids:
+        try:
+            coll.update_many({**scope, "_id": {"$in": free_ids}}, board_move_update(board_id=target))
+        except DuplicateKeyError:
+            # שם נתפס בלוח היעד בין הקריאה לכתיבה. ``update_many`` נעצר על הפתק הזה, ומה שלא עבר —
+            # נקרא שוב כאן, לפי המקור — עובר במסלול האחד-אחד, עם סיומת. זה מסלול צפוי, לא כשל.
+            logger.info("board move: a title was taken during the bulk move; moving the rest one by one")
+            rest.extend(
+                row for row in coll.find({**scope, "_id": {"$in": free_ids}}, {"_id": 1, "title": 1})
+                if isinstance(row, dict)
+            )
+    unmoved = 0
+    for row in rest:
+        try:
+            move_note_to_board(
+                coll,
+                user_id=uid,
+                note_id=row["_id"],
+                source_filter=source_filter,
+                target_board_id=target,
+                stored_title=row.get("title"),
+            )
+        except BoardMoveTitleUnavailable:
+            # הפתק נשאר במקור, והספירה החוזרת של הקורא רואה אותו. בלי השם בלוג — הוא תוכן של המשתמש.
+            logger.warning("board move: no free title for note %s", row.get("_id"))
+            unmoved += 1
+    return unmoved

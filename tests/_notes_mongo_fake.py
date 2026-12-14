@@ -104,6 +104,13 @@ class _Coll:
         self.find_fails = False
         self.update_many_fails = False
         self.calls = []
+        #: **אכיפה של "שם אחד לכל לוח"** (``sticky_notes_target.ONE_TITLE_PER_BOARD_INDEX``) — כבויה כברירת מחדל,
+        #: כמו שהייתה עד דצמבר 2026, ונדלקת בבדיקה שצריכה אותה (``tests/test_note_board_move.py``). המפתח והפילטר
+        #: החלקי של האינדקס: ``(user_id, board_id, title)``, רק במסמך שיש בו גם ``title`` וגם ``board_id``. הכתיבה
+        #: נבדקת **לפני** שהיא חלה, ודחייה היא ``DuplicateKeyError`` — כמו במונגו, ``update_many`` נעצר על המסמך
+        #: הראשון שנדחה, ומה שעודכן לפניו נשאר מעודכן. מה שהדמה אינה מוכיחה — שהאינדקס עצמו נבנה כך — נבדק מול
+        #: מונגו אמיתי (``tests/test_note_board_move_mongo.py``).
+        self.unique_board_titles = False
 
     def find_one(self, query, projection=None):
         self.calls.append(("find_one", query))
@@ -124,11 +131,26 @@ class _Coll:
             raise RuntimeError("count failed")
         return sum(1 for d in self.docs if _matches(d, query))
 
+    def _check_unique(self, candidate, current=None):
+        if not self.unique_board_titles or "title" not in candidate or "board_id" not in candidate:
+            return
+        key = (candidate.get("user_id"), candidate["board_id"], candidate["title"])
+        for other in self.docs:
+            if other is current or "title" not in other or "board_id" not in other:
+                continue
+            if (other.get("user_id"), other["board_id"], other["title"]) == key:
+                from pymongo.errors import DuplicateKeyError
+                raise DuplicateKeyError("E11000 duplicate key error (one_title_per_board_v2)", 11000)
+
     def _apply(self, doc, update):
+        after = dict(doc)
         for field, value in (update.get("$set") or {}).items():
-            doc[field] = value
+            after[field] = value
         for field in (update.get("$unset") or {}):
-            doc.pop(field, None)
+            after.pop(field, None)
+        self._check_unique(after, doc)
+        doc.clear()
+        doc.update(after)
 
     def find_one_and_update(self, query, update, projection=None, return_document=None):
         self.calls.append(("find_one_and_update", query, update))
@@ -152,6 +174,7 @@ class _Coll:
 
     def insert_one(self, doc):
         doc = dict(doc)
+        self._check_unique(doc)
         doc.setdefault("_id", f"{len(self.docs) + 1:024x}")
         self.docs.append(doc)
         return _Res(inserted_id=doc["_id"])

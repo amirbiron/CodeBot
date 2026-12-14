@@ -141,6 +141,12 @@ Endpoints
      - ✅
      - ``{"title": "..."}`` — אופציונלי; גוף שאינו אובייקט ← ``400 invalid_payload``
      - ``{"ok": true, "already_archived": false, "note": {...}, "threads_resolved": 1}``
+   * - ``/api/sticky-notes/note/<note_id>/board``
+     - POST
+     - העברת פתק ללוח אחר של המשתמש — פתק לוח, או פתק מהארכיון (:ref:`sticky-notes-move-board`). שם שתפוס בלוח היעד מקבל סיומת "(2)", "(3)"..., והתשובה מחזירה את השם הסופי ו-``title_changed``. המיקום, הגודל ו-``mode`` של פתק חדש; ``updated_at`` לא זז. ``board_id`` שאינו מחרוזת או אינו מזהה ← ``400 invalid_board_id``; ``position`` / ``size`` שאינם אובייקט ← ``400 invalid_position`` / ``400 invalid_size``; פתק על קובץ או בריפו ← ``400 not_a_board_note``. פתק או לוח שאינם של המשתמש ← ``404 note_not_found`` / ``404 board_not_found``; כשל של המסד בקריאת הלוח ← ``500``. אותו לוח ← ``200`` עם ``already_on_board: true``, בלי כתיבה. לוח מלא ← ``409 board_full`` עם ``max``; בהחזרה מהארכיון גם תקרת המשתמש ← ``409 note_quota_exceeded`` עם ``max``; ספירה שנכשלה ← ``409 note_quota_unknown``. הפתק השתנה בין הקריאה לכתיבה ← ``409 note_archived`` / ``409 note_moved_elsewhere``; שם פנוי לא נמצא ← ``409 title_unavailable``
+     - ✅
+     - ``{"board_id": "...", "position": {"x": 120, "y": 120}, "size": {"width": 494, "height": 380}}`` — ``position`` ו-``size`` אופציונליים; גוף שאינו אובייקט ← ``400 invalid_payload``
+     - ``{"ok": true, "already_on_board": false, "note": {...}, "board": {"id": "...", "name": "..."}, "title_changed": false}``
    * - ``/api/sticky-notes/archive``
      - GET
      - כרטיסי עמוד הארכיון — מהחדש לישן לפי זמן ההעברה, **בלי גוף הפתקים**. ``max`` היא התקרה שחלה על המשתמש, או ``null`` לאדמין. שאילתה שנכשלה ← ``500``, ולא רשימה ריקה
