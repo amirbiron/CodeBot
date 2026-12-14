@@ -37,6 +37,7 @@ from sticky_notes_target import (
     resolve_archive_title,
     normalize_note_title,
     title_update_fields,
+    NoteTitleTypeError,
     normalize_repo_path,
     ensure_title_index,
     ensure_repo_title_index,
@@ -2005,10 +2006,13 @@ def update_note(note_id: str):
                 updates['line_end'] = None
         _apply_anchor_updates(data, updates)
         # שם ריק **מוחק** את השדה ולא שומר ``""`` — ``title_update_fields``, אותה פונקציה של ``batch``
-        # ושל ה-MCP.
+        # ושל ה-MCP. שם שאינו מחרוזת נדחה, ולא מוחק את השם השמור (ההסבר שם).
         unset_fields: Dict[str, Any] = {}
         if 'title' in data:
-            title_set, title_unset = title_update_fields(data.get('title'))
+            try:
+                title_set, title_unset = title_update_fields(data.get('title'))
+            except NoteTitleTypeError:
+                return jsonify({'ok': False, 'error': 'invalid_title'}), 400
             updates.update(title_set)
             unset_fields.update(title_unset)
         # ``mode`` מאומת כאן ומוחל רק אחרי טעינת הפתק — הבדיקה תלויה
@@ -2276,7 +2280,12 @@ def batch_update_notes():
                 # אותה סמנטיקה כמו ב-PUT הבודד: ריק ← מחיקת השדה (``title_update_fields``).
                 unset_fields: Dict[str, Any] = {}
                 if 'title' in fragment:
-                    title_set, title_unset = title_update_fields(fragment.get('title'))
+                    try:
+                        title_set, title_unset = title_update_fields(fragment.get('title'))
+                    except NoteTitleTypeError:
+                        # שם שאינו מחרוזת — הפריט נדחה ולא מוחק את השם השמור (``title_update_fields``).
+                        results.append({'id': note_id, 'ok': False, 'status': 400, 'error': 'invalid_title'})
+                        continue
                     updates.update(title_set)
                     unset_fields.update(title_unset)
 

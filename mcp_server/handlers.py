@@ -3996,11 +3996,10 @@ def update_note(
     ``no_fields_to_update``. ייחודיות השם וההכרעה על ``duplicate_title`` — ``backend.update_note``.
     ``title`` אינו נספר בשער ה-escape (ההערה מעל ``UNICODE_ESCAPE_RE``).
 
-    **טיפוס שאינו ``str`` נדחה כאן,** ב-``invalid_title`` ולפני כל כתיבה, כי ``normalize_note_title``
-    הופכת אותו ל"אין שם" — כלומר הוא היה **מוחק** את השם השמור. דרך הכלי זה לא קורה: הפרמטר
-    ``str | None``, ו-pydantic דוחה מספר לפני שה-handler רץ (``string_type``, נמדד דרך הכלי ב-pydantic
-    2.12.3, ``tests/test_mcp_note_rename.py``). הבדיקה היא לקורא ישיר של ה-handler, כמו זו של הגוף
-    ב-:func:`_note_content_error`.
+    **טיפוס שאינו ``str`` נדחה ב-``invalid_title`` לפני כל כתיבה** — לא כאן, אלא ב-``title_update_fields``
+    שה-backend קורא לה: שם הגבול נשמר לכל הכותבים, גם לשני המסלולים של הוובאפ, שאין בהם pydantic.
+    דרך הכלי זה ממילא לא מגיע לכאן: הפרמטר ``str | None``, ו-pydantic דוחה מספר לפני שה-handler רץ
+    (``string_type``, נמדד דרך הכלי ב-pydantic 2.12.3, ``tests/test_mcp_note_rename.py``).
 
     ``expected_unicode_escapes`` — השער של escape של יוניקוד על ``content`` (ההערה מעל
     ``UNICODE_ESCAPE_RE``), לפני הכתיבה — ``backend.update_note`` הוא גם הקריאה. **הצהרה בלי
@@ -4023,8 +4022,6 @@ def update_note(
             return refused
         fields["content"] = content
     if title is not None:
-        if not isinstance(title, str):
-            return {"ok": False, "error": "invalid_title"}
         fields["title"] = title
     if line is not None:
         line_i = _valid_note_line(line)

@@ -361,16 +361,6 @@ def test_update_note_an_empty_name_alone_is_an_update_and_not_no_fields():
         assert be.calls[0][3] == {"title": empty}, empty
 
 
-def test_update_note_refuses_a_name_that_is_not_a_string_before_the_backend():
-    """``normalize_note_title`` הופכת טיפוס שאינו ``str`` ל"אין שם", ולכן בלי הסירוב קורא ישיר היה מוחק את
-    השם השמור. ``invalid_title``, ואף שדה אחר מאותה קריאה לא נשלח ל-backend."""
-    for bad in (7, 0, ["שם"], {"title": "שם"}, b"name"):
-        be = _NotesBackend()
-        out = handlers.update_note(be, 7, note_id="a" * 24, title=bad, color="green_light")
-        assert out == {"ok": False, "error": "invalid_title"}, bad
-        assert be.calls == [], bad
-
-
 def test_update_note_rejects_empty_and_oversize_content():
     be = _NotesBackend()
     assert handlers.update_note(be, 7, note_id="a" * 24, content="  ")["error"] == "empty_content"

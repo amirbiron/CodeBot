@@ -35,6 +35,14 @@ class NoteTargetError(ValueError):
     """יעד הפתק אינו חוקי — שני משטחים, או אף אחד."""
 
 
+class NoteTitleTypeError(ValueError):
+    """שם שנשלח לעדכון של פתק ואינו מחרוזת — :func:`title_update_fields`.
+
+    **הזהות בסוג ולא בטקסט**, כמו :class:`NoteQuotaError`: מי שתופס מחזיר ללקוח את הקוד ``invalid_title``
+    כליטרל, ולא ``str(exc)``.
+    """
+
+
 class NoteQuotaError(ValueError):
     """חריגה מתקרת הפתקים, או ספירה שלא הצליחה.
 
@@ -226,14 +234,21 @@ def title_update_fields(value: Any) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """שם שנשלח לעדכון של פתק קיים — ``(set_fields, unset_fields)``, לפני :func:`drop_unchanged_edits`.
 
     ``({"title": שם}, {})`` כשאחרי :func:`normalize_note_title` נשאר שם, ו-``({}, {"title": ""})`` כשלא —
-    **שם ריק מוחק את השם** ולא נשמר כ-``""`` (ההסבר ב-:func:`normalize_note_title`). כל טיפוס שאינו
-    ``str`` הוא "אין שם", כמו שם, ולכן מי שקלט עבורו מגיע מבחוץ ורוצה לדחות אותו בודק את הטיפוס
-    **לפני** הקריאה לכאן (``mcp_server.handlers.update_note``): כאן הוא היה מוחק את השם.
+    **מחרוזת ריקה, או רווחים בלבד, מוחקת את השם** ולא נשמרת כ-``""`` (ההסבר ב-:func:`normalize_note_title`).
+
+    **ערך שאינו מחרוזת — ``null``, מספר, מילון, רשימה — זורק** :class:`NoteTitleTypeError`, והכותב עונה
+    ``invalid_title`` לפני כל כתיבה. ``normalize_note_title`` הופכת אותו ל"אין שם", וביצירה זה רק פתק בלי
+    שם; בעדכון זה היה **מוחק** את השם השמור, על בקשה שלא ביקשה את זה. הבדיקה כאן ולא בכל כותב, כי שם
+    הגבול נשמר לכל הדלתות: לוובאפ אין ולידציה של טיפוס לפני הראוט, וה-pydantic של כלי ה-MCP פוטר רק את
+    הדלת שהצהירה עליו (``amir-bug-patterns``, ``external-input-isinstance``, ה-False positives). הלקוח
+    של הוובאפ שולח תמיד מחרוזת (``titleInput.value`` ב-``sticky-notes.js``), ומחיקה נשלחת כ-``""``.
 
     **מקום אחד שמחליט**, לשלושת הכותבים של שם בפתק קיים — ``update_note`` ו-``batch_update_notes``
     ב-``webapp/sticky_notes_api.py`` ו-``ProductionBackend.update_note`` ב-MCP. עד דצמבר 2026 ההמרה
-    הייתה מוקלדת בכל אחד מהם בנפרד.
+    הייתה מוקלדת בכל אחד מהם בנפרד, ושם שאינו מחרוזת מחק את השם בוובאפ.
     """
+    if not isinstance(value, str):
+        raise NoteTitleTypeError(type(value).__name__)
     title = normalize_note_title(value)
     if title:
         return {"title": title}, {}

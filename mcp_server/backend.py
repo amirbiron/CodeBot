@@ -4014,7 +4014,7 @@ class ProductionBackend:
         """
         from bson import ObjectId  # lazy heavy import
         from pymongo import ReturnDocument
-        from sticky_notes_target import drop_unchanged_edits, title_update_fields
+        from sticky_notes_target import NoteTitleTypeError, drop_unchanged_edits, title_update_fields
 
         try:
             oid = ObjectId(str(note_id))
@@ -4049,10 +4049,15 @@ class ProductionBackend:
         # **השם עובר ב-``title_update_fields``** — הנירמול של היצירה, ושם ריק ל-``$unset`` ולא ``""`` —
         # אותה פונקציה של ``update_note`` ו-``batch`` בוובאפ. ``drop_unchanged_edits`` מוציא אחר כך
         # מחיקה של שם שאינו שמור, וסופר מחיקה כעריכה רק כשהיה שם למחוק.
+        # שם שאינו מחרוזת נדחה ב-``invalid_title`` — לפני הצילום ולפני כל כתיבה, ולכן אף שדה אחר מאותה
+        # קריאה לא נכתב (ההסבר ב-``title_update_fields``). דרך הכלי pydantic דוחה אותו עוד קודם.
         set_fields = {k: v for k, v in fields.items() if k != "title"}
         unset_fields: dict[str, Any] = {}
         if "title" in fields:
-            title_set, title_unset = title_update_fields(fields["title"])
+            try:
+                title_set, title_unset = title_update_fields(fields["title"])
+            except NoteTitleTypeError:
+                return {"ok": False, "error": "invalid_title"}
             set_fields.update(title_set)
             unset_fields.update(title_unset)
         # ``drop_unchanged_edits`` — אותו כלל של הוובאפ: שדה עריכה ששווה למה ששמור יוצא מהעדכון

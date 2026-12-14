@@ -239,8 +239,12 @@ def test_drop_unchanged_edits_keeps_what_is_not_an_edit_and_reports_what_is():
         assert legacy.unset_fields == {"title": ""} and legacy.edited == (), empty
 
 
-def test_title_update_fields_names_or_removes():
-    """המקום היחיד שממיר שם שנשלח לעדכון ל-``$set`` או ל-``$unset`` — לשלושת הכותבים."""
+def test_title_update_fields_names_removes_or_refuses():
+    """המקום היחיד שממיר שם שנשלח לעדכון ל-``$set`` או ל-``$unset`` — לשלושת הכותבים. מחרוזת ריקה מוחקת;
+    ערך שאינו מחרוזת **נזרק**, ולא הופך למחיקה של השם השמור."""
     assert snt.title_update_fields("  שם   חדש\n ") == ({"title": "שם חדש"}, {})
-    for empty in ("", "   ", None, 7, ["x"]):
-        assert snt.title_update_fields(empty) == ({}, {"title": ""}), empty
+    for empty in ("", "   ", "\n\t"):
+        assert snt.title_update_fields(empty) == ({}, {"title": ""}), repr(empty)
+    for bad in (None, 7, 0, True, ["x"], {"title": "x"}, b"x"):
+        with pytest.raises(snt.NoteTitleTypeError):
+            snt.title_update_fields(bad)

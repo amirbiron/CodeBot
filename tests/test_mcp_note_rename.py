@@ -174,3 +174,24 @@ async def test_the_title_parameter_opens_with_what_an_agent_must_know_before_sen
     assert doc.index("empty string removes") < details and doc.index("unique") < details, doc
     assert doc.index("duplicate_title") < details, doc
     assert f"cut to {MAX_NOTE_TITLE} characters" in doc, doc
+
+
+async def test_a_direct_call_with_a_name_that_is_not_a_string_writes_nothing(server):
+    """קורא ישיר של ה-handler (לא דרך הכלי, שבו pydantic דוחה עוד קודם), מעל ``ProductionBackend`` אמיתי: שם
+    שאינו מחרוזת נענה ``invalid_title``, והפתק נשאר כמו שהיה — גם השם וגם צבע שנשלח באותה קריאה. הסירוב
+    הוא של ``title_update_fields``, אותה פונקציה ששני המסלולים של הוובאפ עוברים בה."""
+    from mcp_server import handlers
+
+    from test_mcp_note_answer_shape import USER
+
+    note_id = server.insert_note(board_id=await server.board(), title="שם")
+    for bad in (7, True, {"title": "x"}, ["x"]):
+        res = handlers.update_note(server.backend, USER, note_id=note_id, title=bad, color="green_light")
+        assert res == {"ok": False, "error": "invalid_title"}, (bad, res)
+        stored = server.stored(note_id)
+        assert (stored["title"], stored["color"], stored["updated_at"]) == ("שם", "yellow", STAMP), (bad, stored)
+
+    # ``None`` ב-handler הוא "לא נשלח" — כמו בכלי, שבו ``title`` שחסר מגיע כ-``None`` — ולכן רק הצבע נכתב.
+    res = handlers.update_note(server.backend, USER, note_id=note_id, title=None, color="green_light")
+    assert res["ok"] is True and res["note"]["title"] == "שם", res
+    assert server.stored(note_id)["color"] == "green_light"
