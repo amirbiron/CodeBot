@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-5 -5 106 106" width="32" height="32">
+  <!-- ה-viewBox רחב ב-5 מכל צד מהציור (0–96): השוליים השקופים של הציור, כמו באימוג'י, כדי שבגודל המשותף של
+       .sticky-note-menu-icon הדיו ייראה בגודל האימוג'ים שבתפריט ⋮. הבדיקה שמודדת:
+       test_the_icon_file_looks_the_size_of_the_emoji_beside_it ב-tests/test_sticky_md_tools_browser.py -->
+  <defs>
+    <linearGradient id="mba-wood" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f6d3a0"/>
+      <stop offset="1" stop-color="#dfa86c"/>
+    </linearGradient>
+    <linearGradient id="mba-cork" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d7a46a"/>
+      <stop offset="1" stop-color="#c99158"/>
+    </linearGradient>
+    <radialGradient id="mba-pin-red" cx="0.35" cy="0.35" r="0.7">
+      <stop offset="0" stop-color="#ff8a80"/>
+      <stop offset="1" stop-color="#d93636"/>
+    </radialGradient>
+    <radialGradient id="mba-pin-blue" cx="0.35" cy="0.35" r="0.7">
+      <stop offset="0" stop-color="#8cc4ff"/>
+      <stop offset="1" stop-color="#2f78d0"/>
+    </radialGradient>
+    <radialGradient id="mba-pin-green" cx="0.35" cy="0.35" r="0.7">
+      <stop offset="0" stop-color="#9be08f"/>
+      <stop offset="1" stop-color="#3c9b3f"/>
+    </radialGradient>
+    <radialGradient id="mba-pin-gold" cx="0.35" cy="0.35" r="0.7">
+      <stop offset="0" stop-color="#ffe27a"/>
+      <stop offset="1" stop-color="#e59c12"/>
+    </radialGradient>
+  </defs>
+  <!-- הלוח -->
+  <rect x="8" y="28" width="66" height="60" rx="10" fill="#c08648"/>
+  <rect x="5" y="24" width="66" height="60" rx="10" fill="url(#mba-wood)" stroke="#b7803f" stroke-width="2"/>
+  <rect x="11" y="30" width="54" height="48" rx="4" fill="url(#mba-cork)" stroke="#b27a3f" stroke-width="1.5"/>
+  <!-- שלושה פתקים, והמקום הפנוי שאליו הפתק נוחת -->
+  <g transform="rotate(-4 25 43)">
+    <path d="M15 34H35V47L31 51H15Z" fill="#ffb5bf" stroke="#e98d9b" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M35 47H31V51Z" fill="#ef98a5"/>
+  </g>
+  <rect x="39" y="34" width="21" height="18" rx="1.5" fill="none" stroke="#9c6a34" stroke-width="1.6" stroke-dasharray="3.2 2.4" opacity="0.75"/>
+  <g transform="rotate(3 25 65)">
+    <rect x="15" y="56" width="20" height="18" rx="1.5" fill="#a9dcf0" stroke="#74bcd8" stroke-width="1.5"/>
+  </g>
+  <g transform="rotate(-3 50 65)">
+    <path d="M40 56H60V70L56 74H40Z" fill="#c5e39c" stroke="#94c46a" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M60 70H56V74Z" fill="#a6cf7c"/>
+  </g>
+  <circle cx="24.6" cy="35.5" r="3.8" fill="url(#mba-pin-blue)" stroke="#225c9f" stroke-width="0.8"/>
+  <circle cx="25.4" cy="57.5" r="3.8" fill="url(#mba-pin-green)" stroke="#2d7a30" stroke-width="0.8"/>
+  <circle cx="49.6" cy="57.5" r="3.8" fill="url(#mba-pin-gold)" stroke="#b97a08" stroke-width="0.8"/>
+  <!-- החץ: מהפתק שבדרך אל המקום הפנוי -->
+  <path d="M71 30C69 37 64 41 58 42" fill="none" stroke="#5a6b86" stroke-width="3" stroke-linecap="round"/>
+  <path d="M56 42L62.5 37.5L62 45.5Z" fill="#5a6b86"/>
+  <!-- הפתק שבדרך -->
+  <g transform="rotate(12 79 16)">
+    <path d="M68 6H90V22L85.5 26H68Z" fill="#ffe98c" stroke="#e3c24e" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M90 22H85.5V26Z" fill="#f0d064"/>
+    <circle cx="79" cy="8" r="3.8" fill="url(#mba-pin-red)" stroke="#a82626" stroke-width="0.8"/>
+  </g>
+</svg>

@@ -267,23 +267,33 @@ def _ink(png: bytes):
 
 
 def test_the_icon_file_looks_the_size_of_the_emoji_beside_it(browser):  # noqa: F811
-    """האייקון של "כלי MD" נטען, וגודל הדיו שלו כגודל הדיו של 🔔 שלידו — בפחות מפיקסל, ב-4 פיקסלים למכשיר לכל
-    פיקסל של CSS. גודל הקופסה אינו המדד: באימוג'י ובציור יש שוליים שקופים שונים."""
+    """**כל** אייקון מקובץ בתפריט (``iconFile`` — היום "כלי MD" וההעברה ללוח) נטען, וגודל הדיו שלו כגודל הדיו של 🔔
+    שלידו — בפחות מפיקסל, ב-4 פיקסלים למכשיר לכל פיקסל של CSS. גודל הקופסה אינו המדד: באימוג'י ובציור יש שוליים
+    שקופים שונים, וכל ציור נושא את השוליים שלו ב-``viewBox`` (ההערה מעל ``.sticky-note-menu-icon`` ב-
+    ``sticky-notes.css``). הפריטים נאספים מהתפריט עצמו, ולכן ציור חדש נבדק בלי לגעת כאן. הפתק הוא פתק לוח —
+    ההעברה ללוח מוצגת רק שם."""
     scale = 4
     np = NotePage(browser, [note("a", "תוכן", w=400, h=300, x=300, y=200)], viewport=DESKTOP,
                   context_opts={"device_scale_factor": scale})
     try:
         page = np.page
         page.click(np.sel("a", ".sticky-note-more"))
-        page.wait_for_function("""() => { const i = document.querySelector('.sticky-note-menu-icon');
-            return !!i && i.complete && i.naturalWidth > 0; }""")
+        items = page.eval_on_selector_all(
+            np.sel("a", ".sticky-note-menu-item"),
+            "(bs) => bs.filter((b) => b.querySelector('.sticky-note-menu-icon')).map((b) => b.dataset.menuItem)")
+        # בקרה: שני הציורים שבתפריט היום נאספו — בלי זה רשימה ריקה הייתה עוברת בלי לבדוק כלום.
+        assert {"md-tools", "move-board"} <= set(items), items
+        page.wait_for_function("""() => [...document.querySelectorAll('.sticky-note-menu-icon')]
+            .every((i) => i.complete && i.naturalWidth > 0)""")
         # בלי מיקוד ובלי ריחוף — שום רקע של מצב לא נכנס לצילום.
         page.evaluate("() => document.activeElement && document.activeElement.blur()")
         page.mouse.move(2, 2)
         shot = lambda item: page.locator(np.sel("a", f'[data-menu-item="{item}"]')).screenshot()  # noqa: E731
-        icon = [v / scale for v in _ink(shot("md-tools"))]
         bell = [v / scale for v in _ink(shot("reminder"))]
-        assert icon[0] > 0 and bell[0] > 0, (icon, bell)
-        assert abs(icon[0] - bell[0]) < 1 and abs(icon[1] - bell[1]) < 1, f"כלי MD {icon} מול 🔔 {bell}"
+        assert bell[0] > 0, bell
+        for item in items:
+            icon = [v / scale for v in _ink(shot(item))]
+            assert icon[0] > 0, (item, icon)
+            assert abs(icon[0] - bell[0]) < 1 and abs(icon[1] - bell[1]) < 1, f"{item} {icon} מול 🔔 {bell}"
     finally:
         np.ctx.close()
