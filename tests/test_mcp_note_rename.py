@@ -114,14 +114,17 @@ async def test_an_empty_name_removes_it_on_every_kind_of_note(server, kind, empt
     assert stored["updated_at"] > STAMP and stored["content"] == "גוף", stored
 
 
-async def test_an_empty_name_alone_on_a_note_without_one_is_still_an_update(server):
-    """שם ריק לבד, על פתק שאין לו שם: ``ok`` ולא ``no_fields_to_update``, ``title: null`` בתשובה —
-    ו-``updated_at`` לא זז, כי לא נמחק דבר."""
+async def test_an_empty_name_alone_on_a_note_without_one_is_still_an_update(server, monkeypatch):
+    """שם ריק לבד, על פתק שאין לו שם: ``ok`` ולא ``no_fields_to_update``, ``title: null`` בתשובה — **ואין
+    כתיבה בכלל**: אין מה למחוק, ו-``$unset`` על סמך הקריאה היה מוחק שם שכותב מקביל נתן בינתיים
+    (``drop_unchanged_edits``). ``updated_at`` לא זז."""
     note_id = server.insert_note(board_id=await server.board())
+    writes = _count_writes(server, monkeypatch)
 
     res = await server.ok("codekeeper_update_note", note_id=note_id, title="")
 
-    assert res["note"]["title"] is None, res
+    assert res["note"]["id"] == note_id and "title" in res["note"] and res["note"]["title"] is None, res
+    assert writes == []
     assert server.stored(note_id)["updated_at"] == STAMP
 
 
@@ -152,3 +155,22 @@ async def test_a_name_that_is_not_a_string_is_refused_and_nothing_is_written(ser
     assert "title" in res.get("tool_error", "") and "string_type" in res["tool_error"], res
     stored = server.stored(note_id)
     assert stored["title"] == "שם" and stored["updated_at"] == STAMP, stored
+
+
+async def test_the_title_parameter_opens_with_what_an_agent_must_know_before_sending(server):
+    """תיאור הפרמטר ``title`` כמו שהלקוח מקבל אותו ב-``tools/list``: **מחיקה בשם ריק וייחודיות קודמות
+    לפרטי הנירמול**, כי לקוח שמקצר תיאורי פרמטרים מציג רק את תחילתם, וסוכן שלא ראה את כלל הייחודיות
+    שולח שם שנדחה בלי להבין למה. והתקרה היא המספר שבקוד — ``MAX_NOTE_TITLE`` — ולא מספר שהוקלד."""
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    from sticky_notes_target import MAX_NOTE_TITLE
+
+    async with create_connected_server_and_client_session(server.mcp._mcp_server) as session:
+        tools = (await session.list_tools()).tools
+    schema = next(t for t in tools if t.name == "codekeeper_update_note").inputSchema
+    doc = schema["properties"]["title"]["description"]
+
+    details = doc.index("Trimmed")
+    assert doc.index("empty string removes") < details and doc.index("unique") < details, doc
+    assert doc.index("duplicate_title") < details, doc
+    assert f"cut to {MAX_NOTE_TITLE} characters" in doc, doc

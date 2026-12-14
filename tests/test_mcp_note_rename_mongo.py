@@ -281,3 +281,43 @@ def test_two_renames_to_one_free_name_at_once_leave_one_note_with_it(db, backend
     outcomes = sorted((r["ok"], r.get("error")) for r in results.values())
     assert outcomes == [(False, "duplicate_title"), (True, None)], results
     assert db.sticky_notes.count_documents({"user_id": USER, "board_id": board, "title": "משותף"}) == 1
+
+
+def test_a_snapshot_is_pending_until_its_overwrite_happened(db, mcp, backend, monkeypatch):
+    """הצילום נכתב עם ``pending: true`` לפני הדריסה, והדגל יורד רק אחרי שהדריסה הצליחה. צילום מלפני
+    השינוי (בלי השדה) נחשב מאושר — ``_seed_full_history`` כותב כאלה, והגיזום סופר אותם."""
+    mine = _note(db, None, board_id=insert_board(db, USER, "לוח"))
+    real = type(backend)._snapshot_note
+    seen: list = []
+
+    def snapshot_and_look(self, user_id, note):
+        ok, ref = real(self, user_id, note)
+        seen.append(db.sticky_note_versions.find_one(ref))
+        return ok, ref
+
+    monkeypatch.setattr(type(backend), "_snapshot_note", snapshot_and_look)
+
+    res = _call(mcp, "codekeeper_update_note", note_id=mine, content="גוף חדש")
+
+    assert res["ok"] is True, res
+    assert len(seen) == 1 and seen[0]["pending"] is True and seen[0]["content"] == "גוף", seen
+    after = db.sticky_note_versions.find_one({"note_id": mine})
+    assert after["version"] == seen[0]["version"] and "pending" not in after, after
+
+
+def test_a_pending_snapshot_of_a_concurrent_write_is_not_counted_when_pruning(db, mcp):
+    """שני עדכונים של אותו פתק באוויר: של B עוד ממתין (גרסה 21, ``pending``), ושל A מצליח (גרסה 22). הגיזום
+    של A סופר רק צילומים מאושרים, ולכן מוחק את גרסה 1 בלבד ואינו נוגע בצילום של B. כשהכתיבה של B נדחית
+    והצילום שלה נמחק, נשארות בדיוק ``FULL_HISTORY`` גרסאות. אילו הצילום הממתין נספר, הגיזום היה מוחק גם
+    את גרסה 2, וההיסטוריה הייתה יורדת מתחת לתקרה."""
+    mine = _note(db, None, board_id=insert_board(db, USER, "לוח"))
+    _seed_full_history(db, mine)
+    db.sticky_note_versions.insert_one({"user_id": USER, "note_id": mine, "version": FULL_HISTORY + 1,
+                                        "content": "של B", "length": 4, "saved_at": STAMP, "pending": True})
+
+    res = _call(mcp, "codekeeper_update_note", note_id=mine, content="גוף של A")
+
+    assert res["ok"] is True, res
+    assert _history(db, mine) == list(range(2, FULL_HISTORY + 3))
+    db.sticky_note_versions.delete_one({"note_id": mine, "version": FULL_HISTORY + 1})  # B נדחתה
+    assert len(_history(db, mine)) == FULL_HISTORY

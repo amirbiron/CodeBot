@@ -336,20 +336,20 @@ def _build_note_color_doc() -> str:
 _NOTE_COLOR_PARAM_DOC = _build_note_color_doc()
 
 
-# תיאור פרמטר השם של ``codekeeper_update_note``. **התקרה נשתלת מ-``MAX_NOTE_TITLE``** ולא מוקלדת
+# תיאור פרמטר השם של ``codekeeper_update_note``. **נפתח במה שסוכן חייב לדעת לפני שהוא שולח** — שם ריק
+# מוחק, ושם חייב להיות פנוי — כי לקוח שמקצר תיאורי פרמטרים מציג רק את תחילתם. **התקרה נשתלת מ-``MAX_NOTE_TITLE``** ולא מוקלדת
 # (``prose-restates-code-fact``): התיאור רץ בזמן ריצה, ולכן הוא נבנה מהקבוע עצמו. הכללים —
 # ``handlers.update_note`` (הנירמול והמחיקה) ו-``backend.update_note`` (הייחודיות והתשובה).
 def _build_update_note_title_doc() -> str:
     from sticky_notes_target import MAX_NOTE_TITLE
 
     return (
-        "New name for the note (the label it is shown by). "
+        "New name for the note; an empty string removes it. Must be unique on its board, and "
+        "on its file in a mirrored repo: a taken name is refused as duplicate_title and nothing "
+        "of this call is written. A note on a saved file or in the archive has no such rule. "
         "Trimmed and joined to one line, then cut to " + str(MAX_NOTE_TITLE) + " characters, as "
-        "on create. An empty string (or only spaces) removes the name. On a board, and on a "
-        "file in a mirrored repo, a name must be unique there: a taken name is refused as "
-        "duplicate_title and nothing is written, not even the other fields of this call. A "
-        "note on a saved file or in the archive has no such rule. When sent, the answer "
-        "carries note.title as stored, or null when the name was removed."
+        "on create. A successful answer to a call that sent it carries note.title as stored, "
+        "or null when the name was removed."
     )
 
 

@@ -227,5 +227,20 @@ def test_drop_unchanged_edits_keeps_what_is_not_an_edit_and_reports_what_is():
     cleared = snt.drop_unchanged_edits(stored, {}, {"title": ""})
     assert cleared.unset_fields == {"title": ""} and cleared.edited == ("title",)
 
+    # מחיקה של שם שאינו במסמך יוצאת מהעדכון — אין מה למחוק, וכתיבה שלה הייתה מוחקת שם שכותב מקביל
+    # נתן בין הקריאה לכתיבה. עד דצמבר 2026 היא נשארה, ונכתבה כ-``$unset`` שלא משנה דבר.
     nothing_to_clear = snt.drop_unchanged_edits({"content": "א"}, {}, {"title": ""})
-    assert nothing_to_clear.unset_fields == {"title": ""} and nothing_to_clear.edited == ()
+    assert nothing_to_clear.unset_fields == {} and nothing_to_clear.edited == ()
+
+    # שם ``""`` או ``null`` שמור **כן** נמחק — אינדקסי השם מסננים ב-``$exists``, ושניים כאלה היו מתנגשים —
+    # אבל אינו נספר כעריכה: מחיקה של שם ריק אינה משנה דבר שאפשר לראות.
+    for empty in ("", None):
+        legacy = snt.drop_unchanged_edits({"content": "א", "title": empty}, {}, {"title": ""})
+        assert legacy.unset_fields == {"title": ""} and legacy.edited == (), empty
+
+
+def test_title_update_fields_names_or_removes():
+    """המקום היחיד שממיר שם שנשלח לעדכון ל-``$set`` או ל-``$unset`` — לשלושת הכותבים."""
+    assert snt.title_update_fields("  שם   חדש\n ") == ({"title": "שם חדש"}, {})
+    for empty in ("", "   ", None, 7, ["x"]):
+        assert snt.title_update_fields(empty) == ({}, {"title": ""}), empty

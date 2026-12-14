@@ -36,6 +36,7 @@ from sticky_notes_target import (
     drop_unchanged_edits,
     resolve_archive_title,
     normalize_note_title,
+    title_update_fields,
     normalize_repo_path,
     ensure_title_index,
     ensure_repo_title_index,
@@ -2003,14 +2004,13 @@ def update_note(note_id: str):
             except Exception:
                 updates['line_end'] = None
         _apply_anchor_updates(data, updates)
-        # שם ריק **מוחק** את השדה ולא שומר ``""``. ראו normalize_note_title.
+        # שם ריק **מוחק** את השדה ולא שומר ``""`` — ``title_update_fields``, אותה פונקציה של ``batch``
+        # ושל ה-MCP.
         unset_fields: Dict[str, Any] = {}
         if 'title' in data:
-            new_title = normalize_note_title(data.get('title'))
-            if new_title:
-                updates['title'] = new_title
-            else:
-                unset_fields['title'] = ''
+            title_set, title_unset = title_update_fields(data.get('title'))
+            updates.update(title_set)
+            unset_fields.update(title_unset)
         # ``mode`` מאומת כאן ומוחל רק אחרי טעינת הפתק — הבדיקה תלויה
         # ב-``board_id`` שלו, שעדיין לא ידוע בשלב הזה.
         wants_mode = 'mode' in data
@@ -2273,14 +2273,12 @@ def batch_update_notes():
                 # allowlist, הראוט החזיר ``ok: True, status: 200``, הלקוח
                 # ניקה את התור, והשם נעלם בלי שום חיווי. נמדד מול הראוט:
                 # ``title`` במסד נשאר "ישן" אחרי בקשה ששלחה "שם חדש".
-                # אותה סמנטיקה כמו ב-PUT הבודד: ריק ← מחיקת השדה.
+                # אותה סמנטיקה כמו ב-PUT הבודד: ריק ← מחיקת השדה (``title_update_fields``).
                 unset_fields: Dict[str, Any] = {}
                 if 'title' in fragment:
-                    new_title = normalize_note_title(fragment.get('title'))
-                    if new_title:
-                        updates['title'] = new_title
-                    else:
-                        unset_fields['title'] = ''
+                    title_set, title_unset = title_update_fields(fragment.get('title'))
+                    updates.update(title_set)
+                    unset_fields.update(title_unset)
 
                 # conflict detection similar to single update
                 try:

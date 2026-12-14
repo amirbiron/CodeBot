@@ -222,6 +222,24 @@ def normalize_note_title(value: Any) -> str:
     return canonical_title_text(value)[:MAX_NOTE_TITLE]
 
 
+def title_update_fields(value: Any) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """שם שנשלח לעדכון של פתק קיים — ``(set_fields, unset_fields)``, לפני :func:`drop_unchanged_edits`.
+
+    ``({"title": שם}, {})`` כשאחרי :func:`normalize_note_title` נשאר שם, ו-``({}, {"title": ""})`` כשלא —
+    **שם ריק מוחק את השם** ולא נשמר כ-``""`` (ההסבר ב-:func:`normalize_note_title`). כל טיפוס שאינו
+    ``str`` הוא "אין שם", כמו שם, ולכן מי שקלט עבורו מגיע מבחוץ ורוצה לדחות אותו בודק את הטיפוס
+    **לפני** הקריאה לכאן (``mcp_server.handlers.update_note``): כאן הוא היה מוחק את השם.
+
+    **מקום אחד שמחליט**, לשלושת הכותבים של שם בפתק קיים — ``update_note`` ו-``batch_update_notes``
+    ב-``webapp/sticky_notes_api.py`` ו-``ProductionBackend.update_note`` ב-MCP. עד דצמבר 2026 ההמרה
+    הייתה מוקלדת בכל אחד מהם בנפרד.
+    """
+    title = normalize_note_title(value)
+    if title:
+        return {"title": title}, {}
+    return {}, {"title": ""}
+
+
 def canonical_title_text(value: Any) -> str:
     """אותה קנוניזציה של שם פתק — **בלי הקיצוץ**.
 
@@ -1214,8 +1232,11 @@ def drop_unchanged_edits(
       שבו **יוצא מהעדכון**, ולא רק אינו נספר: הלקוח מאחד שמירות, ושמירה של מזעור או של מיקום
       יכולה לשאת איתה את אותו תוכן. בלי ההוצאה היא הייתה כותבת בחזרה תוכן שנקרא לפני רגע, וכותב
       מקביל ששינה את התוכן בין הקריאה לכתיבה היה מאבד את השינוי שלו.
-    * ``$unset`` של שדה עריכה נספר כעריכה רק כשיש בו ערך שמור. ה-``$unset`` עצמו נשאר: מחיקה של
-      שם ריק אינה משנה דבר שאפשר לראות.
+    * ``$unset`` של שדה עריכה **שאינו במסמך כלל יוצא מהעדכון**, מאותה סיבה: אין מה למחוק, וכתיבה
+      על סמך הקריאה הייתה מוחקת שם שכותב מקביל נתן בין הקריאה לכתיבה. שדה שקיים במסמך נשאר
+      ב-``$unset`` גם כשהערך שלו ``""`` או ``null`` — אינדקסי השם מסננים ב-``$exists``, ושני פתקים עם
+      ``title: ""`` היו מתנגשים בהם (:func:`normalize_note_title`) — אבל נספר כעריכה רק כשיש בו ערך:
+      מחיקה של שם ריק אינה משנה דבר שאפשר לראות.
     * **ההחלטה נשענת על הקריאה, בלי CAS, וזה מכוון.** אם כותב מקביל שינה את התוכן בין הקריאה
       לכתיבה, תוכן שונה מהשמור נכתב ו-``updated_at`` מתקדם — וזה נכון, כי התוכן באמת משתנה. המקרה
       היחיד שבו ההחלטה מחטיאה הוא כשהכותב המקביל כתב בדיוק את אותו ערך חדש: אז ``updated_at``
@@ -1230,8 +1251,11 @@ def drop_unchanged_edits(
                 del to_set[field]
             else:
                 edited.append(field)
-        elif field in to_unset and stored.get(field) not in (None, ""):
-            edited.append(field)
+        elif field in to_unset:
+            if field not in stored:
+                del to_unset[field]
+            elif stored.get(field) not in (None, ""):
+                edited.append(field)
     return NoteUpdate(set_fields=to_set, unset_fields=to_unset, edited=tuple(edited))
 
 
