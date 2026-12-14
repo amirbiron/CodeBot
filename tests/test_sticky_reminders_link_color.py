@@ -1,18 +1,17 @@
-"""הקישורים והכפתור המשני בחלון התזכורות — בצבע של החלון, בכל ערכה.
+"""הקישורים בחלון התזכורות — בצבע של החלון, בכל ערכה.
 
-החלון (``.notif-popover`` ב-``base.html``) הוא משטח קשיח: הרקע שלו לבן, וכהה ``#2a2a3a`` תחת
-``prefers-color-scheme: dark``, ואינו נגזר מהערכה. קבצי הערכות צובעים ``<a>`` ו-``.btn-secondary``
-כאלמנט, לרקע של העמוד: ``[data-theme="dark"] a`` וחבריו ב-``dark-mode.css`` ב-``--primary``, ו-
-``[data-theme="high-contrast"] a`` ב-``high-contrast.css`` בצהוב, ב-``!important``. נמדד בכרומיום
-(14.12.2026, עמוד ``/settings`` אמיתי): לפני השינוי הקישורים בחלון היו ``rgb(255, 255, 0)`` על לבן
-בניגודיות גבוהה, ו"דחה לאחר"כ" — ``.btn-secondary`` — היה טקסט לבן על זכוכית לבנה ב-classic.
+החלון (``.notif-popover`` ב-``base.html``) הוא משטח של הערכה: הכרטיס שלה (``--card-bg``) על הרקע שלה, והטקסט
+``--text-primary``. אבל קבצי הערכות צובעים ``<a>`` כאלמנט, בצבע שנבחר לרקע של העמוד: ``[data-theme="dark"] a``
+וחבריו ב-``dark-mode.css`` ב-``--primary``, ו-``[data-theme="high-contrast"] a`` ב-``high-contrast.css`` בצהוב
+ובקו תחתון, ב-``!important``. שם פתק בחלון אינו קישור בתוך טקסט אלא שורה שלמה, ולכן הוא בצבע של החלון ובלי קו.
 
 **הבדיקות טקסטואליות, והיריבים נגזרים מקבצי הערכות** (``_css_rules``), כמו ב-
 ``tests/test_sticky_notes_link_color.py``: כלל ערכה חדש נכנס לבדיקה מאליו. ``base.html`` טוען את
 קבצי הערכות **אחרי** בלוק ה-``<style>`` שלו, ולכן בשוויון ספציפיות הערכה מנצחת — הכללים שלנו חייבים
-לגבור ממש. מה שהבדיקה הטקסטואלית אינה רואה — ``@media (prefers-color-scheme: dark)``, והסדר בין כללי הכהה
-לבהירים, שבאותה ספציפיות — נבדק בדפדפן: ``test_the_secondary_button_and_the_links_take_the_panels_colours`` ב-
-``tests/test_sticky_reminders_polling_browser.py``, עם ה-CSS של ``base.html`` ובלי קבצי הערכות.
+לגבור ממש. את הצבעים כמו שהדפדפן מצייר אותם — הרקע של החלון בכל ערכה, והניגודיות של כל טקסט ושל שני
+הכפתורים — מודדת ``test_the_panel_takes_the_theme_colours`` ב-``tests/test_sticky_reminders_polling_browser.py``.
+עד דצמבר 2026 החלון היה לבן קבוע, ולכן היו כאן גם כלל לכפתור המשני (שיצא לבן על לבן) וקו תחתון קבוע על השם;
+שניהם ירדו עם המשטח הקבוע.
 """
 
 from __future__ import annotations
@@ -23,7 +22,6 @@ import pytest
 
 # ``tests`` אינו חבילה — ראה את ה-docstring של ``tests/conftest.py``.
 from _css_rules import (
-    THEME_CSS,
     beats,
     classes_of,
     css_rules,
@@ -68,7 +66,7 @@ def test_no_theme_rule_on_a_reaches_the_reminder_link(prop):
     """כל כלל ערכה על ``a`` מפסיד לכלל של הקישור בחלון, במצב שבו הוא חל.
 
     ``opacity`` — כי ``a:hover`` של ``dark-mode.css`` מבהיר בו. ``text-decoration`` — כי הקיצור של ניגודיות
-    גבוהה (``!important``) היה מעביר קו גם על התבליט והחץ; הקו יושב על השם בלבד.
+    גבוהה (``!important``) היה מעביר קו תחתון על כל השורה; השורה מסמנת לחיצה בצורתה, בלי קו.
     """
     rivals = [(n, s, d) for n, s, d in theme_rules_on("a", {"reminder-link"}) if prop in d]
     assert rivals, f"לא נמצא כלל ערכה על a שמצהיר {prop} — אם הוא הוסר, ההצהרה המקבילה בחלון מיותרת"
@@ -85,37 +83,3 @@ def test_the_high_contrast_link_rule_is_important():
         if "color" in decls and weight(sel, decls["color"])[0]
     ]
     assert important, "אף כלל ערכה על a אינו !important — אולי ה-!important בחלון כבר מיותר"
-
-
-def test_the_name_carries_the_underline():
-    """הקו התחתון הקבוע על השם — בטאבלט אין ריחוף, והסימון חייב להיראות במצב הרגיל."""
-    rules = _ours("reminder-link__name")
-    assert any(d.get("text-decoration") == "underline" for _, d in rules), rules
-
-
-def _theme_rules_on_the_secondary_button():
-    """כללי הערכה שהנושא שלהם ``.btn-secondary`` ושחלים על ``<button class="btn btn-secondary">``."""
-    out = []
-    for path in THEME_CSS:
-        for selector, decls in css_rules(path.read_text(encoding="utf-8")):
-            subject = subject_of(selector)
-            classes = classes_of(subject)
-            if "btn-secondary" in classes and classes <= {"btn", "btn-secondary"}:
-                out.append((path.name, selector, decls))
-    return out
-
-
-def test_no_ordinary_theme_rule_reaches_the_secondary_button():
-    """``color`` של הכפתור המשני: כל כלל ערכה רגיל מפסיד לכלל של החלון.
-
-    ניגודיות גבוהה היא החריג המכוון: ה-``!important`` שלה מנצח, והכפתור שחור עם מסגרת לבנה — נראה על
-    שני הרקעים של החלון. הבדיקה מקבעת את זה, כדי ששינוי שם ייראה.
-    """
-    rivals = [(n, s, d) for n, s, d in _theme_rules_on_the_secondary_button() if "color" in d]
-    ordinary = [(n, s, d) for n, s, d in rivals if not weight(s, d["color"])[0]]
-    important = [(n, s, d) for n, s, d in rivals if weight(s, d["color"])[0]]
-    assert ordinary, "לא נמצא כלל ערכה רגיל על .btn-secondary — אם הוא הוסר, הכלל בחלון מיותר"
-    assert [n for n, _, _ in important] == ["high-contrast.css"], important
-    ours = _ours("btn-secondary")
-    offenders = _offenders(ours, ordinary, "color")
-    assert not offenders, "\n".join(offenders)

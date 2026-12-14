@@ -1354,14 +1354,24 @@
         .mobile-menu-toggle { position: relative; }
         .nav-link[href="/settings"] { position: relative; }
 
+        /* חלוניות ההתראות (חלון התזכורות של הבועה, וחלון הפרימיום) — משטח של הערכה, ולא לבן קבוע.
+           הרקע הוא הכרטיס של הערכה (``--card-bg``) מונח על הרקע שלה (``--bg-primary``): בכמה ערכות הכרטיס חצי-שקוף,
+           וחלונית שצפה מעל תוכן חייבת להיות אטומה — כך היא נראית בדיוק כמו כרטיס על רקע העמוד. הטקסט והמסגרת
+           מהערכה, ולכן גם ``.btn-primary`` ו-``.btn-secondary`` שבתוכה מקבלים את הצבעים של הערכה בלי כללים משלהם.
+           בערכה מיובאת ``--card-bg`` הוא ``editorWidget.background`` של VS Code — הצבע של החלונות הצפים שם.
+           Classic דורסת את הטוקנים על החלונית (למטה), ולניגודיות גבוהה כלל משלה ב-``high-contrast.css``. עד דצמבר
+           2026 החלונית הייתה לבנה, וכהה רק תחת ``prefers-color-scheme: dark`` — כלומר לפי מצב הלילה של המכשיר
+           ולא לפי הערכה, מה ש-docs/webapp/theming_and_css.rst אוסר. */
         .notif-popover {
             position: absolute;
             top: 18px;
             left: 12px; /* RTL: שמאל של הכפתור */
-            background: #ffffff;
-            color: #1f2933;
-            border-radius: 12px;
-            box-shadow: 0 10px 24px rgba(0,0,0,0.18);
+            background-color: var(--bg-primary, #ffffff);
+            background-image: linear-gradient(var(--card-bg, transparent), var(--card-bg, transparent));
+            color: var(--text-primary, #1f2933);
+            border: 1px solid var(--card-border, var(--glass-border, rgba(15, 23, 42, 0.12)));
+            border-radius: 14px;
+            box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
             padding: 10px 12px;
             z-index: 1300;
             font-size: 0.95rem;
@@ -1388,61 +1398,91 @@
             max-width: min(calc(100% - 2 * var(--notif-edge)), 320px);
         }
 
-        @media (prefers-color-scheme: dark) {
-            .notif-popover { background: #2a2a3a; color: #f5f5f5; box-shadow: 0 10px 24px rgba(0,0,0,0.35); }
+        /* Classic: לבן על הסגול שלה יוצא בניגודיות 3.6 בלבד, ולכן החלונית בהירה — אותו שמנת של חלון בחירת הערכה
+           (``.theme-picker__dialog`` למטה). הטוקנים נדרסים על החלונית עצמה, כמו שם, ולא צבעים על כל רכיב: הכפתורים
+           שבתוכה קוראים אותם בעצמם. הכפתור הראשי ב-``--primary-dark``, כי לבן על ``--primary`` הוא 3.7 בלבד. */
+        :root[data-theme="classic"] .notif-popover {
+            --bg-primary: #faf4ed;
+            --card-bg: rgba(250, 244, 237, 0.98);
+            --text-primary: #433c59;
+            --card-border: rgba(144, 122, 169, 0.3);
+            --glass: rgba(67, 60, 89, 0.06);
+            --glass-border: rgba(67, 60, 89, 0.22);
+            --btn-primary-bg: var(--primary-dark);
+            --btn-primary-hover-bg: var(--primary-dark);
+            --btn-primary-color: #ffffff;
+            --btn-primary-border: transparent;
         }
 
         /* חלון התזכורות (initStickyRemindersIndicator). עמודה: הכותרת והכפתורים תמיד גלויים, ורק הרשימה
-           נגללת כש-place() מגביל את הגובה — במסך נמוך, או כשיש הרבה פתקים. */
-        .notif-popover--reminders[data-open="true"] { display: flex; flex-direction: column; }
-        .notif-popover--reminders .notif-popover__title { flex: none; overflow-wrap: anywhere; }
+           נגללת כש-place() מגביל את הגובה — במסך נמוך, או כשיש הרבה פתקים. הצבעים הם של החלונית, מהערכה (``.notif-popover``
+           למעלה); כאן המבנה: כותרת עם פעמון בעיגול, כל פתק כשורה שלמה ללחיצה, ושורת כפתורים, עם קווים דקים ביניהם.
+           הקווים ורקע השורה הם ``currentColor`` בעוצמה נמוכה (``color-mix``), ולכן הם עוקבים אחרי הטקסט של כל ערכה —
+           גם מיובאת — בלי טוקן חדש. בניגודיות גבוהה הם לבנים, בלי שקיפות (``high-contrast.css``). */
+        .notif-popover--reminders[data-open="true"] { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
+        .notif-popover--reminders .notif-popover__title {
+            flex: none; display: flex; align-items: center; gap: 10px; margin: 0; padding-bottom: 10px;
+            border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); overflow-wrap: anywhere;
+        }
+        .notif-popover--reminders .notif-popover__title-icon {
+            flex: none; inline-size: 30px; block-size: 30px; border-radius: 999px;
+            display: inline-flex; align-items: center; justify-content: center;
+            background: color-mix(in srgb, var(--primary, currentColor) 28%, transparent);
+        }
         .notif-popover--reminders .notif-popover__body {
             display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
         }
         .notif-popover--reminders .reminder-list {
             list-style: none; margin: 0; padding: 0; min-height: 0; flex: 1 1 auto; overflow-y: auto;
+            display: flex; flex-direction: column; gap: 6px;
         }
-        .notif-popover--reminders .notif-popover__actions { flex: none; flex-wrap: wrap; }
-        /* הכפתור המשני על הרקע הקבוע של החלון. ‎.btn-secondary צבוע בזכוכית (var(--glass)) ובטקסט של העמוד
-           (var(--text-primary)) — שנבחרו לרקע הכהה של העמוד — ועל הלבן של החלון הוא יצא לבן על לבן: נמדד
-           ב-classic, טקסט rgb(255,255,255) על rgba(255,255,255,0.1), כלומר "דחה לאחר"כ" לא נראה בכלל. אותם ערכים
-           כמו ב-‎.community-modal, המשטח הקשיח שלידו. (0,4,0) גובר על כללי dark-mode.css; בניגודיות גבוהה
-           ה-!important של הערכה מנצח, והכפתור שחור עם מסגרת לבנה — נראה על שני הרקעים. */
-        .notif-popover[data-kind="reminder"] .btn.btn-secondary { color: #1f2933; border-color: rgba(15, 23, 42, 0.15); }
-        .notif-popover[data-kind="reminder"] .btn.btn-secondary:hover { background: rgba(102, 126, 234, 0.15); color: #1f2933; }
-        @media (prefers-color-scheme: dark) {
-            /* אחרי הכללים הבהירים, באותה ספציפיות — הסדר מכריע. */
-            .notif-popover[data-kind="reminder"] .btn.btn-secondary { color: #f5f5f5; border-color: rgba(148, 163, 184, 0.35); }
-            .notif-popover[data-kind="reminder"] .btn.btn-secondary:hover { background: rgba(148, 163, 184, 0.25); color: #ffffff; }
+        .notif-popover--reminders .notif-popover__actions {
+            flex: none; flex-wrap: wrap; margin-top: 10px; padding-top: 10px;
+            border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
         }
+        /* בלי שורות (הרשימה לא נקראה, או ההתחברות פגה) — הכותרת כבר מסתיימת בקו, ושני קווים צמודים היו נראים כמו
+           רשימה ריקה. */
+        .notif-popover--reminders .reminder-list:empty ~ .notif-popover__actions { margin-top: 0; padding-top: 0; border-top: 0; }
+        /* שטח לחיצה של 44 פיקסלים לכפתורים, כמו לשורות ול-✕ — בטאבלט האצבע היא העכבר. */
+        .notif-popover[data-kind="reminder"] .notif-popover__actions .btn { min-height: 44px; padding: 0 16px; }
         .notif-popover[data-kind="reminder"] .btn:disabled { opacity: .6; cursor: default; }
-        .notif-popover--reminders .reminder-status { margin: .4rem 0 0; font-size: .9rem; font-weight: 600; }
+        .notif-popover--reminders .reminder-status { margin: .6rem 0 0; font-size: .9rem; font-weight: 600; }
         .notif-popover--reminders .reminder-status:empty { margin: 0; }
-        .notif-popover--reminders .reminder-item { display: flex; align-items: center; gap: .35rem; margin: 2px 0; }
-        .notif-popover--reminders .reminder-item__bullet { flex: none; }
-        /* הקישור: הצבע של החלון בכל ערכה, קו תחתון קבוע על השם (בטאבלט אין ריחוף), וחץ קטן אחריו.
-           החלון הוא משטח קשיח — הרקע שלו קבוע ואינו נגזר מהערכה — ולכן צבע מהערכה היה יוצא לא קריא עליו.
-           היריבים הם כללי ה-a של הערכות: [data-theme="dark"] a וחבריו ב-dark-mode.css, ו-
-           [data-theme="high-contrast"] a / a:hover / a:focus ב-high-contrast.css, שהם !important — צהוב על
-           לבן. בין שתי הצהרות !important מכריעה הספציפיות, ולכן הבורר כאן (0,3,1), ולמצבים (0,4,1), גוברים
-           ממש על (0,2,1). הקו יושב על השם ולא על הקישור: כך התבליט והחץ אינם מסומנים, והקו של הערכה —
-           קיצור text-decoration על ה-a — מבוטל על הקישור עצמו. tests/test_sticky_reminders_link_color.py
-           גוזר את היריבים מקבצי הערכות. */
+        .notif-popover--reminders .reminder-item {
+            display: flex; align-items: center; margin: 0; border-radius: 10px;
+            background: color-mix(in srgb, currentColor 8%, transparent);
+        }
+        /* הקישור: כל השורה חוץ מה-✕, בצבע של החלונית. היריבים הם כללי ה-a של הערכות: [data-theme="dark"] a וחבריו
+           ב-dark-mode.css, ו-[data-theme="high-contrast"] a / a:hover / a:focus ב-high-contrast.css, שהם !important
+           בצהוב ועם קו תחתון. בין שתי הצהרות !important מכריעה הספציפיות, ולכן הבורר כאן (0,3,1), ולמצבים (0,4,1),
+           גוברים ממש על (0,2,1). tests/test_sticky_reminders_link_color.py גוזר את היריבים מקבצי הערכות. */
         .notif-popover[data-kind="reminder"] a.reminder-link {
-            flex: 1 1 auto; min-width: 0; padding: .45rem 0;
+            flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px;
+            min-height: 44px; box-sizing: border-box; padding: 8px 12px; border-radius: 10px;
             color: inherit !important; text-decoration: none !important; opacity: 1;
         }
         .notif-popover[data-kind="reminder"] a.reminder-link:hover,
         .notif-popover[data-kind="reminder"] a.reminder-link:focus {
             color: inherit !important; text-decoration: none !important; opacity: 1;
         }
-        .notif-popover[data-kind="reminder"] .reminder-link__name {
-            overflow-wrap: anywhere; text-decoration: underline; text-underline-offset: 3px;
+        .notif-popover[data-kind="reminder"] .reminder-link__mark {
+            flex: none; inline-size: 16px; block-size: 16px; display: inline-flex; align-items: center; justify-content: center;
         }
-        /* inline-block: נצמד למילה האחרונה של השם גם כשהשם נשבר לכמה שורות, ומקבל transform בכיוון ההפוך. */
-        .notif-popover[data-kind="reminder"] .reminder-link__arrow { display: inline-block; margin-inline-start: .3em; font-size: .85em; }
+        .notif-popover[data-kind="reminder"] .reminder-link__mark svg { opacity: .7; }
+        /* צבע הפתק, כמו שהוא בלוח. הטבעת בצבע הטקסט: פתק צהוב בהיר על חלונית בהירה היה נבלע בלעדיה. */
+        .notif-popover[data-kind="reminder"] .reminder-link__swatch {
+            inline-size: 12px; block-size: 12px; border-radius: 4px;
+            box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent);
+        }
+        .notif-popover[data-kind="reminder"] .reminder-link__text {
+            flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column;
+        }
+        .notif-popover[data-kind="reminder"] .reminder-link__name { font-weight: 600; overflow-wrap: anywhere; }
+        /* הזמן קטן מהשם, ובאותו צבע: שקיפות הייתה מורידה אותו מתחת ל-4.5:1 בחלק מהערכות. */
+        .notif-popover[data-kind="reminder"] .reminder-link__when { font-size: .8rem; }
+        .notif-popover[data-kind="reminder"] .reminder-link__arrow { flex: none; display: inline-flex; opacity: .7; }
         .notif-popover[data-kind="reminder"] .reminder-link__arrow:dir(ltr) { transform: scaleX(-1); }
-        /* ✕ — שטח לחיצה של 44×44, כמו הבועות בפתק (sticky_notes_extending_ui). שקוף, בצבע של החלון. */
+        /* ✕ — שטח לחיצה של 44×44, כמו הבועות בפתק (sticky_notes_extending_ui). שקוף, בצבע של החלונית. */
         .notif-popover[data-kind="reminder"] .reminder-dismiss {
             flex: none; inline-size: 44px; block-size: 44px; padding: 0;
             display: inline-flex; align-items: center; justify-content: center;
@@ -4371,6 +4411,48 @@
     }
     activeReminderPopover = null;
   }
+  // האייקונים של החלון — הצורות הועתקו מילה במילה מ-Lucide 1.73.0, אותה גרסה של שאר האייקונים בפתקים
+  // (``LINK_ICON_SHAPES`` ודומיו ב-``sticky-notes.js``): ``icons/bell.svg``, ``icons/sticky-note.svg``,
+  // ``icons/chevron-left.svg`` ו-``icons/x.svg`` בחבילה ``lucide-static@1.73.0`` (רישיון ISC). קו ב-``currentColor``
+  // ולא אימוג'י: אימוג'י צבעוני מתעלם מ-``color``, ולכן לא היה מקבל את הצבע של הערכה.
+  const REMINDER_ICONS = Object.freeze({
+    bell: [
+      ['path', { d: 'M10.268 21a2 2 0 0 0 3.464 0' }],
+      ['path', { d: 'M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326' }],
+    ],
+    note: [
+      ['path', { d: 'M21 9a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 15 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2z' }],
+      ['path', { d: 'M15 3v5a1 1 0 0 0 1 1h5' }],
+    ],
+    chevron: [['path', { d: 'm15 18-6-6 6-6' }]],
+    x: [['path', { d: 'M18 6 6 18' }], ['path', { d: 'm6 6 12 12' }]],
+  });
+  // אייקון בצמתים, בלי ``innerHTML`` — אותן תכונות של ``buildStrokeIcon`` במנוע הפתק (``sticky-md-render.js``). עותק
+  // ולא קריאה: המנוע נטען רק בעמודים שיש בהם פתקים, והחלון עולה בכל עמוד. השם הנגיש על הכפתור או הקישור, ולכן
+  // ה-``svg`` מוסתר מקורא מסך.
+  function reminderIcon(shapes, size){
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', String(size));
+    svg.setAttribute('height', String(size));
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const [tag, attrs] of shapes){
+      const shape = document.createElementNS(SVG_NS, tag);
+      Object.keys(attrs).forEach(k => shape.setAttribute(k, attrs[k]));
+      svg.appendChild(shape);
+    }
+    return svg;
+  }
+  // צבע הפתק שהשרת שלח (``color`` ברשימה, מ-``note_color_hex``) — רק ``hex``. ערך אחר, או פתק שלא נמצא (``''``),
+  // מקבל את אייקון הפתק במקום ריבוע צבע.
+  const NOTE_HEX = /^#[0-9a-f]{3,8}$/i;
+
   function openPopover(anchor, data){
     if (!anchor) return;
     // סגור מופע קודם אם קיים
@@ -4388,7 +4470,7 @@
     const isError = isUnauthorized || !!(data && data.error);
     const items = isError ? [] : (Array.isArray(data && data.items) ? data.items : []);
     pop.innerHTML = `
-      <div class="notif-popover__title"></div>
+      <div class="notif-popover__title"><span class="notif-popover__title-icon"></span><span class="notif-popover__title-text"></span></div>
       <div class="notif-popover__body">
         <ul class="reminder-list"></ul>
         <p class="reminder-status" role="status"></p>
@@ -4398,7 +4480,10 @@
         </div>
       </div>
     `;
-    const titleEl = pop.querySelector('.notif-popover__title');
+    const titleEl = pop.querySelector('.notif-popover__title-text');
+    const titleIcon = pop.querySelector('.notif-popover__title-icon');
+    titleIcon.setAttribute('aria-hidden', 'true');
+    titleIcon.appendChild(reminderIcon(REMINDER_ICONS.bell, 16));
     const list = pop.querySelector('.reminder-list');
     const statusEl = pop.querySelector('.reminder-status');
     const dismissAllBtn = pop.querySelector('[data-action="dismiss-all"]');
@@ -4407,40 +4492,61 @@
     // עד אוקטובר 2026 השורה נבנתה ב-innerHTML עם בריחה של < ו-> בלבד, והדפדפן
     // פענח כל ישות — אותו באג שהשרת עשה בשמירה, רק בתצוגה.
     //
-    // השורה: תבליט, קישור — השם עם קו תחתון וחץ אחריו — ו-✕. התבליט והחץ מחוץ לשם ו-aria-hidden: הקו מסמן רק
-    // את השם, וקורא מסך קורא את השם בלבד. ל-✕ שם נגיש משלו, עם שם הפתק.
+    // השורה היא משטח שלם ללחיצה (``.reminder-item``), ולכן אין קו תחתון: בטאבלט אין ריחוף, ומה שאומר "אפשר ללחוץ"
+    // הוא צורת השורה והחץ קדימה. בתוך הקישור: ריבוע בצבע הפתק (או אייקון פתק), השם, ומתחתיו כמה זמן עבר מאז
+    // שהתזכורת הגיעה (``RelativeTime.format`` — המקור היחיד של זמן יחסי בצד הלקוח, ש-``base.html`` טוען לפני הבלוק
+    // הזה), ובסוף החץ. הסימנים ``aria-hidden``, וקורא מסך קורא את השם ואת הזמן. ל-✕ שם נגיש משלו, עם שם הפתק.
     items.forEach(it => {
       // בלי "..." קבוע בסוף: ``preview`` הוא שם הפתק כשיש לו (``note_label`` בשרת), והשרת
       // כבר מוסיף "…" כשהוא קיצר. עד נובמבר 2026 כל שורה קיבלה "...", גם שורה שלמה.
       const label = String(it.preview || 'פתק ללא כותרת');
       const li = document.createElement('li');
       li.className = 'reminder-item';
-      const bullet = document.createElement('span');
-      bullet.className = 'reminder-item__bullet';
-      bullet.setAttribute('aria-hidden', 'true');
-      bullet.textContent = '•';
       const a = document.createElement('a');
       a.href = '#';
       a.className = 'reminder-link';
       a.setAttribute('data-note-id', String(it.note_id || ''));
       a.setAttribute('data-file-id', String(it.file_id || ''));
       a.setAttribute('data-remind-at', String(it.remind_at || '').replace(/[^0-9T:+.Z-]/g, ''));
+      const mark = document.createElement('span');
+      mark.className = 'reminder-link__mark';
+      mark.setAttribute('aria-hidden', 'true');
+      const colour = (typeof it.color === 'string' && NOTE_HEX.test(it.color)) ? it.color : '';
+      if (colour) {
+        const swatch = document.createElement('span');
+        swatch.className = 'reminder-link__swatch';
+        swatch.style.backgroundColor = colour;
+        mark.appendChild(swatch);
+      } else {
+        mark.appendChild(reminderIcon(REMINDER_ICONS.note, 16));
+      }
+      const text = document.createElement('span');
+      text.className = 'reminder-link__text';
       const name = document.createElement('span');
       name.className = 'reminder-link__name';
       name.textContent = label;
+      text.appendChild(name);
+      // ``format`` מחזיר ``''`` על כל ערך שאינו זמן — ואז אין שורת זמן.
+      const whenText = window.RelativeTime.format(it.remind_at);
+      if (whenText) {
+        const when = document.createElement('span');
+        when.className = 'reminder-link__when';
+        when.textContent = whenText;
+        text.appendChild(when);
+      }
       const arrow = document.createElement('span');
       arrow.className = 'reminder-link__arrow';
       arrow.setAttribute('aria-hidden', 'true');
-      arrow.textContent = '←';
-      a.append(name, arrow);
+      arrow.appendChild(reminderIcon(REMINDER_ICONS.chevron, 16));
+      a.append(mark, text, arrow);
       const x = document.createElement('button');
       x.type = 'button';
       x.className = 'reminder-dismiss';
       x.setAttribute('data-action', 'dismiss-one');
       x.setAttribute('aria-label', 'בטל התראה: ' + label);
       x.title = 'בטל התראה';
-      x.textContent = '✕';
-      li.append(bullet, a, x);
+      x.appendChild(reminderIcon(REMINDER_ICONS.x, 16));
+      li.append(a, x);
       list.appendChild(li);
     });
     pop.setAttribute('data-open','true');
@@ -4505,11 +4611,12 @@
     // כמה — "בטל התראות", ו-✕ לכל שורה. ואחרי כל שינוי בתוכן החלון ממוקם מחדש: הרוחב והגובה השתנו.
     function render(){
       const n = rows().length;
+      // הפעמון הוא אייקון בעיגול שליד הכותרת (``.notif-popover__title-icon``), ולא 🔔 בתוך הטקסט.
       titleEl.textContent = isUnauthorized
-        ? '🔔 ההתחברות פגה. התחברו מחדש כדי לראות את התזכורות.'
+        ? 'ההתחברות פגה. התחברו מחדש כדי לראות את התזכורות.'
         : (isError
-          ? '🔔 לא הצלחתי לבדוק את התזכורות כרגע.'
-          : (n === 1 ? '🔔 יש לך פתק אחד שממתין:' : `🔔 יש לך ${n} פתקים שממתינים:`));
+          ? 'לא הצלחתי לבדוק את התזכורות כרגע.'
+          : (n === 1 ? 'יש לך פתק אחד שממתין:' : `יש לך ${n} פתקים שממתינים:`));
       if (dismissAllBtn) {
         dismissAllBtn.hidden = n === 0;
         dismissAllBtn.textContent = n > 1 ? 'בטל התראות' : 'בטל התראה';

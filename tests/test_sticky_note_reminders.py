@@ -1139,15 +1139,22 @@ class TestNoteRemindersAPI(unittest.TestCase):
         self.assertEqual(doc['status'], 'acked')
 
     def test_list_items_carry_the_occurrence_for_the_ack(self):
-        """החלונית מאשרת בלחיצה; כדי שהאישור ייקשר למועד, הרשימה חייבת לשאת אותו."""
+        """החלונית מאשרת בלחיצה; כדי שהאישור ייקשר למועד, הרשימה חייבת לשאת אותו — ובפורמט ש-``Date.parse``
+        חייב לקרוא (``_iso_utc_ms``), כי החלונית מציגה ממנו "לפני 20 דק׳".
+
+        ``isoformat()`` כתב שש ספרות אחרי הנקודה (``.123000``), שאינן הפורמט שהתקן מחייב את ``Date.parse`` לקרוא.
+        הערך עובר בחזרה ב-``ack`` כמו שהוא, וסוגר את המופע הזה."""
         self._login()
         fired_at = datetime(2026, 9, 20, 9, 0, 0, 123000, tzinfo=timezone.utc)
-        self._seed_due(remind_at=fired_at)
+        doc = self._seed_due(remind_at=fired_at)
         r = self.client.get('/api/sticky-notes/reminders/list')
         self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
         items = r.get_json()['items']
         self.assertEqual(len(items), 1, items)
-        self.assertEqual(items[0]['remind_at'], fired_at.isoformat())
+        self.assertEqual(items[0]['remind_at'], '2026-09-20T09:00:00.123+00:00')
+        r = self.client.post(self.ACK, json={'note_id': self.note_id, 'remind_at': items[0]['remind_at']})
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.assertEqual(doc['status'], 'acked')
 
     # --- WARN-010 ו-SUGG-010: אתרי הכתיבה עוברים דרך המודול -----------------------
 
@@ -1246,6 +1253,82 @@ class TestNoteRemindersAPI(unittest.TestCase):
         r = self.client.get('/api/sticky-notes/reminders/list')
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.get_json()['items'][0]['preview'], 'שם הפתק')
+
+    # --- צבע הפתק, ושאילתה אחת לכל הפתקים (דצמבר 2026) ------------------------------------------
+
+    def _seed_due_for(self, reminder_id, note_id, minutes_ago=1):
+        self.db.note_reminders._docs.append({
+            '_id': reminder_id, 'user_id': self.user_id, 'note_id': note_id, 'file_id': 'file-1',
+            'status': 'pending', 'remind_at': datetime.now(timezone.utc) - timedelta(minutes=minutes_ago),
+            'ack_at': None,
+        })
+
+    def test_list_items_carry_the_note_colour_as_the_note_does(self):
+        """החלונית מציגה ריבוע בצבע הפתק. הצבע הוא ``hex``, מאותה ``note_color_hex`` שממלאת את ``color`` של הפתק
+        עצמו: מזהה מהפלטה ← הגוון שלו, ``hex`` ישן ← הגוון של הפלטה שהוא מתמפה אליו. פתק שלא נמצא ← ``''``."""
+        from bson import ObjectId
+        from sticky_notes_target import NOTE_COLORS
+
+        self._login()
+        legacy = ObjectId()
+        self.db.sticky_notes._docs[0]['color'] = 'green_light'
+        self.db.sticky_notes._docs.append({'_id': legacy, 'user_id': self.user_id, 'color': '#FFFFCC'})
+        self._seed_due_for('r1', self.note_id, minutes_ago=3)
+        self._seed_due_for('r2', str(legacy), minutes_ago=2)
+        self._seed_due_for('r3', '507f1f77bcf86cd7994390ff', minutes_ago=1)
+        r = self.client.get('/api/sticky-notes/reminders/list')
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        colours = [(i['note_id'], i['color']) for i in r.get_json()['items']]
+        self.assertEqual(colours, [
+            (self.note_id, NOTE_COLORS['green_light']['hex']),
+            (str(legacy), NOTE_COLORS['yellow']['hex']),
+            ('507f1f77bcf86cd7994390ff', ''),
+        ])
+
+    def test_list_reads_every_note_in_one_query_with_a_projection(self):
+        """הפתקים של כל התזכורות — ``find`` אחד עם היטלה, ולא ``find_one`` לכל תזכורת (R8). עד דצמבר 2026 הרשימה
+        שלפה כל פתק בנפרד ובמלואו. ``_id`` מחרוזת (כמו הפתק שב-``setUp``) ו-``ObjectId`` נמצאים שניהם."""
+        from bson import ObjectId
+
+        self._login()
+        other = ObjectId()
+        self.db.sticky_notes._docs[0]['content'] = 'פתק ראשון'
+        self.db.sticky_notes._docs.append({'_id': other, 'user_id': self.user_id, 'content': 'פתק שני',
+                                           'threads': ['x' * 10000]})
+        self._seed_due_for('r1', self.note_id, minutes_ago=2)
+        self._seed_due_for('r2', str(other), minutes_ago=1)
+        coll = self.db.sticky_notes
+        finds = []
+        real_find = coll.find
+
+        def spy_find(query, projection=None, *args, **kwargs):
+            finds.append(projection)
+            return real_find(query, projection, *args, **kwargs)
+
+        def no_find_one(*_a, **_k):
+            raise AssertionError('reminders_list called find_one per reminder')
+
+        with mock.patch.object(coll, 'find', side_effect=spy_find), \
+                mock.patch.object(coll, 'find_one', side_effect=no_find_one):
+            r = self.client.get('/api/sticky-notes/reminders/list')
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.assertEqual([i['preview'] for i in r.get_json()['items']], ['פתק ראשון', 'פתק שני'])
+        self.assertEqual(len(finds), 1, finds)
+        self.assertIsNotNone(finds[0])
+        self.assertNotIn('threads', finds[0])
+
+    def test_a_failed_note_lookup_answers_500_not_rows_without_names(self):
+        """כשל מסד בשליפת הפתקים אינו "פתק בלי שם": הרשימה עונה 500, כמו על כשל בשאילתת התזכורות, והחלונית
+        אומרת שלא הצליחה לבדוק. עד דצמבר 2026 כל ``find_one`` נעטף ב-``except Exception`` שהחזיר ``None``, והשורה
+        יצאה "פתק ללא כותרת" — בלי שום סימן לכשל."""
+        self._login()
+        self._seed_due_for('r1', self.note_id)
+        boom = RuntimeError('mongo is down')
+        with mock.patch.object(self.db.sticky_notes, 'find', side_effect=boom), \
+                mock.patch.object(self.db.sticky_notes, 'find_one', side_effect=boom):
+            r = self.client.get('/api/sticky-notes/reminders/list')
+        self.assertEqual(r.status_code, 500, r.get_data(as_text=True))
+        self.assertFalse(r.get_json().get('ok'))
 
 
 def _reminder_route_functions(tree):

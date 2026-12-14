@@ -1659,6 +1659,43 @@ def reminders_summary():
         return _failed('reminders_summary')
 
 
+#: השדות שחלון התזכורות קורא מכל פתק: מה שהשם שלו צריך (``NOTE_LABEL_FIELDS``), העוגן, היעד והצבע.
+#: היטלה, ולא המסמך כולו — בפתק יושבים גם שדות שהחלון לא קורא לעולם (כמו השרשורים).
+_REMINDER_NOTE_FIELDS: Dict[str, int] = {
+    **NOTE_LABEL_FIELDS, 'anchor_id': 1, 'file_id': 1, 'board_id': 1, 'color': 1,
+}
+
+
+def _reminder_notes(db: Any, user_id: int, note_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    """הפתקים של התזכורות שברשימה, לפי המזהה כמחרוזת — **בשאילתה אחת** (R8).
+
+    עד דצמבר 2026 הרשימה קראה ``find_one`` לכל תזכורת, בלי היטלה: עד 50 סיבובי רשת, וכל פתק במלואו. מזהה
+    שהוא ``ObjectId`` תקין מחופש בשתי הצורות, כמו קודם — ``ObjectId`` ומחרוזת — כי פתקים ישנים נשמרו עם ``_id``
+    מחרוזת. ואם שתיהן קיימות, ``ObjectId`` גובר, כמו בסדר הישן (קודם ``ObjectId``, ורק בלעדיו המחרוזת).
+
+    כשל של המסד עולה הלאה, ולא נבלע ל"פתק בלי שם": הרשימה עונה 500, כמו על כשל בשאילתת התזכורות עצמה
+    (ראו ב-``reminders_list``), והחלון אומר שלא הצליח לבדוק — ולא מציג שורות שאיבדו את השם שלהן בשקט.
+    """
+    ids = [i for i in dict.fromkeys(note_ids) if i]
+    if not ids:
+        return {}
+    candidates: List[Any] = []
+    for note_id in ids:
+        try:
+            candidates.append(ObjectId(note_id))
+        except InvalidId:
+            # לא ``ObjectId`` — הפתק נשמר עם ``_id`` מחרוזת, והמחרוזת שמתחת מספיקה.
+            pass
+        candidates.append(note_id)
+    found: Dict[str, Dict[str, Any]] = {}
+    for doc in db.sticky_notes.find({'_id': {'$in': candidates}, 'user_id': user_id}, _REMINDER_NOTE_FIELDS):
+        key = str(doc.get('_id'))
+        # "לא מחרוזת" ולא ``isinstance(..., ObjectId)``: בסביבת stub ``ObjectId`` הוא פונקציה (ראו בייבוא).
+        if key not in found or not isinstance(doc.get('_id'), str):
+            found[key] = doc
+    return found
+
+
 @sticky_notes_bp.route('/reminders/list', methods=['GET'])
 @require_auth
 @notes_rate_limit('note_reminders_list', 300)
@@ -1673,19 +1710,25 @@ def reminders_list():
         {
           "ok": true,
           "items": [
-            { "note_id": "...", "file_id": "...", "preview": "...", "anchor_id": "h2-intro", "anchor_text": "Intro",
-              "remind_at": "2026-09-20T09:00:00+00:00" }
+            { "note_id": "...", "file_id": "...", "board_id": "...", "preview": "...", "anchor_id": "h2-intro",
+              "anchor_text": "Intro", "color": "#ffffcc", "remind_at": "2026-09-20T09:00:00.000+00:00" }
           ],
           "count": 1
         }
 
     ``remind_at`` הוא המועד שהפריט הזה נורה עליו; החלונית מחזירה אותו ב-``ack``,
-    כדי שהאישור ייקשר למועד הזה ולא ל"איזו שהיא" תזכורת של הפתק.
+    כדי שהאישור ייקשר למועד הזה ולא ל"איזו שהיא" תזכורת של הפתק. והחלונית מציגה ממנו גם כמה זמן
+    עבר ("לפני 20 דק׳", ``RelativeTime.format``), ולכן הוא יוצא ב-:func:`_iso_utc_ms` — הפורמט ש-
+    ``Date.parse`` חייב לקרוא. ה-``ack`` מקבל אותו בלי שינוי: :func:`note_reminder_state.parse_remind_at`
+    מנרמל למילישניות בכל מקרה, כמו שהמסד שומר.
 
     ``preview`` הוא השם שבו החלונית מציגה את הפתק — ``sticky_notes_target.note_label``,
     אותה פונקציה שממלאת את התראת הפוש (``push_api._reminder_label``) ואת הדשבורד: שם הפתק,
     ובלעדיו השורה הראשונה שלו. שם השדה נשאר ``preview`` מהתקופה שלפני שמות, כדי לא לשבור את החוזה עם
     הדף.
+
+    ``color`` הוא צבע הפתק כ-``hex``, מאותה ``note_color_hex`` שממלאת את ``color`` של הפתק עצמו — החלונית
+    מציגה ריבוע קטן בצבע הזה ליד השם. ``''`` כשהפתק לא נמצא.
     """
     try:
         _ensure_indexes()
@@ -1718,6 +1761,7 @@ def reminders_list():
         )
 
         reminders = list(cursor)
+        notes = _reminder_notes(db, user_id, [str(r.get('note_id') or '') for r in reminders])
         items = []
 
         for r in reminders:
@@ -1725,48 +1769,17 @@ def reminders_list():
                 note_id = str(r.get('note_id') or '')
                 file_id = str(r.get('file_id') or '')
                 board_id = str(r.get('board_id') or '')
-                preview = ''
-                anchor_id = ''
-                anchor_text = ''
-
-                note_doc = None
-                # Try ObjectId first for performance/accuracy
-                try:
-                    oid = ObjectId(note_id)
-                except Exception:
-                    oid = None
-                if oid is not None:
-                    try:
-                        note_doc = db.sticky_notes.find_one({'_id': oid, 'user_id': user_id})
-                    except Exception:
-                        note_doc = None
-                if note_doc is None and note_id:
-                    try:
-                        note_doc = db.sticky_notes.find_one({'_id': note_id, 'user_id': user_id})
-                    except Exception:
-                        note_doc = None
-
-                if isinstance(note_doc, dict):
+                note_doc = notes.get(note_id)
+                preview = anchor_id = anchor_text = color = ''
+                if note_doc is not None:
                     # המילים כמו שהן שמורות — בלי פענוח (עד אוקטובר 2026 עבר כאן ``html.unescape``).
                     preview = note_label(note_doc)
                     anchor_id = str(note_doc.get('anchor_id') or '')
                     anchor_text = str(note_doc.get('anchor_text') or '')
-                    # Prefer file_id/board_id from note if missing on reminder
-                    # (defensive — תזכורות ישנות נכתבו לפני שהשדה נוסף)
-                    if not file_id:
-                        try:
-                            file_id = str(note_doc.get('file_id') or '')
-                        except Exception:
-                            pass
-                    if not board_id:
-                        try:
-                            board_id = str(note_doc.get('board_id') or '')
-                        except Exception:
-                            pass
-                else:
-                    preview = ''
-
-                remind_at = r.get('remind_at')
+                    color = note_color_hex(note_doc.get('color'))
+                    # היעד מהפתק כשהוא חסר בתזכורת — תזכורות ישנות נכתבו לפני שהשדה נוסף.
+                    file_id = file_id or str(note_doc.get('file_id') or '')
+                    board_id = board_id or str(note_doc.get('board_id') or '')
                 items.append({
                     'note_id': note_id,
                     'file_id': file_id,
@@ -1774,10 +1787,15 @@ def reminders_list():
                     'preview': preview,
                     'anchor_id': anchor_id,
                     'anchor_text': anchor_text,
-                    'remind_at': remind_at.isoformat() if isinstance(remind_at, datetime) else '',
+                    'color': color,
+                    'remind_at': _iso_utc_ms(r.get('remind_at')) or '',
                 })
             except Exception:
-                # Skip malformed entries rather than failing the entire list
+                # תזכורת פגומה אחת אינה מפילה את כל הרשימה — אבל נרשמת, כדי שלא תיעלם בשקט.
+                # בלי פרטי הפתק בלוג: רק מזהה התזכורת.
+                logger.warning(
+                    "reminders_list: skipped a malformed reminder %s", str(r.get('_id', ''))[:64], exc_info=True,
+                )
                 continue
 
         return jsonify({'ok': True, 'items': items, 'count': len(items)})
