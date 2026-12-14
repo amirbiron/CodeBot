@@ -3980,6 +3980,7 @@ def update_note(
     *,
     note_id: str,
     content: str | None = None,
+    title: str | None = None,
     line: int | None = None,
     color: str | None = None,
     anchor_text: str | None = None,
@@ -3989,10 +3990,19 @@ def update_note(
     """Partial update of a sticky note by its id (in place). When the content changes,
     ``backend.update_note`` keeps the previous body as a version first.
 
+    ``title`` — שם חדש, אחרי ``normalize_note_title``: אותה פונקציה של היצירה (:func:`create_board_note`)
+    ושל ``update_note`` בוובאפ. מה שיוצא ממנה ריק — מחרוזת ריקה, או רווחים בלבד — **מוחק** את השם
+    (``backend.update_note``), ולכן גם הוא עדכון ולא ``no_fields_to_update``. טיפוס אחר מ-``str`` אינו
+    מגיע לכאן דרך הכלי: הפרמטר ``str | None``, ו-pydantic דוחה אותו לפני הקריאה. ייחודיות השם
+    וההכרעה על ``duplicate_title`` — ``backend.update_note``. ``title`` אינו נספר בשער ה-escape
+    (ההערה מעל ``UNICODE_ESCAPE_RE``).
+
     ``expected_unicode_escapes`` — השער של escape של יוניקוד על ``content`` (ההערה מעל
     ``UNICODE_ESCAPE_RE``), לפני הכתיבה — ``backend.update_note`` הוא גם הקריאה. **הצהרה בלי
     ``content``** נענית בסירוב משלה (:func:`_declared_without_text`), ולא נכתב אף שדה אחר
     שנשלח איתה."""
+    from sticky_notes_target import normalize_note_title
+
     nid = _clean_note_id(note_id)
     if nid is None:
         return {"ok": False, "error": "invalid_note_id"}
@@ -4009,6 +4019,8 @@ def update_note(
         if refused:
             return refused
         fields["content"] = content
+    if title is not None:
+        fields["title"] = normalize_note_title(title)
     if line is not None:
         line_i = _valid_note_line(line)
         if line_i is None:

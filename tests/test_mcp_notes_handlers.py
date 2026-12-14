@@ -342,6 +342,26 @@ def test_update_note_partial_fields_forwarded():
     assert fields == {"content": "new", "is_minimized": True}  # רק מה שנמסר, bool אמיתי
 
 
+def test_update_note_passes_the_name_as_create_would_store_it():
+    """השם עובר ב-``normalize_note_title`` — רווחים בקצוות נחתכים, שורות מתאחדות — לפני ה-backend.
+
+    הציפיות כתובות ביד: ``"  שם   חדש\\n "`` הופך ל-``"שם חדש"``. מה שה-backend עושה עם השם (``$unset``,
+    ``duplicate_title``) נבדק מעל ``ProductionBackend`` (``tests/test_mcp_note_rename.py``) ומול מונגו
+    אמיתי (``tests/test_mcp_note_rename_mongo.py``); כאן ה-backend מדומה ורק מתעד את ``fields``."""
+    be = _NotesBackend()
+    handlers.update_note(be, 7, note_id="a" * 24, title="  שם   חדש\n ")
+    assert be.calls[0][3] == {"title": "שם חדש"}
+
+
+def test_update_note_an_empty_name_alone_is_an_update_and_not_no_fields():
+    """שם ריק, או רווחים בלבד, הוא בקשה למחוק את השם — ולכן עדכון, ולא ``no_fields_to_update``."""
+    for empty in ("", "   ", "\n\t"):
+        be = _NotesBackend()
+        out = handlers.update_note(be, 7, note_id="a" * 24, title=empty)
+        assert out.get("error") != "no_fields_to_update", (empty, out)
+        assert be.calls[0][3] == {"title": ""}, empty
+
+
 def test_update_note_rejects_empty_and_oversize_content():
     be = _NotesBackend()
     assert handlers.update_note(be, 7, note_id="a" * 24, content="  ")["error"] == "empty_content"
