@@ -44,7 +44,7 @@ STATIC_DIR = REPO_ROOT / "webapp" / "static"
 STYLESHEETS = ("css/markdown-enhanced.css", "css/high-contrast.css", "css/dark-mode.css", "css/sticky-md-render.css",
                "css/sticky-notes.css")
 MODULE = "js/utils/text-highlight.js"
-#: ``.svg`` — אייקון מקובץ בתפריט ⋮ (``iconFile``, "כלי MD"). בלי סוג נכון ``<img>`` אינו מצייר SVG.
+#: ``.svg`` — אייקון מקובץ בתפריט ⋮ (``iconFile``, כמו "כלי MD"). בלי סוג נכון ``<img>`` אינו מצייר SVG.
 MIME = {".js": "application/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
 
 #: ``fetch`` מדומה. שומר את התוכן האחרון של כל פתק (מה-``PUT`` של הלקוח,
