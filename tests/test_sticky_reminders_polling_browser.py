@@ -1143,6 +1143,8 @@ CAP_HEIGHT = "if (maxHeight !== null) { pop.style.maxHeight = Math.max(0, Math.f
 BUBBLE_FLOOR = "const next = Math.max(remaining, before - closed);"
 #: ב-``visible-poll.js``: הבקשה נזכרת כשניסיון באוויר.
 REMEMBER_REFRESH = "        if (inFlight) {\n          refreshRequested = true;\n"
+TOP_FLOOR = "if (top < edge) { top = edge; room = vh - 2 * edge; }"
+FOCUS_BACK = "(bubble || anchor).focus();"
 #: תשובת ack מוצלחת שמוחזקת עד ``window.__releaseAcks()``.
 HELD_OK = {"mode": "hold", "status": 200, "body": {"ok": True}}
 
@@ -1465,12 +1467,17 @@ def test_forgetting_the_refresh_while_in_flight_breaks_the_test(chromium_executa
 
 # --- מיקום החלון: בתוך המסך, בשני הצירים --------------------------------------------
 
-def _geometry_page() -> str:
-    """עמוד RTL עם ה-CSS של ``base.html`` עצמו, ועוגן "הגדרות" בשמאל ה-navbar — איפה שהוא יושב בטאבלט
-    (נמדד בעמוד האמיתי ברוחב 820: 93..151)."""
+def _base_css() -> str:
     from _css_rules import template_css
 
-    css = template_css(BASE_TEMPLATE)
+    return template_css(BASE_TEMPLATE)
+
+
+def _geometry_page(css: str | None = None) -> str:
+    """עמוד RTL עם ה-CSS של ``base.html`` עצמו (או ``css`` — לריצת בקרה), ועוגן "הגדרות" בשמאל ה-navbar — איפה
+    שהוא יושב בטאבלט (נמדד בעמוד האמיתי ברוחב 820: 93..151). בלי קבצי הערכות: את היריבים שבהם בודק
+    ``tests/test_sticky_reminders_link_color.py``."""
+    css = _base_css() if css is None else css
     return (
         '<!doctype html><html dir="rtl" lang="he"><head><meta charset="utf-8">'
         f"<style>{css}</style>"
@@ -1496,7 +1503,11 @@ POP_BOX_JS = """() => {
 }"""
 
 
-def _popover_box(chromium_executable, script: str, *, width: int, height: int, rows: int):
+def _popover_box(chromium_executable, script: str, *, width: int, height: int, rows: int,
+                 scroll_to: int | None = None, color_scheme: str = "light", js: str = POP_BOX_JS,
+                 css: str | None = None):
+    """החלון בעמוד עם ה-CSS של ``base.html``. ``scroll_to`` — גלילת העמוד אחרי הפתיחה (ה-navbar אינו sticky, והעוגן
+    עולה מעל המסך); ``js`` — מה נמדד."""
     listing = {"ok": True, "count": rows, "items": [
         {"note_id": f"n{i}", "file_id": "", "preview": LONG_NAME if i % 3 == 0 else f"פתק {i}", "remind_at": OCCURRENCE}
         for i in range(1, rows + 1)
@@ -1506,8 +1517,8 @@ def _popover_box(chromium_executable, script: str, *, width: int, height: int, r
             p.chromium.launch(executable_path=chromium_executable) if chromium_executable else p.chromium.launch()
         )
         try:
-            page = browser.new_page(viewport={"width": width, "height": height})
-            page.set_content(_geometry_page())
+            page = browser.new_page(viewport={"width": width, "height": height}, color_scheme=color_scheme)
+            page.set_content(_geometry_page(css))
             page.evaluate(CHAIN_HARNESS)
             page.evaluate(f"Object.assign(window, {json.dumps({'__reply': _summary(**_DUE), '__listReply': listing})});")
             page.evaluate(script)
@@ -1515,7 +1526,12 @@ def _popover_box(chromium_executable, script: str, *, width: int, height: int, r
             # click() של האלמנט ולא של העכבר: כללי ה-body של base.html מציירים שכבות מעל העמוד הריק הזה.
             page.evaluate("document.querySelector(\".notif-bubble[data-kind='reminder']\").click()")
             page.wait_for_selector(".notif-popover[data-kind='reminder']", timeout=8000)
-            return page.evaluate(POP_BOX_JS)
+            if scroll_to is not None:
+                page.evaluate("(y) => { document.body.style.minHeight = '3000px'; window.scrollTo(0, y); }", scroll_to)
+                page.wait_for_function("(y) => window.scrollY === y", arg=scroll_to, timeout=5000)
+                # ``scroll`` נורה לפני הפריים הבא; place() רץ מהמאזין.
+                page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))")
+            return page.evaluate(js)
         finally:
             browser.close()
 
@@ -1552,3 +1568,103 @@ def test_placing_without_the_height_cap_breaks_the_test(chromium_executable):
     script = _mutate(_polling_script(), CAP_HEIGHT, "")
     box = _popover_box(chromium_executable, script, width=1280, height=800, rows=20)
     assert box["bottom"] > box["vh"], box
+
+
+def test_scrolling_the_page_keeps_the_panel_inside_the_screen(chromium_executable):
+    """ה-navbar אינו sticky: גלילה של העמוד כשהחלון פתוח מעלה את העוגן מעל המסך. החלון לא עולה איתו — הוא נעצר
+    בקצה העליון, והגובה נמדד משם: הכותרת במסך, הרשימה נגללת, ו"סגור" במסך."""
+    box = _popover_box(chromium_executable, _polling_script(), width=1280, height=800, rows=20, scroll_to=400)
+    assert box["top"] >= 8 - 0.5 and box["bottom"] <= box["vh"] - 8 + 0.5, box
+    assert box["closeBottom"] <= box["vh"] and box["listScrolls"] is True, box
+
+
+def test_following_the_anchor_off_the_screen_breaks_the_test(chromium_executable):
+    """ריצת בקרה: בלי הרצפה העליונה — החלון עולה עם העוגן, והכותרת מעל המסך."""
+    script = _mutate(_polling_script(), TOP_FLOOR, "")
+    box = _popover_box(chromium_executable, script, width=1280, height=800, rows=20, scroll_to=400)
+    assert box["top"] < 0, box
+
+
+# --- הצבעים, כמו שהדפדפן מחשב אותם: ה-``@media`` של prefers-color-scheme והסדר בין הכללים ---------------
+
+COLORS_JS = """() => {
+  const p = document.querySelector('.notif-popover[data-kind="reminder"]');
+  const cs = (e) => getComputedStyle(e);
+  return {bg: cs(p).backgroundColor, text: cs(p).color,
+          button: cs(p.querySelector('[data-action="dismiss-all"]')).color,
+          link: cs(p.querySelector('a.reminder-link')).color,
+          name: cs(p.querySelector('.reminder-link__name')).textDecorationLine};
+}"""
+
+#: כלל הכהה של הכפתור המשני — ב-``@media (prefers-color-scheme: dark)`` אחרי הכלל הבהיר, באותה ספציפיות.
+DARK_SECONDARY = (
+    '.notif-popover[data-kind="reminder"] .btn.btn-secondary { color: #f5f5f5; '
+    'border-color: rgba(148, 163, 184, 0.35); }'
+)
+
+
+@pytest.mark.parametrize(
+    "scheme,bg,text",
+    [("light", "rgb(255, 255, 255)", "rgb(31, 41, 51)"), ("dark", "rgb(42, 42, 58)", "rgb(245, 245, 245)")],
+)
+def test_the_secondary_button_and_the_links_take_the_panels_colours(chromium_executable, scheme, bg, text):
+    """בשני הרקעים של החלון — "בטל התראות" והקישורים בצבע הטקסט של החלון, והשם עם קו תחתון.
+
+    הבדיקה הטקסטואלית (``test_sticky_reminders_link_color.py``) אינה רואה ``@media``, וכללי הכהה כאן גוברים רק
+    בזכות הסדר — הם באותה ספציפיות כמו הבהירים. נמדד בפיתוח: כשהם נכתבו לפני הבהירים, הכפתור בחלון הכהה יצא
+    כהה על כהה."""
+    colours = _popover_box(chromium_executable, _polling_script(), width=820, height=1180, rows=3,
+                           color_scheme=scheme, js=COLORS_JS)
+    assert colours == {"bg": bg, "text": text, "button": text, "link": text, "name": "underline"}, colours
+
+
+def test_losing_the_dark_button_rule_breaks_the_test(chromium_executable):
+    """ריצת בקרה: בלי כלל הכהה (כמו כשהוא נכתב לפני הבהיר) — הכפתור בחלון הכהה בצבע של הבהיר."""
+    css = _mutate(_base_css(), DARK_SECONDARY, "")
+    colours = _popover_box(chromium_executable, _polling_script(), width=820, height=1180, rows=3,
+                           color_scheme="dark", js=COLORS_JS, css=css)
+    assert colours["button"] == "rgb(31, 41, 51)", colours
+
+
+# --- הפוקוס אחרי ביטול שסוגר את החלון -------------------------------------------------------------
+
+ACTIVE_JS = """() => {
+  const a = document.activeElement;
+  if (!a) { return null; }
+  if (a.matches('.notif-bubble[data-kind="reminder"]')) { return 'bubble'; }
+  if (a.matches('.nav-link[href="/settings"]')) { return 'anchor'; }
+  return a.className || a.tagName;
+}"""
+
+
+@pytest.mark.parametrize("count_due,expected", [(3, "bubble"), (1, "anchor")], ids=["badge-stays", "badge-goes"])
+def test_cancelling_the_last_row_by_keyboard_returns_focus(chromium_executable, count_due, expected):
+    """מקלדת: "בטל התראה" על השורה האחרונה סוגר את החלון יחד עם הכפתור שבפוקוס. הפוקוס חוזר לבועה, ואם היא ירדה —
+    לעוגן שלה; בלי זה הוא נשאר על ה-body, וה-Tab הבא מתחיל מראש העמוד."""
+    with _open_panel(chromium_executable, rows=1, count_due=count_due) as page:
+        page.focus(".notif-popover [data-action='dismiss-all']")
+        page.keyboard.press("Enter")
+        page.wait_for_function(PANEL_CLOSED, timeout=8000)
+        assert page.evaluate(ACTIVE_JS) == expected
+
+
+def test_dropping_the_focus_return_breaks_the_test(chromium_executable):
+    """ריצת בקרה: בלי ההחזרה — הפוקוס על ה-body."""
+    script = _mutate(_polling_script(), FOCUS_BACK, "")
+    with _open_panel(chromium_executable, rows=1, count_due=1, script=script) as page:
+        page.focus(".notif-popover [data-action='dismiss-all']")
+        page.keyboard.press("Enter")
+        page.wait_for_function(PANEL_CLOSED, timeout=8000)
+        assert page.evaluate(ACTIVE_JS) == "BODY"
+
+
+def test_focus_the_user_moved_during_the_cancel_stays_there(chromium_executable):
+    """המשתמש העביר את הפוקוס בזמן הבקשה: כשהיא חוזרת והחלון נסגר, הפוקוס לא נלקח ממנו."""
+    with _open_panel(chromium_executable, rows=1, count_due=1, ack_plan={"*": HELD_OK}) as page:
+        page.focus(".notif-popover [data-action='dismiss-all']")
+        page.keyboard.press("Enter")
+        page.wait_for_function("(window.__heldAcks || []).length === 1", timeout=8000)
+        page.focus(".mobile-menu-toggle")
+        page.evaluate("window.__releaseAcks()")
+        page.wait_for_function(PANEL_CLOSED, timeout=8000)
+        assert page.evaluate(ACTIVE_JS) == "mobile-menu-toggle"

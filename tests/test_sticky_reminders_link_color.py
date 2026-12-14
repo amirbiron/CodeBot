@@ -10,7 +10,9 @@
 **הבדיקות טקסטואליות, והיריבים נגזרים מקבצי הערכות** (``_css_rules``), כמו ב-
 ``tests/test_sticky_notes_link_color.py``: כלל ערכה חדש נכנס לבדיקה מאליו. ``base.html`` טוען את
 קבצי הערכות **אחרי** בלוק ה-``<style>`` שלו, ולכן בשוויון ספציפיות הערכה מנצחת — הכללים שלנו חייבים
-לגבור ממש. מה שהדפדפן מצייר בפועל נבדק בטסטי הדפדפן של החלון.
+לגבור ממש. מה שהבדיקה הטקסטואלית אינה רואה — ``@media (prefers-color-scheme: dark)``, והסדר בין כללי הכהה
+לבהירים, שבאותה ספציפיות — נבדק בדפדפן: ``test_the_secondary_button_and_the_links_take_the_panels_colours`` ב-
+``tests/test_sticky_reminders_polling_browser.py``, עם ה-CSS של ``base.html`` ובלי קבצי הערכות.
 """
 
 from __future__ import annotations

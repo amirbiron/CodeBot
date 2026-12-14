@@ -4480,11 +4480,16 @@
       const below = vh - edge - (rect.bottom + gap);
       const above = rect.top - gap - edge;
       let top;
-      let maxHeight = null;
-      if (natural.height <= below) { top = rect.bottom + gap; }
-      else if (natural.height <= above) { top = rect.top - gap - natural.height; }
-      else if (below >= above) { top = rect.bottom + gap; maxHeight = below; }
-      else { top = edge; maxHeight = above; }
+      let room;
+      if (natural.height <= below) { top = rect.bottom + gap; room = below; }
+      else if (natural.height <= above) { top = rect.top - gap - natural.height; room = above; }
+      else if (below >= above) { top = rect.bottom + gap; room = below; }
+      else { top = edge; room = above; }
+      // ה-navbar אינו sticky (``position: static``), ולכן גלילה של העמוד כשהחלון פתוח מעלה את העוגן מעל המסך —
+      // והחלון, שנמדד ממנו, היה עולה איתו והכותרת והשורות הראשונות נחתכו. נקודת ההתחלה לא עולה מעל הקצה, והגובה
+      // הזמין נמדד ממנה. כשהעוגן גלוי ויש מקום מתחתיו, שום דבר כאן אינו משתנה.
+      if (top < edge) { top = edge; room = vh - 2 * edge; }
+      const maxHeight = natural.height > room ? room : null;
       pop.style.left = Math.round(left) + 'px';
       pop.style.top = Math.round(top) + 'px';
       if (maxHeight !== null) { pop.style.maxHeight = Math.max(0, Math.floor(maxHeight)) + 'px'; }
@@ -4517,6 +4522,9 @@
       });
       place();
     }
+    // הפוקוס אבד ולא הועבר ביוזמת המשתמש: כפתור מושבת, או כפתור שירד מה-DOM, משאירים אותו על ה-body. אם המשתמש
+    // העביר אותו בזמן הבקשה למקום אחר בעמוד — הוא נשאר שם.
+    const focusWasDropped = () => !document.activeElement || document.activeElement === document.body;
     // הפוקוס היה בחלון ואבד — הכפתור שנלחץ הושבת בזמן הבקשה, או ירד עם השורה. חוזר לכפתור שנלחץ אם הוא עוד
     // כאן וגלוי; אחרת ל-✕ של השורה שבאה במקום זו שירדה, ואחרת לכפתור הכללי.
     function restoreFocus(trigger, index){
@@ -4563,11 +4571,17 @@
       if (live) {
         if (!rows().length) {
           closePopover();
+          // החלון ירד יחד עם הכפתור שנלחץ: הפוקוס חוזר לבועה, ואם גם היא ירדה — לעוגן שלה. בלי זה הוא נשאר על
+          // ה-body, וה-Tab הבא היה מתחיל מראש העמוד.
+          if (hadFocus && focusWasDropped()) {
+            const bubble = anchor.querySelector('.notif-bubble[data-kind="reminder"]');
+            (bubble || anchor).focus();
+          }
         } else {
           // כשל אינו "אין": השורה נשארת, והבועה איתה.
           statusEl.textContent = failed ? 'הביטול לא הצליח. אפשר לנסות שוב.' : '';
           render();
-          if (hadFocus && !pop.contains(document.activeElement)) { restoreFocus(trigger, Math.max(0, firstIndex)); }
+          if (hadFocus && focusWasDropped()) { restoreFocus(trigger, Math.max(0, firstIndex)); }
         }
       }
       if (closed.length) { chain.refreshAfterWrite(); }
