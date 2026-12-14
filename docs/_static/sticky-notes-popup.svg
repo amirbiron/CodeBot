@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg width="760" height="360" viewBox="0 0 760 360" fill="none" xmlns="http://www.w3.org/2000/svg">
+<svg width="760" height="370" viewBox="0 0 760 370" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <filter id="shadow" x="-50%" y="-50%" width="200%" height="200%">
       <feDropShadow dx="0" dy="10" stdDeviation="16" flood-opacity="0.25"/>
@@ -10,24 +10,27 @@
     </linearGradient>
   </defs>
   <!-- Background -->
-  <rect x="0" y="0" width="760" height="360" fill="url(#bg)"/>
+  <rect x="0" y="0" width="760" height="370" fill="url(#bg)"/>
 
-  <!-- Popover card -->
+  <!-- Popover card: RTL, כמו בחלון האמיתי — שם הפתק עם קו תחתון וחץ, ✕ ליד כל פתק -->
   <g transform="translate(150,60)" filter="url(#shadow)">
-    <rect width="460" height="240" rx="16" fill="#ffffff"/>
-    <text x="24" y="44" font-family="Heebo, Arial, sans-serif" font-size="20" font-weight="700" fill="#1f2937">🔔 יש לך 3 פתקים שממתינים:</text>
+    <rect width="460" height="250" rx="16" fill="#ffffff"/>
+    <text x="436" y="44" direction="rtl" text-anchor="start" font-family="Heebo, Arial, sans-serif" font-size="20" font-weight="700" fill="#1f2937">🔔 יש לך 3 פתקים שממתינים:</text>
     <!-- List items -->
-    <text x="36" y="92" font-family="Heebo, Arial, sans-serif" font-size="16" fill="#111827">• "לבדוק את הלוגים של גוגל דרייב…"</text>
-    <text x="36" y="122" font-family="Heebo, Arial, sans-serif" font-size="16" fill="#111827">• "לסדר תיקיות במועדפים…"</text>
-    <text x="36" y="152" font-family="Heebo, Arial, sans-serif" font-size="16" fill="#111827">• "רעיונות לשדרוג פיצ'ר התראות…"</text>
-    <!-- Buttons -->
-    <g transform="translate(230,188)">
-      <rect width="90" height="32" rx="8" fill="#eef2ff" stroke="#c7d2fe"/>
-      <text x="45" y="22" text-anchor="middle" font-family="Heebo, Arial, sans-serif" font-size="14" fill="#1f2937">דחה לאחר"כ</text>
+    <text x="436" y="94" direction="rtl" text-anchor="start" font-family="Heebo, Arial, sans-serif" font-size="16" fill="#111827">• <tspan text-decoration="underline">לבדוק את הלוגים של גוגל דרייב…</tspan> ←</text>
+    <text x="40" y="94" text-anchor="middle" font-family="Heebo, Arial, sans-serif" font-size="16" fill="#111827">✕</text>
+    <text x="436" y="134" direction="rtl" text-anchor="start" font-family="Heebo, Arial, sans-serif" font-size="16" fill="#111827">• <tspan text-decoration="underline">לסדר תיקיות במועדפים</tspan> ←</text>
+    <text x="40" y="134" text-anchor="middle" font-family="Heebo, Arial, sans-serif" font-size="16" fill="#111827">✕</text>
+    <text x="436" y="174" direction="rtl" text-anchor="start" font-family="Heebo, Arial, sans-serif" font-size="16" fill="#111827">• <tspan text-decoration="underline">רעיונות לשדרוג פיצ'ר התראות…</tspan> ←</text>
+    <text x="40" y="174" text-anchor="middle" font-family="Heebo, Arial, sans-serif" font-size="16" fill="#111827">✕</text>
+    <!-- Buttons: בשורת הכפתורים ב-RTL "סגור" משמאל ו"בטל התראות" מימינו -->
+    <g transform="translate(24,200)">
+      <rect width="80" height="32" rx="8" fill="#667eea"/>
+      <text x="40" y="22" text-anchor="middle" font-family="Heebo, Arial, sans-serif" font-size="14" fill="#ffffff">סגור</text>
     </g>
-    <g transform="translate(330,188)">
-      <rect width="90" height="32" rx="8" fill="#667eea"/>
-      <text x="45" y="22" text-anchor="middle" font-family="Heebo, Arial, sans-serif" font-size="14" fill="#ffffff">סגור</text>
+    <g transform="translate(114,200)">
+      <rect width="104" height="32" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+      <text x="52" y="22" text-anchor="middle" font-family="Heebo, Arial, sans-serif" font-size="14" fill="#1f2937">בטל התראות</text>
     </g>
   </g>
 </svg>

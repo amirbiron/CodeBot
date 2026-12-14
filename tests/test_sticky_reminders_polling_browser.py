@@ -197,6 +197,31 @@ window.fetch = async function(url, opts){
   // לחיצה על פריט בחלונית מנווטת מיד אחרי ה-ack, והדף נעלם עם window.__calls —
   // sessionStorage שורד ניווט באותו מקור (ועל about:blank הוא זורק, ולכן ה-try).
   if (u.indexOf('/reminders/ack') !== -1) { try { sessionStorage.setItem('__ackBody', reqBody); } catch (_) {} }
+  // ביטול התראה מחכה לתשובת ה-ack, ולכן יש לה תוכנית משלה — לפי ``note_id``, ו-'*' לכל השאר. בלי תוכנית:
+  // 200 ו-``{ok: true}``. 'hold' מחזיק את התשובה עד ``window.__releaseAcks()``; 'stall' מכבד את הסיגנל.
+  if (u.indexOf('/reminders/ack') !== -1 && window.__ackPlan) {
+    let note = '';
+    try { note = JSON.parse(reqBody).note_id; } catch (_) {}
+    const plan = window.__ackPlan[note] || window.__ackPlan['*'] || { status: 200, body: { ok: true } };
+    if (plan.mode === 'reject') { throw new TypeError('Failed to fetch'); }
+    if (plan.mode === 'stall') {
+      return new Promise((resolve, reject) => {
+        if (opts && opts.signal) { opts.signal.addEventListener('abort', () => reject(opts.signal.reason)); }
+      });
+    }
+    const st = plan.status || 200;
+    const ackRes = {
+      ok: st < 400, status: st, headers: { get: () => null },
+      json: async () => { if (plan.mode === 'bad_json') { throw new SyntaxError('Unexpected token <'); } return plan.body; },
+    };
+    if (plan.mode === 'hold') {
+      return new Promise((resolve) => {
+        (window.__heldAcks = window.__heldAcks || []).push(() => resolve(ackRes));
+        window.__releaseAcks = () => { (window.__heldAcks || []).splice(0).forEach((f) => f()); };
+      });
+    }
+    return ackRes;
+  }
   const mode = isList ? (window.__listMode || 'status') : (window.__mode || 'status');
   if (mode === 'reject') { throw new TypeError('Failed to fetch'); }
   if (mode === 'stall') {
@@ -586,7 +611,12 @@ def _click_bubble_and_read_popover(page):
     return page.evaluate("""() => ({
       title: (document.querySelector('.notif-popover__title') || {}).textContent || '',
       links: document.querySelectorAll('.notif-popover a.reminder-link').length,
-      snooze: !!document.querySelector('.notif-popover [data-action="snooze-ui"]'),
+      // "בטל התראה" / "בטל התראות" — מוצג, ובאיזה נוסח; וכמה ✕ גלויים.
+      cancelAll: (() => {
+        const b = document.querySelector('.notif-popover [data-action="dismiss-all"]');
+        return b && !b.hidden ? b.textContent : null;
+      })(),
+      cancelOne: [...document.querySelectorAll('.notif-popover [data-action="dismiss-one"]')].filter((b) => !b.hidden).length,
       close: !!document.querySelector('.notif-popover [data-action="close-ui"]'),
     })""")
 
@@ -597,7 +627,7 @@ def _click_bubble_and_read_popover(page):
     ids=["status-500", "network-error", "bad-json"],
 )
 def test_badge_click_says_unknown_when_the_list_cannot_be_read(chromium_executable, list_failure):
-    """הרשימה נכשלה: החלונית אומרת זאת, בלי פריטים ובלי "דחה", והבועה נשארת.
+    """הרשימה נכשלה: החלונית אומרת זאת, בלי פריטים ובלי "בטל התראה" או ✕, והבועה נשארת.
 
     ה-summary אמר שיש תזכורות — זו הסיבה שהבועה קיימת. כשל ברשימה הוא "לא
     ידוע", לא "אפס פתקים", ו"סגור" לא מבטל בועה שהיא נכונה. 500, שגיאת רשת
@@ -609,7 +639,7 @@ def test_badge_click_says_unknown_when_the_list_cannot_be_read(chromium_executab
         page.wait_for_function("!!document.querySelector('.notif-bubble[data-kind=\"reminder\"]')", timeout=8000)
         pop = _click_bubble_and_read_popover(page)
         assert "לא הצלחתי" in pop["title"], pop
-        assert pop["links"] == 0 and pop["snooze"] is False and pop["close"] is True, pop
+        assert pop["links"] == 0 and pop["cancelAll"] is None and pop["cancelOne"] == 0 and pop["close"] is True, pop
         page.click(".notif-popover [data-action='close-ui']")
         page.wait_for_timeout(200)
         assert page.evaluate("!!document.querySelector('.notif-popover[data-kind=\"reminder\"]')") is False
@@ -689,21 +719,27 @@ def test_a_preview_shows_the_note_text_exactly_as_the_note_holds_it(chromium_exe
         assert pop["links"] == 1, pop
         link = page.evaluate("""() => {
           const a = document.querySelector('.notif-popover a.reminder-link');
-          return {text: a.textContent, noteId: a.getAttribute('data-note-id'), elements: a.children.length};
+          const name = a.querySelector('.reminder-link__name');
+          return {name: name.textContent, nameElements: name.children.length, noteId: a.getAttribute('data-note-id'),
+                  hiddenInLink: [...a.querySelectorAll('[aria-hidden="true"]')].map((e) => e.textContent),
+                  outsideLink: a.parentElement.querySelector('.reminder-item__bullet').textContent};
         }""")
-    # בלי "..." קבוע: ``preview`` הוא שם הפתק כשיש לו, והשרת מוסיף "…" רק כשהוא קיצר.
-    assert link == {"text": "• " + preview, "noteId": 'n"1', "elements": 0}, link
+    # בלי "..." קבוע: ``preview`` הוא שם הפתק כשיש לו, והשרת מוסיף "…" רק כשהוא קיצר. השם לבדו בתוך
+    # ``.reminder-link__name``; החץ בקישור ו-aria-hidden, והתבליט מחוץ לקישור — הקו התחתון מסמן רק את השם.
+    assert link == {
+        "name": preview, "nameElements": 0, "noteId": 'n"1', "hiddenInLink": ["←"], "outsideLink": "•",
+    }, link
 
 
 def test_falling_back_to_an_empty_list_breaks_the_test(chromium_executable):
-    """ריצת בקרה: ההתנהגות הישנה — 500 מוצג כ"0 פתקים", עם כפתור דחייה."""
+    """ריצת בקרה: ההתנהגות הישנה — 500 מוצג כ"0 פתקים"."""
     old_fallback = "openPopover(target, (lj && lj.ok) ? lj : { items: [], count: 0 });"
     script = _mutate(_polling_script(), POPOVER_UNKNOWN, old_fallback)
     due = _summary(**_DUE)
     with _chain(chromium_executable, script, __status=200, __reply=due, __listStatus=500) as page:
         page.wait_for_function("!!document.querySelector('.notif-bubble[data-kind=\"reminder\"]')", timeout=8000)
         pop = _click_bubble_and_read_popover(page)
-        assert "0 פתקים" in pop["title"] and pop["snooze"] is True, pop
+        assert "0 פתקים" in pop["title"], pop
 
 
 # --- הבועה כמצב אחרון ידוע, ועצירה שמבטלת את הטיימר --------------------------
@@ -776,7 +812,7 @@ def test_a_401_on_the_list_says_the_session_ended(chromium_executable):
         armed = _delays(page)
         pop = _click_bubble_and_read_popover(page)
         assert "ההתחברות פגה" in pop["title"], pop
-        assert pop["links"] == 0 and pop["snooze"] is False and pop["close"] is True, pop
+        assert pop["links"] == 0 and pop["cancelAll"] is None and pop["cancelOne"] == 0 and pop["close"] is True, pop
         assert page.evaluate("!!document.querySelector('.notif-bubble[data-kind=\"reminder\"]')") is False
         page.click(".notif-popover [data-action='close-ui']")
         page.wait_for_timeout(200)
@@ -915,9 +951,9 @@ def test_a_late_failure_does_not_overwrite_a_list_already_shown(chromium_executa
     with _chain(chromium_executable, script, __status=200, __reply=_summary(**_DUE), __listMode="stall") as page:
         page.wait_for_function("!!document.querySelector('.notif-bubble[data-kind=\"reminder\"]')", timeout=8000)
         _click_twice_first_stalls(page)
-        assert "יש לך 1" in _popover_title(page), _popover_title(page)
+        assert "יש לך פתק אחד" in _popover_title(page), _popover_title(page)
         page.wait_for_timeout(800)
-        assert "יש לך 1" in _popover_title(page), _popover_title(page)
+        assert "יש לך פתק אחד" in _popover_title(page), _popover_title(page)
 
 
 def test_letting_every_click_render_breaks_the_test(chromium_executable):
@@ -926,7 +962,7 @@ def test_letting_every_click_render_breaks_the_test(chromium_executable):
     with _chain(chromium_executable, script, __status=200, __reply=_summary(**_DUE), __listMode="stall") as page:
         page.wait_for_function("!!document.querySelector('.notif-bubble[data-kind=\"reminder\"]')", timeout=8000)
         _click_twice_first_stalls(page)
-        assert "יש לך 1" in _popover_title(page), _popover_title(page)
+        assert "יש לך פתק אחד" in _popover_title(page), _popover_title(page)
         page.wait_for_timeout(800)
         assert "לא הצלחתי" in _popover_title(page), _popover_title(page)
 
@@ -1087,3 +1123,432 @@ def test_ignoring_the_interval_while_a_badge_is_up_breaks_the_test(chromium_exec
     with _chain(chromium_executable, script, __status=200, __reply=reply) as page:
         page.wait_for_function("window.__delays.length >= 1", timeout=8000)
         assert _delays(page) == [MAX_POLL_MS], _delays(page)
+
+
+# ---------------------------------------------------------------------------
+# ביטול התראה מהחלון — "בטל התראה" / "בטל התראות" ו-✕ לכל שורה.
+#
+# ביטול הוא ``ack`` — אותה פעולה של כניסה לפתק מהרשימה, קשורה ל-``remind_at`` של השורה — אבל מחכים לתשובה.
+# הצלחה: השורה יורדת, הכותרת והבועה מתעדכנות, ושואלים את השרת מחדש (``refreshAfterWrite``). כשל: השורה נשארת,
+# והחלון אומר שהביטול לא הצליח. ה-ack עובר בתוכנית ``window.__ackPlan`` של ה-harness.
+# ---------------------------------------------------------------------------
+
+#: השורות שהמוטציות תופסות בביטול. כולן חייבות להופיע פעם אחת בדיוק בסקריפט.
+ACK_GONE_ON_ROUTE_404 = "if (r.status === 404 && body && body.error === 'Not found') { return 'gone'; }"
+ONLY_CLOSED_ROWS_DROP = "const closed = targets.filter((li, i) => outcomes[i] === 'acked' || outcomes[i] === 'gone');"
+X_DISABLED_WHILE_BUSY = "x.disabled = busy;"
+REFRESH_AFTER_CANCEL = "if (closed.length) { chain.refreshAfterWrite(); }"
+CLAMP_LEFT = "const left = Math.max(edge, Math.min(wanted, vw - edge - natural.width));"
+CAP_HEIGHT = "if (maxHeight !== null) { pop.style.maxHeight = Math.max(0, Math.floor(maxHeight)) + 'px'; }"
+BUBBLE_FLOOR = "const next = Math.max(remaining, before - closed);"
+#: ב-``visible-poll.js``: הבקשה נזכרת כשניסיון באוויר.
+REMEMBER_REFRESH = "        if (inFlight) {\n          refreshRequested = true;\n"
+#: תשובת ack מוצלחת שמוחזקת עד ``window.__releaseAcks()``.
+HELD_OK = {"mode": "hold", "status": 200, "body": {"ok": True}}
+
+PANEL_STATE_JS = """() => {
+  const p = document.querySelector('.notif-popover[data-kind="reminder"]');
+  const bubble = document.querySelector('.notif-bubble[data-kind="reminder"]');
+  if (!p) { return {open: false, bubble: bubble ? bubble.textContent : null}; }
+  const all = p.querySelector('[data-action="dismiss-all"]');
+  const xs = [...p.querySelectorAll('[data-action="dismiss-one"]')];
+  return {
+    open: true,
+    title: p.querySelector('.notif-popover__title').textContent,
+    rows: [...p.querySelectorAll('li.reminder-item a.reminder-link')].map((a) => a.getAttribute('data-note-id')),
+    cancelAll: all && !all.hidden ? all.textContent : null,
+    cancelAllDisabled: all ? all.disabled : null,
+    cancelOne: xs.filter((b) => !b.hidden).length,
+    cancelOneDisabled: xs.map((b) => b.disabled),
+    xLabels: xs.filter((b) => !b.hidden).map((b) => b.getAttribute('aria-label')),
+    status: (p.querySelector('.reminder-status') || {}).textContent || '',
+    bubble: bubble ? bubble.textContent : null,
+  };
+}"""
+
+ROWS = "document.querySelectorAll('.notif-popover li.reminder-item').length"
+PANEL_CLOSED = "!document.querySelector('.notif-popover[data-kind=\"reminder\"]')"
+BUBBLE_UP = "!!document.querySelector('.notif-bubble[data-kind=\"reminder\"]')"
+
+
+def _listing(n: int) -> dict:
+    return {"ok": True, "count": n, "items": [
+        {"note_id": f"n{i}", "file_id": f"f{i}", "preview": f"פתק {i}", "remind_at": OCCURRENCE}
+        for i in range(1, n + 1)
+    ]}
+
+
+def _state(page):
+    return page.evaluate(PANEL_STATE_JS)
+
+
+def _acks(page):
+    return [json.loads(c["body"]) for c in _calls(page) if "/reminders/ack" in c["url"]]
+
+
+def _summaries(page) -> int:
+    return len([c for c in _calls(page) if "/reminders/summary" in c["url"]])
+
+
+@contextmanager
+def _open_panel(chromium_executable, *, rows: int, count_due: int | None = None, script: str | None = None,
+                ack_plan: dict | None = None):
+    """שרשרת עם בועה של ``count_due``, וחלון פתוח עם ``rows`` שורות. דגימת ה-summary שאחרי הביטול **מוחזקת**
+    (``__mode='hold'``), כדי שמה שנמדד הוא מה שהחלון עשה, ולא מה שהשרת ענה אחר כך."""
+    due = _summary(has_due=True, count_due=rows if count_due is None else count_due)
+    with _chain(
+        chromium_executable, script or _polling_script(), __status=200, __reply=due,
+        __listReply=_listing(rows), __ackPlan=ack_plan or {},
+    ) as page:
+        page.wait_for_function(BUBBLE_UP, timeout=8000)
+        _click_bubble_and_read_popover(page)
+        page.evaluate("window.__mode = 'hold'")
+        yield page
+
+
+def _click_x(page, row: int):
+    page.click(f".notif-popover li.reminder-item:nth-child({row}) [data-action='dismiss-one']")
+
+
+def test_one_note_offers_only_the_single_cancel(chromium_executable):
+    """פתק אחד: "בטל התראה" בלבד, בלי ✕ — הם היו עושים אותו דבר (הכרעת המשתמש)."""
+    with _open_panel(chromium_executable, rows=1) as page:
+        state = _state(page)
+    assert state["rows"] == ["n1"], state
+    assert state["cancelAll"] == "בטל התראה" and state["cancelOne"] == 0, state
+    assert state["title"] == "🔔 יש לך פתק אחד שממתין:", state
+
+
+def test_several_notes_offer_cancel_all_and_an_x_per_row(chromium_executable):
+    """כמה פתקים: "בטל התראות", ו-✕ לכל שורה — עם שם הפתק בשם הנגיש שלו. (שטח הלחיצה של ה-✕ נמדד עם
+    ה-CSS האמיתי, ב-``test_the_panel_stays_inside_the_screen_on_both_sides``.)"""
+    with _open_panel(chromium_executable, rows=3) as page:
+        state = _state(page)
+    assert state["cancelAll"] == "בטל התראות" and state["cancelOne"] == 3, state
+    assert state["xLabels"] == ["בטל התראה: פתק 1", "בטל התראה: פתק 2", "בטל התראה: פתק 3"], state
+    assert state["title"] == "🔔 יש לך 3 פתקים שממתינים:", state
+
+
+def test_the_x_cancels_only_its_own_row_and_stays_on_the_page(chromium_executable):
+    """✕ על השורה האמצעית: ack אחד — שלה, עם המועד שלה — השורה יורדת, המונים יורדים, ושואלים את השרת מחדש."""
+    with _open_panel(chromium_executable, rows=3) as page:
+        before = _summaries(page)
+        _click_x(page, 2)
+        page.wait_for_function(f"{ROWS} === 2", timeout=8000)
+        state = _state(page)
+        assert _acks(page) == [{"note_id": "n2", "remind_at": OCCURRENCE}], _acks(page)
+        assert state["rows"] == ["n1", "n3"] and state["status"] == "", state
+        assert state["title"] == "🔔 יש לך 2 פתקים שממתינים:" and state["bubble"] == "2", state
+        assert state["cancelAll"] == "בטל התראות" and state["cancelOne"] == 2, state
+        page.wait_for_function(f"window.__calls.filter((c) => c.url.indexOf('/reminders/summary') !== -1).length > {before}",
+                               timeout=8000)
+        assert page.evaluate("location.href") == "about:blank", "✕ ניווט לפתק"
+
+
+def test_cancelling_down_to_one_note_switches_to_the_single_cancel(chromium_executable):
+    """שני פתקים ← ✕ על אחד ← נשאר פתק אחד: ה-✕ יורד והכפתור הוא "בטל התראה". ולחיצה עליו — החלון נסגר
+    והבועה יורדת."""
+    with _open_panel(chromium_executable, rows=2) as page:
+        _click_x(page, 1)
+        page.wait_for_function(f"{ROWS} === 1", timeout=8000)
+        state = _state(page)
+        assert state["rows"] == ["n2"] and state["cancelOne"] == 0 and state["cancelAll"] == "בטל התראה", state
+        assert state["title"] == "🔔 יש לך פתק אחד שממתין:" and state["bubble"] == "1", state
+        page.click(".notif-popover [data-action='dismiss-all']")
+        page.wait_for_function(PANEL_CLOSED, timeout=8000)
+        assert page.evaluate(BUBBLE_UP) is False
+        assert [a["note_id"] for a in _acks(page)] == ["n1", "n2"], _acks(page)
+
+
+def test_cancel_all_cancels_every_shown_row_and_closes(chromium_executable):
+    """"בטל התראות": ack לכל שורה שמוצגת — כל אחת עם המועד שלה — החלון נסגר, הבועה יורדת, ושואלים את השרת."""
+    with _open_panel(chromium_executable, rows=3) as page:
+        before = _summaries(page)
+        page.click(".notif-popover [data-action='dismiss-all']")
+        page.wait_for_function(PANEL_CLOSED, timeout=8000)
+        assert page.evaluate(BUBBLE_UP) is False
+        acks = _acks(page)
+        assert sorted(a["note_id"] for a in acks) == ["n1", "n2", "n3"], acks
+        assert all(a["remind_at"] == OCCURRENCE for a in acks), acks
+        page.wait_for_function(f"window.__calls.filter((c) => c.url.indexOf('/reminders/summary') !== -1).length > {before}",
+                               timeout=8000)
+
+
+def test_the_badge_keeps_the_reminders_the_panel_did_not_list(chromium_executable):
+    """הבועה אמרה 25 והחלון הציג 3 (התקרה של הרשימה): אחרי ביטול שלושתם הבועה אומרת 22 ולא יורדת —
+    "החלון התרוקן" אינו "אין תזכורות"."""
+    with _open_panel(chromium_executable, rows=3, count_due=25) as page:
+        page.click(".notif-popover [data-action='dismiss-all']")
+        page.wait_for_function(PANEL_CLOSED, timeout=8000)
+        assert _state(page)["bubble"] == "22"
+
+
+def test_lowering_the_badge_below_the_rows_shown_breaks_the_test(chromium_executable):
+    """ריצת בקרה: בלי הרצפה של השורות שבחלון — הבועה אמרה 1 והחלון 3, וביטול שורה אחת מוריד את הבועה."""
+    script = _mutate(_polling_script(), BUBBLE_FLOOR, "const next = before - closed;")
+    with _open_panel(chromium_executable, rows=3, count_due=1, script=script) as page:
+        _click_x(page, 1)
+        page.wait_for_function(f"{ROWS} === 2", timeout=8000)
+        assert _state(page)["bubble"] is None
+
+
+def test_the_badge_never_shows_fewer_than_the_rows_left(chromium_executable):
+    """הבועה אמרה 1 והחלון הציג 3 (תזכורות הבשילו בין הדגימה ללחיצה): אחרי ביטול שורה אחת היא אומרת 2."""
+    with _open_panel(chromium_executable, rows=3, count_due=1) as page:
+        _click_x(page, 1)
+        page.wait_for_function(f"{ROWS} === 2", timeout=8000)
+        assert _state(page)["bubble"] == "2"
+
+
+_FAILURES = {
+    "status-500": {"status": 500, "body": {"ok": False, "error": "Failed"}},
+    "status-429": {"status": 429, "body": {"ok": False, "error": "Rate limited"}},
+    "network-error": {"mode": "reject"},
+    "bad-json": {"status": 200, "mode": "bad_json"},
+    "ok-false": {"status": 200, "body": {"ok": False}},
+    "404-not-the-route": {"status": 404, "mode": "bad_json"},
+    "timeout": {"mode": "stall"},
+}
+
+
+@pytest.mark.parametrize("failure", list(_FAILURES), ids=list(_FAILURES))
+def test_a_failed_cancel_keeps_the_row_and_says_so(chromium_executable, failure):
+    """כשל אינו "אין": השורה נשארת, החלון אומר שהביטול לא הצליח, הבועה נשארת כמו שהייתה, ולא שואלים את השרת
+    מחדש. והכפתורים חוזרים — אפשר לנסות שוב. timeout — תקרת הזמן של השרשרת, מקוצרת בעותק."""
+    script = _with_fetch_timeout(_polling_script(), 300)
+    with _open_panel(chromium_executable, rows=2, script=script, ack_plan={"*": _FAILURES[failure]}) as page:
+        before = _summaries(page)
+        _click_x(page, 1)
+        page.wait_for_function("(document.querySelector('.reminder-status') || {}).textContent", timeout=8000)
+        state = _state(page)
+        assert state["rows"] == ["n1", "n2"] and state["bubble"] == "2", state
+        assert state["status"] == "הביטול לא הצליח. אפשר לנסות שוב.", state
+        assert state["cancelAllDisabled"] is False and state["cancelOneDisabled"] == [False, False], state
+        page.wait_for_timeout(150)
+        assert _summaries(page) == before
+
+
+def test_dropping_failed_rows_too_breaks_the_test(chromium_executable):
+    """ריצת בקרה: כל שורה שנשלחה יורדת, גם כשהביטול שלה נכשל."""
+    script = _mutate(_polling_script(), ONLY_CLOSED_ROWS_DROP, "const closed = targets;")
+    with _open_panel(chromium_executable, rows=2, script=script, ack_plan={"*": _FAILURES["status-500"]}) as page:
+        _click_x(page, 1)
+        page.wait_for_function(f"{ROWS} === 1", timeout=8000)
+        assert _state(page)["rows"] == ["n2"]
+
+
+def test_a_partial_failure_keeps_only_the_failed_row(chromium_executable):
+    """"בטל התראות" על שלוש, והאמצעית נכשלה: רק היא נשארת — במצב של פתק אחד — עם הודעה, והבועה על 1."""
+    with _open_panel(chromium_executable, rows=3, ack_plan={"n2": _FAILURES["status-500"]}) as page:
+        page.click(".notif-popover [data-action='dismiss-all']")
+        page.wait_for_function(f"{ROWS} === 1", timeout=8000)
+        state = _state(page)
+    assert state["rows"] == ["n2"] and state["cancelOne"] == 0 and state["cancelAll"] == "בטל התראה", state
+    assert state["status"] == "הביטול לא הצליח. אפשר לנסות שוב." and state["bubble"] == "1", state
+
+
+def test_a_404_from_the_ack_route_drops_the_row(chromium_executable):
+    """404 של ``reminders_ack`` — אין מופע פעיל שנושא את המועד: הוא כבר אושר במקום אחר, נדרך מחדש או בוטל.
+    השורה מתארת משהו שכבר אינו ממתין, ולכן היא יורדת, בלי הודעת כשל."""
+    plan = {"n1": {"status": 404, "body": {"ok": False, "error": "Not found"}}}
+    with _open_panel(chromium_executable, rows=2, ack_plan=plan) as page:
+        _click_x(page, 1)
+        page.wait_for_function(f"{ROWS} === 1", timeout=8000)
+        state = _state(page)
+    assert state["rows"] == ["n2"] and state["status"] == "", state
+
+
+def test_treating_the_routes_404_as_a_failure_breaks_the_test(chromium_executable):
+    """ריצת בקרה: בלי ענף ה-404 — השורה נשארת עם הודעת כשל, ולחיצה חוזרת לעולם לא תצליח."""
+    script = _mutate(_polling_script(), ACK_GONE_ON_ROUTE_404, "")
+    plan = {"n1": {"status": 404, "body": {"ok": False, "error": "Not found"}}}
+    with _open_panel(chromium_executable, rows=2, script=script, ack_plan=plan) as page:
+        _click_x(page, 1)
+        page.wait_for_function("(document.querySelector('.reminder-status') || {}).textContent", timeout=8000)
+        assert _state(page)["rows"] == ["n1", "n2"]
+
+
+def test_a_401_on_cancel_says_the_session_ended(chromium_executable):
+    """401 בביטול — כמו ברשימה: החלון אומר שההתחברות פגה, הבועה יורדת, והשרשרת נעצרת."""
+    plan = {"*": {"status": 401, "body": {"ok": False, "error": "Unauthorized"}}}
+    with _open_panel(chromium_executable, rows=2, ack_plan=plan) as page:
+        _click_x(page, 1)
+        page.wait_for_function("(document.querySelector('.notif-popover__title') || {}).textContent.indexOf('ההתחברות פגה') !== -1",
+                               timeout=8000)
+        state = _state(page)
+        assert state["rows"] == [] and state["cancelAll"] is None and state["bubble"] is None, state
+        assert page.evaluate("window.__stickyRemindersPoll.stopped") is True
+
+
+def test_the_cancel_buttons_are_disabled_while_a_cancel_is_in_flight(chromium_executable):
+    """בזמן הבקשה כל כפתורי הביטול מושבתים — לחיצה נוספת אינה שולחת עוד ack — ואחרי התשובה הם חוזרים."""
+    with _open_panel(chromium_executable, rows=3, ack_plan={"*": HELD_OK}) as page:
+        _click_x(page, 1)
+        page.wait_for_function("(window.__heldAcks || []).length === 1", timeout=8000)
+        state = _state(page)
+        assert state["cancelAllDisabled"] is True and state["cancelOneDisabled"] == [True, True, True], state
+        page.evaluate("document.querySelectorAll('[data-action=\"dismiss-one\"]')[1].click()")
+        page.evaluate("document.querySelector('[data-action=\"dismiss-all\"]').click()")
+        page.wait_for_timeout(100)
+        assert len(_acks(page)) == 1, _acks(page)
+        page.evaluate("window.__releaseAcks()")
+        page.wait_for_function(f"{ROWS} === 2", timeout=8000)
+        state = _state(page)
+        assert state["cancelAllDisabled"] is False and state["cancelOneDisabled"] == [False, False], state
+
+
+def test_leaving_the_x_enabled_while_busy_breaks_the_test(chromium_executable):
+    """ריצת בקרה: ה-✕ אינו מושבת בזמן הבקשה."""
+    script = _mutate(_polling_script(), X_DISABLED_WHILE_BUSY, "x.disabled = false;")
+    with _open_panel(chromium_executable, rows=3, script=script, ack_plan={"*": HELD_OK}) as page:
+        _click_x(page, 1)
+        page.wait_for_function("(window.__heldAcks || []).length === 1", timeout=8000)
+        assert _state(page)["cancelOneDisabled"] == [False, False, False]
+
+
+def test_no_refresh_after_a_cancel_breaks_the_test(chromium_executable):
+    """ריצת בקרה: בלי הדגימה שאחרי הביטול — אף summary לא יוצא."""
+    script = _mutate(_polling_script(), REFRESH_AFTER_CANCEL, "")
+    with _open_panel(chromium_executable, rows=3, script=script) as page:
+        before = _summaries(page)
+        page.click(".notif-popover [data-action='dismiss-all']")
+        page.wait_for_function(PANEL_CLOSED, timeout=8000)
+        page.wait_for_timeout(200)
+        assert _summaries(page) == before
+
+
+# --- ``refreshAfterWrite``: ניסיון שבאוויר יצא לפני הכתיבה ---------------------------
+
+REFRESH_JS = """async (how) => {
+  let calls = 0, release = null;
+  const chain = window.VisiblePoll.create({ name: 'refresh-test', minMs: 50, maxMs: 400,
+    run: async () => { calls += 1; if (calls === 1) { await new Promise((r) => { release = r; }); } return 400; } });
+  chain.start();
+  if (how === 'refresh' || how === 'refresh-then-stop') { chain.refreshAfterWrite(); }
+  if (how === 'pollNow') { chain.pollNow(); }
+  if (how === 'refresh-then-stop') { chain.stop(); }
+  release();
+  await new Promise((r) => setTimeout(r, 150));
+  const out = { calls, stopped: chain.stopped };
+  chain.destroy();
+  return out;
+}"""
+
+
+def _refresh_run(chromium_executable, how: str, poll_src: str | None = None):
+    with sync_playwright() as p:
+        browser = (
+            p.chromium.launch(executable_path=chromium_executable) if chromium_executable else p.chromium.launch()
+        )
+        try:
+            page = browser.new_page()
+            page.set_content(PAGE)
+            page.evaluate(poll_src or VISIBLE_POLL.read_text(encoding="utf-8"))
+            return page.evaluate(REFRESH_JS, how)
+        finally:
+            browser.close()
+
+
+def test_a_write_during_a_poll_in_flight_gets_a_poll_that_starts_after_it(chromium_executable):
+    """כתיבה בזמן שניסיון באוויר: הוא יצא לפני הכתיבה, ולכן עוד ניסיון רץ כשהוא נגמר — לא בעוד הטיימר.
+    ``pollNow`` באותו מצב נענה בניסיון שבאוויר (החוזה שלו, לחזרה ללשונית), ועצירה אחרי הכתיבה גוברת."""
+    assert _refresh_run(chromium_executable, "refresh") == {"calls": 2, "stopped": False}
+    assert _refresh_run(chromium_executable, "pollNow") == {"calls": 1, "stopped": False}
+    assert _refresh_run(chromium_executable, "refresh-then-stop") == {"calls": 1, "stopped": True}
+
+
+def test_forgetting_the_refresh_while_in_flight_breaks_the_test(chromium_executable):
+    """ריצת בקרה: הבקשה אינה נזכרת — כמו ``pollNow``, ניסיון אחד."""
+    src = _mutate(VISIBLE_POLL.read_text(encoding="utf-8"), REMEMBER_REFRESH, "        if (inFlight) {\n")
+    assert _refresh_run(chromium_executable, "refresh", src) == {"calls": 1, "stopped": False}
+
+
+# --- מיקום החלון: בתוך המסך, בשני הצירים --------------------------------------------
+
+def _geometry_page() -> str:
+    """עמוד RTL עם ה-CSS של ``base.html`` עצמו, ועוגן "הגדרות" בשמאל ה-navbar — איפה שהוא יושב בטאבלט
+    (נמדד בעמוד האמיתי ברוחב 820: 93..151)."""
+    from _css_rules import template_css
+
+    css = template_css(BASE_TEMPLATE)
+    return (
+        '<!doctype html><html dir="rtl" lang="he"><head><meta charset="utf-8">'
+        f"<style>{css}</style>"
+        # העוגן בתוך מכל ממוקם: ``ensureBubble`` כותב ``position: relative`` על העוגן עצמו, ומיקום ישיר עליו היה
+        # נדרס ברגע שהבועה עולה.
+        '<style>body{margin:0} .anchor-box{position:absolute;top:30px;left:93px;width:58px}</style>'
+        '</head><body><div class="anchor-box"><a class="nav-link" href="/settings">הגדרות</a></div>'
+        '<button class="mobile-menu-toggle">תפריט</button></body></html>'
+    )
+
+
+LONG_NAME = "פתק עם שם ארוך מאוד שממשיך וממשיך כדי לבדוק גלישה של השורה בחלון"
+
+POP_BOX_JS = """() => {
+  const p = document.querySelector('.notif-popover[data-kind="reminder"]');
+  const r = p.getBoundingClientRect();
+  const c = p.querySelector('[data-action="close-ui"]').getBoundingClientRect();
+  const list = p.querySelector('.reminder-list');
+  const x = p.querySelector('[data-action="dismiss-one"]').getBoundingClientRect();
+  return {left: r.left, right: r.right, top: r.top, bottom: r.bottom,
+          vw: document.documentElement.clientWidth, vh: document.documentElement.clientHeight,
+          closeBottom: c.bottom, listScrolls: list.scrollHeight > list.clientHeight, xSize: [x.width, x.height]};
+}"""
+
+
+def _popover_box(chromium_executable, script: str, *, width: int, height: int, rows: int):
+    listing = {"ok": True, "count": rows, "items": [
+        {"note_id": f"n{i}", "file_id": "", "preview": LONG_NAME if i % 3 == 0 else f"פתק {i}", "remind_at": OCCURRENCE}
+        for i in range(1, rows + 1)
+    ]}
+    with sync_playwright() as p:
+        browser = (
+            p.chromium.launch(executable_path=chromium_executable) if chromium_executable else p.chromium.launch()
+        )
+        try:
+            page = browser.new_page(viewport={"width": width, "height": height})
+            page.set_content(_geometry_page())
+            page.evaluate(CHAIN_HARNESS)
+            page.evaluate(f"Object.assign(window, {json.dumps({'__reply': _summary(**_DUE), '__listReply': listing})});")
+            page.evaluate(script)
+            page.wait_for_function(BUBBLE_UP, timeout=8000)
+            # click() של האלמנט ולא של העכבר: כללי ה-body של base.html מציירים שכבות מעל העמוד הריק הזה.
+            page.evaluate("document.querySelector(\".notif-bubble[data-kind='reminder']\").click()")
+            page.wait_for_selector(".notif-popover[data-kind='reminder']", timeout=8000)
+            return page.evaluate(POP_BOX_JS)
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize("width,height", [(820, 1180), (1280, 800), (390, 844)], ids=["tablet", "tablet-landscape", "phone"])
+def test_the_panel_stays_inside_the_screen_on_both_sides(chromium_executable, width, height):
+    """העוגן בשמאל ה-navbar ב-RTL, והחלון נמתח ממנו שמאלה: הוא נתחם לשני קצוות המסך, במרווח 8.
+
+    עד דצמבר 2026 ענף ה-RTL קבע ``right`` לפי העוגן בלי תחימה, ובעמוד האמיתי ברוחב 820 הקצה השמאלי
+    היה ב-‎-46px — הכותרת, שם הפתק ו"סגור" נחתכו. ושטח הלחיצה של ה-✕ — 44×44, לטאבלט."""
+    box = _popover_box(chromium_executable, _polling_script(), width=width, height=height, rows=3)
+    assert box["left"] >= 8 - 0.5 and box["right"] <= box["vw"] - 8 + 0.5, box
+    assert box["xSize"] == [44, 44], box
+
+
+def test_placing_without_the_clamp_breaks_the_test(chromium_executable):
+    """ריצת בקרה: בלי התחימה — החלון יוצא משמאל."""
+    script = _mutate(_polling_script(), CLAMP_LEFT, "const left = wanted;")
+    box = _popover_box(chromium_executable, script, width=820, height=1180, rows=3)
+    assert box["left"] < 0, box
+
+
+def test_a_long_list_scrolls_inside_the_screen_with_close_visible(chromium_executable):
+    """עשרים פתקים בטאבלט לרוחב: החלון אינו יורד מתחתית המסך — הרשימה נגללת, ו"סגור" במסך.
+
+    עד דצמבר 2026 החלון נצמד לראש המסך וגלש מתחתיתו — בעמוד האמיתי, 169px מתחת לקצה."""
+    box = _popover_box(chromium_executable, _polling_script(), width=1280, height=800, rows=20)
+    assert box["bottom"] <= box["vh"] - 8 + 0.5 and box["closeBottom"] <= box["vh"], box
+    assert box["listScrolls"] is True, box
+
+
+def test_placing_without_the_height_cap_breaks_the_test(chromium_executable):
+    """ריצת בקרה: בלי max-height — החלון גולש מתחתית המסך."""
+    script = _mutate(_polling_script(), CAP_HEIGHT, "")
+    box = _popover_box(chromium_executable, script, width=1280, height=800, rows=20)
+    assert box["bottom"] > box["vh"], box

@@ -1031,8 +1031,24 @@ class TestNoteRemindersAPI(unittest.TestCase):
         doc = self._seed_due(remind_at=fired_at + timedelta(days=1))
         r = self.client.post(self.ACK, json={'note_id': self.note_id, 'remind_at': fired_at.isoformat()})
         self.assertEqual(r.status_code, 404, r.get_data(as_text=True))
+        # הגוף הוא החוזה של "המופע כבר אינו פעיל": "בטל התראה" בחלון (``ackOccurrence`` ב-``base.html``)
+        # מוריד את השורה רק על 404 שנושא אותו, ו-404 אחר הוא כשל.
+        self.assertEqual(r.get_json(), {'ok': False, 'error': 'Not found'})
         self.assertEqual(doc['status'], 'pending')
         self.assertIsNone(doc['ack_at'], 'התראה ישנה סגרה תזכורת חדשה')
+
+    def test_a_second_ack_of_the_same_occurrence_is_the_routes_404(self):
+        """אישור שני של אותו מופע — מלשונית אחרת, מהתראת הפוש, או ניסיון חוזר אחרי timeout שבו הראשון כן הגיע —
+        הוא ה-404 של המסלול, והמופע נשאר סגור. על זה נשען "בטל התראה": ניסיון חוזר אחרי כשל אינו מסוכן."""
+        self._login()
+        fired_at = datetime(2026, 9, 20, 9, 0, 0, tzinfo=timezone.utc)
+        doc = self._seed_due(remind_at=fired_at)
+        body = {'note_id': self.note_id, 'remind_at': fired_at.isoformat()}
+        self.assertEqual(self.client.post(self.ACK, json=body).status_code, 200)
+        r = self.client.post(self.ACK, json=body)
+        self.assertEqual(r.status_code, 404, r.get_data(as_text=True))
+        self.assertEqual(r.get_json(), {'ok': False, 'error': 'Not found'})
+        self.assertEqual(doc['status'], 'acked')
 
     def test_ack_with_the_carried_occurrence_closes_it(self):
         self._login()
