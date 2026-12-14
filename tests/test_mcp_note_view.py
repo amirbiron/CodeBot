@@ -397,10 +397,10 @@ def test_when_no_mark_is_found_the_answer_is_marks_not_found_without_the_note():
 
 
 def test_a_mark_that_failed_for_another_reason_is_not_called_not_found(monkeypatch):
-    """**``marks_not_found`` רק כשכל פריט שלא סומן אינו מתאים לפתק** (``_UNMATCHED_MARK_ERRORS``). פריט שנכשל מסיבה
-    אחרת — הפרסר דוחה את הפתק, כותרת ארוכה מהתקרה — לא נבדק בכלל, ו"לא נמצא" היה שולח את הסוכן לחפש כותרת אחרת.
-    כשאף פריט לא סומן, התשובה היא הסירוב של הראשון מהם בסדר הבקשה, **כמו שהפרמטר היחיד היה עונה עליו**, עם ``index``,
-    והשאר ב-``not_marked``. ולצידם, הבקרה: פריטים שכולם לא מתאימים עדיין ``marks_not_found``."""
+    """**``marks_not_found`` רק כשכל פריט שלא סומן נבדק מול הפתק ונדחה** (``_CHECKED_MARK_REFUSALS``). פריט שלא נבדק —
+    הפרסר דוחה את הפתק, כותרת ארוכה מהתקרה — אינו "לא נמצא", ו"לא נמצא" היה שולח את הסוכן לחפש כותרת אחרת. כשאף
+    פריט לא סומן, התשובה היא הסירוב של הראשון מהם בסדר הבקשה, **כמו שהפרמטר היחיד היה עונה עליו**, עם ``index``, והשאר
+    ב-``not_marked``. ולצידם, הבקרה: פריטים שכולם נבדקו ונדחו — כולל כותרת שמופיעה פעמיים — עדיין ``marks_not_found``."""
     from services import doc_sections, md_parser
 
     # 1. הפרסר דוחה את הפתק — כותרת אחת עונה ``too_many_sections``, ולכן גם שתיים.
@@ -430,8 +430,8 @@ def test_a_mark_that_failed_for_another_reason_is_not_called_not_found(monkeypat
     assert [unmatched["not_marked"][k]["error"] for k in ("0", "1", "2")] == ["section_not_found", "ambiguous_section", "no_match"]
 
 
-def test_the_unmatched_codes_are_the_codes_answer_section_returns():
-    """``_UNMATCHED_MARK_ERRORS`` נוקב בקודים של ``docs_handlers.answer_section`` כמחרוזות — כאן הם נגזרים מהפונקציה
+def test_the_checked_refusals_are_the_codes_answer_section_returns():
+    """``_CHECKED_MARK_REFUSALS`` נוקב בקודים של ``docs_handlers.answer_section`` כמחרוזות — כאן הם נגזרים מהפונקציה
     עצמה (כותרת שאינה בפתק, וכותרת שמופיעה פעמיים), כדי ששינוי שם שם לא ישאיר את הרשימה מאחור בשקט."""
     from mcp_server import docs_handlers
     from services import md_parser
@@ -439,27 +439,53 @@ def test_the_unmatched_codes_are_the_codes_answer_section_returns():
     context = {"note_id": _NOTE_ID}
     doc = docs_handlers.LoadedDocument(docs_handlers.parse_with_refusals(md_parser, "## א\nx\n## א\ny", context), context)
     codes = {docs_handlers.answer_section(doc, section=s)["error"] for s in ("אין", "א")}
-    assert codes | {handlers.SHOW_NOTE_NO_MATCH} == handlers._UNMATCHED_MARK_ERRORS, codes
+    assert codes | {handlers.SHOW_NOTE_NO_MATCH} == handlers._CHECKED_MARK_REFUSALS, codes
 
 
 async def test_a_mark_refusal_that_goes_out_is_in_the_ledger(production_like_mcp, monkeypatch):
-    """**מה שיוצא נרשם, ומה שנזרק לא** (``answer_fit.Attempt``). סירוב של פריט שאינו "לא מתאים" יוצא שלם — בראש התשובה
-    וב-``not_marked`` — ולכן מה שנרשם בו נשמר. כאן כל קטע נענה ``answer_too_large`` (בלי פתק שבאמת מגיע לשם: התשובה
-    של ``answer_section`` מוחלפת), ושני הסירובים יוצאים — והבדיקה של ``tests/conftest.py`` (אחד לאחד בין
-    ``answer_too_large`` בפנקס לבין מה שנשלח) נופלת אם אחד מהם לא נשמר בפנקס."""
+    """**מה שיוצא נרשם, ומה שנזרק לא** (``answer_fit.Attempt``). סירוב של פריט שלא נבדק מול הפתק יוצא שלם — בראש התשובה
+    וב-``not_marked`` — ולכן מה שנרשם בו נשמר; וכך גם הסירוב של רשימה של פריט אחד, שיוצא כמו שהוא. כאן כל קטע נענה
+    ``answer_too_large`` (בלי פתק שבאמת מגיע לשם: התשובה של ``answer_section`` מוחלפת), והבדיקה של ``tests/conftest.py``
+    (אחד לאחד בין ``answer_too_large`` בפנקס לבין מה שנשלח) נופלת אם סירוב שיצא לא נשמר בפנקס."""
     from mcp_server import answer_fit, docs_handlers
 
     mcp, backend, _ = production_like_mcp
     backend.answer = {**backend.answer, "note": {**backend.answer["note"], "content": _SECTIONED, "content_sha256": _sha(_SECTIONED)}}
-    sizes = iter((300_001, 300_002))
+    sizes = iter((300_001, 300_002, 300_003))
     monkeypatch.setattr(docs_handlers, "answer_section",
                         lambda *_a, **_k: {"ok": False, "note_id": _NOTE_ID, **answer_fit.too_large(next(sizes))})
     async with create_connected_server_and_client_session(mcp._mcp_server) as session:
         result = await session.call_tool("codekeeper_show_note",
                                          {"note_id": _NOTE_ID, "marks": [{"section": "התקנה"}, {"section": "שימוש"}]})
+        one = await session.call_tool("codekeeper_show_note", {"note_id": _NOTE_ID, "marks": [{"section": "התקנה"}]})
     answer = json.loads(result.content[0].text)
     assert answer["error"] == "answer_too_large" and answer["bytes"] == 300_001 and answer["index"] == 0, answer
     assert answer["not_marked"]["1"] == {"error": "answer_too_large", "bytes": 300_002, "max": answer_size.OUTPUT_BYTE_BUDGET}
+    # רשימה של פריט אחד — הסירוב שלו כמו שהוא, בלי ``index``, ובפנקס.
+    assert json.loads(one.content[0].text) == {"ok": False, "note_id": _NOTE_ID, "error": "answer_too_large",
+                                               "bytes": 300_003, "max": answer_size.OUTPUT_BYTE_BUDGET}
+
+
+def test_a_list_of_one_records_only_the_refusal_it_sends(monkeypatch):
+    """**פריט יחיד שסומן אינו משאיר דבר בפנקס.** מתשובת ``answer_section`` נלקחים רק הכותרת והשורות, ולכן חיתוך של עמוד
+    הקטע — שאינו יוצא — אינו נרשם; וסירוב של פריט יחיד, שיוצא כמו שהוא, נרשם. ``answer_fit.recording`` הוא הפנקס של
+    קריאה אחת, כמו ש-``call_tool`` פותח אותו. החיתוך מוכנס ביד (``cut_then_answer``), כי פתק אמיתי אינו מגיע לחיתוך של
+    עמוד קטע."""
+    from mcp_server import answer_fit, docs_handlers
+
+    real = docs_handlers.answer_section
+
+    def cut_then_answer(*args, **kwargs):
+        answer_fit.cut(returned=1, of=2)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(docs_handlers, "answer_section", cut_then_answer)
+    with answer_fit.recording() as marked_fits:
+        _, marked = _show(_SECTIONED, marks=[{"section": "התקנה"}])
+    with answer_fit.recording() as refused_fits:
+        _, refused = _show(_SECTIONED, marks=[{"section": "אין כזו"}])
+    assert marked["ok"] is True and marked_fits == [], marked_fits
+    assert refused["error"] == "section_not_found" and [code for code, _ in refused_fits] == ["byte_budget"], refused_fits
 
 
 def test_marks_with_section_or_query_are_refused_before_the_note_is_read():

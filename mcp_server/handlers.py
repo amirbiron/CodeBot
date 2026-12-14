@@ -3291,8 +3291,8 @@ def show_note(
     קריאת הפתק (:func:`_parse_marks`), וגם הצירוף שלה עם ``section`` או ``query`` (:data:`MARKS_AND_SECTION`,
     :data:`MARKS_AND_QUERY`) — מיזוג היה פותח שאלות של סדר ושל כפילויות (החלטת המשתמש). **כשלפחות פריט אחד
     סומן — כרטיס עם מה שסומן, ודיווח על השאר** בטקסט של התשובה, שהוא מה שהמודל קורא. **כשאף פריט לא סומן —
-    סירוב בלי כרטיס**, מאותו נימוק כמו בפריט יחיד (החלטת המשתמש): :data:`MARKS_NOT_FOUND` כשכולם אינם מתאימים לפתק,
-    והסירוב של הפריט עצמו כשאחד מהם נכשל מסיבה אחרת. ורשימה של פריט אחד שלא סומן עונה **בדיוק**
+    סירוב בלי כרטיס**, מאותו נימוק כמו בפריט יחיד (החלטת המשתמש): :data:`MARKS_NOT_FOUND` כשכולם נבדקו מול הפתק
+    ונדחו, והסירוב של הפריט עצמו כשאחד מהם לא נבדק. ורשימה של פריט אחד שלא סומן עונה **בדיוק**
     את התשובה של ``section`` או ``query`` היום.
     """
     if section is not None and query is not None:
@@ -3347,8 +3347,8 @@ MISSING_MARKS = "missing_marks"
 TOO_MANY_MARKS = "too_many_marks"
 #: פריט שאינו ``{"section": ...}`` ואינו ``{"query": ...}`` — עם ``index`` ו-``problems``, כמו ``invalid_edit``.
 INVALID_MARK = "invalid_mark"
-#: אף פריט ברשימה של כמה פריטים לא סומן, **וכולם כי אינם מתאימים לפתק** (:data:`_UNMATCHED_MARK_ERRORS`) — סירוב בלי
-#: כרטיס (החלטת המשתמש), עם דיווח לכל פריט. פריט שנכשל מסיבה אחרת אינו "לא נמצא" (:func:`_note_marks_answer`).
+#: אף פריט ברשימה של כמה פריטים לא סומן, **וכולם נבדקו מול הפתק ונדחו** (:data:`_CHECKED_MARK_REFUSALS`) — סירוב בלי
+#: כרטיס (החלטת המשתמש), עם דיווח לכל פריט. פריט שלא נבדק אינו "לא נמצא" (:func:`_note_marks_answer`).
 MARKS_NOT_FOUND = "marks_not_found"
 
 #: **כמה סימונים כרטיס אחד נושא** (החלטת המשתמש, 14.12.2026). הסוכן מסמן כך את החלקים של פתק שהוא מסביר בבת אחת;
@@ -3422,14 +3422,15 @@ def _parse_marks(marks: Any) -> list[SectionMark | QueryMark] | dict[str, Any]:
 #: **בלי הד, בכוונה:** הפריט מזוהה ב-``index``, והד של עשרה פריטים ארוכים היה גדל עם הבקשה ולא עם הפתק.
 _MARK_REPORT_DROPS = ("ok", "note_id", "includes", "toc", "toc_truncated", "requested", "hint")
 
-#: **הקודים שאומרים "הסימון אינו מתאים לפתק"** — ולא "הסימון לא עובד": כותרת שאינה בפתק (``section_not_found``),
-#: כותרת שמופיעה בו יותר מפעם אחת (``ambiguous_section``), וטקסט שאינו בו (:data:`SHOW_NOTE_NO_MATCH`). רק כשכל פריט
-#: שלא סומן נכשל באחד מהם התשובה היא :data:`MARKS_NOT_FOUND` (:func:`_note_marks_answer`). **רשימה סגורה, בכוונה**
+#: **הקודים של סימון שנבדק מול הפתק ונדחה בגלל מה שכתוב בו** — ולא של סימון שלא נבדק: כותרת שאינה בפתק
+#: (``section_not_found``), כותרת שמופיעה בו יותר מפעם אחת (``ambiguous_section`` — היא כן בפתק, ואין לסמן מופע אחד
+#: מהם; ``candidates`` אומרים איפה, ו-``query`` מסמן לפי הטקסט), וטקסט שאינו בו (:data:`SHOW_NOTE_NO_MATCH`). רק כשכל
+#: פריט שלא סומן נדחה באחד מהם התשובה היא :data:`MARKS_NOT_FOUND` (:func:`_note_marks_answer`). **רשימה סגורה, בכוונה**
 #: (``amir-bug-patterns`` R10, "ענף ברירת המחדל של מסווג"): כל קוד אחר — סירוב של הפרסר (``too_many_sections`` ושאר
-#: ``parse_with_refusals``), ``section_too_long``, ``answer_too_large`` — אומר שהסימון לא נבדק בכלל, ותווית "לא נמצא"
-#: הייתה שולחת את הסוכן לחפש כותרת אחרת במקום לתקן את מה שבאמת נכשל. שני הראשונים הם הקודים של
-#: ``docs_handlers.answer_section``, ו-``test_the_unmatched_codes_are_the_codes_answer_section_returns`` משווה אליהם.
-_UNMATCHED_MARK_ERRORS = frozenset({"section_not_found", "ambiguous_section", SHOW_NOTE_NO_MATCH})
+#: ``parse_with_refusals``), ``section_too_long``, ``answer_too_large`` — אומר שהסימון לא נבדק מול הפתק בכלל, ותווית
+#: "לא נמצא" הייתה שולחת את הסוכן לחפש כותרת אחרת במקום לתקן את מה שבאמת נכשל. שני הראשונים הם הקודים של
+#: ``docs_handlers.answer_section``, ו-``test_the_checked_refusals_are_the_codes_answer_section_returns`` משווה אליהם.
+_CHECKED_MARK_REFUSALS = frozenset({"section_not_found", "ambiguous_section", SHOW_NOTE_NO_MATCH})
 
 #: מה ש-``not_marked`` אומר לסוכן, פעם אחת בתשובה — לפי מה שהתשובה נושאת (:func:`_not_marked_hint`).
 _NOT_MARKED_HINT = (
@@ -3462,12 +3463,12 @@ def _note_marks_answer(out: dict[str, Any], note_id: str, items: list[SectionMar
     - **לפחות פריט אחד סומן** — ``out`` עם ``marks``: מה שסומן, **בסדר הבקשה**, כל אחד עם ``index`` ועם השדות של
       ``highlight`` (``kind`` ו-``title``/``line_range``, או ``kind`` ו-``query``). הסדר בפתק נקבע בכרטיס: לביטוי
       השרת אינו מחזיר מיקומים, והמופעים שלו מפוזרים בין הקטעים (``applyMark`` ב-``note_view.js``).
-    - **אף פריט לא סומן, וכולם כי אינם מתאימים לפתק** (:data:`_UNMATCHED_MARK_ERRORS`) — :data:`MARKS_NOT_FOUND`, בלי
-      הפתק (החלטת המשתמש).
-    - **אף פריט לא סומן, ולפחות אחד מסיבה אחרת** — סירוב של הפרסר, ``section_too_long`` — **הסירוב של הראשון מהם
-      בסדר הבקשה, כמו שהוא**, עם ``index``: התשובה שהפרמטר היחיד היה מקבל עליו. ``marks_not_found`` היה אומר "לא נמצא"
-      על סימון שלא נבדק בכלל — בפתק שהפרסר דוחה, רשימה של שתי כותרות קיימות הייתה עונה "לא נמצא", כשכותרת אחת
-      עונה ``too_many_sections``.
+    - **אף פריט לא סומן, וכולם נבדקו מול הפתק ונדחו בגלל מה שכתוב בו** (:data:`_CHECKED_MARK_REFUSALS`) —
+      :data:`MARKS_NOT_FOUND`, בלי הפתק (החלטת המשתמש).
+    - **אף פריט לא סומן, ולפחות אחד לא נבדק** — סירוב של הפרסר, ``section_too_long`` — **הסירוב של הראשון מהם בסדר
+      הבקשה, כמו שהוא**, עם ``index``: התשובה שהפרמטר היחיד היה מקבל עליו. ``marks_not_found`` היה אומר "לא נמצא" על
+      סימון שלא נבדק בכלל — בפתק שהפרסר דוחה, רשימה של שתי כותרות קיימות הייתה עונה "לא נמצא", כשכותרת אחת עונה
+      ``too_many_sections``.
     - **ובכל אחד מהשלושה האחרונים, כשמשהו לא סומן** — ``not_marked``: לכל פריט אחר, לפי ה-``index`` שלו כמחרוזת, הסירוב
       שהוא היה מקבל לבדו (:func:`_mark_report`), עם הקוד שלו; ומפת הכותרות פעם אחת, כשקטע לא נמצא — היא זהה לכל
       הקטעים, כי הפתק אחד. ``not_marked`` הוא מילון ולא רשימה כדי שהרשימות שבתוכו — ``suggestions`` ו-``candidates`` —
@@ -3477,27 +3478,24 @@ def _note_marks_answer(out: dict[str, Any], note_id: str, items: list[SectionMar
     ובלי חיתוך שקט: כל רשימה שנחתכה נושאת ``*_truncated``. מה שאינו רשימה — הפתק, וההד של הביטויים והכותרות שנמצאו,
     שהכרטיס צריך — אינו נחתך, ותשובה שגם כך אינה נכנסת היא ``answer_too_large`` (``answer_fit.too_large``).
 
-    **מה נרשם בפנקס של הקריאה** (הכלל ליד ``answer_fit.Attempt``: רק מה שהלקוח קיבל). בפריט יחיד הסירוב יוצא כמו
-    שהוא, ולכן הוא נבנה מחוץ ל-``attempt`` — כמו היום. ברשימה של כמה פריטים כל פריט נענה ב-``attempt`` משלו, ומה
-    שנשמר נקבע לפי מה שיוצא: **סירוב שאינו "לא מתאים" יוצא שלם** — בראש התשובה או ב-``not_marked`` — ולכן מה שנרשם
-    בו נשמר, אחרי שידוע שהתשובה נכנסת; **סירוב "לא מתאים" הוא חומר גלם** — מפת הכותרות שלו נזרקת או עוברת לראש
-    התשובה, והרשימות שלו נחתכות שוב — ולכן מה שנרשם בו נזרק, ומה שנרשם הוא החיתוך של ``fit_lists`` על התשובה שיוצאת.
-    חיתוך שכבר קרה בתשובה של פריט עדיין גלוי ללקוח: ``*_truncated`` עובר לדיווח.
+    **מה נרשם בפנקס של הקריאה** (הכלל ליד ``answer_fit.Attempt``: רק מה שהלקוח קיבל). כל פריט נענה ב-``attempt``
+    משלו — גם פריט יחיד, כך שיש מסלול אחד — ומה שנשמר נקבע לפי מה שיוצא. **פריט יחיד שנדחה — הסירוב שלו יוצא כמו
+    שהוא**, ולכן מה שנרשם בו נשמר. **ברשימה, סירוב של פריט שלא נבדק יוצא שלם** — בראש התשובה או ב-``not_marked`` —
+    ולכן מה שנרשם בו נשמר, אחרי שידוע שהתשובה נכנסת; **סירוב של פריט שנבדק ונדחה הוא חומר גלם** — מפת הכותרות שלו
+    נזרקת או עוברת לראש התשובה, והרשימות שלו נחתכות שוב — ולכן מה שנרשם בו נזרק, ומה שנרשם הוא החיתוך של
+    ``fit_lists`` על התשובה שיוצאת. חיתוך שכבר קרה בתשובה של פריט עדיין גלוי ללקוח: ``*_truncated`` עובר לדיווח. ופריט
+    שסומן לא מוסר מתשובת ``answer_section`` דבר מלבד הכותרת והשורות, ולכן מה שנרשם בו נזרק.
     """
     wanted = [("section", item.section) if isinstance(item, SectionMark) else ("query", item.query) for item in items]
-    if len(wanted) == 1:
-        results = _mark_results(out.get("note"), note_id, wanted)
-        if results[0].get("ok") is False:
-            return results[0]
-        attempts: list[answer_fit.Attempt] = []
-    else:
-        attempts = []
-        results = _mark_results(out.get("note"), note_id, wanted, attempts=attempts)
+    attempts: list[answer_fit.Attempt] = []
+    results = _mark_results(out.get("note"), note_id, wanted, attempts=attempts)
+    if len(results) == 1 and results[0].get("ok") is False:
+        return attempts[0].keep(results[0])
     found = [{"index": index, **result["highlight"]}
              for index, result in enumerate(results) if result.get("ok") is not False]
     missing = {str(index): result for index, result in enumerate(results) if result.get("ok") is False}
     failed = [index for index, result in enumerate(results)
-              if result.get("ok") is False and result.get("error") not in _UNMATCHED_MARK_ERRORS]
+              if result.get("ok") is False and result.get("error") not in _CHECKED_MARK_REFUSALS]
     answer: dict[str, Any]
     if found:
         answer = {**out, "marks": found}
@@ -3534,8 +3532,8 @@ def _mark_results(
     כשיש קטע; סירוב של הפרסר הוא התשובה של כל קטע.
 
     ``attempts`` — רשימה: כל פריט נענה בתוך ``answer_fit.attempt`` משלו, והניסיונות נוספים אליה בסדר הפריטים, כדי
-    שהקורא יחליט לפי מה שיוצא מה מהם נשמר בפנקס (:func:`_note_marks_answer`). ``None`` — הכול נרשם כרגיל, כמו
-    בפריט יחיד.
+    שהקורא יחליט לפי מה שיוצא מה מהם נשמר בפנקס (:func:`_note_marks_answer`). ``None`` — הכול נרשם כרגיל: זה
+    :func:`_note_highlight`, של ``section`` ו-``query``, שהתשובה שלו יוצאת תמיד.
     """
     content = note.get("content") if isinstance(note, dict) else None
     text = content if isinstance(content, str) else ""
