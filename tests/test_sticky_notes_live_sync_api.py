@@ -49,6 +49,10 @@ def client(monkeypatch):
     return c
 
 
+#: המפתחות של שורה בדגימה — כתוב ביד, ולא נגזר מהקוד.
+VERSION_KEYS = {"id", "updated_at", "color", "decided_without_you_at", "decided_without_you_seen"}
+
+
 def test_board_versions_carry_id_token_and_color_and_no_body(client):
     res = client.get(f"/api/sticky-notes/board/{BOARD}?versions=1")
     assert res.status_code == 200
@@ -58,16 +62,18 @@ def test_board_versions_carry_id_token_and_color_and_no_body(client):
     by_id = {n["id"]: n for n in body["notes"]}
     assert set(by_id) == {N1, N2}
     for note in body["notes"]:
-        assert set(note) == {"id", "updated_at", "color"}
-    # הדגימה שולפת רק את שלושת השדות — הגוף לא עובר ברשת ולא נקרא מהמסד.
+        assert set(note) == VERSION_KEYS
+    # הדגימה שולפת רק את השדות שלה — הגוף לא עובר ברשת ולא נקרא מהמסד. החותמת "הוחלט בלעדיך" כאן מאותה סיבה כמו הצבע:
+    # היא אינה מזיזה את ``updated_at`` (``tests/test_decision_stamp_api.py``).
     (find_call,) = [c for c in client.db.sticky_notes.calls if c[0] == "find"]
-    assert find_call[2] == {"_id": 1, "updated_at": 1, "color": 1}, find_call[2]
+    assert find_call[2] == {"_id": 1, "updated_at": 1, "color": 1, "decided_without_you_at": 1,
+                            "decided_without_you_seen_at": 1}, find_call[2]
 
 
 def test_board_versions_list_exactly_what_the_full_list_shows_with_the_same_strings(client):
     full = client.get(f"/api/sticky-notes/board/{BOARD}").get_json()["notes"]
     versions = client.get(f"/api/sticky-notes/board/{BOARD}?versions=1").get_json()["notes"]
-    assert all(set(n) == {"id", "updated_at", "color"} for n in versions), "קיבלתי את הרשימה המלאה ולא דגימה"
+    assert all(set(n) == VERSION_KEYS for n in versions), "קיבלתי את הרשימה המלאה ולא דגימה"
     assert {n["id"]: (n["updated_at"], n["color"]) for n in full} == {
         n["id"]: (n["updated_at"], n["color"]) for n in versions
     }
