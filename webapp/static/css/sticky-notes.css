@@ -1970,3 +1970,165 @@
   color: #ffff00;
   border: 1px solid #ffff00;
 }
+
+/* ---------- החותמת "הוחלט בלעדיך" ----------
+
+   סוכן מדליק אותה על פתק שיש בו החלטות מוצר שהוא קיבל לבד, ורק המשתמש מכבה אותה (``sticky-notes.js``, "החותמת
+   'הוחלט בלעדיך'"). שלושה מקומות: **מעל הטקסט** (``.sticky-stamp-over``, עוד לא נראתה), **בשורת השם**
+   (``.sticky-stamp-title``) ו**טבעת קטנה מתחת לכותרת** (``.sticky-stamp-ring``, כשאין בשורת השם מקום). הנימוק ההנדסי —
+   ``docs/dev/sticky_notes_extending_ui.rst``, בסעיף של החותמת.
+
+   **הדיו — סגול אחד על כל שמונת צבעי הנייר.** הנייר אינו משתנה עם הערכה (גם בערכות הכהות הוא נייר בהיר), ולכן הצבע
+   ליטרלי ולא טוקן ערכה — אותו כלל של שאר הצבעים על הפתק (``sticky_notes_extending_ui``, "הצבעים: משטח קשיח").
+   הניגודיות מערכי ה-hex: 6.5:1 על ``pink_light`` ו-8:1 על ``yellow`` — מתחת ל-7:1 שטקסט על הפתק עומד בו, ומעל 4.5:1
+   (הכרעת המשתמש). לא ורוד: הוא יוצא בערך 2:1 על כל הניירות, ומתנגש עם המרקר ועם המסגרות של "שאל את המסמך". מוצהר
+   פעם אחת, על הפתק ועל הכרטיס בעמוד הקבצים (``note-cards.css``) — שני המקומות שבהם החותמת מוצגת. */
+.sticky-note,
+.files-page-card { --decision-stamp-ink: #5b2fb8; }
+
+/* **השכבה — בגודל הפתק, מעל התוכן, ושקופה ללחיצות.** החותמת שמעל הטקסט, הטבעת ומה שעף בין המקומות יושבים בה. בפתק
+   רגיל ה-``overflow: hidden`` של הפתק חותך אותה; בפתק שאינו חותך (``.is-unclipped``) היא ילד ישיר, ולכן הכלל שחותך
+   כל ילד ישיר לתיבה של עצמו (``clip-path: inset(0)``) חותך אותה לתיבה של הפתק. כך שום חלק של החותמת אינו בולט מעבר
+   לשוליים של הפתק, גם לא בזמן הריחוף או הקשת. ``z-index`` מתחת לחלונית השרשור (5) ולתפריטים (6), שיוצאים מהפתק. */
+.sticky-stamp-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+
+/* **הגודל — אורך רשום** (``@property``), כדי שערך יחסי כמו ``1lh`` (בשורת השם, למטה) יחושב באלמנט שהצהיר עליו, ויעבור
+   לילדים כמספר פיקסלים. בלי הרישום ``var()`` היה מעביר לילדים את המילה ``1lh``, והיא הייתה מחושבת בכל ילד מול גובה
+   השורה שלו — ובפנים של החותמת גודל הגופן עצמו נגזר מהגודל, כלומר מעגל. מקורות: "The computed value of a registered
+   custom property is determined by the syntax of its registration" (CSS Properties and Values API 1, §2.4,
+   https://www.w3.org/TR/css-properties-values-api-1/#calculation-of-computed-values), ו-``lh`` הוא "the computed value of
+   the line-height property of the element on which it is used", ו-``normal`` מומר לפי המטריקות של הגופן (CSS Values 4,
+   https://www.w3.org/TR/css-values-4/#lh). שהילדים מקבלים את הפיקסלים — נמדד בכרומיום: החותמת בשורת השם בגובה 15,
+   כמו ✎ ו-#. */
+@property --stamp-size {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 44px;
+}
+
+/* **הצורה — עיגול חלול עם מסגרת מקווקוות של 2px, ובאמצע ``?``**, בלי מילוי, כדי שהטקסט מתחת יישאר קריא. הגודל
+   ב-``--stamp-size``, וקנה המידה של התנועה ב-``--stamp-k`` — היחס ל-44 פיקסלים, הגודל שמעל הטקסט. */
+.sticky-stamp {
+  --stamp-size: 44px;
+  --stamp-k: 1;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  inline-size: var(--stamp-size);
+  block-size: var(--stamp-size);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--decision-stamp-ink);
+  font: inherit;
+  line-height: 1;
+  pointer-events: auto;
+}
+.sticky-stamp-face,
+.sticky-stamp-shadow { grid-area: 1 / 1; }
+.sticky-stamp-face {
+  display: grid;
+  place-items: center;
+  inline-size: var(--stamp-size);
+  block-size: var(--stamp-size);
+  box-sizing: border-box;
+  border: 2px dashed currentColor;
+  border-radius: 50%;
+  font-size: calc(var(--stamp-size) * .55);
+  font-weight: 700;
+  /* תנוחת המנוחה — מה שנשאר כשאין תנועה (הפחתת תנועה, למטה). */
+  transform: rotate(-10deg);
+  animation: stamp-hover 2.6s ease-in-out infinite;
+}
+/* צל רך מתחת לחותמת, שגדל וקטן הפוך לגובה שלה: כשהיא נמוכה הוא גדול וכהה. */
+.sticky-stamp-shadow {
+  align-self: end;
+  inline-size: 80%;
+  block-size: calc(var(--stamp-size) * .18);
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(0, 0, 0, .45), transparent);
+  animation: stamp-shadow 2.6s ease-in-out infinite;
+}
+@keyframes stamp-hover {
+  0%, 100% { transform: translateY(calc(-12px * var(--stamp-k))) rotate(-14deg); }
+  50% { transform: translateY(calc(-6px * var(--stamp-k))) rotate(-8deg); }
+}
+@keyframes stamp-shadow {
+  0%, 100% { transform: scale(.55); opacity: .3; }
+  50% { transform: scale(.8); opacity: .55; }
+}
+
+/* **מעל הטקסט** — בפינה העליונה של הגוף, בקצה שבו השורות נגמרות: בפתק עברי (RTL) זה הקצה השמאלי, שבו השורות נגמרות
+   בקצה לא אחיד, ושם היא מסתירה הכי מעט. ``inset-inline-end`` ולא ``left`` — קצה הסוף של השורה הוא מה שקובע (H7).
+   ``--sticky-stamp-top`` — המקום שבו הגוף מתחיל (``_placeStampLayer``); 14 הפיקסלים הם הריחוף (12) ועוד מרווח, כדי
+   שגם בשיא הריחוף החותמת לא תעלה על הכותרת. */
+.sticky-stamp-over {
+  position: absolute;
+  inset-block-start: calc(var(--sticky-stamp-top, 0px) + 14px);
+  inset-inline-end: 10px;
+}
+
+/* **הטבעת הקטנה** — כשאין בשורת השם מקום: בערך 18 פיקסלים, באותה פינה, ממש מתחת לכותרת. */
+.sticky-stamp-ring {
+  --stamp-size: 18px;
+  --stamp-k: calc(18 / 44);
+  position: absolute;
+  inset-block-start: calc(var(--sticky-stamp-top, 0px) + 6px);
+  inset-inline-end: 8px;
+  cursor: pointer;
+}
+.sticky-stamp-ring .sticky-stamp-face { border-width: 1.5px; }
+
+/* **בשורת השם — בגודל הכפתורים שלה.** ✎ ו-# הם ``font-size: 13px`` עם ``padding: 0 2px`` ו-``min-width: 18px``, ולכן
+   הם רחבים 18 פיקסלים וגבוהים כגובה השורה של הגופן שלהם — 15 פיקסלים (נמדד בכרומיום, 15.12.2026). החותמת מקבלת את
+   אותו גופן, ואת הגודל ``1lh`` — גובה השורה של הכפתור עצמו — ולכן היא בדיוק בגובה שלהם, בלי מספר שני לגובה הזה.
+   עיגול גבוה מהשורה היה מגביה את הכותרת בכל פתק, כלומר "דוחף", ו-``_stampTitleRoom`` היה מוצא שאין לה מקום אף פעם.
+   **והיא כפתור אמיתי בגודל הזה:** בערכת הניגודיות הגבוהה הערכה צובעת אותה כמו את השכנים — רקע שחור, גבול ודיו
+   לבנים — וזו ההכרעה (המימוש הפשוט מבין השניים: בלי עקיפה של כלל הערכה). */
+.sticky-stamp-title {
+  font-size: 13px;
+  --stamp-size: 1lh;
+  --stamp-k: calc(15 / 44);
+  min-width: 18px;
+  padding: 0 2px;
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+.sticky-stamp-title .sticky-stamp-face { border-width: 1.5px; }
+.sticky-stamp-ring:focus-visible,
+.sticky-stamp-title:focus-visible {
+  outline: 2px solid var(--decision-stamp-ink);
+  outline-offset: 1px;
+  border-radius: 50%;
+}
+
+/* **מה שעף** — רוח של החותמת בתוך השכבה, במלבן שנמדד (``_stampGhost``), וניצוצות כשהיא נוחתת (``_stampSparks``).
+   התנועה עצמה ב-``Element.animate`` (``AnimUtils.MOTION.stampFlight``, ``stampPress``, ``stampSpark``), והם יורדים כשהיא
+   נגמרת. הרוח אינה מרחפת: התנועה שלה היא הקשת או הנעיצה. */
+.sticky-stamp-ghost { position: absolute; }
+.sticky-stamp-ghost .sticky-stamp-face { animation: none; }
+.sticky-stamp-ghost .sticky-stamp-shadow { display: none; }
+.sticky-stamp-spark {
+  position: absolute;
+  inline-size: 3px;
+  block-size: 3px;
+  margin: -1.5px 0 0 -1.5px;
+  border-radius: 50%;
+  background: var(--decision-stamp-ink);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* **הפחתת תנועה: בלי ריחוף.** הריחוף הוא אנימציה אינסופית, והכלל הגלובלי ב-``animations.css`` רק מקצר את המשך שלה
+   ולא עוצר אותה — ולכן ``animation: none`` מפורש, כמו ב-``global_search.css`` מעל ``.docs-extract-btn``. החותמת עומדת
+   בתנוחת המנוחה. הקשת, הנעיצה והניצוצות אינם רצים כלל (``AnimUtils.canAnimate``): החותמת עוברת ונעלמת מיד. */
+@media (prefers-reduced-motion: reduce) {
+  .sticky-stamp-face,
+  .sticky-stamp-shadow { animation: none; }
+}

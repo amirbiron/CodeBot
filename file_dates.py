@@ -91,6 +91,43 @@ def as_utc(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
+def stored_instant(value: datetime) -> datetime:
+    """רגע כפי שהמסד שומר אותו: UTC מודע-אזור, **ברזולוציית אלפית שנייה**.
+
+    תאריך ב-BSON הוא מספר המילישניות מאז epoch, ו-pymongo זורק את שארית המיקרו-שניות בכתיבה (``_datetime_to_millis``
+    ב-``bson/datetime_ms.py``, ``microsecond // 1000``, pymongo 4.15.3). ערך שמשווים לערך שנקרא מהמסד, או שכותבים
+    ומחזירים בתשובה, עובר את אותו חיתוך — אחרת המחרוזת שהלקוח מחזיק אינה זו שהמסד מחזיר, והתאמה מולה לא תצליח לעולם.
+
+    **המקום היחיד של הכלל.** הקוראים: מפתח המופע של תזכורת (``note_reminder_state.occurrence_key``), הזמן שכותבי
+    הפתקים בוובאפ חותמים (``_stored_now`` ב-``webapp/sticky_notes_api.py``), וזמן ההדלקה של החותמת "הוחלט בלעדיך"
+    (``sticky_notes_target.decision_stamp_lit``). עד דצמבר 2026 לכל אחד מהשלושה היה חיתוך משלו.
+    """
+    utc = as_utc(value)
+    return utc.replace(microsecond=(utc.microsecond // 1000) * 1000)
+
+
+def parse_stored_instant(raw: Any, *, field: str) -> "datetime | None":
+    """רגע שהלקוח קיבל מהשרת ושולח בחזרה כדי לנקוב במופע — כמפתח להתאמה מול המסד (:func:`stored_instant`).
+
+    ``None`` או מחרוזת ריקה ← ``None``: הלקוח לא נקב במופע, והקורא מחליט מה זה אומר אצלו. מחרוזת ISO ← המפתח;
+    מחרוזת בלי היסט נקראת כ-UTC, כמו כל ערך נאיבי במסד. כל דבר אחר — טיפוס לא נכון או מחרוזת שאינה ISO — זורק
+    ``ValueError``, והמסלול עונה 400: קלט פסול אינו "לא נקב", אחרת שגיאה בלקוח הייתה פוגעת במופע שרירותי.
+    ``datetime.fromisoformat`` מקבל גם סיומת ``Z`` מפייתון 3.11, שהיא הרצפה של הפרויקט. ורגע תקין תחבירית שההמרה
+    שלו ל-UTC יוצאת מטווח ``datetime`` (``0001-01-01T00:00:00+03:00``) מפיל את ``astimezone`` ב-``OverflowError`` ולא
+    ב-``ValueError`` — נמדד, ובמימוש הייחוס ``Lib/datetime.py`` זה ``raise OverflowError("result out of range")``
+    בחיבור התאריכים. החוזה כאן הוא "מפתח או ``ValueError``", ולכן זה מנורמל; בלי הנרמול המסלול היה עונה 500 עם
+    traceback על טעות של הלקוח. ``field`` — שם השדה, להודעת השגיאה.
+    """
+    if raw is None or raw == '':
+        return None
+    if not isinstance(raw, str):
+        raise ValueError(f"{field} must be an ISO string, not {type(raw).__name__}")
+    try:
+        return stored_instant(datetime.fromisoformat(raw))
+    except OverflowError as exc:
+        raise ValueError(f"{field} is outside the supported datetime range") from exc
+
+
 def parse_backup_time(value: Any) -> "datetime | None":
     """חותמת זמן מתוך קובץ גיבוי — ``datetime``, או מחרוזת ISO — ב-UTC עם אזור זמן (``as_utc``). כל השאר: ``None``.
 

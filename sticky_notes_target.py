@@ -26,6 +26,8 @@ import re
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
+from file_dates import stored_instant
+
 
 #: ``IndexNotFound`` — מונגו מחזיר אותו כשמפילים אינדקס שכבר אינו שם.
 _INDEX_NOT_FOUND = 27
@@ -1213,11 +1215,133 @@ def files_page_pin_limit(device_limit: Any, *, given: bool) -> Tuple[int, Option
     return min(device_limit, MAX_FILES_PAGE_PINNED_NOTES), None
 
 
+# -- החותמת "הוחלט בלעדיך" -----------------------------------------------------
+#
+# סוכן כותב לפעמים פתק — למשל תוכנית מימוש — ובתוכו החלטות מוצר שהוא קיבל בעצמו, ושהמשתמש עוד לא הכריע עליהן.
+# החותמת מסמנת פתק כזה. **הסוכן מדליק אותה** (דרך ה-MCP, בכלי שכותב את הפתק), **ורק המשתמש מכבה אותה** — ידנית,
+# מהממשק, אחרי שטיפל בהחלטות. **זה מצב, ולא עריכה:** ההדלקה, ה"נראתה" והכיבוי אינם מזיזים את ``updated_at`` ואינם
+# יוצרים גרסה בהיסטוריה (:data:`NOTE_EDIT_FIELDS`), כמו צבע ונעיצה.
+
+#: **מתי הסוכן הדליק את החותמת** — וגם **הזהות של ההדלקה**. חסר בפתק שאין עליו חותמת. כל הדלקה כותבת זמן חדש, ולכן
+#: הדלקה שנייה היא הדלקה אחרת: מסך שמציג את הראשונה, וכיבוי או "נראתה" שהוא שולח, נוקבים בזמן שהוא הציג
+#: (:func:`decision_stamp_shown_filter`), והכתיבה תופסת רק אם זו עדיין אותה הדלקה. אחרת לחיצה על מסך ישן הייתה מכבה
+#: החלטות חדשות שהמשתמש עוד לא ראה. זה אותו כלל של תזכורת שנושאת את ``remind_at`` שלה (``note_reminder_state``):
+#: פעולה על ישות שיש לה מופעים נוקבת במופע.
+DECISION_STAMP_FIELD = "decided_without_you_at"
+
+#: **מתי המשתמש ראה את ההדלקה הנוכחית** — בנגיעה הראשונה בפתק, החותמת עוברת מעל הטקסט לשורת השם. חסר כשלא נראתה.
+#: מצב ממשק: נשמר בשרת כדי שבטעינה הבאה החותמת לא תחזור מעל הטקסט, ואינו חוזר לסוכן (``_NOTE_FIELDS`` ב-MCP).
+DECISION_STAMP_SEEN_FIELD = "decided_without_you_seen_at"
+
+#: **שני שדות שמתארים מצב אחד**, ולכן הם נכתבים רק יחד, מהפונקציות שמתחת: הדלקה מוחקת את "נראתה", וכיבוי מוחק את
+#: שניהם. כך לא נשאר "נראתה" בלי חותמת, ולא "נראתה" של הדלקה קודמת על הדלקה חדשה. זה הלקח של התזכורת (``status`` מול
+#: ``ack_at`` — ``note_reminder_state``): שני שדות שנכתבים בנפרד נסחפים. ``tests/test_decision_stamp.py`` נופל על
+#: קוד שכותב אחד מהשדות האלה בלי לעבור כאן. **וההעברה לארכיון מוחקת את שניהם** (:func:`archive_note_update`): הארכיון
+#: אינו מקום להחלטות למימוש, ולכן גם פתק שחוזר מהארכיון ללוח חוזר בלי חותמת.
+DECISION_STAMP_FIELDS: Tuple[str, ...] = (DECISION_STAMP_FIELD, DECISION_STAMP_SEEN_FIELD)
+
+
+class StampWrite(NamedTuple):
+    """כתיבה של מצב החותמת — ``$set`` ו-``$unset``, תמיד יחד. ראו :data:`DECISION_STAMP_FIELDS`."""
+
+    set_fields: Dict[str, Any]
+    unset_fields: Dict[str, Any]
+
+    def as_update(self) -> Dict[str, Dict[str, Any]]:
+        """העדכון למונגו — בלי אופרטור ריק (``$set: {}`` נדחה במסד)."""
+        update: Dict[str, Dict[str, Any]] = {}
+        if self.set_fields:
+            update["$set"] = dict(self.set_fields)
+        if self.unset_fields:
+            update["$unset"] = dict(self.unset_fields)
+        return update
+
+
+def decision_stamp_lit(now: datetime) -> StampWrite:
+    """הדלקה — זמן ההדלקה חדש, ו"נראתה" נמחק.
+
+    **גם הדלקה של פתק שהחותמת שלו כבר דולקת היא הדלקה חדשה:** סוכן שמדליק שוב כתב החלטות חדשות, ולכן החותמת חוזרת מעל
+    הטקסט גם כשהמשתמש כבר ראה את הקודמת. הזמן עובר ב-``file_dates.stored_instant`` — ברזולוציה שהמסד שומר — כדי
+    שמה שנכתב הוא מה שנקרא בחזרה, ומה שהמסך מחזיר בכיבוי מתאים לו.
+    """
+    return StampWrite(
+        set_fields={DECISION_STAMP_FIELD: stored_instant(now)},
+        unset_fields={DECISION_STAMP_SEEN_FIELD: ""},
+    )
+
+
+def decision_stamp_insert_fields(now: Optional[datetime]) -> Dict[str, Any]:
+    """השדות של פתק **חדש** שנולד עם חותמת דולקת — או ``{}`` כשלא ביקשו חותמת (``now`` הוא ``None``).
+
+    מה ש-:func:`decision_stamp_lit` כותב ב-``$set``; ה-``$unset`` שלו אינו רלוונטי למסמך שעוד לא קיים. נפרס לתוך
+    מסמך הפתק במסלולי היצירה של ה-MCP (``**decision_stamp_insert_fields(...)``), ולכן הטסט המבני של הגיבוי
+    (``tests/test_personal_backup_note_fields.py``) קורא ממנו את המפתחות.
+    """
+    if now is None:
+        return {}
+    return dict(decision_stamp_lit(now).set_fields)
+
+
+def decision_stamp_restored_fields(lit_at: Optional[datetime], seen_at: Optional[datetime]) -> Dict[str, Any]:
+    """השדות של פתק **משוחזר מגיבוי** — החותמת ו"נראתה" חוזרים כמו שהיו, ורק במצב שהכתיבות האחרות משאירות.
+
+    שני הזמנים כבר פוענחו מקובץ הגיבוי (``file_dates.parse_backup_time`` — ``None`` על ערך פגום), כי הגיבוי נערך ביד
+    בקלות ולכן הוא קלט חיצוני. **"נראתה" בלי חותמת לא נכתב** — אותו אינווריאנט ש-:data:`DECISION_STAMP_FIELDS`
+    מבטיח בכל כתיבה אחרת. השחזור קורא לזה רק לפתק שאינו בארכיון: הארכיון מוחק את שניהם (:func:`archive_note_update`).
+    """
+    if not isinstance(lit_at, datetime):
+        return {}
+    out: Dict[str, Any] = {DECISION_STAMP_FIELD: stored_instant(lit_at)}
+    if isinstance(seen_at, datetime):
+        out[DECISION_STAMP_SEEN_FIELD] = stored_instant(seen_at)
+    return out
+
+
+def decision_stamp_seen(now: datetime) -> StampWrite:
+    """"נראתה" — רק על ההדלקה שהמסך הציג (:func:`decision_stamp_seen_filter`)."""
+    return StampWrite(set_fields={DECISION_STAMP_SEEN_FIELD: stored_instant(now)}, unset_fields={})
+
+
+def decision_stamp_cleared() -> StampWrite:
+    """כיבוי — שני השדות נמחקים. רק על ההדלקה שהמסך הציג (:func:`decision_stamp_shown_filter`)."""
+    return StampWrite(set_fields={}, unset_fields={field: "" for field in DECISION_STAMP_FIELDS})
+
+
+def decision_stamp_shown_filter(lit_at: datetime) -> Dict[str, Any]:
+    """התנאי של כיבוי: החותמת היא עדיין ההדלקה שהמסך הציג. ``lit_at`` כבר עבר ``file_dates.parse_stored_instant``."""
+    return {DECISION_STAMP_FIELD: lit_at}
+
+
+def decision_stamp_seen_filter(lit_at: datetime) -> Dict[str, Any]:
+    """התנאי של "נראתה": אותה הדלקה, ועוד לא נראתה — לחיצה כפולה או לשונית שנייה אינן כותבות שוב."""
+    return {**decision_stamp_shown_filter(lit_at), DECISION_STAMP_SEEN_FIELD: None}
+
+
+class DecisionStamp(NamedTuple):
+    """מצב החותמת של פתק, כמו שנקרא מהמסד."""
+
+    #: זמן ההדלקה, או ``None`` כשאין חותמת.
+    lit_at: Optional[datetime]
+    #: האם ההדלקה הזו נראתה. תמיד ``False`` כשאין חותמת.
+    seen: bool
+
+
+def decision_stamp_state(doc: Mapping[str, Any]) -> DecisionStamp:
+    """המצב, מתוך מסמך הפתק. **רק ``datetime`` נחשב** — כמו ``archived_at`` (``_is_archive_stamp``): ערך מסוג אחר
+    בשדה הוא מסמך פגום, ו"חותמת" שאין בה זמן הייתה חותמת שאי אפשר לכבות (הכיבוי נוקב בזמן). "נראתה" בלי חותמת
+    דולקת אינו "נראתה" — הכתיבות מונעות את המצב הזה (:data:`DECISION_STAMP_FIELDS`), והקריאה אינה סומכת על זה."""
+    lit_at = doc.get(DECISION_STAMP_FIELD)
+    if not isinstance(lit_at, datetime):
+        return DecisionStamp(lit_at=None, seen=False)
+    return DecisionStamp(lit_at=lit_at, seen=isinstance(doc.get(DECISION_STAMP_SEEN_FIELD), datetime))
+
+
 #: **הפתק עצמו — התוכן והשם.** שינוי באחד מהם הוא עריכה של הפתק, ורק עריכה מקדמת את
 #: ``updated_at``. השדה הזה הוא "עודכן לאחרונה": "פתקים אחרונים" בדשבורד, החיפוש בוובאפ
 #: ובשרת ה-MCP והייצוא לגיבוי ממיינים לפיו, ובוובאפ הוא גם האסימון שמונע דריסה בין לשוניות
 #: (``prev_updated_at``). כל השאר — מיקום, גודל, מזעור ופתיחה, צבע, מצב ההצמדה, עוגן ושורה,
-#: נעיצה לעמוד הקבצים, העברה לארכיון, שינוי שם של הקובץ ומעבר בין לוחות — הוא תצוגה או מקום,
+#: נעיצה לעמוד הקבצים, החותמת "הוחלט בלעדיך" (:data:`DECISION_STAMP_FIELDS`), העברה לארכיון, שינוי שם של הקובץ
+#: ומעבר בין לוחות — הוא תצוגה, סימון או מקום,
 #: ואינו "עדכון". זה הקו של ``code_snippets.updated_at`` (``docs/database/detailed-schema.rst``).
 #: עד נובמבר 2026 כל כתיבה קידמה אותו, ופתק שרק נפתח ממזעור קפץ לראש "פתקים אחרונים".
 NOTE_EDIT_FIELDS: Tuple[str, ...] = ("content", "title")
@@ -1316,6 +1440,9 @@ def archive_note_update(*, archived_at: datetime, title: str) -> Dict[str, Any]:
             unset[field] = ""
     for field in ARCHIVE_DROPPED_PLACEMENT_FIELDS:
         unset[field] = ""
+    # החותמת "הוחלט בלעדיך" — הארכיון אינו מקום להחלטות למימוש (:data:`DECISION_STAMP_FIELDS`). השדות נמחקים מאותה
+    # רשימה שהכיבוי מוחק, ולכן לא נשאר "נראתה" בלי חותמת.
+    unset.update(decision_stamp_cleared().unset_fields)
     return {
         "$set": {"archived_at": archived_at, "title": title},
         "$unset": unset,

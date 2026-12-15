@@ -186,3 +186,20 @@
   background: rgba(14, 17, 21, .62);
   backdrop-filter: blur(2px);
 }
+
+/* **החותמת "הוחלט בלעדיך" על כרטיס סגור בעמוד הקבצים** (``markDecisionStamp`` ב-``note-cards.js``) — טבעת קטנה, בערך 18
+   פיקסלים, שמרחפת בצד של הפס העליון שבו השורות נגמרות (בעמוד RTL — השמאלי, ולכן ``inset-inline-end``). הצורה, הדיו
+   והריחוף הם של החותמת בפתק (``.sticky-stamp`` ב-``sticky-notes.css``, שעמוד הקבצים טוען). **6 פיקסלים מלמעלה ולא 0:**
+   הכרטיס חותך (``overflow: hidden``), והריחוף מעלה את הטבעת בערך 5 פיקסלים. היא רק מקשטת — השם הנגיש של הכרטיס אומר
+   שיש בפתק החלטות שמחכות — ולכן גם אינה תופסת לחיצות: לחיצה עליה היא לחיצה על הכרטיס. בכרטיס של שורה אחת
+   (``files-page-chip``) הפס מוסתר, ואיתו הטבעת; השם הנגיש נשאר. */
+.files-page-card .archive-card-band { position: relative; }
+.files-page-card-stamp {
+  --stamp-size: 18px;
+  --stamp-k: calc(18 / 44);
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-end: 6px;
+  pointer-events: none;
+}
+.files-page-card-stamp .sticky-stamp-face { border-width: 1.5px; }

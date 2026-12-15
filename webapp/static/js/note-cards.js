@@ -120,9 +120,40 @@
   }
 
   /**
+   * **החותמת "הוחלט בלעדיך" על כרטיס סגור** — רק בעמוד הקבצים (``opts.decisionStamp``): שם מוצגים פתקים שמחכים לטיפול,
+   * ופתק שיש בו החלטות שסוכן קיבל לבד צריך להיראות גם סגור. בארכיון אין חותמות — ההעברה לארכיון מוחקת אותה.
+   *
+   * - **טבעת קטנה בפס העליון** (``.archive-card-band``), בין אם החותמת כבר נראתה ובין אם לא: הכרטיס אינו מבחין בין
+   *   השניים, כי שניהם "יש החלטות שמחכות". הפתק הפתוח מבחין (``sticky-notes.js``, ``stampPlacement``).
+   * - **רק מקשטת** (``aria-hidden``): הכרטיס הוא ``<button>``, ואסור כפתור בתוך כפתור. לחיצה על הכרטיס פותחת את הפתק,
+   *   והכיבוי אפשרי רק מתוכו.
+   * - **השם הנגיש של הכרטיס אומר את זה** — ``aria-label`` עם השם ועם "יש בפתק החלטות שהתקבלו בלעדיך". הניסוח והקריאה של
+   *   השדה מהפתק עצמו (``window.StickyNotesStamp``), ולא עותק שלהם.
+   */
+  function markDecisionStamp(card, note, fallback) {
+    var stamp = window.StickyNotesStamp;
+    if (!stamp || typeof stamp.decisionStampOf !== 'function' || !stamp.decisionStampOf(note).litAt) return;
+    var band = card.querySelector('.archive-card-band');
+    var ring = document.createElement('span');
+    ring.className = 'sticky-stamp files-page-card-stamp';
+    ring.setAttribute('aria-hidden', 'true');
+    var shadow = document.createElement('span');
+    shadow.className = 'sticky-stamp-shadow';
+    var face = document.createElement('span');
+    face.className = 'sticky-stamp-face';
+    face.textContent = '?';
+    ring.appendChild(shadow);
+    ring.appendChild(face);
+    (band || card).appendChild(ring);
+    card.classList.add('has-decision-stamp');
+    card.setAttribute('aria-label', (note.title || fallback || 'ללא שם') + ' — ' + stamp.label);
+  }
+
+  /**
    * בונה כרטיס — ``<button>``, כדי שיהיה נגיש במקלדת. ``opts.variant`` הוא מחלקה נוספת
    * (``files-page-card`` בעמוד הקבצים), ``opts.onOpen`` נקרא בלחיצה עם הכרטיס עצמו, ו-
-   * ``opts.fallback`` הוא מה שמוצג במקום שם ריק.
+   * ``opts.fallback`` הוא מה שמוצג במקום שם ריק. ``opts.decisionStamp`` — עמוד הקבצים: טבעת כשהחותמת
+   * "הוחלט בלעדיך" דולקת (``markDecisionStamp``).
    */
   function buildCard(note, opts) {
     var options = opts || {};
@@ -141,6 +172,7 @@
     card.appendChild(band);
     card.appendChild(body);
     paintCard(card, note, options.fallback);
+    if (options.decisionStamp === true) markDecisionStamp(card, note, options.fallback);
     if (typeof options.onOpen === 'function') {
       card.addEventListener('click', function () { options.onOpen(card); });
     }

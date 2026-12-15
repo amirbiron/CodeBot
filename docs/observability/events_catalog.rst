@@ -307,6 +307,7 @@ Google Drive
 - ``sticky_note_moved_to_board`` — פתק עבר ללוח אחר (``note_id``): ``source`` הוא ``board`` (מלוח) או ``archive`` (החזרה מהארכיון), ו-``title_changed`` אומר אם השם קיבל סיומת כי היה תפוס בלוח היעד. נשלח רק כשההעברה הזו נכתבה, ולא על "כבר בלוח הזה" (:ref:`sticky-notes-move-board`). מחיקת לוח והחזרת יתומים אינן שולחות אותו.
 - ``sticky_note_files_page_pinned`` — פתק לוח ננעץ לראש עמוד הקבצים (``note_id``). נשלח רק כשהנעיצה הזו נכתבה, ולא על "כבר נעוץ" (:ref:`sticky-notes-files-page-pin`).
 - ``sticky_note_files_page_unpinned`` — הנעיצה הוסרה (``note_id``). נשלח רק כשההסרה הזו נכתבה, ולא על "כבר לא נעוץ".
+- ``sticky_note_decision_stamp_cleared`` — המשתמש כיבה את החותמת "הוחלט בלעדיך" על פתק (``note_id``). נשלח רק כשהכיבוי הזה נכתב, ולא על "כבר כבויה" ולא כשסוכן הדליק שוב בינתיים (:ref:`sticky-notes-decision-stamp`). ההדלקה, ב-MCP, אינה שולחת אירוע, כמו שאר הכתיבות של פתקים שם.
 - ``note_reminder_set`` — נקבעה תזכורת לפתק מהוובאפ (``note_id``). נפלט בראוט, אחרי שהכתיבה המשותפת (``note_reminder_store.arm_note_reminder``) הצליחה. תזכורת שסוכן קבע או ביטל דרך שירות ה-MCP אינה פולטת אירוע: כמו כל כתיבה שם, היא נראית בשורת הלוג של תור הכתיבה (שם הכלי, זמן ההמתנה וזמן הריצה) ובאנליטיקס של ה-MCP, ולא ב-``emit_event`` (:ref:`mcp-note-reminder`). גם ביטול מהוובאפ אינו פולט אירוע.
 - ``sticky_note_task_not_applied`` (``error``) — סימון צ'קבוקס שהמסד לא החיל (``note_id``).
 - ``sticky_notes_<פעולה>_error`` (``anomaly``) — כשל בראוט, עם ``error``. הפעולה היא שם המסלול, למשל ``list``, ``create`` או ``search``.

@@ -186,9 +186,18 @@
     if (opts && opts.returnFocus) mm.button.focus({ preventScroll: true });
   }
 
+  /** מה שהכרטיס צריך מהשורה ש-``GET /api/sticky-notes/files-page`` החזיר — גם החותמת "הוחלט בלעדיך" (``markDecisionStamp``). */
+  function cardNote(note) {
+    return {
+      id: note.id, title: note.label, color: note.color,
+      decided_without_you_at: note.decided_without_you_at,
+    };
+  }
+
   function buildItem(note, mode) {
-    return Cards.buildCard({ id: note.id, title: note.label, color: note.color }, {
+    return Cards.buildCard(cardNote(note), {
       variant: mode === 'strip' ? 'files-page-chip' : 'files-page-card',
+      decisionStamp: true,
       onOpen: function (el) { openNote(note.id, el); },
     });
   }
@@ -219,8 +228,9 @@
       list.setAttribute('role', 'group');
       list.setAttribute('aria-label', 'פתקים נעוצים שלא נכנסו לשורה');
       hidden.forEach(function (note) {
-        var item = Cards.buildCard({ id: note.id, title: note.label, color: note.color }, {
+        var item = Cards.buildCard(cardNote(note), {
           variant: 'files-page-chip',
+          decisionStamp: true,
           onOpen: function () { closeMoreMenu(); openNote(note.id, button); },
         });
         list.appendChild(item);

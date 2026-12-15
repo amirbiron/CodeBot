@@ -2595,6 +2595,41 @@ def _note_color_or_error(color: str | None, *, default: str | None) -> Any:
     return resolved
 
 
+#: הסירוב על ``decided_without_you=false``. **רק המשתמש מכבה את החותמת "הוחלט בלעדיך"**, ידנית מהממשק, אחרי שטיפל
+#: בהחלטות — סוכן שהיה מכבה אותה היה מסיר את הסימן בדיוק מההחלטות שהמשתמש עוד לא ראה. התיאור של הפרמטר
+#: (``server._DECIDED_WITHOUT_YOU_PARAM_DOC``) נבנה מהקבוע הזה.
+DECIDED_WITHOUT_YOU_USER_ONLY = "decided_without_you_user_only"
+
+_DECIDED_WITHOUT_YOU_USER_ONLY_HINT = (
+    "Only the user turns the decided-without-you stamp off, by hand in the web UI, once they have "
+    "handled the decisions. Send decided_without_you=true to light it, or leave it out."
+)
+
+
+def _decision_stamp_request(value: Any) -> tuple[bool, dict[str, Any] | None]:
+    """``decided_without_you`` כמו שהגיע לכלי — ``(להדליק?, סירוב)``.
+
+    ``None`` — לא נשלח: לא מדליקים ולא נוגעים. **רק ``True`` ממש מדליק** (כמו ``is_admin is True`` בשער של פתקי
+    הריפו): דרך הכלי pydantic כבר המיר ``"true"`` ו-``1`` ל-``True``, ומי שקורא ל-handler ישירות ושולח ערך אחר אינו
+    "מדליק". כל ערך אחר — ``False`` ומעלה — נדחה ב-:data:`DECIDED_WITHOUT_YOU_USER_ONLY`, **לפני כל קריאה וכתיבה**,
+    ושום שדה אחר מאותה קריאה לא נכתב: כיבוי בידי סוכן אינו "בקשה ריקה" שאפשר להתעלם ממנה.
+    """
+    if value is None:
+        return False, None
+    if value is True:
+        return True, None
+    return False, {
+        "ok": False, "error": DECIDED_WITHOUT_YOU_USER_ONLY, "hint": _DECIDED_WITHOUT_YOU_USER_ONLY_HINT,
+    }
+
+
+def _stamp_kwargs(light: bool) -> dict[str, Any]:
+    """הארגומנט של ה-backend — **רק כשמדליקים.** בלי הדלקה הקריאה ל-backend זהה לזו שלפני שהחותמת נוספה, ולכן
+    backends מוחלפים (הדמויות בטסטים, שהחתימה שלהן צרה) ממשיכים לקבל בדיוק את מה שקיבלו. ``ProductionBackend``
+    מקבל את הפרמטר בכל מתודת כתיבה, עם ברירת מחדל ``False``."""
+    return {"decided_without_you": True} if light else {}
+
+
 def _note_content_error(content: Any) -> dict[str, Any] | None:
     """The refusal for a note body sent to be written — or ``None``: then it is
     saved **exactly as sent**.
@@ -2670,6 +2705,7 @@ def create_note(
     color: str | None = None,
     anchor_text: str | None = None,
     expected_unicode_escapes: int | None = None,
+    decided_without_you: bool | None = None,
 ) -> dict[str, Any]:
     """Attach a sticky note to an existing file.
 
@@ -2679,7 +2715,11 @@ def create_note(
 
     ``expected_unicode_escapes`` — השער של escape של יוניקוד על ``content`` (ההערה מעל
     ``UNICODE_ESCAPE_RE``), אחרי שאר הבדיקות ולפני היצירה; סירוב אינו יוצר פתק.
+    ``decided_without_you`` — :func:`_decision_stamp_request`: הפתק נולד עם החותמת "הוחלט בלעדיך" דולקת.
     """
+    light, refused = _decision_stamp_request(decided_without_you)
+    if refused is not None:
+        return refused
     name = (file_name or "").strip()
     if not name:
         return {"ok": False, "error": "missing_file_name"}
@@ -2714,6 +2754,7 @@ def create_note(
         color=color_s,
         anchor_text=_clean_anchor_text(anchor_text),
         anchor_id=None if line_i else NOTE_FLOATING_ANCHOR,
+        **_stamp_kwargs(light),
     )
 
 
@@ -2751,8 +2792,11 @@ def create_board_note(
     mode: str | None = None,
     title: str | None = None,
     expected_unicode_escapes: int | None = None,
+    decided_without_you: bool | None = None,
 ) -> dict[str, Any]:
     """Attach a sticky note to a board (a surface that belongs to no file).
+
+    ``decided_without_you`` — :func:`_decision_stamp_request`, כמו ב-:func:`create_note`.
 
     ``expected_unicode_escapes`` — השער של escape של יוניקוד על ``content``, כמו ב-
     :func:`create_note`: אחרי שאר הבדיקות ולפני היצירה. ``title`` אינו נספר (ההערה מעל
@@ -2767,6 +2811,9 @@ def create_board_note(
         DEFAULT_BOARD_MODE, is_valid_board_mode, normalize_mode, normalize_note_title,
     )
 
+    light, refused = _decision_stamp_request(decided_without_you)
+    if refused is not None:
+        return refused
     bid = (board_id or "").strip()
     if not _BOARD_ID_RE.match(bid):
         return {"ok": False, "error": "invalid_board_id"}
@@ -2797,6 +2844,7 @@ def create_board_note(
         mode=normalize_mode(mode, DEFAULT_BOARD_MODE),
         title=normalize_note_title(title),
         mode_sent=mode is not None,
+        **_stamp_kwargs(light),
     )
 
 
@@ -2859,11 +2907,12 @@ def create_repo_note(
     mode: str | None = None,
     title: str | None = None,
     expected_unicode_escapes: int | None = None,
+    decided_without_you: bool | None = None,
 ) -> dict[str, Any]:
     """Attach a sticky note to a file inside a mirrored repository.
 
     ``expected_unicode_escapes`` — השער של escape של יוניקוד על ``content``, כמו ב-
-    :func:`create_note`.
+    :func:`create_note`. ``decided_without_you`` — :func:`_decision_stamp_request`, כמו שם.
 
     היעד הוא הזוג ``(repo_name, repo_path)`` **בלי ענף**: פתק שנרשם כשהיית
     על ``main`` מופיע גם כשאתה על ענף PR — זו אותה שורת קוד.
@@ -2877,6 +2926,9 @@ def create_repo_note(
         normalize_repo_path,
     )
 
+    light, refused = _decision_stamp_request(decided_without_you)
+    if refused is not None:
+        return refused
     # **אותם שערים בדיוק כמו במסלול הקריאה, ובאותו סדר.** שני מסלולים
     # שגוזרים שערים שונים הם שני מושגים שונים של "יעד חוקי".
     name = _clean_repo_name(repo_name)
@@ -2912,6 +2964,7 @@ def create_repo_note(
         mode=normalize_mode(mode, DEFAULT_BOARD_MODE),
         title=normalize_note_title(title),
         mode_sent=mode is not None,
+        **_stamp_kwargs(light),
     )
 
 
@@ -2963,7 +3016,14 @@ def add_to_collection(
 
 
 def _write_note_body(
-    backend: Any, user_id: int, nid: str, *, current_body: str, new_body: Any, for_note_view: bool
+    backend: Any,
+    user_id: int,
+    nid: str,
+    *,
+    current_body: str,
+    new_body: Any,
+    for_note_view: bool,
+    light_stamp: bool = False,
 ) -> dict[str, Any]:
     """**הכתיבה של גוף פתק שנבנה על גוף שנקרא** — החלק המשותף ל-:func:`note_str_replace` ול-
     :func:`save_note_from_view`, כדי שהעריכה מהתצוגה בתוך Claude לא תהיה מסלול כתיבה שלישי.
@@ -2979,13 +3039,14 @@ def _write_note_body(
     ``stored_as_sent`` — או הסירוב. ``for_note_view`` — **חובה ובלי ברירת מחדל**, כדי שכל קורא
     יחליט: ``True`` רק בשמירה מהתצוגה, שהתשובה שלה חוזרת לדף ונושאת את הגוף
     (``backend._note_write_answer``); ``False`` בכלי שהמודל רואה, שהתשובה שלו בלי הגוף.
+    ``light_stamp`` — הגוף והחותמת "הוחלט בלעדיך" נכתבים יחד, באותה כתיבה מותנית (:func:`note_str_replace`).
     """
     refused = _note_content_error(new_body)
     if refused:
         return refused
     res = backend.update_note(
         user_id, note_id=nid, fields={"content": new_body}, expected_content=current_body,
-        for_note_view=for_note_view,
+        for_note_view=for_note_view, **_stamp_kwargs(light_stamp),
     )
     if not res.get("ok") and res.get("error") == "conflict":
         res = dict(res)
@@ -3002,6 +3063,7 @@ def note_str_replace(
     new_string: str,
     replace_all: bool = False,
     expected_unicode_escapes: int | None = None,
+    decided_without_you: bool | None = None,
 ) -> dict[str, Any]:
     """Exact find-and-replace inside one sticky note.
 
@@ -3034,7 +3096,13 @@ def note_str_replace(
     ``expected_unicode_escapes`` — השער של escape של יוניקוד על ``old_string`` ועל
     ``new_string`` יחד, כמו ב-:func:`edit_file` ובאותם שמות שדות בסירוב. על הארגומנטים
     בלבד, ולכן לפני שהפתק נקרא: סירוב אינו עולה קריאה, ואינו כותב דבר.
+
+    ``decided_without_you`` — :func:`_decision_stamp_request`: ההחלפה והחותמת נכתבות יחד, בכתיבה אחת
+    (``backend.update_note``), ופתק בארכיון — ``note_archived`` בלי שום כתיבה.
     """
+    light, refused = _decision_stamp_request(decided_without_you)
+    if refused is not None:
+        return refused
     nid = _clean_note_id(note_id)
     if nid is None:
         return {"ok": False, "error": "invalid_note_id"}
@@ -3074,7 +3142,9 @@ def note_str_replace(
     # בעותק שלה: ריקנות על עותק אחרי ``strip``, ואורך כרשת על מה שנכתב, כי
     # ``backend.update_note`` אינו בודק אורך. האורך אינו ההגנה כאן — ``_apply_edit``
     # כבר סירב לפני שהתוצאה נבנתה, וכל עוד החשבון שם מדויק הוא אינו נדלק.
-    res = _write_note_body(backend, user_id, nid, current_body=body, new_body=new_body, for_note_view=False)
+    res = _write_note_body(
+        backend, user_id, nid, current_body=body, new_body=new_body, for_note_view=False, light_stamp=light,
+    )
     if not res.get("ok"):
         return res
     # ``stored_as_sent`` (ו-``content_diff`` כשהוא ``false``) עוברים כמו שה-backend
@@ -4224,9 +4294,14 @@ def update_note(
     anchor_text: str | None = None,
     is_minimized: bool | None = None,
     expected_unicode_escapes: int | None = None,
+    decided_without_you: bool | None = None,
 ) -> dict[str, Any]:
     """Partial update of a sticky note by its id (in place). When the content changes,
     ``backend.update_note`` keeps the previous body as a version first.
+
+    ``decided_without_you`` — :func:`_decision_stamp_request`. **הדלקה לבדה היא עדכון תקין** (ולא
+    ``no_fields_to_update``): היא נכתבת בלי שום שדה אחר, ואינה מזיזה את ``updated_at``. ומה שנשלח איתה נכתב איתה
+    באותה כתיבה. פתק בארכיון — ``backend.update_note``.
 
     ``title`` — שם חדש, כמו שנשלח. ``backend.update_note`` מעביר אותו ב-``title_update_fields``
     (``sticky_notes_target``), אותה פונקציה של ``update_note`` ו-``batch`` בוובאפ: נירמול כמו ביצירה, ו**מה
@@ -4243,6 +4318,9 @@ def update_note(
     ``UNICODE_ESCAPE_RE``), לפני הכתיבה — ``backend.update_note`` הוא גם הקריאה. **הצהרה בלי
     ``content``** נענית בסירוב משלה (:func:`_declared_without_text`), ולא נכתב אף שדה אחר
     שנשלח איתה."""
+    light, refused = _decision_stamp_request(decided_without_you)
+    if refused is not None:
+        return refused
     nid = _clean_note_id(note_id)
     if nid is None:
         return {"ok": False, "error": "invalid_note_id"}
@@ -4282,7 +4360,7 @@ def update_note(
     if is_minimized is not None:
         fields["is_minimized"] = bool(is_minimized)
 
-    if not fields:
+    if not fields and not light:
         return {"ok": False, "error": "no_fields_to_update"}
     if content is not None:
         refused = _unicode_escapes_refusal(
@@ -4290,4 +4368,4 @@ def update_note(
         )
         if refused is not None:
             return refused
-    return backend.update_note(user_id, note_id=nid, fields=fields)
+    return backend.update_note(user_id, note_id=nid, fields=fields, **_stamp_kwargs(light))

@@ -60,6 +60,8 @@ RESTORE_ONLY_KEYS = {"restored_from"}
 SPREAD_HELPERS = {
     "note_position_fields": lambda: set(snt.note_position_fields(None, None)),
     "note_size_fields": lambda: set(snt.note_size_fields(None, None)),
+    # פתק שסוכן יוצר עם החותמת "הוחלט בלעדיך" דולקת (``**decision_stamp_insert_fields(...)`` ב-MCP).
+    "decision_stamp_insert_fields": lambda: set(snt.decision_stamp_insert_fields(datetime.now(timezone.utc))),
 }
 
 
@@ -124,6 +126,7 @@ FULL_BACKUP_NOTE = {
     "line_end": 4,
     "anchor_id": "h-1",
     "anchor_text": "כותרת",
+    "decided_without_you_at": "2026-12-01T11:00:00+00:00",
     "created_at": "2026-12-01T10:00:00+00:00",
     "updated_at": "2026-12-02T10:00:00+00:00",
 }
@@ -153,10 +156,12 @@ def test_the_restored_note_carries_every_field_its_creators_write(kind):
 
 
 def test_the_restored_archive_note_carries_what_archiving_keeps():
-    """פתק ארכיון אינו נוצר: פתק קיים עובר לארכיון (``archive_note_update``), והוא מאבד את שדות היעד ואת
-    ``ARCHIVE_DROPPED_PLACEMENT_FIELDS``. המיקום נשאר אצלו במסד, אבל בארכיון אין משטח — ולכן השחזור אינו כותב אותו."""
+    """פתק ארכיון אינו נוצר: פתק קיים עובר לארכיון (``archive_note_update``), והוא מאבד את שדות היעד, את
+    ``ARCHIVE_DROPPED_PLACEMENT_FIELDS`` ואת החותמת "הוחלט בלעדיך" (``DECISION_STAMP_FIELDS``). המיקום נשאר אצלו במסד,
+    אבל בארכיון אין משטח — ולכן השחזור אינו כותב אותו."""
     every_creator = set().union(*(_creator_keys(kind) for kind in CREATORS))
-    kept = every_creator - set(snt.ARCHIVE_DROPPED_PLACEMENT_FIELDS) - {"position_x", "position_y"}
+    kept = (every_creator - set(snt.ARCHIVE_DROPPED_PLACEMENT_FIELDS) - set(snt.DECISION_STAMP_FIELDS)
+            - {"position_x", "position_y"})
     assert _restored_keys("archive") == kept
 
 

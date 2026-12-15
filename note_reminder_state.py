@@ -32,7 +32,7 @@ import math
 from datetime import datetime
 from typing import Any, Dict, Optional, Tuple
 
-from file_dates import as_utc
+from file_dates import as_utc, parse_stored_instant, stored_instant
 
 
 #: התזכורת נוצרה וממתינה למועדה.
@@ -168,36 +168,18 @@ def seconds_until(value: Any, now: datetime) -> Optional[int]:
 def occurrence_key(value: datetime) -> datetime:
     """המועד כפי שהמסד שומר אותו: UTC מודע-אזור, ברזולוציית מילישניות.
 
-    תאריך ב-BSON הוא מספר המילישניות מאז epoch, ו-pymongo זורק את שארית
-    המיקרו-שניות בכתיבה (``bson._datetime_to_millis`` מחלק ב-1000). מפתח
-    שמשווים לערך שנקרא מהמסד חייב לעבור את אותו חיתוך, אחרת אישור שנושא
-    מחרוזת מדויקת יותר מהמסד לא יתאים לעולם.
+    מפתח שמשווים לערך שנקרא מהמסד חייב לעבור את אותו חיתוך שהמסד עושה, אחרת אישור שנושא מחרוזת מדויקת יותר
+    מהמסד לא יתאים לעולם. הכלל עצמו — :func:`file_dates.stored_instant`, המקום היחיד שלו.
     """
-    utc = as_utc(value)
-    return utc.replace(microsecond=(utc.microsecond // 1000) * 1000)
+    return stored_instant(value)
 
 
 def parse_remind_at(raw: Any) -> Optional[datetime]:
     """המועד שההתראה או החלונית נשאו, כמפתח להתאמה מול המסד.
 
-    ``None`` או מחרוזת ריקה ← אין קשירה: לקוח ישן, או התראה שהוצגה לפני
-    שהמועד נוסף לה. מחרוזת ISO ← המפתח דרך :func:`occurrence_key`; מחרוזת
-    בלי offset נקראת כ-UTC, כמו כל ערך נאיבי במסד. כל דבר אחר — טיפוס לא
-    נכון או מחרוזת שאינה ISO — זורק ``ValueError``, והמסלול עונה 400: קלט
-    פסול אינו "בלי קשירה", אחרת שגיאה בלקוח הייתה סוגרת תזכורת שרירותית.
-    ``datetime.fromisoformat`` מקבל גם סיומת ``Z`` מפייתון 3.11, שהיא הרצפה
-    של הפרויקט. ומועד תקין תחבירית שההמרה שלו ל-UTC יוצאת מטווח ``datetime``
-    (``0001-01-01T00:00:00+03:00``) מפיל את ``astimezone`` ב-``OverflowError``
-    ולא ב-``ValueError`` — נמדד, ובמימוש הייחוס ``Lib/datetime.py`` זה
-    ``raise OverflowError("result out of range")`` בחיבור התאריכים. החוזה כאן
-    הוא "מפתח או ``ValueError``", ולכן זה מנורמל; בלי הנרמול המסלול היה עונה
-    500 עם traceback על טעות של הלקוח.
+    ``None`` או מחרוזת ריקה ← אין קשירה: לקוח ישן, או התראה שהוצגה לפני שהמועד נוסף לה. מחרוזת ISO ← המפתח
+    (:func:`occurrence_key`). כל דבר אחר זורק ``ValueError``, והמסלול עונה 400: קלט פסול אינו "בלי קשירה", אחרת שגיאה
+    בלקוח הייתה סוגרת תזכורת שרירותית. הפענוח והנרמול — :func:`file_dates.parse_stored_instant`, שם גם הנימוק
+    ל-``OverflowError`` שהופך ל-``ValueError``.
     """
-    if raw is None or raw == '':
-        return None
-    if not isinstance(raw, str):
-        raise ValueError(f"remind_at must be an ISO string, not {type(raw).__name__}")
-    try:
-        return occurrence_key(datetime.fromisoformat(raw))
-    except OverflowError as exc:
-        raise ValueError("remind_at is outside the supported datetime range") from exc
+    return parse_stored_instant(raw, field="remind_at")
