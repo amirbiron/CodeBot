@@ -359,17 +359,20 @@ _UPDATE_NOTE_TITLE_PARAM_DOC = _build_update_note_title_doc()
 # ``codekeeper_create_board_note``, ``codekeeper_create_repo_note``, ``codekeeper_update_note`` ו-
 # ``codekeeper_note_str_replace``. **נפתח במתי להדליק**, כי לפיו סוכן מחליט, ולקוח שמקצר תיאורי פרמטרים מציג רק את
 # תחילתם; והוא מפורט ולא מתומצת, כי ההחלטה תלויה בהבנה מה נחשב "החלטת מוצר". שמות הסירובים נשתלים מהקבועים שהקוד
-# מחזיר. ההתנהגות — ``handlers._decision_stamp_request`` (רק ``true``) ו-``backend.update_note`` (ארכיון, כתיבה אחת).
+# מחזיר. ההתנהגות — ``handlers._decision_stamp_request`` (מה מדליק ומה נדחה) ו-``backend.update_note`` (ארכיון, כתיבה
+# אחת). **התיאור אומר במפורש שעריכה ותשובה בשרשור אינן מכבות:** הניסוח הקודם ("the user turns it off by hand once they
+# have handled them, by editing the note or answering in its threads") נקרא כאילו העריכה עצמה היא הכיבוי.
 def _build_decided_without_you_doc() -> str:
     return (
         "Set true when this note holds product decisions you made on your own and the user has not "
         "decided on yet — for example an implementation plan where you chose a behavior, a default, a "
         "name, a limit or a trade-off without asking. It lights a 'decided without you' stamp on the "
-        "note in the web UI, so the user sees there are decisions waiting for them; the user turns it "
-        "off by hand once they have handled them, by editing the note or answering in its threads. "
+        "note in the web UI, so the user sees there are decisions waiting for them. Only the user turns "
+        "it off, by hand in the web UI, once they have handled the decisions: nothing an agent does "
+        "clears it — not editing the note, not replying in its threads, and not false here, which is "
+        "refused (" + handlers.DECIDED_WITHOUT_YOU_USER_ONLY + "). "
         "Lighting it again on a note the user has already seen brings the stamp back over the text, "
-        "because the decisions in it are new. Only true is accepted: false is refused ("
-        + handlers.DECIDED_WITHOUT_YOU_USER_ONLY + ") — only the user clears the stamp, from the web UI. "
+        "because the decisions in it are new. "
         "A note in the archive cannot be stamped (note_archived), and nothing of that call is written. "
         "Lighting is not an edit: it does not move updated_at and keeps no version. The note in the "
         "answer, and in codekeeper_get_note, then carries decided_without_you_at — when it was lit."
@@ -1706,15 +1709,12 @@ _WRITE_TOOL = {
 }
 
 # In-place update: overwrites a stored value rather than appending a version.
-# Idempotent (same input twice ⇒ same final state). Three tools carry it —
-# ``codekeeper_update_note``, ``codekeeper_update_file_description`` and
-# ``codekeeper_cancel_note_reminder`` — and ``destructiveHint`` is ``True`` for
-# each for a *different* reason:
+# Idempotent (same input twice ⇒ same final state). Two tools carry it —
+# ``codekeeper_update_file_description`` and ``codekeeper_cancel_note_reminder``
+# — and ``destructiveHint`` is ``True`` for each for a *different* reason
+# (``codekeeper_update_note`` carried it too, until the stamp: see
+# ``_REPLACE_IN_PLACE_TOOL``):
 #
-# - **פתק:** ``destructiveHint`` נשאר ``True`` גם אחרי שנוספה היסטוריה.
-#   השחזור חסום ל-``NOTE_VERSION_RETENTION`` גרסאות אחרונות, ולכן אחרי
-#   מספיק עריכות המקור נדחף החוצה — כלומר אובדן עדיין אפשרי. ההנחיה
-#   ללקוח מתארת את המקרה הגרוע, לא את הרגיל.
 # - **תיאור קובץ:** אין היסטוריה **בכלל**. העדכון הוא ``$set`` על מסמך
 #   הגרסה האחרונה ואינו יוצר גרסה, ולכן התיאור הקודם נעלם ברגע הכתיבה
 #   ואינו ניתן לשחזור משום מקום. כאן ``True`` אינו המקרה הגרוע אלא המקרה
@@ -1744,6 +1744,18 @@ _UPDATE_IN_PLACE_TOOL = {
 # מחליפה את התזכורת הקיימת של הפתק, בלי היסטוריה (``destructiveHint``),
 # וקביעה חוזרת עם ``in_minutes`` נמדדת מעכשיו של **אותה** קריאה, כך שניסיון
 # חוזר אחרי timeout דוחה את התזכורת (``idempotentHint: False``).
+#
+# **וגם ``codekeeper_update_note``**, מאז החותמת "הוחלט בלעדיך". דורס במקום
+# (``destructiveHint``), וזה נשאר ``True`` גם אחרי שנוספה היסטוריה: השחזור חסום
+# ל-``NOTE_VERSION_RETENTION`` גרסאות אחרונות, ולכן אחרי מספיק עריכות המקור נדחף
+# החוצה — ההנחיה ללקוח מתארת את המקרה הגרוע, לא את הרגיל. **ואינו אידמפוטנטי:**
+# ``decided_without_you=true`` בקריאה חוזרת הוא הדלקה חדשה — זמן ואסימון חדשים,
+# ו"נראתה" נמחק (``sticky_notes_target.decision_stamp_lit``) — כלומר ניסיון חוזר
+# אחרי timeout מחזיר את החותמת מעל הטקסט אצל משתמש שכבר ראה אותה. בלי החותמת
+# הכלי כן אידמפוטנטי, אבל האנוטציה היא של הכלי ולא של קריאה אחת. ההגדרה של
+# ``idempotentHint`` — ``ToolAnnotations`` ב-``mcp/types.py`` (``mcp`` 1.28.1):
+# "calling the tool repeatedly with the same arguments will have no additional
+# effect on the its environment".
 _REPLACE_IN_PLACE_TOOL = {
     "readOnlyHint": False,
     "destructiveHint": True,
@@ -4186,7 +4198,8 @@ def build_mcp(
             "codekeeper_list_note_versions. Requires write permission."
             + _NOTE_WRITE_SHA256_DOC
         ),
-        annotations=_UPDATE_IN_PLACE_TOOL,
+        # לא ``_UPDATE_IN_PLACE_TOOL``: הדלקה חוזרת של החותמת אינה אידמפוטנטית (ההערה מעל ``_REPLACE_IN_PLACE_TOOL``).
+        annotations=_REPLACE_IN_PLACE_TOOL,
     )
     def update_note(
         ctx: Context,

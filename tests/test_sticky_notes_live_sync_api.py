@@ -50,7 +50,9 @@ def client(monkeypatch):
 
 
 #: המפתחות של שורה בדגימה — כתוב ביד, ולא נגזר מהקוד.
-VERSION_KEYS = {"id", "updated_at", "color", "decided_without_you_at", "decided_without_you_seen"}
+VERSION_KEYS = {
+    "id", "updated_at", "color", "decided_without_you_at", "decided_without_you_id", "decided_without_you_seen",
+}
 
 
 def test_board_versions_carry_id_token_and_color_and_no_body(client):
@@ -67,7 +69,7 @@ def test_board_versions_carry_id_token_and_color_and_no_body(client):
     # היא אינה מזיזה את ``updated_at`` (``tests/test_decision_stamp_api.py``).
     (find_call,) = [c for c in client.db.sticky_notes.calls if c[0] == "find"]
     assert find_call[2] == {"_id": 1, "updated_at": 1, "color": 1, "decided_without_you_at": 1,
-                            "decided_without_you_seen_at": 1}, find_call[2]
+                            "decided_without_you_id": 1, "decided_without_you_seen_at": 1}, find_call[2]
 
 
 def test_board_versions_list_exactly_what_the_full_list_shows_with_the_same_strings(client):

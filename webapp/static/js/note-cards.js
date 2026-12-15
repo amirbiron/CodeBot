@@ -132,7 +132,7 @@
    */
   function markDecisionStamp(card, note, fallback) {
     var stamp = window.StickyNotesStamp;
-    if (!stamp || typeof stamp.decisionStampOf !== 'function' || !stamp.decisionStampOf(note).litAt) return;
+    if (!stamp || typeof stamp.decisionStampOf !== 'function' || !stamp.decisionStampOf(note).id) return;
     var band = card.querySelector('.archive-card-band');
     var ring = document.createElement('span');
     ring.className = 'sticky-stamp files-page-card-stamp';

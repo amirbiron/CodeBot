@@ -4027,10 +4027,13 @@ class ProductionBackend:
             logger.warning("file name backfill for search hits failed", exc_info=True)
 
     @staticmethod
-    def _archived_since_read(coll: Any, oid: Any, user_id: int) -> bool:
+    def _archived_since_read(read_back: Any, oid: Any, user_id: int) -> bool:
         """אחרי כתיבה מותנית שלא תפסה: האם הפתק קיים ובארכיון (``archived_at`` שאינו ``None`` — ההגדרה של
-        ``active_notes_filter``). קריאה שנכשלה עולה הלאה, כמו כל כשל מסד בכתיבה עצמה: "לא ידוע" אינו "לא בארכיון"."""
-        row = coll.find_one({"_id": oid, "user_id": int(user_id)}, {"archived_at": 1})
+        ``active_notes_filter``). קריאה שנכשלה עולה הלאה, כמו כל כשל מסד בכתיבה עצמה: "לא ידוע" אינו "לא בארכיון".
+
+        ``read_back`` — האוסף מ-:meth:`_primary_reader`, שנקשר **לפני** הכתיבה: משני שמפגר עוד לא ראה את ההעברה לארכיון,
+        והסירוב היה יוצא ``not_found`` במקום ``note_archived``."""
+        row = read_back.find_one({"_id": oid, "user_id": int(user_id)}, {"archived_at": 1})
         return row is not None and row.get("archived_at") is not None
 
     def update_note(
@@ -4204,9 +4207,12 @@ class ProductionBackend:
         write_filter: dict[str, Any] = {"_id": oid, "user_id": int(user_id)}
         if expected_content is not None:
             write_filter["content"] = raw_stored
+        read_back = None
         if decided_without_you:
-            # רק על פתק פעיל — ההגדרה האחת של "לא בארכיון" (ההסבר ב-docstring).
+            # רק על פתק פעיל — ההגדרה האחת של "לא בארכיון" (ההסבר ב-docstring). והאוסף לקריאה שמסווגת כתיבה שלא תפסה
+            # (``_archived_since_read``) נקשר כאן, לפני הכתיבה.
             write_filter.update(active_notes_filter(int(user_id)))
+            read_back = self._primary_reader(coll)
         # **התשובה נבנית מהמסמך שהכתיבה עצמה מחזירה, ולא מקריאה אחריה.**
         # ``find_one_and_update`` עם ``ReturnDocument.AFTER`` מחזיר, באותה פעולה
         # אטומית, את המסמך כפי שהכתיבה הזו השאירה אותו, ו-``None`` כשהמסנן לא
@@ -4276,7 +4282,7 @@ class ProductionBackend:
             # הפתק השתנה או נעלם בין הקריאה לכתיבה. בלי הבדיקה הזו היינו
             # מחזירים ``ok`` על כתיבה שלא כתבה דבר, ומשאירים גרסה יתומה.
             self._discard_snapshot(snap_ref)
-            if decided_without_you and self._archived_since_read(coll, oid, int(user_id)):
+            if read_back is not None and self._archived_since_read(read_back, oid, int(user_id)):
                 # הפתק הועבר לארכיון בין הקריאה לכתיבה — זו הסיבה שהמסנן לא תפס, ולא "נמחק" או "השתנה".
                 return _stamp_on_archived_note()
             return {

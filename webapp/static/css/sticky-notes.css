@@ -2003,19 +2003,19 @@
    custom property is determined by the syntax of its registration" (CSS Properties and Values API 1, §2.4,
    https://www.w3.org/TR/css-properties-values-api-1/#calculation-of-computed-values), ו-``lh`` הוא "the computed value of
    the line-height property of the element on which it is used", ו-``normal`` מומר לפי המטריקות של הגופן (CSS Values 4,
-   https://www.w3.org/TR/css-values-4/#lh). שהילדים מקבלים את הפיקסלים — נמדד בכרומיום: החותמת בשורת השם בגובה 15,
-   כמו ✎ ו-#. */
+   https://www.w3.org/TR/css-values-4/#lh). שהילדים מקבלים את הפיקסלים, ושהחותמת בשורת השם בגובה של ✎ — נמדד בכרומיום,
+   ו-``tests/test_decision_stamp_browser.py`` מצמיד את זה. */
 @property --stamp-size {
   syntax: '<length>';
   inherits: true;
   initial-value: 44px;
 }
 
-/* **הצורה — עיגול חלול עם מסגרת מקווקוות של 2px, ובאמצע ``?``**, בלי מילוי, כדי שהטקסט מתחת יישאר קריא. הגודל
-   ב-``--stamp-size``, וקנה המידה של התנועה ב-``--stamp-k`` — היחס ל-44 פיקסלים, הגודל שמעל הטקסט. */
+/* **הצורה — עיגול חלול עם מסגרת מקווקוות של 2px, ובאמצע ``?``**, בלי מילוי, כדי שהטקסט מתחת יישאר קריא. **הגודל
+   במקום אחד, ``--stamp-size``, וכל השאר נגזר ממנו:** הגופן של ה-``?``, הצל, וגם הריחוף — 12 ו-6 פיקסלים בחותמת של 44
+   שמעל הטקסט, ובאותו יחס בקטנות. עד שהריחוף נגזר מכאן, לכל גודל היה גם יחס מוקלד משלו, וזה מספר שני לאותו מימד. */
 .sticky-stamp {
   --stamp-size: 44px;
-  --stamp-k: 1;
   position: relative;
   display: inline-grid;
   place-items: center;
@@ -2056,8 +2056,8 @@
   animation: stamp-shadow 2.6s ease-in-out infinite;
 }
 @keyframes stamp-hover {
-  0%, 100% { transform: translateY(calc(-12px * var(--stamp-k))) rotate(-14deg); }
-  50% { transform: translateY(calc(-6px * var(--stamp-k))) rotate(-8deg); }
+  0%, 100% { transform: translateY(calc(var(--stamp-size) * -12 / 44)) rotate(-14deg); }
+  50% { transform: translateY(calc(var(--stamp-size) * -6 / 44)) rotate(-8deg); }
 }
 @keyframes stamp-shadow {
   0%, 100% { transform: scale(.55); opacity: .3; }
@@ -2077,7 +2077,6 @@
 /* **הטבעת הקטנה** — כשאין בשורת השם מקום: בערך 18 פיקסלים, באותה פינה, ממש מתחת לכותרת. */
 .sticky-stamp-ring {
   --stamp-size: 18px;
-  --stamp-k: calc(18 / 44);
   position: absolute;
   inset-block-start: calc(var(--sticky-stamp-top, 0px) + 6px);
   inset-inline-end: 8px;
@@ -2086,15 +2085,17 @@
 .sticky-stamp-ring .sticky-stamp-face { border-width: 1.5px; }
 
 /* **בשורת השם — בגודל הכפתורים שלה.** ✎ ו-# הם ``font-size: 13px`` עם ``padding: 0 2px`` ו-``min-width: 18px``, ולכן
-   הם רחבים 18 פיקסלים וגבוהים כגובה השורה של הגופן שלהם — 15 פיקסלים (נמדד בכרומיום, 15.12.2026). החותמת מקבלת את
-   אותו גופן, ואת הגודל ``1lh`` — גובה השורה של הכפתור עצמו — ולכן היא בדיוק בגובה שלהם, בלי מספר שני לגובה הזה.
+   הם רחבים 18 פיקסלים וגבוהים כגובה השורה של הגופן שלהם (``line-height: normal``). החותמת מקבלת את אותו גופן, את אותו
+   ``line-height``, ואת הגודל ``1lh`` — גובה השורה של הכפתור עצמו — ולכן היא בדיוק בגובה שלהם, בלי מספר שני לגובה הזה.
+   **``normal`` כאן במפורש:** ``.sticky-stamp`` מציב ``line-height: 1``, ובלי זה ``1lh`` היה גודל הגופן — 13 פיקסלים,
+   נמוכה מ-✎ (נמדד בכרומיום; ``tests/test_decision_stamp_browser.py`` משווה לגובה של ✎).
    עיגול גבוה מהשורה היה מגביה את הכותרת בכל פתק, כלומר "דוחף", ו-``_stampTitleRoom`` היה מוצא שאין לה מקום אף פעם.
    **והיא כפתור אמיתי בגודל הזה:** בערכת הניגודיות הגבוהה הערכה צובעת אותה כמו את השכנים — רקע שחור, גבול ודיו
    לבנים — וזו ההכרעה (המימוש הפשוט מבין השניים: בלי עקיפה של כלל הערכה). */
 .sticky-stamp-title {
   font-size: 13px;
+  line-height: normal;
   --stamp-size: 1lh;
-  --stamp-k: calc(15 / 44);
   min-width: 18px;
   padding: 0 2px;
   flex: 0 0 auto;

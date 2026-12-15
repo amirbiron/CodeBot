@@ -384,7 +384,8 @@ def test_the_list_is_in_pin_order_with_labels_and_only_active_pinned_notes(clien
     assert [n["label"] for n in body["notes"]] == ["נעוץ 0", "שורה ראשונה", "נעוץ 2"]
     assert body["count"] == 3 and body["max"] == snt.MAX_FILES_PAGE_PINNED_NOTES
     assert set(body["notes"][0]) == {
-        "id", "label", "color", "color_id", FIELD, snt.DECISION_STAMP_FIELD, "decided_without_you_seen",
+        "id", "label", "color", "color_id", FIELD, snt.DECISION_STAMP_FIELD, snt.DECISION_STAMP_ID_FIELD,
+        "decided_without_you_seen",
     }
     assert re.fullmatch(r"#[0-9A-Fa-f]{6}", body["notes"][0]["color"])
     [(_, query, projection)] = _calls(coll, "find")

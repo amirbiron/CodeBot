@@ -615,8 +615,29 @@ async def test_str_replace_is_not_advertised_as_idempotent():
     ann = by_name["codekeeper_note_str_replace"].annotations
     assert ann.idempotentHint is False
     assert ann.destructiveHint is True
-    # ``update_note`` כן אידמפוטנטי (אותו קלט פעמיים ⇒ אותו מצב סופי)
-    assert by_name["codekeeper_update_note"].annotations.idempotentHint is True
+    # ``cancel_note_reminder`` ו-``update_file_description`` כן אידמפוטנטיים (אותו קלט פעמיים ⇒ אותו מצב סופי)
+    assert by_name["codekeeper_cancel_note_reminder"].annotations.idempotentHint is True
+    assert by_name["codekeeper_update_file_description"].annotations.idempotentHint is True
+
+
+async def test_update_note_is_not_advertised_as_idempotent():
+    """``codekeeper_update_note`` דורס, ו**אינו** אידמפוטנטי מאז החותמת "הוחלט בלעדיך": ``decided_without_you=true``
+    בקריאה חוזרת הוא הדלקה חדשה — זמן ואסימון חדשים, ו"נראתה" נמחק — ולכן ניסיון חוזר אחרי timeout מחזיר את החותמת
+    מעל הטקסט אצל משתמש שכבר ראה אותה. נמדד מול ``decision_stamp_lit`` האמיתי, באותו רגע בדיוק: שתי הדלקות, שני
+    אסימונים."""
+    from datetime import datetime, timezone
+
+    import sticky_notes_target as snt
+
+    now = datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc)
+    first, second = snt.decision_stamp_lit(now), snt.decision_stamp_lit(now)
+    assert first.set_fields[snt.DECISION_STAMP_ID_FIELD] != second.set_fields[snt.DECISION_STAMP_ID_FIELD]
+    assert snt.DECISION_STAMP_SEEN_FIELD in second.unset_fields  # ראיה: הקריאה החוזרת מוחקת את "נראתה"
+
+    mcp = build_mcp(_FakeBackend())
+    ann = {t.name: t for t in await mcp.list_tools()}["codekeeper_update_note"].annotations
+    assert ann.idempotentHint is False
+    assert ann.destructiveHint is True
 
 
 async def test_save_file_description_matches_what_the_tool_actually_does():

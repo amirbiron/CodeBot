@@ -10,6 +10,9 @@
 - ``{"$type": "date"}`` תופס רק ``datetime`` — ``archived_notes_filter``, ``files_page_pinned_filter``.
 - ``find_one_and_update`` מחזיר ``None`` כשהפילטר לא תפס, ואת המסמך **אחרי** הכתיבה עם
   ``ReturnDocument.AFTER``.
+- ``with_options`` מחזיר מבט על **אותם** מסמכים, עם שמות הפרמטרים של pymongo — ו**משני שמפגר** כשבדיקה מבקשת
+  (``_Coll.lagging_secondary``): קריאה רגילה עונה מצילום ישן, ורק מבט שביקש ``ReadPreference.PRIMARY`` רואה את
+  המסמכים עצמם. כך בדיקה רואה שקריאה חוזרת באמת מבקשת primary, ולא רק שהיא קוראת ל-``with_options``.
 
 מה שדמה לא יכולה להוכיח — תוכנית השאילתה, האינדקס, מקביליות אמיתית — נבדק מול מונגו אמיתי
 (``tests/test_note_archive_mongo.py``, ``tests/test_files_page_pins_mongo.py``).
@@ -97,6 +100,33 @@ class _Cursor(list):
         return self
 
 
+def _find_one_in(docs, query, projection):
+    for doc in docs:
+        if _matches(doc, query):
+            return _project(doc, projection)
+    return None
+
+
+class _ReadView:
+    """מה ש-``_Coll.with_options`` מחזיר — אותם מסמכים, ו-``find_one`` לפי ה-read preference שביקשו. כל השאר עובר
+    לאוסף עצמו."""
+
+    def __init__(self, coll, read_preference):
+        self._coll = coll
+        self.read_preference = read_preference
+
+    def find_one(self, query, projection=None):
+        from pymongo import ReadPreference
+
+        self._coll.calls.append(("find_one", query))
+        lag = self._coll.lagging_secondary
+        source = self._coll.docs if lag is None or self.read_preference == ReadPreference.PRIMARY else lag
+        return _find_one_in(source, query, projection)
+
+    def __getattr__(self, name):
+        return getattr(self._coll, name)
+
+
 class _Coll:
     def __init__(self, docs=None):
         self.docs = list(docs or [])
@@ -111,13 +141,23 @@ class _Coll:
         #: הראשון שנדחה, ומה שעודכן לפניו נשאר מעודכן. מה שהדמה אינה מוכיחה — שהאינדקס עצמו נבנה כך — נבדק מול
         #: מונגו אמיתי (``tests/test_note_board_move_mongo.py``).
         self.unique_board_titles = False
+        #: **משני שמפגר** — ``None`` כברירת מחדל, ואז אין הבדל בין קריאות. בדיקה שמציבה כאן רשימת מסמכים (צילום של
+        #: מצב קודם) מדמה לקוח שה-read preference שלו משני ומפגר — ``readPreference`` שמגיע מ-``MONGODB_URL``:
+        #: ``find_one`` של האוסף עונה מהצילום, ורק מבט שביקש ``ReadPreference.PRIMARY`` (``with_options``) עונה
+        #: מהמסמכים עצמם. הכתיבות תמיד על המסמכים — כמו במונגו, שבו כתיבה הולכת ל-primary.
+        self.lagging_secondary = None
+
+    def with_options(self, codec_options=None, read_preference=None, write_concern=None, read_concern=None):
+        """``Collection.with_options`` של pymongo (4.15.3, ``synchronous/collection.py``): מבט על **אותם** מסמכים.
+        שמות הפרמטרים הם של pymongo, כך ששם שגוי נופל כאן כמו מול אוסף אמיתי (כמו ``FakeCollection`` ב-
+        ``tests/_fake_mongo.py``)."""
+        self.calls.append(("with_options", read_preference))
+        return _ReadView(self, read_preference)
 
     def find_one(self, query, projection=None):
         self.calls.append(("find_one", query))
-        for doc in self.docs:
-            if _matches(doc, query):
-                return _project(doc, projection)
-        return None
+        source = self.docs if self.lagging_secondary is None else self.lagging_secondary
+        return _find_one_in(source, query, projection)
 
     def find(self, query, projection=None):
         self.calls.append(("find", query, projection))

@@ -379,7 +379,9 @@ class FakeEl {
   _matches(sel) {
     // תומך ב-``.class``, ב-``tag``, וב-``tag.class`` מורכב — הקוד משתמש
     // ב-``closest('a.sticky-md-link')``, ובלי זה הבדיקה עברה מהסיבה הלא
-    // נכונה (או נפלה) על סלקטור שהסטאב לא הבין.
+    // נכונה (או נפלה) על סלקטור שהסטאב לא הבין. **ורשימה עם פסיק** — כמו בדפדפן,
+    // אחת מהן מספיקה (``closest('.sticky-stamp-title, .sticky-stamp-ring')``).
+    if (sel.includes(',')) return sel.split(',').some((part) => this._matches(part.trim()));
     if (sel.startsWith('.')) return this._classes.has(sel.slice(1));
     const dot = sel.indexOf('.');
     if (dot > 0) {
@@ -10416,6 +10418,9 @@ check('פתק חדש מקוד: הסיגנל של הקורא מגיע לבקשה,
 
 const LIT = '2026-12-15T08:30:12.345+00:00';
 const RELIT = '2026-12-15T08:33:12.345+00:00';
+/** האסימונים של ההדלקה ושל הדלקה חוזרת — בצורה של ``new_decision_stamp_id``. */
+const TOK = '0123456789abcdef0123456789abcdef';
+const RETOK = 'fedcba9876543210fedcba9876543210';
 const STAMP_ID = '6ad28b63a89ec90949f8f0aa';
 const stampRequests = (requests) => requests.filter((r) => r.url.includes('/decision-stamp/'));
 
@@ -10426,16 +10431,16 @@ async function stampedNote(answer, note) {
   await tick();
   m._renderNote(Object.assign({
     id: STAMP_ID, content: 'תוכנית', title: '', position: { x: 0, y: 0 }, board_id: 'stamp-board',
-    decided_without_you_at: LIT, decided_without_you_seen: false,
+    decided_without_you_at: LIT, decided_without_you_id: TOK, decided_without_you_seen: false,
   }, note));
   const el = m.notes.get(STAMP_ID).el;
   return { env, m, el };
 }
 
 check('חותמת: שמות השדות בדפדפן זהים לשמות בפייתון ולתשובת השרת', () => {
-  const field = /^DECISION_STAMP_FIELD\s*=\s*"([^"]+)"/m.exec(PY_SRC)[1];
+  const field = /^DECISION_STAMP_ID_FIELD\s*=\s*"([^"]+)"/m.exec(PY_SRC)[1];
   const src = fs.readFileSync(MODULE_PATH, 'utf8');
-  eq(/const DECISION_STAMP_FIELD = '([^']+)';/.exec(src)[1], field, 'זמן ההדלקה');
+  eq(/const DECISION_STAMP_ID = '([^']+)';/.exec(src)[1], field, 'האסימון של ההדלקה');
   const api = fs.readFileSync(path.join(__dirname, '..', 'webapp', 'sticky_notes_api.py'), 'utf8');
   const seen = /const DECISION_STAMP_SEEN = '([^']+)';/.exec(src)[1];
   eq(api.includes(`'${seen}': state.seen`), true, `"נראתה" — ${seen} בתשובה של הוובאפ (_decision_stamp_out)`);
@@ -10443,9 +10448,9 @@ check('חותמת: שמות השדות בדפדפן זהים לשמות בפיי
 
 check('חותמת: המקום — מצב, מיזעור ומקום בשורת השם', () => {
   const { stampPlacement, decisionStampOf } = sandbox.window.StickyNotesStamp;
-  const lit = { litAt: LIT, seen: false };
-  const seen = { litAt: LIT, seen: true };
-  eq(stampPlacement({ litAt: null, seen: false }, { titleRoom: true }), 'none', 'כבויה');
+  const lit = { id: TOK, seen: false };
+  const seen = { id: TOK, seen: true };
+  eq(stampPlacement({ id: null, seen: false }, { titleRoom: true }), 'none', 'כבויה');
   eq(stampPlacement(lit, { titleRoom: true }), 'over', 'עוד לא נראתה — מעל הטקסט, גם כשיש מקום בשורת השם');
   eq(stampPlacement(seen, { titleRoom: true }), 'title', 'נראתה — שורת השם');
   eq(stampPlacement(seen, { titleRoom: false }), 'ring', 'נראתה, ואין מקום — טבעת');
@@ -10453,12 +10458,13 @@ check('חותמת: המקום — מצב, מיזעור ומקום בשורת ה�
   eq(stampPlacement(lit, { minimized: true, titleRoom: false }), 'none', 'ממוזער בלי מקום — לא מוצגת עד שפותחים');
   eq(stampPlacement(seen, { minimized: true, titleRoom: false }), 'none', 'וגם כשנראתה');
   // U3: מה שהגיע מהשרת
-  eq(decisionStampOf({ decided_without_you_at: LIT, decided_without_you_seen: true }).seen, true, 'נראתה');
-  eq(decisionStampOf({ decided_without_you_at: LIT, decided_without_you_seen: 'true' }).seen, false, '"true" כמחרוזת אינו נראתה');
-  eq(decisionStampOf({ decided_without_you_at: null, decided_without_you_seen: true }).seen, false, 'נראתה בלי חותמת — לא');
-  eq(decisionStampOf({ decided_without_you_at: 5 }).litAt, null, 'זמן שאינו מחרוזת — אין חותמת');
-  eq(decisionStampOf({ decided_without_you_at: '' }).litAt, null, 'מחרוזת ריקה — אין חותמת');
-  eq(decisionStampOf(null).litAt, null, 'אין פתק');
+  eq(decisionStampOf({ decided_without_you_id: TOK, decided_without_you_seen: true }).seen, true, 'נראתה');
+  eq(decisionStampOf({ decided_without_you_id: TOK, decided_without_you_seen: 'true' }).seen, false, '"true" כמחרוזת אינו נראתה');
+  eq(decisionStampOf({ decided_without_you_id: null, decided_without_you_seen: true }).seen, false, 'נראתה בלי חותמת — לא');
+  eq(decisionStampOf({ decided_without_you_id: 5 }).id, null, 'אסימון שאינו מחרוזת — אין חותמת');
+  eq(decisionStampOf({ decided_without_you_id: '' }).id, null, 'מחרוזת ריקה — אין חותמת');
+  eq(decisionStampOf({ decided_without_you_at: LIT }).id, null, 'זמן בלי אסימון — אין חותמת: הזמן אינו הזהות');
+  eq(decisionStampOf(null).id, null, 'אין פתק');
 });
 
 check('חותמת: פתק שלא נראתה בו מציג אותה מעל הטקסט, כתמונה עם שם ולא ככפתור', async () => {
@@ -10475,14 +10481,14 @@ check('חותמת: פתק שלא נראתה בו מציג אותה מעל הטק
 });
 
 check('חותמת: פתק בלי חותמת — אין שכבה ואין כפתור', async () => {
-  const { el } = await stampedNote(() => [200, { ok: true }], { decided_without_you_at: null });
+  const { el } = await stampedNote(() => [200, { ok: true }], { decided_without_you_at: null, decided_without_you_id: null });
   eq(el.querySelector('.sticky-stamp-over'), null, 'אין');
   eq(el.querySelector('.sticky-stamp-title'), null, 'אין בשורת השם');
   eq(el.classList.contains('has-decision-stamp'), false, 'לא מסומן');
 });
 
 check('חותמת: הנגיעה הראשונה מעבירה אותה לשורת השם ושולחת "נראתה" על ההדלקה שהוצגה — ונגיעה שנייה לא', async () => {
-  const { env, m, el } = await stampedNote(() => [200, { ok: true, outcome: 'seen', decided_without_you_at: LIT, decided_without_you_seen: true }]);
+  const { env, m, el } = await stampedNote(() => [200, { ok: true, outcome: 'seen', decided_without_you_at: LIT, decided_without_you_id: TOK, decided_without_you_seen: true }]);
   m._stampTitleRoom = () => true;
   el._listeners.pointerdown({});
   eq(el.querySelector('.sticky-stamp-over'), null, 'ירדה מעל הטקסט — מיד, בלי לחכות לשרת');
@@ -10492,7 +10498,7 @@ check('חותמת: הנגיעה הראשונה מעבירה אותה לשורת 
   eq(sent.length, 1, 'בקשה אחת');
   eq(sent[0].url, `/api/sticky-notes/note/${STAMP_ID}/decision-stamp/seen`, 'הכתובת');
   eq(sent[0].method, 'POST', 'POST');
-  eq(sent[0].body.lit_at, LIT, 'ההדלקה שהוצגה, כמו שהשרת שלח אותה');
+  eq(sent[0].body.stamp_id, TOK, 'ההדלקה שהוצגה — האסימון, כמו שהשרת שלח אותו');
   el._listeners.pointerdown({});
   await tick();
   eq(stampRequests(env.requests).length, 1, 'נגיעה שנייה אינה שולחת שוב');
@@ -10518,17 +10524,17 @@ check('חותמת: בלי מקום בשורת השם — הטבעת, והיא כ
 });
 
 check('חותמת: "נראתה" שנענה relit — סוכן הדליק שוב, והחותמת חוזרת מעל הטקסט', async () => {
-  const { m, el } = await stampedNote(() => [200, { ok: true, outcome: 'relit', decided_without_you_at: RELIT, decided_without_you_seen: false }]);
+  const { m, el } = await stampedNote(() => [200, { ok: true, outcome: 'relit', decided_without_you_at: RELIT, decided_without_you_id: RETOK, decided_without_you_seen: false }]);
   m._stampTitleRoom = () => true;
   el._listeners.pointerdown({});
   await tick(); await tick();
-  eq(m.notes.get(STAMP_ID).data.decided_without_you_at, RELIT, 'ההדלקה החדשה');
+  eq(m.notes.get(STAMP_ID).data.decided_without_you_id, RETOK, 'ההדלקה החדשה');
   eq(!!el.querySelector('.sticky-stamp-over'), true, 'שוב מעל הטקסט');
 });
 
 check('חותמת: כיבוי — יורדת מיד, ונשלח כיבוי על ההדלקה שהוצגה', async () => {
   const { env, m, el } = await stampedNote(
-    () => [200, { ok: true, outcome: 'cleared', decided_without_you_at: null, decided_without_you_seen: false }],
+    () => [200, { ok: true, outcome: 'cleared', decided_without_you_at: null, decided_without_you_id: null, decided_without_you_seen: false }],
     { decided_without_you_seen: true });
   m._stampTitleRoom = () => true;
   m._syncStamp(el);
@@ -10539,20 +10545,20 @@ check('חותמת: כיבוי — יורדת מיד, ונשלח כיבוי על 
   const sent = stampRequests(env.requests);
   eq(sent.length, 1, 'בקשה אחת');
   eq(sent[0].url, `/api/sticky-notes/note/${STAMP_ID}/decision-stamp/clear`, 'כיבוי');
-  eq(sent[0].body.lit_at, LIT, 'על ההדלקה שהוצגה');
-  eq(m.notes.get(STAMP_ID).data.decided_without_you_at, null, 'כבויה');
+  eq(sent[0].body.stamp_id, TOK, 'על ההדלקה שהוצגה');
+  eq(m.notes.get(STAMP_ID).data.decided_without_you_id, null, 'כבויה');
   eq(env.toasts.length, 0, 'בלי הודעה');
 });
 
 check('חותמת: כיבוי שנענה relit — החותמת חוזרת מעל הטקסט, עם הודעה', async () => {
   const { env, m, el } = await stampedNote(
-    () => [200, { ok: true, outcome: 'relit', decided_without_you_at: RELIT, decided_without_you_seen: false }],
+    () => [200, { ok: true, outcome: 'relit', decided_without_you_at: RELIT, decided_without_you_id: RETOK, decided_without_you_seen: false }],
     { decided_without_you_seen: true });
   m._stampTitleRoom = () => true;
   m._syncStamp(el);
   el.querySelector('.sticky-stamp-title')._listeners.click(clickEv());
   await tick(); await tick();
-  eq(m.notes.get(STAMP_ID).data.decided_without_you_at, RELIT, 'ההדלקה החדשה נשארה');
+  eq(m.notes.get(STAMP_ID).data.decided_without_you_id, RETOK, 'ההדלקה החדשה נשארה');
   eq(!!el.querySelector('.sticky-stamp-over'), true, 'מעל הטקסט');
   eq(env.toasts.length, 1, 'הודעה');
 });
@@ -10563,7 +10569,7 @@ check('חותמת: כיבוי שנכשל מחזיר אותה למקומה, עם 
   failed.m._syncStamp(failed.el);
   failed.el.querySelector('.sticky-stamp-title')._listeners.click(clickEv());
   await tick(); await tick();
-  eq(failed.m.notes.get(STAMP_ID).data.decided_without_you_at, LIT, 'חזרה');
+  eq(failed.m.notes.get(STAMP_ID).data.decided_without_you_id, TOK, 'חזרה');
   eq(failed.el.querySelector('.sticky-stamp-title').style.display, '', 'בשורת השם');
   eq(failed.env.toasts[0].type, 'error', 'הודעת כשל');
   const gone = await stampedNote(() => [404, { ok: false, error: 'note_not_found' }], { decided_without_you_seen: true });
@@ -10571,38 +10577,134 @@ check('חותמת: כיבוי שנכשל מחזיר אותה למקומה, עם 
   gone.m._syncStamp(gone.el);
   gone.el.querySelector('.sticky-stamp-title')._listeners.click(clickEv());
   await tick(); await tick();
-  eq(gone.m.notes.get(STAMP_ID).data.decided_without_you_at, null, 'לא חוזרת — הפתק נמחק');
+  eq(gone.m.notes.get(STAMP_ID).data.decided_without_you_id, null, 'לא חוזרת — הפתק נמחק');
   eq(gone.env.toasts[0].message, 'הפתק כבר לא קיים.', 'ההודעה');
 });
 
-check('חותמת: מצב מהשרת — פיוס ודגימה מדליקים ומכבים; קריאה ישנה ובקשה באוויר אינן נוגעות בה', async () => {
-  const { m, el } = await stampedNote(() => [200, { ok: true }], { decided_without_you_at: null });
+check('חותמת: מצב מהשרת — פיוס ודגימה מדליקים ומכבים; קריאה ישנה, קריאה בלי מספר ובקשה באוויר אינן נוגעות בה', async () => {
+  const { m, el } = await stampedNote(() => [200, { ok: true }], { decided_without_you_at: null, decided_without_you_id: null });
   const entry = m.notes.get(STAMP_ID);
   // דגימה — גם כשיש שמירה בתור (החותמת אינה עריכה)
   m._pending.set(STAMP_ID, { content: 'מקומי' });
-  await m._applyVersions([{ id: STAMP_ID, updated_at: 'T-other', color: '#ffffcc', decided_without_you_at: LIT, decided_without_you_seen: false }],
+  await m._applyVersions([{ id: STAMP_ID, updated_at: 'T-other', color: '#ffffcc', decided_without_you_at: LIT,
+                            decided_without_you_id: TOK, decided_without_you_seen: false }],
     { isCurrent: () => true }, m._nextReadSeq());
   m._pending.delete(STAMP_ID);
-  eq(entry.data.decided_without_you_at, LIT, 'הדגימה הדליקה');
+  eq(entry.data.decided_without_you_id, TOK, 'הדגימה הדליקה');
   eq(!!el.querySelector('.sticky-stamp-over'), true, 'ומוצגת');
   // שורה בלי השדה — "לא ידוע", לא "כבויה"
-  m._applyServerStamp(entry, { id: STAMP_ID });
-  eq(entry.data.decided_without_you_at, LIT, 'שדה שלא הגיע אינו כיבוי');
-  // קריאה שיצאה לפני מבט טרי
+  m._applyServerStamp(entry, { id: STAMP_ID }, m._nextReadSeq());
+  eq(entry.data.decided_without_you_id, TOK, 'שדה שלא הגיע אינו כיבוי');
+  // בלי מספר קריאה — פיוס חוזר של עדכון שנשמר — אין החלה
+  m._applyServerStamp(entry, { decided_without_you_id: null, decided_without_you_seen: false });
+  eq(entry.data.decided_without_you_id, TOK, 'בלי מספר קריאה אין ראיה לטריות');
+  // קריאה שיצאה לפני תשובה של כיבוי או "נראתה"
   const old = m._nextReadSeq();
-  m._markServerObserved(entry);
-  m._applyServerStamp(entry, { decided_without_you_at: null }, old);
-  eq(entry.data.decided_without_you_at, LIT, 'קריאה ישנה אינה מכבה');
+  m._takeStampAnswer(entry, { decided_without_you_id: TOK, decided_without_you_seen: false });
+  m._applyServerStamp(entry, { decided_without_you_id: null }, old);
+  eq(entry.data.decided_without_you_id, TOK, 'קריאה ישנה אינה מכבה');
   // בקשה באוויר
-  entry.stampPending = true;
-  m._applyServerStamp(entry, { decided_without_you_at: null }, m._nextReadSeq());
-  eq(entry.data.decided_without_you_at, LIT, 'בזמן בקשה — התשובה שלה מכריעה');
-  entry.stampPending = false;
+  entry.stampInFlight = 1;
+  m._applyServerStamp(entry, { decided_without_you_id: null }, m._nextReadSeq());
+  eq(entry.data.decided_without_you_id, TOK, 'בזמן בקשה — התשובה שלה מכריעה');
+  entry.stampInFlight = 0;
   // פיוס של פתק מלא
   m._reconcileServerNote({ id: STAMP_ID, content: 'תוכנית', title: '', color: 'yellow', board_id: 'stamp-board',
-                           decided_without_you_at: null, decided_without_you_seen: false }, 'poll', m._nextReadSeq());
-  eq(entry.data.decided_without_you_at, null, 'הפיוס כיבה');
+                           decided_without_you_at: null, decided_without_you_id: null, decided_without_you_seen: false },
+                         'poll', m._nextReadSeq());
+  eq(entry.data.decided_without_you_id, null, 'הפיוס כיבה');
   eq(el.querySelector('.sticky-stamp-over'), null, 'ולא מוצגת');
+});
+
+check('חותמת: מונה משלה — קריאה מלאה ישנה מהדגימה אינה מחזירה חותמת שכובתה, והתוכן שלה עדיין נקלט', async () => {
+  // הקריאה המלאה יצאה ראשונה ונענתה אחרונה. הדגימה, שיצאה אחריה, כבר הראתה שהחותמת כבויה (מכשיר אחר כיבה). המונה של
+  // התוכן (``readSeq``) אינו פוסל את הקריאה — הדגימה לא הביאה תוכן — ולכן התוכן שלה נקלט; החותמת שבה ישנה מהמונה של
+  // החותמת (``stampSeq``), ונשארת כבויה. בלי מונה משלה, הפיוס היה מחזיר אותה.
+  const { m, el } = await stampedNote(() => [200, { ok: true }]);
+  const entry = m.notes.get(STAMP_ID);
+  const fullRead = m._nextReadSeq();
+  const poll = m._nextReadSeq();
+  await m._applyVersions([{ id: STAMP_ID, updated_at: entry.data.updated_at, color: '#ffffcc', decided_without_you_at: null,
+                            decided_without_you_id: null, decided_without_you_seen: false }],
+    { isCurrent: () => true }, poll);
+  eq(entry.data.decided_without_you_id, null, 'הדגימה כיבתה');
+  const outcome = m._reconcileServerNote({ id: STAMP_ID, content: 'תוכנית חדשה', title: '', color: 'yellow',
+    board_id: 'stamp-board', updated_at: 'T-new', decided_without_you_at: LIT, decided_without_you_id: TOK,
+    decided_without_you_seen: false }, 'poll', fullRead);
+  eq(outcome !== 'stale', true, `התוכן של הקריאה נקלט (${outcome})`);
+  eq(el.querySelector('.sticky-note-content').value, 'תוכנית חדשה', 'התוכן החדש במסך');
+  eq(entry.data.decided_without_you_id, null, 'החותמת נשארה כבויה');
+  eq(el.querySelector('.sticky-stamp-over'), null, 'ולא מוצגת');
+});
+
+check('חותמת: יציאה מעריכה מחילה את העדכון שחיכה — ולא את החותמת שבו, שכבר הוחלה כשהגיע', async () => {
+  const { m, el } = await stampedNote(
+    () => [200, { ok: true, outcome: 'cleared', decided_without_you_at: null, decided_without_you_id: null, decided_without_you_seen: false }],
+    { decided_without_you_seen: true });
+  const entry = m.notes.get(STAMP_ID);
+  m._stampTitleRoom = () => true;
+  m._syncStamp(el);
+  // עדכון שהגיע בזמן עריכה ונשמר — והחותמת בו היא זו שהייתה אז
+  entry.remote = { id: STAMP_ID, content: 'תוכנית', title: '', color: 'yellow', board_id: 'stamp-board',
+                   decided_without_you_at: LIT, decided_without_you_id: TOK, decided_without_you_seen: true };
+  el.querySelector('.sticky-stamp-title')._listeners.click(clickEv());
+  await tick(); await tick();
+  eq(entry.data.decided_without_you_id, null, 'כובתה');
+  m._afterEditExit(el);
+  eq(entry.data.decided_without_you_id, null, 'היציאה מעריכה אינה מחזירה אותה');
+  eq(el.querySelector('.sticky-stamp-title'), null, 'ואין חותמת בשורת השם');
+});
+
+check('חותמת: בפתק ממוזער לחיצה על החותמת מכבה בלחיצה אחת — בלי "נראתה" לפניה, גם מהמקלדת', async () => {
+  for (const how of ['pointer', 'key']) {
+    const { env, m, el } = await stampedNote(
+      (req) => [200, req.url.endsWith('/clear')
+        ? { ok: true, outcome: 'cleared', decided_without_you_at: null, decided_without_you_id: null, decided_without_you_seen: false }
+        : { ok: true, outcome: 'seen', decided_without_you_at: LIT, decided_without_you_id: TOK, decided_without_you_seen: true }]);
+    m._stampTitleRoom = () => true;
+    el.classList.add('is-minimized');
+    eq(m._syncStamp(el), 'title', `${how}: ממוזער, ועוד לא נראתה — בשורת השם, ככפתור`);
+    const btn = el.querySelector('.sticky-stamp-title');
+    // האירועים כמו שהדפדפן מעביר אותם: הלכידה של הפתק קודם, ואז הכפתור
+    if (how === 'pointer') el._listeners.pointerdown({ target: btn });
+    else el._listeners.keydown({ target: btn, key: 'Enter' });
+    btn._listeners.click(clickEv());
+    await tick(); await tick();
+    const sent = stampRequests(env.requests);
+    eq(sent.map((r) => r.url.split('/').pop()).join(','), 'clear', `${how}: בקשה אחת — כיבוי`);
+    eq(sent[0].body.stamp_id, TOK, `${how}: על ההדלקה שהוצגה`);
+    eq(m.notes.get(STAMP_ID).data.decided_without_you_id, null, `${how}: כבויה`);
+  }
+});
+
+check('חותמת: כיבוי בזמן ש"נראתה" באוויר אינו נבלע, ותשובת ה"נראתה" שמגיעה אחריו אינה מחזירה אותה', async () => {
+  const { env, m, el } = await stampedNote(() => [200, { ok: true }]);
+  m._stampTitleRoom = () => true;
+  let releaseSeen = null;
+  env.sb.fetch = async (url, init) => {
+    const req = { url: String(url), method: init.method, body: JSON.parse(init.body) };
+    env.requests.push(req);
+    if (req.url.endsWith('/seen')) {
+      await new Promise((resolve) => { releaseSeen = resolve; });
+      // "נראתה" נכתב לפני הכיבוי בשרת — והתשובה שלו, עם המצב שלפני הכיבוי, מגיעה אחרונה
+      return { ok: true, status: 200, json: async () => ({ ok: true, outcome: 'seen', decided_without_you_at: LIT,
+                                                           decided_without_you_id: TOK, decided_without_you_seen: true }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true, outcome: 'cleared', decided_without_you_at: null,
+                                                         decided_without_you_id: null, decided_without_you_seen: false }) };
+  };
+  el._listeners.pointerdown({ target: el });
+  await tick();
+  eq(typeof releaseSeen, 'function', '"נראתה" באוויר');
+  el.querySelector('.sticky-stamp-title')._listeners.click(clickEv());
+  await tick(); await tick();
+  eq(stampRequests(env.requests).map((r) => r.url.split('/').pop()).join(','), 'seen,clear', 'הכיבוי יצא מיד');
+  eq(m.notes.get(STAMP_ID).data.decided_without_you_id, null, 'כבויה');
+  releaseSeen();
+  await tick(); await tick(); await tick();
+  eq(m.notes.get(STAMP_ID).data.decided_without_you_id, null, 'תשובת ה"נראתה" שנדחקה אינה מוחלת');
+  eq(el.querySelector('.sticky-stamp-title'), null, 'ואין חותמת');
+  eq(m.notes.get(STAMP_ID).stampInFlight, 0, 'אין בקשה באוויר');
 });
 
 check('חותמת: מיזעור מעביר אותה מעל הטקסט לשורת השם, ופתיחה מחזירה', async () => {
@@ -10629,7 +10731,7 @@ check('חותמת: הכרטיס בעמוד הקבצים — טבעת בפס הע
     return node;
   };
   try {
-    const lit = Cards.buildCard({ id: 'c1', title: 'תוכנית', color: '#ffffcc', decided_without_you_at: LIT },
+    const lit = Cards.buildCard({ id: 'c1', title: 'תוכנית', color: '#ffffcc', decided_without_you_id: TOK },
       { variant: 'files-page-card', decisionStamp: true });
     const ring = lit.querySelector('.files-page-card-stamp');
     eq(!!ring, true, 'טבעת');
@@ -10637,11 +10739,11 @@ check('חותמת: הכרטיס בעמוד הקבצים — טבעת בפס הע
     eq(ring.tagName, 'span', 'לא כפתור');
     eq(ring.getAttribute('aria-hidden'), 'true', 'מקשטת');
     eq(lit.getAttribute('aria-label'), 'תוכנית — יש בפתק החלטות שהתקבלו בלעדיך', 'השם הנגיש');
-    const plain = Cards.buildCard({ id: 'c2', title: 'רגיל', color: '#ffffcc', decided_without_you_at: null },
+    const plain = Cards.buildCard({ id: 'c2', title: 'רגיל', color: '#ffffcc', decided_without_you_id: null },
       { variant: 'files-page-card', decisionStamp: true });
     eq(plain.querySelector('.files-page-card-stamp'), null, 'בלי חותמת — בלי טבעת');
     eq(plain.getAttribute('aria-label'), null, 'ובלי שם נגיש משלו');
-    const archive = Cards.buildCard({ id: 'c3', title: 'ארכיון', color: '#ffffcc', decided_without_you_at: LIT }, {});
+    const archive = Cards.buildCard({ id: 'c3', title: 'ארכיון', color: '#ffffcc', decided_without_you_id: TOK }, {});
     eq(archive.querySelector('.files-page-card-stamp'), null, 'בארכיון — לא');
   } finally {
     sandbox.document.createElement = make;

@@ -23,6 +23,7 @@ from _save_layer_harness import clear_local_cache  # noqa: E402
 from test_mcp_note_answer_shape import STAMP, _Server, build_store  # noqa: E402
 
 AT = "decided_without_you_at"
+SID = "decided_without_you_id"
 SEEN = "decided_without_you_seen_at"
 
 
@@ -38,7 +39,10 @@ def server(monkeypatch, store):
 
 
 def _lit(doc: dict) -> bool:
-    return isinstance(doc.get(AT), dt.datetime)
+    """דולקת כמו שהוובאפ קורא אותה — זמן ואסימון יחד (``decision_stamp_state``)."""
+    import sticky_notes_target as snt
+
+    return snt.decision_stamp_state(doc).stamp_id is not None
 
 
 async def _note_on_each_tool(server) -> dict:
@@ -118,6 +122,27 @@ async def test_false_is_refused_and_nothing_of_the_call_is_written(server, value
     assert res["error"] == "decided_without_you_user_only" and server.notes().count_documents({}) == count
 
 
+@pytest.mark.parametrize("value", [True, "true", 1, "yes"])
+async def test_what_pydantic_reads_as_true_lights_the_stamp(server, value):
+    """**``bool | None`` בלי strict** — pydantic ממיר לפני ה-handler, ולכן ``"true"``, ``1`` ו-``"yes"`` מגיעים
+    כ-``True`` ומדליקים, כמו ``true`` (``handlers._decision_stamp_request``, והתיעוד ב-:ref:`mcp-decision-stamp`)."""
+    board = await server.board()
+    note_id = server.insert_note(board_id=board)
+    await server.ok("codekeeper_update_note", note_id=note_id, decided_without_you=value)
+    assert _lit(server.stored(note_id))
+
+
+@pytest.mark.parametrize("value", ["maybe", 2, "", [True]])
+async def test_a_value_that_is_not_a_boolean_is_refused_before_the_handler(server, value):
+    """ערך שאינו נקרא כבוליאני נדחה בוולידציה של הכלי — שגיאת כלי, ולא ``ok`` — ושום דבר מהקריאה לא נכתב."""
+    board = await server.board()
+    note_id = server.insert_note(board_id=board, content="גוף")
+    before = server.stored(note_id)
+    res = await server.call("codekeeper_update_note", note_id=note_id, content="חדש", decided_without_you=value)
+    assert "tool_error" in res and "decided_without_you" in res["tool_error"], res
+    assert server.stored(note_id) == before
+
+
 async def test_a_note_in_the_archive_cannot_be_stamped_and_nothing_is_written(server):
     archived = server.insert_note(archived_at=STAMP, title="בארכיון", content="אחת")
     before = server.stored(archived)
@@ -152,6 +177,43 @@ async def test_a_note_archived_between_the_read_and_the_write_is_note_archived(s
     assert server.store.raw["sticky_note_versions"].count_documents({}) == 0
 
 
+async def test_the_archive_race_is_read_from_the_primary(server, monkeypatch):
+    """**הקריאה שמסווגת את הכתיבה שלא תפסה — מה-primary** (``_primary_reader``, שנקשר לפני הכתיבה). כאן ה-read
+    preference של הלקוח הוא משני שמפגר: הוא עוד לא ראה את ההעברה לארכיון, וקריאה רגילה הייתה עונה "פעיל" — והסירוב
+    היה ``not_found``. רק מבט שביקש ``ReadPreference.PRIMARY`` רואה את הארכיון."""
+    from types import SimpleNamespace
+
+    from pymongo import ReadPreference
+
+    board = await server.board()
+    note_id = server.insert_note(board_id=board, content="ישן")
+    coll = server.notes()
+    current_read = coll.find_one
+    real_write = coll.find_one_and_update
+    lagging = {"on": False}
+
+    def archive_first(q, u, *a, **k):
+        coll.update_one({"_id": ObjectId(note_id)}, {"$set": {"archived_at": STAMP}, "$unset": {"board_id": ""}})
+        lagging["on"] = True
+        return real_write(q, u, *a, **k)
+
+    def secondary_read(flt, proj=None):
+        if lagging["on"] and flt.get("_id") == ObjectId(note_id):
+            return {"_id": ObjectId(note_id)}  # המשני: עוד בלי ``archived_at``
+        return current_read(flt, proj)
+
+    primary = SimpleNamespace(find_one=current_read)
+    monkeypatch.setattr(coll, "find_one_and_update", archive_first)
+    monkeypatch.setattr(coll, "find_one", secondary_read)
+    monkeypatch.setattr(
+        coll, "with_options",
+        lambda **kw: primary if kw.get("read_preference") == ReadPreference.PRIMARY else coll)
+    res = await server.call("codekeeper_update_note", note_id=note_id, content="חדש", decided_without_you=True)
+    assert res["ok"] is False and res["error"] == "note_archived", res
+    stored = current_read({"_id": ObjectId(note_id)})
+    assert stored["content"] == "ישן" and not _lit(stored)
+
+
 async def test_lighting_alone_is_an_update_that_does_not_edit(server):
     """הדלקה לבדה — לא ``no_fields_to_update``; ``updated_at`` לא זז, ואין גרסה."""
     board = await server.board()
@@ -178,7 +240,7 @@ async def test_lighting_with_a_body_is_one_write(server, monkeypatch):
     monkeypatch.setattr(coll, "find_one_and_update", counted)
     await server.ok("codekeeper_update_note", note_id=note_id, content="חדש", decided_without_you=True)
     (update,) = writes
-    assert update["$set"]["content"] == "חדש" and AT in update["$set"] and update["$unset"] == {SEEN: ""}
+    assert update["$set"]["content"] == "חדש" and {AT, SID} <= set(update["$set"]) and update["$unset"] == {SEEN: ""}
     stored = server.stored(note_id)
     assert stored["content"] == "חדש" and _lit(stored) and stored["updated_at"] != STAMP
     assert server.store.raw["sticky_note_versions"].count_documents({}) == 1
@@ -187,10 +249,21 @@ async def test_lighting_with_a_body_is_one_write(server, monkeypatch):
 async def test_lighting_again_after_the_user_saw_it_brings_it_back_unseen(server):
     board = await server.board()
     seen_at = dt.datetime(2026, 12, 1, tzinfo=dt.timezone.utc)
-    note_id = server.insert_note(board_id=board, **{AT: STAMP, SEEN: seen_at})
+    token = "0123456789abcdef0123456789abcdef"
+    note_id = server.insert_note(board_id=board, **{AT: STAMP, SID: token, SEEN: seen_at})
     await server.ok("codekeeper_update_note", note_id=note_id, decided_without_you=True)
     stored = server.stored(note_id)
-    assert SEEN not in stored and stored[AT] != STAMP
+    assert SEEN not in stored and stored[AT] != STAMP and stored[SID] != token and _lit(stored)
+
+
+async def test_the_token_never_reaches_the_agent(server):
+    """האסימון הוא הזהות של ההדלקה בין הוובאפ למסד — הסוכן רואה רק מתי הודלקה (``_NOTE_FIELDS`` הוא רשימת היתר)."""
+    board = await server.board()
+    res = await server.ok("codekeeper_create_board_note", board_id=board, content="x", decided_without_you=True)
+    assert SID in server.stored(res["note"]["id"]) and SID not in res["note"]
+    read = (await server.ok("codekeeper_get_note", note_id=res["note"]["id"]))["note"]
+    row = (await server.ok("codekeeper_list_board_notes", board_id=board, include_content=False))["notes"][0]
+    assert SID not in read and SID not in row
 
 
 async def test_the_lean_row_says_which_notes_wait_and_the_search_does_not(server):

@@ -196,7 +196,6 @@
 .files-page-card .archive-card-band { position: relative; }
 .files-page-card-stamp {
   --stamp-size: 18px;
-  --stamp-k: calc(18 / 44);
   position: absolute;
   inset-block-start: 6px;
   inset-inline-end: 6px;

@@ -492,6 +492,8 @@ class PersonalBackupService:
                 # ``FILES_PAGE_PIN_FIELD`` — מתי פתק הלוח ננעץ לעמוד הקבצים;
                 # ``_restore_files_page_pins`` קורא אותו בחזרה.
                 # ``DECISION_STAMP_FIELDS`` — החותמת "הוחלט בלעדיך" ו"נראתה"; ``_restored_note_doc`` קורא אותם בחזרה.
+                # האסימון של ההדלקה אינו תאריך ויוצא כמו שהוא; השחזור נותן אסימון חדש
+                # (``decision_stamp_restored_fields``).
                 for key in ("created_at", "updated_at", "remind_at", "archived_at", FILES_PAGE_PIN_FIELD,
                             *DECISION_STAMP_FIELDS):
                     if key in note and isinstance(note[key], datetime):

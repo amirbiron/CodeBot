@@ -190,7 +190,7 @@
   function cardNote(note) {
     return {
       id: note.id, title: note.label, color: note.color,
-      decided_without_you_at: note.decided_without_you_at,
+      decided_without_you_id: note.decided_without_you_id,
     };
   }
 

@@ -28,7 +28,9 @@ from test_sticky_note_search_browser import NotePage, browser, note, playwright_
 
 NID = "6ad28b63a89ec90949f8f0aa"
 LIT = "2026-12-15T08:30:12.345+00:00"
-RELIT = "2026-12-15T08:33:12.345+00:00"
+#: האסימונים של ההדלקה ושל הדלקה חוזרת — בצורה של ``new_decision_stamp_id``.
+TOKEN = "0123456789abcdef0123456789abcdef"
+RETOKEN = "fedcba9876543210fedcba9876543210"
 TEXT = "## תוכנית מימוש\nשורה ראשונה של תוכנית עם טקסט עברי\nשורה שנייה של טקסט בעברית\n- פריט"
 LONG_NAME = "שם ארוך מאוד מאוד של תוכנית מימוש לחותמת הזו"
 
@@ -42,8 +44,9 @@ STAMP_ANSWER_JS = """() => {
       const body = JSON.parse(String(opts.body));
       window.__requests.push({ url: String(url), method: opts.method, body });
       const answer = window.__stampAnswer || (m[1] === 'seen'
-        ? { ok: true, outcome: 'seen', decided_without_you_at: body.lit_at, decided_without_you_seen: true }
-        : { ok: true, outcome: 'cleared', decided_without_you_at: null, decided_without_you_seen: false });
+        ? { ok: true, outcome: 'seen', decided_without_you_id: body.stamp_id, decided_without_you_seen: true }
+        : { ok: true, outcome: 'cleared', decided_without_you_at: null, decided_without_you_id: null,
+            decided_without_you_seen: false });
       const status = window.__stampStatus || 200;
       return { ok: status >= 200 && status < 300, status, json: async () => answer };
     }
@@ -70,7 +73,8 @@ STATE_JS = """(nid) => {
 
 
 def stamped(nid=NID, *, seen=False, lit=LIT, **kw):
-    return note(nid, TEXT, decided_without_you_at=lit, decided_without_you_seen=seen, **kw)
+    return note(nid, TEXT, decided_without_you_at=lit, decided_without_you_id=TOKEN if lit else None,
+                decided_without_you_seen=seen, **kw)
 
 
 def open_page(browser, notes, **opts) -> NotePage:  # noqa: F811
@@ -141,6 +145,24 @@ def test_seen_it_goes_to_the_name_row_when_there_is_room_and_does_not_push_the_h
         np.ctx.close()
 
 
+def test_in_the_name_row_it_is_exactly_as_tall_as_the_edit_button(browser):  # noqa: F811
+    """**בגובה של ✎ ושל #, ולא בגובה הגופן.** ``.sticky-stamp`` מציב ``line-height: 1``, ובלי ``line-height: normal`` על
+    החותמת בשורת השם ``1lh`` שלה היה 13 פיקסלים מול 15 של ✎ (נמדד בכרומיום). ההשוואה לכפתורים עצמם, ולא למספר."""
+    np = open_page(browser, [stamped(w=300, seen=True)])
+    try:
+        sizes = np.page.evaluate("""(nid) => {
+          const el = document.querySelector(`.sticky-note[data-note-id="${nid}"]`);
+          const h = (s) => el.querySelector(s).getBoundingClientRect().height;
+          // הפנים מסובבות (ריחוף), ולכן המלבן שלהן גדול מהעיגול — ``offsetHeight`` הוא גודל הפריסה, בלי ``transform``.
+          return { stamp: h('.sticky-stamp-title'), edit: h('.sticky-note-edit-title'), copy: h('.sticky-note-copy-id'),
+                   face: el.querySelector('.sticky-stamp-title .sticky-stamp-face').offsetHeight };
+        }""", NID)
+        assert abs(sizes["stamp"] - sizes["edit"]) < 0.5 and abs(sizes["stamp"] - sizes["copy"]) < 0.5, sizes
+        assert abs(sizes["face"] - sizes["edit"]) < 0.5, ("העיגול עצמו בגובה השורה", sizes)
+    finally:
+        np.ctx.close()
+
+
 @pytest.mark.parametrize("seen_answer", [200, 500])
 def test_a_long_name_leaves_no_room_so_it_becomes_the_small_ring(browser, seen_answer):  # noqa: F811
     """**וגם כש"נראתה" נכשל בשרת** (500): אז אין תשובה שמציבה את החותמת שוב, והמקום שנקבע בנגיעה הוא מה שנשאר. עד
@@ -174,9 +196,54 @@ def test_a_minimized_note_shows_it_in_the_name_row_or_not_at_all(browser, title,
         np.ctx.close()
 
 
+@pytest.mark.parametrize("how", ["click", "keyboard"])
+def test_a_click_on_the_stamp_of_a_minimized_note_clears_it_in_one_request(browser, how):  # noqa: F811
+    """פתק ממוזער שהחותמת שלו עוד לא נראתה: היא כבר בשורת השם, ככפתור. **הלחיצה עליה מכבה — בבקשה אחת**, בלי "נראתה"
+    לפניה: בדפדפן ה-``pointerdown`` מגיע ללכידה של הפתק קודם, והיעד שלו הוא הפנים שבתוך הכפתור (``closest``). עד שזה
+    תוקן הנגיעה שלחה "נראתה", והכיבוי של אותה לחיצה נבלע."""
+    np = open_page(browser, [stamped(w=300, minimized=True)])
+    try:
+        assert state(np)["title"], "בקרה: החותמת בשורת השם"
+        if how == "click":
+            np.page.click(np.sel(NID, ".sticky-stamp-title"))
+        else:
+            np.page.focus(np.sel(NID, ".sticky-stamp-title"))
+            np.page.keyboard.press("Enter")
+        np.page.wait_for_function(
+            "() => window.__requests.some(r => /decision-stamp\\/clear$/.test(r.url))", timeout=5000)
+        np.page.wait_for_timeout(200)
+        assert [p["url"].rsplit("/", 1)[-1] for p in stamp_posts(np)] == ["clear"], stamp_posts(np)
+        assert not state(np)["title"]
+    finally:
+        np.ctx.close()
+
+
 # ---------------------------------------------------------------------------
 # התנועה
 # ---------------------------------------------------------------------------
+
+
+HOVER_LIFT_JS = """(sel) => {
+  // **ההרמה בתחילת מחזור הריחוף** (``stamp-hover`` ב-0%): ``translateY`` מתוך המטריצה, אחרי שהאנימציה הוצבה על 0.
+  const face = document.querySelector(sel + ' .sticky-stamp-face');
+  const anim = face.getAnimations().find((a) => a.animationName === 'stamp-hover');
+  anim.pause(); anim.currentTime = 0;
+  const m = new DOMMatrixReadOnly(getComputedStyle(face).transform);
+  return { lift: m.m42, size: parseFloat(getComputedStyle(face).getPropertyValue('--stamp-size')) };
+}"""
+
+
+@pytest.mark.parametrize("seen, sel, size", [(False, ".sticky-stamp-over", 44), (True, ".sticky-stamp-title", 15)])
+def test_the_hover_is_derived_from_the_size(browser, seen, sel, size):  # noqa: F811
+    """**לגודל מקור אחד** (``--stamp-size``), והריחוף נגזר ממנו: 12 פיקסלים בחותמת של 44 שמעל הטקסט, ובאותו יחס בקטנות.
+    ביטוי ``calc`` שגוי ב-keyframes אינו שגיאה — הריחוף פשוט נעצר — ולכן ההרמה נמדדת, ולא רק שהחותמת בתוך הפתק."""
+    np = open_page(browser, [stamped(w=300, seen=seen)])
+    try:
+        got = np.page.evaluate(HOVER_LIFT_JS, np.sel(NID, sel))
+        assert abs(got["size"] - size) < 0.5, got
+        assert abs(got["lift"] - (-12 * got["size"] / 44)) < 0.05, got
+    finally:
+        np.ctx.close()
 
 
 def _hover_stays_inside(np, nid=NID):
@@ -221,7 +288,7 @@ def test_the_first_touch_flies_it_with_sparks_and_leaves_nothing_behind(browser)
         touch_body(np)
         assert state(np)["flying"] > 0, "בקרה: הקשת והניצוצות רצים"
         posts = stamp_posts(np)
-        assert [p["url"].rsplit("/", 1)[-1] for p in posts] == ["seen"] and posts[0]["body"] == {"lit_at": LIT}
+        assert [p["url"].rsplit("/", 1)[-1] for p in posts] == ["seen"] and posts[0]["body"] == {"stamp_id": TOKEN}
         settle(np)
         s = state(np)
         assert s["flying"] == 0 and s["title"], s
@@ -244,8 +311,8 @@ def test_clearing_presses_it_away_and_relit_brings_it_back_over_the_text(browser
         np.ctx.close()
     np = open_page(browser, [stamped(w=300, seen=True)])
     try:
-        np.page.evaluate("(lit) => { window.__stampAnswer = { ok: true, outcome: 'relit', "
-                         "decided_without_you_at: lit, decided_without_you_seen: false }; }", RELIT)
+        np.page.evaluate("(token) => { window.__stampAnswer = { ok: true, outcome: 'relit', "
+                         "decided_without_you_id: token, decided_without_you_seen: false }; }", RETOKEN)
         np.page.click(np.sel(NID, ".sticky-stamp-title"))
         np.page.wait_for_function("() => !!document.querySelector('.sticky-stamp-over')")
         assert state(np)["over"]
@@ -350,7 +417,7 @@ CARD_JS = """async (lit) => {
   row.style.setProperty('--files-page-card-h', '96px');
   document.body.appendChild(row);
   const card = window.NoteCards.buildCard({ id: 'c1', title: 'תוכנית מימוש לחותמת', color: '#ffdbdf',
-    decided_without_you_at: lit }, { variant: 'files-page-card', decisionStamp: true });
+    decided_without_you_id: lit }, { variant: 'files-page-card', decisionStamp: true });
   row.appendChild(card);
 }"""
 
@@ -367,7 +434,7 @@ CARD_STATE_JS = """() => {
 def test_a_pinned_card_carries_a_small_ring_on_the_left_of_its_band_that_stays_inside(browser):  # noqa: F811
     np = open_page(browser, [stamped(w=260)])
     try:
-        np.page.evaluate(CARD_JS, LIT)
+        np.page.evaluate(CARD_JS, TOKEN)
         for _ in range(7):
             s = np.page.evaluate(CARD_STATE_JS)
             assert inside(s["face"], s["card"]), ("הטבעת יצאה מהכרטיס", s)
@@ -415,8 +482,9 @@ def live_client(monkeypatch):
         lp.close()
 
 
-def _agent_lights(lp, nid):
-    lp.doc(nid).update(snt.decision_stamp_lit(dt.datetime.now(dt.timezone.utc)).as_update()["$set"])
+def _agent_lights(lp, nid, at=None):
+    """סוכן מדליק — הכתיבה של השכבה הטהורה (``decision_stamp_lit``), כמו ש-``ProductionBackend.update_note`` כותב."""
+    lp.doc(nid).update(snt.decision_stamp_lit(at or dt.datetime.now(dt.timezone.utc)).as_update()["$set"])
     lp.doc(nid).pop(snt.DECISION_STAMP_SEEN_FIELD, None)
 
 
@@ -456,25 +524,32 @@ def test_end_to_end_lit_by_an_agent_shown_by_the_poll_seen_on_touch_and_cleared_
             break
         again.page.wait_for_timeout(100)
     stored = again.doc(LIVE)
-    assert snt.DECISION_STAMP_FIELD not in stored and snt.DECISION_STAMP_SEEN_FIELD not in stored, stored
+    assert not set(snt.DECISION_STAMP_FIELDS) & set(stored), stored
     assert stored["updated_at"] == updated_at, "שום שלב לא הזיז את updated_at"
     again.poll_now()
     assert again.page.evaluate(VISIBLE_STAMP_JS, LIVE) == "none", "הדגימה לא מחזירה אותה"
     assert not again.errors, again.errors
 
 
-def test_end_to_end_a_click_on_an_old_lighting_does_not_clear_a_new_one(browser, live_client):  # noqa: F811
+@pytest.mark.parametrize("same_millisecond", [False, True])
+def test_end_to_end_a_click_on_an_old_lighting_does_not_clear_a_new_one(
+        browser, live_client, same_millisecond):  # noqa: F811
+    """הסוכן מדליק שוב בזמן שהמסך עוד מציג את ההדלקה הקודמת — **גם באותה מילישנייה בדיוק**: הזהות היא האסימון, ולא
+    הזמן, ולכן הלחיצה אינה מכבה את ההדלקה החדשה."""
     seen_at = dt.datetime(2026, 12, 15, 8, 0, tzinfo=dt.timezone.utc)
-    live_client.db.sticky_notes.docs.append(_doc(LIVE, "תוכנית", **{
-        snt.DECISION_STAMP_FIELD: dt.datetime(2026, 12, 15, 7, 0, 0, 123000, tzinfo=dt.timezone.utc),
-        snt.DECISION_STAMP_SEEN_FIELD: seen_at}))
+    first_at = dt.datetime(2026, 12, 15, 7, 0, 0, 123000, tzinfo=dt.timezone.utc)
+    # ההדלקה הראשונה נכתבת כמו שסוכן כותב אותה (``decision_stamp_lit``), ואז נראתה
+    first = snt.decision_stamp_lit(first_at).set_fields
+    live_client.db.sticky_notes.docs.append(_doc(LIVE, "תוכנית", **first, **{snt.DECISION_STAMP_SEEN_FIELD: seen_at}))
     lp = LivePage(browser, live_client, BOARD_MANAGER)
     lp.wait_note(LIVE)
     where = lp.page.evaluate(VISIBLE_STAMP_JS, LIVE)
     assert where in ("title", "ring"), where
-    _agent_lights(lp, LIVE)  # בלי דגימה: המסך עוד מציג את ההדלקה הקודמת
-    relit = lp.doc(LIVE)[snt.DECISION_STAMP_FIELD]
+    _agent_lights(lp, LIVE, first_at if same_millisecond else None)  # בלי דגימה: המסך עוד מציג את ההדלקה הקודמת
+    relit = lp.doc(LIVE)[snt.DECISION_STAMP_ID_FIELD]
+    assert relit != first[snt.DECISION_STAMP_ID_FIELD]
+    assert (lp.doc(LIVE)[snt.DECISION_STAMP_FIELD] == first_at) is same_millisecond
     lp.page.click(lp.sel(LIVE, f".sticky-stamp-{where}"))
     _wait_where(lp, LIVE, "over")
-    assert lp.doc(LIVE)[snt.DECISION_STAMP_FIELD] == relit, "ההדלקה החדשה נשארה במסד"
+    assert lp.doc(LIVE)[snt.DECISION_STAMP_ID_FIELD] == relit, "ההדלקה החדשה נשארה במסד"
     assert not lp.errors, lp.errors

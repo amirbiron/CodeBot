@@ -23,6 +23,7 @@ Sticky Notes Target — לאיזה משטח הפתק שייך, ומי אוכף �
 from __future__ import annotations
 
 import re
+import uuid
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
@@ -1222,23 +1223,58 @@ def files_page_pin_limit(device_limit: Any, *, given: bool) -> Tuple[int, Option
 # מהממשק, אחרי שטיפל בהחלטות. **זה מצב, ולא עריכה:** ההדלקה, ה"נראתה" והכיבוי אינם מזיזים את ``updated_at`` ואינם
 # יוצרים גרסה בהיסטוריה (:data:`NOTE_EDIT_FIELDS`), כמו צבע ונעיצה.
 
-#: **מתי הסוכן הדליק את החותמת** — וגם **הזהות של ההדלקה**. חסר בפתק שאין עליו חותמת. כל הדלקה כותבת זמן חדש, ולכן
-#: הדלקה שנייה היא הדלקה אחרת: מסך שמציג את הראשונה, וכיבוי או "נראתה" שהוא שולח, נוקבים בזמן שהוא הציג
-#: (:func:`decision_stamp_shown_filter`), והכתיבה תופסת רק אם זו עדיין אותה הדלקה. אחרת לחיצה על מסך ישן הייתה מכבה
-#: החלטות חדשות שהמשתמש עוד לא ראה. זה אותו כלל של תזכורת שנושאת את ``remind_at`` שלה (``note_reminder_state``):
-#: פעולה על ישות שיש לה מופעים נוקבת במופע.
+#: **מתי הסוכן הדליק את החותמת.** חסר בפתק שאין עליו חותמת. זה מה שהסוכן רואה (``decided_without_you_at`` בתשובות
+#: ה-MCP), ולא הזהות של ההדלקה — הזהות היא :data:`DECISION_STAMP_ID_FIELD`.
 DECISION_STAMP_FIELD = "decided_without_you_at"
+
+#: **הזהות של ההדלקה** — אסימון חדש בכל הדלקה (:func:`new_decision_stamp_id`). מסך שמציג הדלקה, וכיבוי או "נראתה"
+#: שהוא שולח, נוקבים באסימון שהוא הציג (:func:`decision_stamp_shown_filter`), והכתיבה תופסת רק אם זו עדיין אותה הדלקה.
+#: אחרת לחיצה על מסך ישן הייתה מכבה החלטות חדשות שהמשתמש עוד לא ראה. זה אותו כלל של תזכורת שנושאת את ``remind_at`` שלה
+#: (``note_reminder_state``): פעולה על ישות שיש לה מופעים נוקבת במופע.
+#:
+#: **למה אסימון ולא הזמן.** הזמן נשמר במילישניות (``file_dates.stored_instant``), ולכן שתי הדלקות באותה מילישנייה —
+#: שני סוכנים שמסיימים יחד, או שעונים של שני תהליכים — היו נושאות אותה זהות, וכיבוי ממסך שראה רק את הראשונה היה מכבה
+#: גם את השנייה. זה הלקח שכבר כתוב ליד ``write_id`` ב-``ProductionBackend.update_note`` (``mcp_server/backend.py``):
+#: חותמת זמן שנקטמת למילישניות אינה ייחודית, ולכן ההוכחה שם נשענת על אסימון שנוצר לכתיבה אחת בלבד.
+DECISION_STAMP_ID_FIELD = "decided_without_you_id"
 
 #: **מתי המשתמש ראה את ההדלקה הנוכחית** — בנגיעה הראשונה בפתק, החותמת עוברת מעל הטקסט לשורת השם. חסר כשלא נראתה.
 #: מצב ממשק: נשמר בשרת כדי שבטעינה הבאה החותמת לא תחזור מעל הטקסט, ואינו חוזר לסוכן (``_NOTE_FIELDS`` ב-MCP).
 DECISION_STAMP_SEEN_FIELD = "decided_without_you_seen_at"
 
-#: **שני שדות שמתארים מצב אחד**, ולכן הם נכתבים רק יחד, מהפונקציות שמתחת: הדלקה מוחקת את "נראתה", וכיבוי מוחק את
-#: שניהם. כך לא נשאר "נראתה" בלי חותמת, ולא "נראתה" של הדלקה קודמת על הדלקה חדשה. זה הלקח של התזכורת (``status`` מול
-#: ``ack_at`` — ``note_reminder_state``): שני שדות שנכתבים בנפרד נסחפים. ``tests/test_decision_stamp.py`` נופל על
-#: קוד שכותב אחד מהשדות האלה בלי לעבור כאן. **וההעברה לארכיון מוחקת את שניהם** (:func:`archive_note_update`): הארכיון
-#: אינו מקום להחלטות למימוש, ולכן גם פתק שחוזר מהארכיון ללוח חוזר בלי חותמת.
-DECISION_STAMP_FIELDS: Tuple[str, ...] = (DECISION_STAMP_FIELD, DECISION_STAMP_SEEN_FIELD)
+#: **שלושה שדות שמתארים מצב אחד**, ולכן נכתבים **רק מהפונקציות שמתחת**, וכל אחת שומרת שהם עקביים: הדלקה כותבת זמן
+#: ואסימון חדשים ומוחקת את "נראתה"; "נראתה" נכתב לבדו, אבל רק על הדלקה שהאסימון שלה הוא זה שהמסך הציג, ושעוד לא נראתה
+#: (:func:`decision_stamp_seen_filter`); וכיבוי מוחק את שלושתם. כך לא נשאר "נראתה" בלי חותמת, ולא "נראתה" של הדלקה
+#: קודמת על הדלקה חדשה. זה הלקח של התזכורת (``status`` מול ``ack_at`` — ``note_reminder_state``): שדות שכל כותב כותב
+#: בנפרד ובנוסח משלו נסחפים. ``tests/test_decision_stamp.py`` נופל על קוד שכותב אחד מהשדות האלה בלי לעבור כאן.
+#: **וההעברה לארכיון מוחקת את שלושתם** (:func:`archive_note_update`): הארכיון אינו מקום להחלטות למימוש, ולכן גם פתק
+#: שחוזר מהארכיון ללוח חוזר בלי חותמת.
+DECISION_STAMP_FIELDS: Tuple[str, ...] = (DECISION_STAMP_FIELD, DECISION_STAMP_ID_FIELD, DECISION_STAMP_SEEN_FIELD)
+
+#: ההיטלה של מצב החותמת — לכל קריאה שהתשובה שלה בונה את החותמת (``_decision_stamp_out`` בוובאפ). אחת, ולא עותק בכל
+#: היטלה: :func:`decision_stamp_state` דורש את הזמן ואת האסימון יחד, והיטלה ששכחה את האסימון הייתה מעלימה את החותמת.
+DECISION_STAMP_PROJECTION: Dict[str, int] = {field: 1 for field in DECISION_STAMP_FIELDS}
+
+#: הצורה של האסימון — ``uuid4().hex``, כמו ``write_id`` ב-MCP: 32 תווי hex קטנים.
+_DECISION_STAMP_ID_RE = re.compile(r"[0-9a-f]{32}")
+
+
+def new_decision_stamp_id() -> str:
+    """אסימון להדלקה אחת — :data:`DECISION_STAMP_ID_FIELD`."""
+    return uuid.uuid4().hex
+
+
+def parse_decision_stamp_id(raw: Any) -> Optional[str]:
+    """האסימון שמסך שלח בחזרה — או ``None`` כשלא נשלח (``None`` או מחרוזת ריקה).
+
+    קלט חיצוני (U3): רק מחרוזת בצורה של :func:`new_decision_stamp_id` (``fullmatch``, ולא ניקוי). כל השאר —
+    ``ValueError``. **הטיפוס נבדק לפני שהערך נכנס למסנן:** מילון כמו ``{"$ne": ...}`` במקום מחרוזת היה הופך את התנאי
+    "אותה הדלקה" לאופרטור של המסד."""
+    if raw is None or raw == "":
+        return None
+    if not isinstance(raw, str) or not _DECISION_STAMP_ID_RE.fullmatch(raw):
+        raise ValueError("decision stamp id must be a 32-character lowercase hex string")
+    return raw
 
 
 class StampWrite(NamedTuple):
@@ -1258,14 +1294,14 @@ class StampWrite(NamedTuple):
 
 
 def decision_stamp_lit(now: datetime) -> StampWrite:
-    """הדלקה — זמן ההדלקה חדש, ו"נראתה" נמחק.
+    """הדלקה — זמן ואסימון חדשים, ו"נראתה" נמחק.
 
     **גם הדלקה של פתק שהחותמת שלו כבר דולקת היא הדלקה חדשה:** סוכן שמדליק שוב כתב החלטות חדשות, ולכן החותמת חוזרת מעל
-    הטקסט גם כשהמשתמש כבר ראה את הקודמת. הזמן עובר ב-``file_dates.stored_instant`` — ברזולוציה שהמסד שומר — כדי
-    שמה שנכתב הוא מה שנקרא בחזרה, ומה שהמסך מחזיר בכיבוי מתאים לו.
+    הטקסט גם כשהמשתמש כבר ראה את הקודמת — ואסימון חדש (:func:`new_decision_stamp_id`) גם כשהזמן יצא זהה. הזמן עובר ב-
+    ``file_dates.stored_instant`` — ברזולוציה שהמסד שומר — כדי שמה שנכתב הוא מה שנקרא בחזרה.
     """
     return StampWrite(
-        set_fields={DECISION_STAMP_FIELD: stored_instant(now)},
+        set_fields={DECISION_STAMP_FIELD: stored_instant(now), DECISION_STAMP_ID_FIELD: new_decision_stamp_id()},
         unset_fields={DECISION_STAMP_SEEN_FIELD: ""},
     )
 
@@ -1287,34 +1323,44 @@ def decision_stamp_restored_fields(lit_at: Optional[datetime], seen_at: Optional
 
     שני הזמנים כבר פוענחו מקובץ הגיבוי (``file_dates.parse_backup_time`` — ``None`` על ערך פגום), כי הגיבוי נערך ביד
     בקלות ולכן הוא קלט חיצוני. **"נראתה" בלי חותמת לא נכתב** — אותו אינווריאנט ש-:data:`DECISION_STAMP_FIELDS`
-    מבטיח בכל כתיבה אחרת. השחזור קורא לזה רק לפתק שאינו בארכיון: הארכיון מוחק את שניהם (:func:`archive_note_update`).
+    מבטיח בכל כתיבה אחרת. השחזור קורא לזה רק לפתק שאינו בארכיון: הארכיון מוחק את כולם (:func:`archive_note_update`).
+    **האסימון חדש ולא מהגיבוי:** הפתק המשוחזר הוא מסמך חדש, ואין מסך שמחזיק אסימון שלו — ואסימון מהקובץ היה עוד ערך
+    שנערך ביד ונכנס למסנן של הכיבוי.
     """
     if not isinstance(lit_at, datetime):
         return {}
-    out: Dict[str, Any] = {DECISION_STAMP_FIELD: stored_instant(lit_at)}
+    out: Dict[str, Any] = {
+        DECISION_STAMP_FIELD: stored_instant(lit_at),
+        DECISION_STAMP_ID_FIELD: new_decision_stamp_id(),
+    }
     if isinstance(seen_at, datetime):
         out[DECISION_STAMP_SEEN_FIELD] = stored_instant(seen_at)
     return out
 
 
 def decision_stamp_seen(now: datetime) -> StampWrite:
-    """"נראתה" — רק על ההדלקה שהמסך הציג (:func:`decision_stamp_seen_filter`)."""
+    """"נראתה" — **השדה היחיד שנכתב לבדו**, ולכן רק עם :func:`decision_stamp_seen_filter`: אותה הדלקה, ועוד לא נראתה."""
     return StampWrite(set_fields={DECISION_STAMP_SEEN_FIELD: stored_instant(now)}, unset_fields={})
 
 
 def decision_stamp_cleared() -> StampWrite:
-    """כיבוי — שני השדות נמחקים. רק על ההדלקה שהמסך הציג (:func:`decision_stamp_shown_filter`)."""
+    """כיבוי — כל השדות נמחקים (:data:`DECISION_STAMP_FIELDS`). רק על ההדלקה שהמסך הציג
+    (:func:`decision_stamp_shown_filter`)."""
     return StampWrite(set_fields={}, unset_fields={field: "" for field in DECISION_STAMP_FIELDS})
 
 
-def decision_stamp_shown_filter(lit_at: datetime) -> Dict[str, Any]:
-    """התנאי של כיבוי: החותמת היא עדיין ההדלקה שהמסך הציג. ``lit_at`` כבר עבר ``file_dates.parse_stored_instant``."""
-    return {DECISION_STAMP_FIELD: lit_at}
+def decision_stamp_shown_filter(stamp_id: str) -> Dict[str, Any]:
+    """התנאי של כיבוי: החותמת היא עדיין ההדלקה שהמסך הציג. ``stamp_id`` כבר עבר :func:`parse_decision_stamp_id`."""
+    return {DECISION_STAMP_ID_FIELD: stamp_id}
 
 
-def decision_stamp_seen_filter(lit_at: datetime) -> Dict[str, Any]:
-    """התנאי של "נראתה": אותה הדלקה, ועוד לא נראתה — לחיצה כפולה או לשונית שנייה אינן כותבות שוב."""
-    return {**decision_stamp_shown_filter(lit_at), DECISION_STAMP_SEEN_FIELD: None}
+def decision_stamp_seen_filter(stamp_id: str) -> Dict[str, Any]:
+    """התנאי של "נראתה": אותה הדלקה, ועוד לא נראתה — לחיצה כפולה או לשונית שנייה אינן כותבות שוב.
+
+    ``{SEEN: None}`` במונגו תופס גם שדה חסר וגם ``null``
+    (https://www.mongodb.com/docs/manual/tutorial/query-for-null-fields/): "נראתה" נמחק ב-``$unset`` ולעולם אינו
+    נכתב כ-``null``, ולכן כאן זה "השדה חסר"."""
+    return {**decision_stamp_shown_filter(stamp_id), DECISION_STAMP_SEEN_FIELD: None}
 
 
 class DecisionStamp(NamedTuple):
@@ -1324,16 +1370,23 @@ class DecisionStamp(NamedTuple):
     lit_at: Optional[datetime]
     #: האם ההדלקה הזו נראתה. תמיד ``False`` כשאין חותמת.
     seen: bool
+    #: האסימון של ההדלקה (:data:`DECISION_STAMP_ID_FIELD`), או ``None`` כשאין חותמת.
+    stamp_id: Optional[str] = None
 
 
 def decision_stamp_state(doc: Mapping[str, Any]) -> DecisionStamp:
-    """המצב, מתוך מסמך הפתק. **רק ``datetime`` נחשב** — כמו ``archived_at`` (``_is_archive_stamp``): ערך מסוג אחר
-    בשדה הוא מסמך פגום, ו"חותמת" שאין בה זמן הייתה חותמת שאי אפשר לכבות (הכיבוי נוקב בזמן). "נראתה" בלי חותמת
-    דולקת אינו "נראתה" — הכתיבות מונעות את המצב הזה (:data:`DECISION_STAMP_FIELDS`), והקריאה אינה סומכת על זה."""
+    """המצב, מתוך מסמך הפתק. **חותמת היא זמן (``datetime`` בלבד) ואסימון תקין יחד** — כמו ``archived_at``
+    (``_is_archive_stamp``): ערך מסוג אחר בשדה הוא מסמך פגום, וחותמת בלי אסימון הייתה חותמת שאי אפשר לכבות (הכיבוי
+    נוקב באסימון). "נראתה" בלי חותמת דולקת אינו "נראתה" — הכתיבות מונעות את המצב הזה (:data:`DECISION_STAMP_FIELDS`),
+    והקריאה אינה סומכת על זה."""
     lit_at = doc.get(DECISION_STAMP_FIELD)
-    if not isinstance(lit_at, datetime):
+    stamp_id = doc.get(DECISION_STAMP_ID_FIELD)
+    token = isinstance(stamp_id, str) and _DECISION_STAMP_ID_RE.fullmatch(stamp_id) is not None
+    if not isinstance(lit_at, datetime) or not token:
         return DecisionStamp(lit_at=None, seen=False)
-    return DecisionStamp(lit_at=lit_at, seen=isinstance(doc.get(DECISION_STAMP_SEEN_FIELD), datetime))
+    return DecisionStamp(
+        lit_at=lit_at, seen=isinstance(doc.get(DECISION_STAMP_SEEN_FIELD), datetime), stamp_id=stamp_id,
+    )
 
 
 #: **הפתק עצמו — התוכן והשם.** שינוי באחד מהם הוא עריכה של הפתק, ורק עריכה מקדמת את

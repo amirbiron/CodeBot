@@ -28,12 +28,14 @@ from sticky_notes_target import (
     FILES_PAGE_PIN_FIELD,
     FILES_PAGE_PINNED_SORT,
     DECISION_STAMP_FIELD,
-    DECISION_STAMP_SEEN_FIELD,
+    DECISION_STAMP_ID_FIELD,
+    DECISION_STAMP_PROJECTION,
     decision_stamp_cleared,
     decision_stamp_seen,
     decision_stamp_seen_filter,
     decision_stamp_shown_filter,
     decision_stamp_state,
+    parse_decision_stamp_id,
     active_notes_filter,
     any_board_note_filter,
     files_page_pin_limit,
@@ -88,7 +90,7 @@ from note_reminder_store import (
 )
 # שרשורי התגובות — הכללים, המסמך וכל כתיבה לאוסף, משותפים עם שירות ה-MCP.
 import note_threads as nt
-from file_dates import as_utc, parse_stored_instant, stored_instant
+from file_dates import as_utc, stored_instant
 # ``DuplicateKeyError`` נדרש לאכיפת שם ייחודי לפתק, ו-``PyMongoError`` לכשלי
 # מסד שמסלולי השרשורים מטפלים בהם במפורש. ייבוא עמיד, באותה תבנית של
 # ObjectId — בסביבות stub אין pymongo, ומחלקה מקומית שלא תיזרק לעולם עדיפה על
@@ -1196,24 +1198,28 @@ def _as_note_response(doc: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _decision_stamp_out(doc: Dict[str, Any]) -> Dict[str, Any]:
-    """**החותמת "הוחלט בלעדיך" בתשובה לדפדפן** — זמן ההדלקה ו"נראתה", מהמצב שהשכבה הטהורה קוראת
-    (``decision_stamp_state``: רק ``datetime`` נחשב, ו"נראתה" בלי חותמת אינו "נראתה").
+    """**החותמת "הוחלט בלעדיך" בתשובה לדפדפן** — זמן ההדלקה, האסימון שלה ו"נראתה", מהמצב שהשכבה הטהורה קוראת
+    (``decision_stamp_state``: חותמת היא זמן ואסימון יחד, ו"נראתה" בלי חותמת אינו "נראתה"). ``None`` כשאין חותמת.
 
-    **הזמן בדיוק בשלוש ספרות** (:func:`_iso_utc_ms`): הוא גם הזהות של ההדלקה. הדפדפן שולח אותו בחזרה, כמו שהוא, בכיבוי
-    וב"נראתה" (:func:`clear_decision_stamp`, :func:`mark_decision_stamp_seen`), והשרת קורא אותו ב-
-    ``file_dates.parse_stored_instant`` — לאותו רגע שהמסד שומר. ``None`` כשאין חותמת.
+    **האסימון** (``DECISION_STAMP_ID_FIELD``) **הוא הזהות של ההדלקה:** הדפדפן שולח אותו בחזרה, כמו שהוא, בכיבוי
+    וב"נראתה" (:func:`clear_decision_stamp`, :func:`mark_decision_stamp_seen`), ומשווה לפיו "זו אותה הדלקה?". הזמן
+    (בשלוש ספרות, :func:`_iso_utc_ms`) הוא רק מה שקרה ומתי.
 
-    **מקום אחד לכל תשובה שנושאת את החותמת** — הפתק המלא, הדגימה (``?versions=1``) ותשובות הכיבוי וה"נראתה" — כדי
-    שהדפדפן יקבל את אותה מחרוזת מכל דלת, וההשוואה שלו ("זו אותה הדלקה?") תהיה השוואת מחרוזות.
+    **מקום אחד לכל תשובה שנושאת את החותמת** — הפתק המלא, הדגימה (``?versions=1``), הכרטיסים בעמוד הקבצים ותשובות
+    הכיבוי וה"נראתה". כל קריאה שמזינה אותו שולפת את השדות ב-``DECISION_STAMP_PROJECTION``.
     """
     state = decision_stamp_state(doc)
-    return {DECISION_STAMP_FIELD: _iso_utc_ms(state.lit_at), 'decided_without_you_seen': state.seen}
+    return {
+        DECISION_STAMP_FIELD: _iso_utc_ms(state.lit_at),
+        DECISION_STAMP_ID_FIELD: state.stamp_id,
+        'decided_without_you_seen': state.seen,
+    }
 
 
 #: מה ש-``?versions=1`` שולף לכל פתק — המזהה, האסימון, הצבע והחותמת "הוחלט בלעדיך", **בלי הגוף** (Smart Projection).
 #: **החותמת כאן מאותה סיבה כמו הצבע:** הדלקה, "נראתה" וכיבוי אינם מזיזים את ``updated_at``, ובלעדיה חותמת שסוכן הדליק
 #: על פתק בלוח פתוח לא הייתה מופיעה עד רענון.
-_NOTE_VERSION_PROJECTION = {'_id': 1, 'updated_at': 1, 'color': 1, DECISION_STAMP_FIELD: 1, DECISION_STAMP_SEEN_FIELD: 1}
+_NOTE_VERSION_PROJECTION = {'_id': 1, 'updated_at': 1, 'color': 1, **DECISION_STAMP_PROJECTION}
 
 
 def _versions_requested() -> bool:
@@ -2855,7 +2861,7 @@ def _one_note_in_scope(note_id: str, scope_filter, route: str, error: str):
 #: בתקרה של ``MAX_FILES_PAGE_PINNED_NOTES`` פתקים, כך שהעבודה חסומה גם היא. **והחותמת "הוחלט בלעדיך"** —
 #: בלעדיה הכרטיס הסגור אינו יודע שיש בפתק החלטות שמחכות (``_as_files_page_card``).
 _FILES_PAGE_CARD_PROJECTION = {
-    **NOTE_LABEL_FIELDS, 'color': 1, FILES_PAGE_PIN_FIELD: 1, DECISION_STAMP_FIELD: 1, DECISION_STAMP_SEEN_FIELD: 1,
+    **NOTE_LABEL_FIELDS, 'color': 1, FILES_PAGE_PIN_FIELD: 1, **DECISION_STAMP_PROJECTION,
 }
 
 #: מה שהבדיקות לפני הכתיבה ואחרי כתיבה שלא תפסה צריכות לקרוא — הסוג והנעיצה.
@@ -3037,31 +3043,28 @@ def unpin_note_from_files_page(note_id: str):
 # -- החותמת "הוחלט בלעדיך": "נראתה" וכיבוי -------------------------------------------------------
 #
 # סוכן מדליק את החותמת דרך ה-MCP; כאן המשתמש רואה אותה ומכבה אותה. **שתי הכתיבות נוקבות בהדלקה שהמסך הציג**
-# (``lit_at`` — המחרוזת שהשרת שלח ב-``_decision_stamp_out``): אם סוכן הדליק שוב בינתיים, הכתיבה אינה תופסת, והתשובה
+# (``stamp_id`` — האסימון שהשרת שלח ב-``_decision_stamp_out``): אם סוכן הדליק שוב בינתיים, הכתיבה אינה תופסת, והתשובה
 # מחזירה את המצב החדש — והחותמת חוזרת מעל הטקסט. **אף אחת מהן אינה עריכה:** ``updated_at`` אינו זז, ולכן אינן
 # מפילות ב-409 את השמירה הבאה של לשונית אחרת. העדכונים עצמם — מ-``sticky_notes_target`` (``decision_stamp_seen``,
 # ``decision_stamp_cleared``), המקום היחיד שכותב את השדות.
 
-#: מה שהקריאה החוזרת אחרי כתיבה שלא תפסה צריכה — המצב של החותמת בלבד.
-_DECISION_STAMP_PROJECTION = {DECISION_STAMP_FIELD: 1, DECISION_STAMP_SEEN_FIELD: 1}
 
+def _shown_stamp(payload: Optional[Dict[str, Any]]) -> Tuple[Optional[str], Optional[str]]:
+    """ההדלקה שהמסך הציג — ``(אסימון, None)`` או ``(None, קוד שגיאה)``.
 
-def _shown_lighting(payload: Optional[Dict[str, Any]]) -> Tuple[Optional[datetime], Optional[str]]:
-    """ההדלקה שהמסך הציג — ``(רגע, None)`` או ``(None, קוד שגיאה)``.
-
-    הגוף הוא קלט חיצוני (U3): גוף שאינו אובייקט — ``invalid_payload``; ``lit_at`` חסר או ריק — ``missing_lit_at``
-    (פעולה על ישות שיש לה מופעים חייבת לנקוב במופע, ולכן אין כאן "בלי קשירה" כמו ב-``ack`` של תזכורת); מחרוזת שאינה
-    ISO, טיפוס אחר, או רגע מחוץ לטווח — ``invalid_lit_at``.
+    הגוף הוא קלט חיצוני (U3): גוף שאינו אובייקט — ``invalid_payload``; ``stamp_id`` חסר או ריק — ``missing_stamp_id``
+    (פעולה על ישות שיש לה מופעים חייבת לנקוב במופע, ולכן אין כאן "בלי קשירה" כמו ב-``ack`` של תזכורת); כל ערך אחר
+    שאינו בצורה של אסימון (``parse_decision_stamp_id``) — ``invalid_stamp_id``.
     """
     if payload is None:
         return None, 'invalid_payload'
     try:
-        lit_at = parse_stored_instant(payload.get('lit_at'), field='lit_at')
+        stamp_id = parse_decision_stamp_id(payload.get('stamp_id'))
     except ValueError:
-        return None, 'invalid_lit_at'
-    if lit_at is None:
-        return None, 'missing_lit_at'
-    return lit_at, None
+        return None, 'invalid_stamp_id'
+    if stamp_id is None:
+        return None, 'missing_stamp_id'
+    return stamp_id, None
 
 
 def _decision_stamp_answer(doc: Dict[str, Any], outcome: str):
@@ -3073,17 +3076,22 @@ def _decision_stamp_answer(doc: Dict[str, Any], outcome: str):
 def _decision_stamp_write(note_id: str, *, write_filter, update, done: str, already: str):
     """כתיבה מותנית אחת של החותמת, והסיווג כשלא תפסה — המשותף ל"נראתה" ולכיבוי.
 
-    ``write_filter`` מקבל את ההדלקה שהמסך הציג ומחזיר את התנאי שמעבר לבעלות; ``update`` הוא העדכון מהשכבה הטהורה.
-    ``None`` מהמסד אינו הצלחה (K11): קוראים שוב ומסווגים — הפתק נמחק (``404``); החותמת כבויה, או שזו עדיין אותה
-    הדלקה (``already`` — לחיצה כפולה, או מכשיר שני); או שסוכן הדליק שוב (``relit``). קריאה חוזרת שנכשלה עולה ל-500,
-    ולא נענית כאילו הצליחה. התשובה נבנית מהמסמך שהכתיבה השאירה (``ReturnDocument.AFTER``), ולא מהבקשה.
+    ``write_filter`` מקבל את האסימון של ההדלקה שהמסך הציג ומחזיר את התנאי שמעבר לבעלות; ``update`` הוא העדכון מהשכבה
+    הטהורה. ``None`` מהמסד אינו הצלחה (K11): קוראים שוב ומסווגים — הפתק נמחק (``404``); החותמת כבויה, או שזו עדיין
+    אותה הדלקה (``already`` — לחיצה כפולה, או מכשיר שני); או שסוכן הדליק שוב (``relit``). קריאה חוזרת שנכשלה עולה
+    ל-500, ולא נענית כאילו הצליחה. התשובה נבנית מהמסמך שהכתיבה השאירה (``ReturnDocument.AFTER``), ולא מהבקשה.
+
+    **הקריאה החוזרת מה-primary** (``ReadPreference.PRIMARY`` דרך ``Collection.with_options``, pymongo 4.15.3, כמו
+    ``_primary_reminders``): ה-read preference יכול להגיע מ-``MONGODB_URL``, ומשני שמפגר היה מחזיר את המצב שלפני
+    ההדלקה החדשה — ``already`` במקום ``relit``, והמסך היה מציג את ההדלקה הישנה. האוסף לקריאה נקשר **לפני** הכתיבה,
+    באותו נימוק של ``ProductionBackend._primary_reader``: אוסף בלי ``with_options`` נופל לפני שנכתב דבר.
 
     מחזיר ``(סירוב, מסמך, outcome, מזהה)`` — הסירוב הוא תשובת Flask עם הסטטוס שלה, או ``None`` כשיש מסמך.
     """
-    from pymongo import ReturnDocument
+    from pymongo import ReadPreference, ReturnDocument
 
     user_id = int(session['user_id'])
-    lit_at, error = _shown_lighting(_json_object())
+    stamp_id, error = _shown_stamp(_json_object())
     if error:
         return (_no_store(jsonify({'ok': False, 'error': error})), 400), None, None, None
     try:
@@ -3091,19 +3099,20 @@ def _decision_stamp_write(note_id: str, *, write_filter, update, done: str, alre
     except InvalidId:
         return (_no_store(jsonify({'ok': False, 'error': 'invalid_note_id'})), 400), None, None, None
     db = get_db()
+    read_back = db.sticky_notes.with_options(read_preference=ReadPreference.PRIMARY)
     stored = db.sticky_notes.find_one_and_update(
-        {'_id': oid, 'user_id': user_id, **write_filter(lit_at)},
+        {'_id': oid, 'user_id': user_id, **write_filter(stamp_id)},
         update,
-        projection=_DECISION_STAMP_PROJECTION,
+        projection=DECISION_STAMP_PROJECTION,
         return_document=ReturnDocument.AFTER,
     )
     if stored is not None:
         return None, stored, done, oid
-    current = db.sticky_notes.find_one({'_id': oid, 'user_id': user_id}, _DECISION_STAMP_PROJECTION)
+    current = read_back.find_one({'_id': oid, 'user_id': user_id}, DECISION_STAMP_PROJECTION)
     if current is None:
         return (_no_store(jsonify({'ok': False, 'error': 'note_not_found'})), 404), None, None, None
     state = decision_stamp_state(current)
-    outcome = already if state.lit_at is None or state.lit_at == lit_at else 'relit'
+    outcome = already if state.stamp_id is None or state.stamp_id == stamp_id else 'relit'
     return None, current, outcome, oid
 
 
@@ -3114,7 +3123,7 @@ def _decision_stamp_write(note_id: str, *, write_filter, update, done: str, alre
 def mark_decision_stamp_seen(note_id: str):
     """**"נראתה"** — הנגיעה הראשונה בפתק העבירה את החותמת מעל הטקסט לשורת השם.
 
-    גוף: ``{"lit_at": "<ההדלקה שהמסך הציג>"}``. נכתב רק על אותה הדלקה, ורק כשעוד לא נראתה
+    גוף: ``{"stamp_id": "<האסימון של ההדלקה שהמסך הציג>"}``. נכתב רק על אותה הדלקה, ורק כשעוד לא נראתה
     (``decision_stamp_seen_filter``). ``outcome``: ``seen``; ``already_seen`` (כבר נראתה, או שהחותמת כבר כבויה);
     או ``relit`` — סוכן הדליק שוב, והחותמת חוזרת מעל הטקסט כי ההחלטות בה חדשות.
     """
@@ -3139,9 +3148,9 @@ def mark_decision_stamp_seen(note_id: str):
 def clear_decision_stamp(note_id: str):
     """**כיבוי** — המשתמש טיפל בהחלטות. רק המשתמש מכבה: ב-MCP אין דרך לכבות (``decided_without_you_user_only``).
 
-    גוף: ``{"lit_at": "<ההדלקה שהמסך הציג>"}``. שני השדות נמחקים (``decision_stamp_cleared``), רק על אותה הדלקה
-    (``decision_stamp_shown_filter``). ``outcome``: ``cleared``; ``already_cleared`` (החותמת כבר כבויה — לחיצה
-    כפולה, מכשיר שני, או פתק שעבר לארכיון ואיבד אותה); או ``relit`` — סוכן הדליק שוב בינתיים, הלחיצה **אינה**
+    גוף: ``{"stamp_id": "<האסימון של ההדלקה שהמסך הציג>"}``. כל שדות החותמת נמחקים (``decision_stamp_cleared``), רק על
+    אותה הדלקה (``decision_stamp_shown_filter``). ``outcome``: ``cleared``; ``already_cleared`` (החותמת כבר כבויה —
+    לחיצה כפולה, מכשיר שני, או פתק שעבר לארכיון ואיבד אותה); או ``relit`` — סוכן הדליק שוב בינתיים, הלחיצה **אינה**
     מכבה את ההדלקה החדשה, והמצב שבתשובה מציג אותה מעל הטקסט.
     """
     try:
