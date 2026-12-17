@@ -508,6 +508,111 @@ async def test_the_planner_bounds_cover_an_edited_comment_and_a_placeholder(serv
     assert actual <= base + len(comments) * step + meta["body_bytes"], (actual, base, step, meta["body_bytes"])
 
 
+# == "עצר ומחכה לך" — ``blocks_on_user`` ==========================================================
+
+
+async def test_blocks_on_user_is_stored_on_the_comment_read_back_and_derived_on_the_thread(server, db):
+    """סוכן מסמן תגובה "עצר ומחכה לך" — בשרשור חדש ובתשובה. הסימון נשמר **על התגובה**, השדה הנגזר על השרשור
+    (``last_blocks_on_user``) נכתב באותה פעולה, והתשובה מחזירה את הסימון מהתגובה כפי שנשמרה. ``codekeeper_get_note``
+    מחזיר אותו עם התגובה; תגובה בלי סימון — בלי השדה. ותגובה אחריה בלי סימון — השרשור כבר אינו "עצר ומחכה"."""
+    note = _board_note(db)
+
+    res = await server.call("codekeeper_comment_note", note_id=note, working_on="מיגרציה", body="איזו טבלה קודם?",
+                            blocks_on_user=True)
+
+    assert res["ok"] is True and res["comment"]["blocks_on_user"] is True, res
+    (doc,) = server.threads()
+    assert doc["comments"][0][nt.BLOCKS_ON_USER_FIELD] is True
+    assert doc[nt.LAST_BLOCKS_ON_USER_FIELD] is True and nt.blocked_on_user(doc)
+    tid = res["thread"]["id"]
+
+    plain = await server.call("codekeeper_comment_note", note_id=note, working_on="מיגרציה", body="ממשיך.",
+                              thread_id=tid)
+    assert plain["ok"] is True and "blocks_on_user" not in plain["comment"], plain
+    (doc,) = server.threads()
+    assert nt.BLOCKS_ON_USER_FIELD not in doc["comments"][1]
+    assert doc[nt.LAST_BLOCKS_ON_USER_FIELD] is False and not nt.blocked_on_user(doc) and nt.awaits_user(doc)
+
+    again = await server.call("codekeeper_comment_note", note_id=note, working_on="מיגרציה", body="ועכשיו orders?",
+                              thread_id=tid, blocks_on_user=True)
+    assert again["ok"] is True and again["comment"]["blocks_on_user"] is True
+    (doc,) = server.threads()
+    assert nt.blocked_on_user(doc)
+
+    read = await server.call("codekeeper_get_note", note_id=note, part="threads")
+    [row] = read["threads"]
+    assert [c.get("blocks_on_user") for c in row["comments"]] == [True, None, True], row["comments"]
+
+
+@pytest.mark.parametrize(("extra", "error"), [
+    ({"resolve": True}, "blocks_on_user_with_resolve"),
+    ({"reopen": False}, "blocks_on_user_with_reopen_false"),
+])
+async def test_blocks_on_user_with_a_write_that_leaves_the_thread_closed_is_refused_and_writes_nothing(
+        server, db, extra, error):
+    """סגירה, או תשובה שמשאירה שרשור שנפתר סגור, אינן יכולות לחכות לתשובה — סירוב בשלב הקלט, עם הפניה, ושום דבר לא
+    נכתב: לא תגובה, לא שינוי בגרסה, ולא אירוע התראה."""
+    note = _board_note(db)
+    tid = await _new_thread(server, note)
+    before_threads, before_events = server.threads(), server.events()
+
+    res = await server.call("codekeeper_comment_note", note_id=note, working_on="x", body="מחכה?", thread_id=tid,
+                            blocks_on_user=True, **extra)
+
+    assert res["ok"] is False and res["error"] == error and res["hint"], res
+    assert server.threads() == before_threads and server.events() == before_events
+
+
+async def test_blocks_on_user_is_refused_before_the_note_is_read(server, db, monkeypatch):
+    """הסירוב על הצירוף הוא בדיקת קלט: הוא קודם לשער של הפתק, ואינו נוגע במסד בכלל — כמו ``body_required``."""
+    note = _board_note(db)
+
+    def no_read(*_a, **_kw):
+        raise AssertionError("the note was read before the arguments were checked")
+
+    monkeypatch.setattr(server.backend, "get_note", no_read)
+    res = await server.call("codekeeper_comment_note", note_id=note, working_on="x", body="y", thread_id="a" * 24,
+                            resolve=True, blocks_on_user=True)
+    assert res["error"] == "blocks_on_user_with_resolve", res
+
+
+async def test_blocks_on_user_on_an_archived_note_is_refused_and_a_plain_comment_still_works(server, db):
+    """פתק בארכיון אינו מחכה לתשובה: הסימון נדחה (``note_archived``) ושום דבר לא נכתב. תגובה בלי סימון על אותו פתק
+    נכתבת כמו קודם — הסירוב הוא של הסימון בלבד."""
+    note = insert_note(db, USER, archived_at=datetime(2026, 12, 1, tzinfo=timezone.utc))
+
+    res = await server.call("codekeeper_comment_note", note_id=note, working_on="x", body="מחכה?", blocks_on_user=True)
+
+    assert res["ok"] is False and res["error"] == "note_archived" and "blocks_on_user" in res["hint"], res
+    assert server.threads() == [] and server.events() == []
+    plain = await server.call("codekeeper_comment_note", note_id=note, working_on="x", body="לידיעה.")
+    assert plain["ok"] is True, plain
+    assert len(server.threads()) == 1
+
+
+async def test_the_planner_bounds_cover_a_marked_comment(server, db):
+    """תגובה מסומנת נושאת שדה נוסף בתשובה (``blocks_on_user``), ולכן היא נכנסת לחסם של ``_thread_cost_bounds`` — שורה
+    אמיתית של תגובות מסומנות ועורכות, כפי שהיא נשלחת, עדיין חסומה מלמעלה."""
+    from mcp_server.answer_size import list_item_cost
+    from mcp_server.handlers import _thread_cost_bounds, _thread_row
+
+    note = _board_note(db)
+    coll = db[nt.NOTE_THREADS_COLLECTION]
+    agent = nt.agent_author(client="x" * nt.MAX_CLIENT_NAME_CHARS, working_on="w" * nt.MAX_WORKING_ON_CHARS)
+    tid = nt.create_thread(coll, user_id=USER, note_id=note, author=agent, body="א", blocks_on_user=True)["thread_id"]
+    for i in range(6):
+        nt.add_comment(coll, user_id=USER, note_id=note, thread_id=tid, author=agent, body=f"ב{i}", blocks_on_user=True)
+
+    (meta,) = server.backend.note_threads(USER, note_id=note)
+    comments = server.backend.note_thread_comments(USER, note_id=note, thread_ids=[tid], tail=None)[tid]
+    assert all(c.get("blocks_on_user") is True for c in comments)
+    _collapsed, base, step, _body_max = _thread_cost_bounds()
+
+    actual = list_item_cost(_thread_row(meta, comments=comments), depth=0)
+
+    assert actual <= base + len(comments) * step + meta["body_bytes"], (actual, base, step, meta["body_bytes"])
+
+
 async def test_get_note_refuses_parts_and_thread_ids_it_does_not_know(server, db):
     note = _board_note(db)
     thread = await _new_thread(server, note)

@@ -340,6 +340,56 @@ check('טעינה חוזרת שנכשלה אחרי סגירה משאירה את 
   eq(p.ids.filesPageNotesError.hidden, true, 'בלי מצב שגיאה');
 });
 
+// ─── "עצר ומחכה לך" ─────────────────────────────────────────────────────
+
+/** ``window.StickyNotesKnock`` של ``sticky-notes.js`` — הניסוח, והיישור לשעון המשותף שנרשם כאן. */
+function withKnock(p) {
+  p.aligned = [];
+  p.window.StickyNotesKnock = { label: 'עצר ומחכה לך', align: (root) => { p.aligned.push(root); } };
+  return p;
+}
+const knocks = (card) => card.querySelectorAll('.files-page-card-knock').length;
+
+check('כרטיס של פתק שעצר ומחכה: נקודה בפס העליון, ו"עצר ומחכה לך" בשם הנגיש — והשורה מיושרת לשעון המשותף', async () => {
+  const p = withKnock(runPage({ answer: list(Object.assign(pin('a', 'מיגרציה'), { blocked_on_user: true }),
+    Object.assign(pin('b', 'אחר'), { blocked_on_user: false })) }));
+  await tick(); await tick();
+  const [a, b] = p.cards();
+  eq(knocks(a), 1, 'נקודה על הכרטיס שמחכה');
+  eq(a.querySelector('.archive-card-band').querySelectorAll('.files-page-card-knock').length, 1, 'בתוך הפס העליון');
+  eq(a._classes.has('has-knock'), true, 'החותמת, כשיש, זזה לידה');
+  eq(a.getAttribute('aria-label'), 'מיגרציה — עצר ומחכה לך', 'השם הנגיש');
+  eq(knocks(b), 0, 'בלי נקודה על כרטיס שאינו מחכה');
+  eq(b.getAttribute('aria-label'), null, 'ובלי שם נגיש נוסף');
+  eq(p.aligned.includes(p.row), true, 'השעון המשותף מיושר אחרי שהכרטיסים בעמוד');
+});
+
+check('טעינה חוזרת שבה השרשורים לא נקראו (null): כרטיס שדפק ממשיך לדפוק, וכרטיס חדש — בלי נקודה', async () => {
+  let notes = [Object.assign(pin('a', 'א'), { blocked_on_user: true }), Object.assign(pin('b', 'ב'), { blocked_on_user: false })];
+  let extra = {};
+  const p = withKnock(runPage({ answer: (url) => (url === '/api/sticky-notes/files-page'
+    ? [200, Object.assign({ ok: true, notes, count: notes.length, max: 5 }, extra)] : [200, { ok: true, note: { id: 'a' } }]) }));
+  await tick(); await tick();
+  notes = [Object.assign(pin('a', 'א'), { blocked_on_user: null }), Object.assign(pin('b', 'ב'), { blocked_on_user: null }),
+    Object.assign(pin('c', 'ג'), { blocked_on_user: null })];
+  extra = { threads_unavailable: true };
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    p.mgr.opts.onOverlayNoteClosed({ id: 'a' });
+    await tick(); await tick();
+  } finally {
+    console.warn = warn;
+  }
+  const [a, b, c] = p.cards();
+  eq([knocks(a), knocks(b), knocks(c)].join(), '1,0,0', '"לא ידוע" אינו "אין" — ואינו "כן"');
+  notes = [Object.assign(pin('a', 'א'), { blocked_on_user: false })];
+  extra = {};
+  p.mgr.opts.onOverlayNoteClosed({ id: 'a' });
+  await tick(); await tick();
+  eq(knocks(p.cards()[0]), 0, 'תשובה מהשרת — היא ההכרעה');
+});
+
 check('Escape סוגר את הפתק — אלא אם רכיב בתוכו כבר טיפל בו', async () => {
   const p = runPage({ answer: list(pin('a', 'א')) });
   await tick(); await tick();

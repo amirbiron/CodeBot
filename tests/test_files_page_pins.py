@@ -385,8 +385,11 @@ def test_the_list_is_in_pin_order_with_labels_and_only_active_pinned_notes(clien
     assert body["count"] == 3 and body["max"] == snt.MAX_FILES_PAGE_PINNED_NOTES
     assert set(body["notes"][0]) == {
         "id", "label", "color", "color_id", FIELD, snt.DECISION_STAMP_FIELD, snt.DECISION_STAMP_ID_FIELD,
-        "decided_without_you_seen",
+        "decided_without_you_seen", "blocked_on_user",
     }
+    # אין שרשורים על הנעוצים — "עצר ומחכה לך" הוא ``false``, ולא ``null`` ("לא ידוע").
+    assert [n["blocked_on_user"] for n in body["notes"]] == [False, False, False]
+    assert "threads_unavailable" not in body
     assert re.fullmatch(r"#[0-9A-Fa-f]{6}", body["notes"][0]["color"])
     [(_, query, projection)] = _calls(coll, "find")
     assert query == snt.files_page_pinned_filter(USER)

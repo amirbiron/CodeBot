@@ -1100,6 +1100,70 @@
   border: 2px solid var(--bg-primary, #2f3742);
 }
 
+/* **"עצר ומחכה לך" — דפיקה עדינה** ("עצר ומחכה לך" במילון התנועה, ``.fx-knock``): שתי נקישות קטנות בכל מחזור, ease-out.
+   הצבע הוא של הנקודה הקיימת — התנועה היא שמוסיפה את המשמעות. הבועה עולה 2px בכל נקישה, בלי הגדלה; הנקודה גדלה פי
+   1.35, וטבעת אחת דוהה ממנה עד 9px. בחלונית ובכרטיס הנעוץ — רק הנקודה זזה.
+   **משך המחזור במקום אחד** (``--knock-period``): הבועות, הנקודות, התווית והכרטיס בעמוד הקבצים קוראים אותו. **השלב
+   אחד לכל המסך:** אחרי שהאלמנטים בעמוד, ה-JS מקבע לכל אנימציית דפיקה ``startTime = 0`` (``alignKnocks`` ב-
+   ``sticky-notes.js``) — כך כמה שרשורים שמחכים נשמעים כדפיקה אחת, גם אחרי רינדור שבונה אותם מאפס. ``animation`` ולא
+   ``transition`` (הכלל 3 של ``AnimUtils``). */
+:root { --knock-period: 6s; }
+.sticky-thread-slot.is-knocking .sticky-thread-bubble {
+  animation: sticky-knock-bubble var(--knock-period) ease-out infinite;
+}
+.sticky-thread-waiting.is-knocking,
+.sticky-thread-menu-waiting.is-knocking,
+.sticky-thread-blocked-dot.is-knocking {
+  animation: sticky-knock-dot var(--knock-period) ease-out infinite;
+}
+@keyframes sticky-knock-bubble {
+  0%, 6%, 100% { transform: none; }
+  1.5%, 4.5% { transform: translateY(-2px); }
+  3% { transform: none; }
+}
+@keyframes sticky-knock-dot {
+  0% { transform: none; box-shadow: 0 0 0 0 rgba(255, 93, 79, 0); }
+  1.4% { box-shadow: 0 0 0 0 rgba(255, 93, 79, .55); }
+  1.5% { transform: scale(1.35); }
+  3% { transform: none; }
+  4.5% { transform: scale(1.35); }
+  6% { transform: none; }
+  12%, 100% { transform: none; box-shadow: 0 0 0 9px rgba(255, 93, 79, 0); }
+}
+/* הטבעת של הנקודה שעל הבועה (``border``, בצבע הרקע) נשארת: ה-``box-shadow`` המתרחב יושב מחוצה לה. */
+
+/* **התווית "עצר ומחכה לך" בחלונית** — ליד שם הכותב, על התגובה שהשרשור מחכה בגללה. **הטקסט בדיו של החלונית**
+   (יורש), ולא אדום: ``#ff5d4f`` על הנייר של החלונית הוא 2.9:1, ו-``test_text_in_the_panel_is_readable`` מודד כל טקסט
+   בחלונית מול 4.5:1. רק הנקודה אדומה, והיא שדופקת — הכרטיס של התגובה אינו זז. */
+.sticky-thread-blocked {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.sticky-thread-blocked-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff5d4f;
+}
+
+/* **פחות תנועה — בלי דפיקות.** ``animation: none`` מפורש: הכלל הגלובלי של ``animations.css`` רק מקצר את המשך, ואנימציה
+   אינסופית ממשיכה לרוץ. הנקודה והתווית נשארות במקומן; הקפיצה של הכניסה מדולגת ב-``AnimUtils.canAnimate``. התקדים —
+   ההערה מעל בלוק ה-``prefers-reduced-motion`` של ``.docs-extract-btn`` ב-``global_search.css``. */
+@media (prefers-reduced-motion: reduce) {
+  .sticky-thread-slot.is-knocking .sticky-thread-bubble,
+  .sticky-thread-waiting.is-knocking,
+  .sticky-thread-menu-waiting.is-knocking,
+  .sticky-thread-blocked-dot.is-knocking {
+    animation: none;
+  }
+}
+
 /* שרשור שנפתר: אותו גוון בכרומה 0.03, שקיפות .6, ומקל מנוקד. */
 .sticky-thread-slot.is-resolved { opacity: .6; }
 .sticky-thread-slot.is-resolved .sticky-thread-bubble {

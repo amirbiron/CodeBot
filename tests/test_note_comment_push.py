@@ -92,13 +92,14 @@ def _agent(client: Any = "claude-code") -> dict:
 
 
 def _comment_event(db: Any, *, title: str | None = "כיוון טקסט בבלוקי קוד", body: str = LONG_BODY,
-                   author: Any = None, minutes: int = 0) -> tuple[str, str, str]:
-    """פתק, שרשור עם תגובת סוכן, ואירוע ההתראה עליה — בדיוק כמו שה-MCP רושם אותו."""
+                   author: Any = None, minutes: int = 0, blocks_on_user: bool = False) -> tuple[str, str, str]:
+    """פתק, שרשור עם תגובת סוכן, ואירוע ההתראה עליה — בדיוק כמו שה-MCP רושם אותו. ``blocks_on_user`` — התגובה
+    מסומנת "עצר ומחכה לך"."""
     board = insert_board(db, USER)
     note = insert_note(db, USER, board_id=board, title=title)
     author = author or _agent()
     res = nt.create_thread(db[nt.NOTE_THREADS_COLLECTION], user_id=USER, note_id=note, author=author,
-                           body=body, now=T0 + timedelta(minutes=minutes))
+                           body=body, blocks_on_user=blocks_on_user, now=T0 + timedelta(minutes=minutes))
     assert res["ok"], res
     event_author = author if author["kind"] == nt.AUTHOR_AGENT else _agent()
     event = nt.note_comment_push_event(
@@ -136,6 +137,19 @@ def test_a_note_without_a_title_is_named_generically(sender, db):
     [payload] = sender.run()
     assert payload["notification"]["title"] == f"{RLM}💬 {FSI}CC{PDI} הגיב על פתק"
     assert payload["notification"]["body"] == f"{RLM}{RLI}קצר{PDI}"
+
+
+def test_a_marked_comment_says_it_stopped_and_is_waiting_in_the_title(sender, db):
+    """תגובה מסומנת "עצר ומחכה לך": "עצר ומחכה לך" בא במקום "הגיב על" — כבר מההתראה רואים שהעבודה נעצרה. בפתק עם שם
+    ובפתק בלי שם. הסימון נקרא מהתגובה הטרייה, בזמן השליחה; גוף ההתראה ושאר המטען — כמו בכל תגובה."""
+    note, thread_id, _ = _comment_event(db, blocks_on_user=True, body="קצר")
+    _comment_event(db, title=None, blocks_on_user=True, body="קצר", minutes=1)
+    first, second = sender.run()
+    assert first["notification"]["title"] == f'{RLM}💬 {FSI}CC{PDI} עצר ומחכה לך ב"{RLI}כיוון טקסט בבלוקי קוד{PDI}"'
+    assert second["notification"]["title"] == f"{RLM}💬 {FSI}CC{PDI} עצר ומחכה לך בפתק"
+    assert first["notification"]["body"] == f"{RLM}{RLI}קצר{PDI}"
+    assert first["data"]["note_id"] == note and first["data"]["thread_id"] == thread_id
+    assert first["data"]["title"] == first["notification"]["title"]
 
 
 @pytest.mark.parametrize("client, label", [("Gemini", "Gemini"), ("Anthropic/ClaudeAI", "Claude"),

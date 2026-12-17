@@ -572,6 +572,41 @@
   /** השם הנגיש של החותמת, ושל הכרטיס הסגור שיש בו חותמת (``note-cards.js`` קורא אותו מכאן). */
   const DECISION_STAMP_LABEL = 'יש בפתק החלטות שהתקבלו בלעדיך';
   const DECISION_STAMP_CLEAR_LABEL = 'הוחלט בלעדיך — לחיצה מכבה את החותמת';
+
+  /**
+   * **"עצר ומחכה לך"** — השם הנגיש והתווית בחלונית של שרשור שסוכן עצר בו ומחכה לתשובה (``blocked_on_user`` בתקציר,
+   * ``note_threads.blocked_on_user`` בשרת). מקום אחד לניסוח: הבועה, "+N", התווית בחלונית והכרטיס בעמוד הקבצים.
+   */
+  const KNOCK_LABEL = 'עצר ומחכה לך';
+  /**
+   * **הדפיקה של "עצר ומחכה לך" — שעון אחד לכל המסך** (כלל הדקדוק "קול אחד בכל מסך" במילון התנועה): כמה שרשורים
+   * שמחכים צריכים להישמע כדפיקה אחת, ולא כרעש. הדפיקה היא ``animation`` אינסופית של CSS, ואנימציה כזו מתחילה מההתחלה
+   * בכל אלמנט חדש — וכל רינדור בונה את הבועות ואת רשימת התגובות מאפס. לכן, **אחרי שהאלמנטים בעמוד**, כל אנימציית
+   * דפיקה ב-``root`` מקבלת ``startTime = 0`` — הראשית של השעון של המסמך (``document.timeline``). מכאן הזמן שלה הוא
+   * הזמן של המסמך, והשלב שלה ``t mod P`` — אותו שלב לכל אלמנט, מתי שלא נבנה ומתי שלא התחיל לרוץ.
+   *
+   * **ולא השהיה שלילית שמחושבת בבנייה** (``animation-delay: -(T mod P)``): כך זה נכתב קודם, ונמדד בכרומיום — שני פתקים
+   * דפקו בהפרש של 66ms, כי אנימציית CSS מתחילה רק בעדכון הסגנון שאחרי הבנייה, וכשהעמוד עסוק הוא מגיע כמה פריימים
+   * אחריה. ``startTime`` קובע את השלב מהשעון עצמו, ולכן אינו תלוי ברגע שבו הדפדפן הגיע אליו
+   * (``test_knocks_on_one_screen_are_one_knock_also_after_a_rerender``).
+   *
+   * ``getAnimations({subtree: true})`` מעדכן את הסגנון, ולכן נקרא רק כשיש ב-``root`` משהו שדופק. בהפחתת תנועה אין
+   * אנימציה, ואין מה ליישר. ובדפדפן בלי Web Animations — הדפיקה רצה, רק לא מסונכרנת (היעדר יכולת, ולא כשל).
+   */
+  function alignKnocks(root){
+    if (!root || typeof root.querySelector !== 'function' || typeof root.getAnimations !== 'function') return;
+    if (!root.querySelector('.is-knocking, .files-page-card-knock')) return;
+    for (const anim of root.getAnimations({ subtree: true })) {
+      if (String(anim.animationName || '').startsWith('sticky-knock') && anim.startTime !== 0) anim.startTime = 0;
+    }
+  }
+  /**
+   * **סימן השינוי של השרשורים של פתק** (``threads_revision``: סכום הגרסאות — ``note_threads.threads_signal``) — מספר
+   * שלם אי-שלילי, או ``null`` כשהשרת לא שלח כזה (U3). הוא **רק עולה** בשרת, ולכן "גדול ממה שיש לי" הוא "חדש יותר".
+   */
+  function threadsRevisionOf(raw){
+    return (Number.isInteger(raw) && raw >= 0) ? raw : null;
+  }
   /**
    * **כרטיס בראש עמוד הקבצים: רוחב קבוע, ושורה אחת.** מוצגים כמה שנכנסים, ומה שלא נכנס מוסתר
    * מאחורי "+N" (``files-page-notes.js``). שני הקבועים כאן ולא ב-CSS, כי שני עמודים צריכים אותם:
@@ -6636,18 +6671,32 @@
       //
       // **חלונית אחת לכל המנהל.** פתיחת שרשור בפתק אחד סוגרת את החלונית שבפתק אחר:
       // שתי חלוניות פתוחות מכסות זו את זו, והטיוטה נשמרת ממילא.
+      //
+      // **"עצר ומחכה לך"** — שרשור שסוכן עצר בו ומחכה לתשובה (``blocked`` בתקציר) דופק: הבועה כשהחלונית שלו סגורה,
+      // "+N" ושורת הרשימה כשהוא מוסתר שם, והתווית ליד שם הכותב כשהחלונית פתוחה — כולם בשעון אחד (``alignKnocks``).
+      // התקצירים מגיעים בלי רענון: הדגימה נושאת לכל פתק את סימן השינוי של השרשורים שלו, וכל תקציר שמגיע מהשרת עובר
+      // במקום אחד (``_applyThreadSummaries``), שמחיל רק מה שחדש ממה שמוצג.
 
       /** מצב השרשורים של פתק שזה עתה רונדר, מתוך התקצירים שהגיעו איתו. */
       _initNoteThreads(el, note){
         const entry = this._getEntry(el);
         if (!entry) return;
         const list = this._threadsFromServer(note.threads);
+        // סימן השינוי של התקצירים האלה (``threads_revision``) — רק כשהתקצירים עצמם הגיעו: בלעדיהם (פתק מהקאש, או
+        // ``threads_unavailable``) אין לו מה לתאר, והוא נשאר ``null`` — "לא ידוע", והדגימה הבאה מביאה אותם.
+        const revision = list ? threadsRevisionOf(note.threads_revision) : null;
         // **מכאן והלאה המקור הוא ``entry.threads``.** העותק שעל אובייקט הפתק היה מתיישן
         // בכתיבה הראשונה, ומי שהיה קורא ממנו היה מקבל מצב שכבר אינו קיים. (הקאש המקומי אינו
         // שומר תקצירים בכלל — זה של ``_saveCache``, בנקודת הכתיבה.)
         delete note.threads;
+        delete note.threads_revision;
         entry.threads = {
           list: list || [],
+          // **סימן השינוי שהבועות משקפות** — ``_applyThreadSummaries`` מחיל תקצירים רק כשהסימן שלהם גדול ממנו.
+          revision,
+          // השרשורים שזה עתה התחילו לחכות, בעדכון שהגיע מבחוץ — הקפיצה של הנקודה (``_knockPop``) רצה עליהם פעם אחת,
+          // ברינדור של העדכון הזה בלבד (``_applyThreadSummaries`` מרוקן אותו מיד אחריו).
+          popPending: new Set(),
           unavailable: false,
           drafts: new Map(),   // 'new' או מזהה שרשור ← טקסט שטרם נשלח
           // מזהה שרשור ← ``{commentId, text}``: עריכה של תגובה שטרם נשמרה. כמו ``drafts`` היא נשארת
@@ -6686,6 +6735,8 @@
             resolved: row.status === 'resolved',
             count: (Number.isInteger(row.comment_count) && row.comment_count >= 0) ? row.comment_count : 0,
             awaitsUser: row.awaits_user === true,
+            // "עצר ומחכה לך" — דרגה מעל "מחכה לך" (``nt.blocked_on_user``): הבועה דופקת.
+            blocked: row.blocked_on_user === true,
           });
         }
         return out;
@@ -6715,6 +6766,9 @@
           createdAt: str(raw.created_at),
           editedAt: str(raw.edited_at),
           deleted: raw.deleted === true,
+          // הסוכן סימן את התגובה "עצר ומחכה לך" — הסימון ולא המצב: התווית מוצגת רק כשהשרשור עדיין מחכה בגללה
+          // (``_isWaitingComment``).
+          blocksOnUser: raw.blocks_on_user === true,
         };
       }
 
@@ -6751,6 +6805,111 @@
       _nextRevision(thread, creating){
         if (creating) return 1;
         return thread && Number.isInteger(thread.revision) ? thread.revision + 1 : null;
+      }
+
+      /**
+       * **המקום היחיד שמחיל תקצירי שרשורים מהשרת על הבועות** — מכל מקור: רענון התקצירים (``_refreshThreadSummaries``),
+       * פתק שנקרא טרי (``_applyServerThreads``, מתוך ``_reconcileServerNote``), טעינה של שרשור ותשובות של כתיבה.
+       *
+       * **רק כשהם חדשים ממה שמוצג**, לפי סימן השינוי (``threads_revision``, ``threadsRevisionOf``): בשרת הוא רק עולה, ולכן
+       * סימן שאינו גדול מ-``st.revision`` שייך לקריאה ישנה או לאותו מצב — והתשובות חוזרות בכל סדר (דגימה, רענון, כתיבה).
+       * בלי סימן — מוחל, כמו עד היום. ``rawThreads`` שאינו רשימה הוא "לא ידוע", ואינו מוחל (``false``).
+       *
+       * ``opts.live`` — העדכון הגיע מבחוץ (הדגימה, פתק שנקרא טרי), ולא מכתיבה שלנו. רק אז:
+       *
+       * - **הקפיצה** של שרשור שזה עתה התחיל לחכות (``_knockPop``) — ורק כשהסימן הקודם היה ידוע: פתק שהבועות שלו מגיעות
+       *   לראשונה (מהקאש, או אחרי ``threads_unavailable``) אינו "תגובה שהגיעה בעמוד פתוח", וקפיצה שם הייתה קפיצה בטעינה.
+       *   הקפיצה של שרשור שהחלונית שלו פתוחה שייכת לתווית בחלונית (``open.popLabel``); של כל השאר — לבועה, ל-"+N" או
+       *   לרשימה שלו, ברינדור הזה בלבד.
+       * - **החלונית הפתוחה חייבת טעינה שקטה** — ובלי תנאי על הסימן הקודם: הבועה שלה פעילה ולכן שותקת, ובלי הטעינה
+       *   התגובה החדשה — והתווית "עצר ומחכה לך" — לא היו מוצגות בה. **החוב נרשם על החלונית** (``open.reloadWanted``)
+       *   ונפרע ב-``_drainThreadReload``, ולא נזרק כשאי אפשר לטעון ברגע הזה (טעינה או כתיבה באוויר): הסימן שהוחל כאן
+       *   מתאר את הבועות, ולא את מה שהחלונית מציגה.
+       *
+       * :returns: ``true`` כשהתקצירים הוחלו.
+       */
+      _applyThreadSummaries(el, rawThreads, rawRevision, opts){
+        const entry = this._getEntry(el);
+        const st = entry && entry.threads;
+        if (!st) return false;
+        const list = this._threadsFromServer(rawThreads);
+        if (!list) return false;
+        const revision = threadsRevisionOf(rawRevision);
+        if (revision !== null && st.revision !== null && revision <= st.revision) return false;
+        const live = !!(opts && opts.live);
+        const pops = live && st.revision !== null;
+        const wasBlocked = new Set(st.list.filter((t) => t.blocked).map((t) => t.id));
+        st.list = list;
+        st.unavailable = false;
+        if (revision !== null) st.revision = revision;
+        const open = st.open && !st.open.isNew ? st.open : null;
+        if (pops) {
+          for (const t of list) {
+            if (!t.blocked || wasBlocked.has(t.id)) continue;
+            if (open && open.id === t.id) open.popLabel = true;
+            else st.popPending.add(t.id);
+          }
+        }
+        this._renderThreadRow(el);
+        // הקפיצה שייכת לעדכון הזה בלבד: מה שלא נבנה בו (פתק ממוזער, שורה שלא הוצגה) אינו קופץ ברינדור מאוחר יותר.
+        st.popPending.clear();
+        this._syncThreadsButton(el);
+        if (live && open) {
+          open.reloadWanted = true;
+          this._drainThreadReload(el);
+        }
+        return true;
+      }
+
+      /**
+       * **פורע את החוב של החלונית הפתוחה — טעינה שקטה — כשמותר** (``open.reloadWanted``). החוב נרשם כשעדכון מבחוץ אמר
+       * שהשרשורים של הפתק השתנו בזמן שהחלונית פתוחה (``_applyThreadSummaries``), ונשאר רשום עד שטעינה של החלונית הזו
+       * באמת יצאה אחריו. **הוא רשומה משלו, ולא סימן השינוי** (``st.revision``): הסימן מתאר את הבועות, והוא כבר זז כשהתקצירים
+       * הוחלו — גם כשהחלונית עוד מציגה את השרשור הישן.
+       *
+       * מה שעוצר את הטעינה (``_loadThread``, השער של ``quiet``) — טעינה שכבר באוויר, כתיבה של החלונית, חלונית שאינה
+       * ``ready`` — משאיר את החוב רשום, ולכן הפונקציה נקראת מכל מקום שבו העצירה נגמרת: בסוף כל טעינה, כשהדגל של כתיבה
+       * יורד (שליחה, עריכה ומחיקה), ובכל סבב דגימה (``_applyThreadsFromPoll``) — שם נפרע גם חוב של טעינה שנכשלה, בקצב
+       * הדגימה ולא בלולאה.
+       */
+      _drainThreadReload(el){
+        if (this._destroyed) return;
+        const entry = this._getEntry(el);
+        const open = entry && entry.threads && entry.threads.open;
+        if (!open || open.isNew || !open.reloadWanted) return;
+        this._loadThread(el, open.id, { quiet: true });
+      }
+
+      /**
+       * תקצירי השרשורים שבפתק שנקרא טרי מהשרת (``GET /note/<id>``, הרשימה, הפתק שמעל עמוד) — דרך
+       * ``_applyThreadSummaries``, כעדכון מבחוץ. פתק שהשרת לא הצליח לקרוא לו שרשורים מגיע בלי ``threads``, ואז אין כאן
+       * כלום: "לא נטענו" אינו "אין".
+       */
+      _applyServerThreads(entry, server){
+        if (!entry || !entry.el || !server || !Array.isArray(server.threads)) return;
+        this._applyThreadSummaries(entry.el, server.threads, server.threads_revision, { live: true });
+      }
+
+      /**
+       * **הקפיצה של "עצר ומחכה לך"** — ``bellPop`` של ``bell-button`` ב-finesse (``AnimUtils.MOTION.knockPop``): מעבר מצב,
+       * ולכן דרך ``AnimUtils.play`` (שבודקת גם הפחתת תנועה), ופעם אחת לכל הגעה. היא רצה מעל הדפיקה, שהיא ``animation`` של
+       * CSS על אותו ``transform``: אנימציה של ``Element.animate`` גוברת עליה בזמן שהיא רצה, ואחריה הדפיקה ממשיכה.
+       */
+      _knockPop(target){
+        const A = window.AnimUtils;
+        const m = A && A.MOTION && A.MOTION.knockPop;
+        if (!target || !m || typeof A.play !== 'function') return;
+        A.play([target], [{ transform: `scale(${m.from})` }, { transform: 'scale(1)' }], m);
+      }
+
+      /**
+       * האם התגובה ``c`` היא זו שהשרשור ``thread`` מחכה בגללה — התווית "עצר ומחכה לך" בחלונית. רק כשהשרשור עדיין מחכה
+       * (``blocked``, המצב מהשרת), ורק על התגובה האחרונה, שממנה המצב נגזר — ושהיא מסומנת. תגובה מסומנת ישנה, שנענתה
+       * אחריה, אינה נושאת תווית: אין כאן סימון היסטורי.
+       */
+      _isWaitingComment(thread, c){
+        if (!thread || !thread.blocked || !c || !c.blocksOnUser || !Array.isArray(thread.comments)) return false;
+        return thread.comments.length > 0 && thread.comments[thread.comments.length - 1] === c;
       }
 
       /** רשימת הפתקים חזרה בלי תקצירים (``threads_unavailable``): לא "אין", אלא "לא נטענו". */
@@ -6869,12 +7028,19 @@
         st.hidden = layout.hidden;
         if (layout.chip) {
           const activeHidden = !!activeId && layout.hidden.some((t) => t.id === activeId);
-          row.appendChild(this._buildThreadChip(el, layout.hidden, activeHidden || st.menuOpen));
+          row.appendChild(this._buildThreadChip(el, layout.hidden, activeHidden || st.menuOpen, activeId));
         } else {
           // הכול נכנס עכשיו בשורה (הפתק הורחב, או שהרשימה התקצרה) — אין מה לפרוש.
           this._dropThreadMenu(st);
         }
         if (st.menuOpen) this._renderThreadMenu(el);
+        // השעון המשותף, והקפיצות של שרשורים שזה עתה התחילו לחכות — אחרי שהבועות, "+N" והרשימה בעמוד.
+        alignKnocks(row);
+        this._flushKnockPops(row);
+        if (st.menu) {
+          alignKnocks(st.menu);
+          this._flushKnockPops(st.menu);
+        }
         if (focused) {
           const again = row.querySelector(`[data-thread-id="${CSS.escape(focused)}"]`);
           if (again) again.focus({ preventScroll: true });
@@ -6963,12 +7129,38 @@
         this._threadSizeObserver.observe(el);
       }
 
-      /** תווית נגישה לבועה: מספר, כמה תגובות, ומה המצב. */
+      /** תווית נגישה לבועה: מספר, כמה תגובות, ומה המצב — "עצר ומחכה לך" במקום "מחכה לך" כשהסוכן עצר. */
       _threadBubbleLabel(t){
         const parts = [`שרשור ${t.number}`, commentCountLabel(t.count)];
         if (t.resolved) parts.push('נפתר');
-        if (t.awaitsUser) parts.push('מחכה לך');
+        if (t.blocked) parts.push(KNOCK_LABEL);
+        else if (t.awaitsUser) parts.push('מחכה לך');
         return parts.join(' · ');
+      }
+
+      /**
+       * הנקודה האדומה של "מחכה לך" — ודופקת כשהשרשור "עצר ומחכה לך" (``knocking``). ``popIds`` — השרשורים שהנקודה הזו
+       * מייצגת: כשהקפיצה של אחד מהם ממתינה ברינדור הזה (``st.popPending``), הנקודה מסומנת לה, והיא רצה פעם אחת אחרי
+       * שהנקודה בעמוד (``_flushKnockPops``).
+       */
+      _buildWaitingDot(cls, knocking, st, popIds){
+        const dot = createEl('span', cls, { 'aria-hidden': 'true' });
+        if (knocking) dot.classList.add('is-knocking');
+        const ids = Array.isArray(popIds) ? popIds : [];
+        if (knocking && st && ids.some((id) => st.popPending.has(id))) {
+          ids.forEach((id) => st.popPending.delete(id));
+          dot.dataset.knockPop = '1';
+        }
+        return dot;
+      }
+
+      /** מריץ את הקפיצה על נקודות שסומנו לה ב-``_buildWaitingDot`` — אחרי שהן בעמוד, כי ``animate`` צריך אלמנט מחובר. */
+      _flushKnockPops(root){
+        if (!root || typeof root.querySelectorAll !== 'function') return;
+        for (const dot of root.querySelectorAll('[data-knock-pop]')) {
+          delete dot.dataset.knockPop;
+          this._knockPop(dot);
+        }
       }
 
       /**
@@ -6990,7 +7182,13 @@
         });
         if (active) btn.classList.add('is-active');
         btn.textContent = t.resolved ? '✓' : formatCount(t.count);
-        if (t.awaitsUser) btn.appendChild(createEl('span', 'sticky-thread-waiting', { 'aria-hidden': 'true' }));
+        // **"עצר ומחכה לך" דופק רק כשהחלונית של השרשור סגורה** — כשהיא פתוחה, הבועה פעילה ושותקת, והדפיקה עוברת
+        // לתגובה עצמה בחלונית. השעון המשותף מיושר אחרי שהשורה בעמוד (``alignKnocks`` ב-``_renderThreadRow``).
+        const knocking = t.blocked && !active;
+        if (knocking) slot.classList.add('is-knocking');
+        if (t.awaitsUser) {
+          btn.appendChild(this._buildWaitingDot('sticky-thread-waiting', knocking, this._getEntry(el).threads, [t.id]));
+        }
         btn.addEventListener('click', (ev) => { ev.stopPropagation(); this._toggleThread(el, t.id); });
         slot.appendChild(btn);
         slot.appendChild(createEl('span', 'sticky-thread-stick', { 'aria-hidden': 'true' }));
@@ -7017,12 +7215,13 @@
       }
 
       /**
-       * "+N" — השרשורים שלא נכנסו בשורה. נקודת "מחכה לך" אם אחד מהם מחכה (העיצוב).
+       * "+N" — השרשורים שלא נכנסו בשורה. נקודת "מחכה לך" אם אחד מהם מחכה (העיצוב), **ו-"+N" דופק** כשאחד מהם "עצר
+       * ומחכה לך" והחלונית שלו סגורה (``activeId`` — השרשור שהחלונית שלו פתוחה: שם הדפיקה עוברת לתגובה).
        *
        * המקל והעיגון קיימים גם כאן, בלתי נראים, כדי שהבועה תשב בגובה של שכנותיה
        * בלי מספר משלה.
        */
-      _buildThreadChip(el, hidden, active){
+      _buildThreadChip(el, hidden, active, activeId){
         const slot = createEl('div', 'sticky-thread-slot is-chip');
         const btn = createEl('button', 'sticky-thread-bubble sticky-thread-more', {
           type: 'button',
@@ -7034,8 +7233,14 @@
         });
         if (active) btn.classList.add('is-active');
         btn.textContent = '+' + formatCount(hidden.length);
+        const knockingIds = hidden.filter((t) => t.blocked && t.id !== activeId).map((t) => t.id);
+        if (knockingIds.length) {
+          slot.classList.add('is-knocking');
+          btn.setAttribute('aria-label', `${btn.getAttribute('aria-label')} · ${KNOCK_LABEL}`);
+        }
         if (hidden.some((t) => t.awaitsUser)) {
-          btn.appendChild(createEl('span', 'sticky-thread-waiting', { 'aria-hidden': 'true' }));
+          btn.appendChild(this._buildWaitingDot(
+            'sticky-thread-waiting', knockingIds.length > 0, this._getEntry(el).threads, knockingIds));
         }
         btn.addEventListener('click', (ev) => { ev.stopPropagation(); this._toggleThreadMenu(el); });
         slot.appendChild(btn);
@@ -7086,7 +7291,11 @@
           const meta = createEl('span', 'sticky-thread-menu-meta');
           meta.textContent = t.resolved ? '✓ נפתר' : commentCountLabel(t.count);
           item.appendChild(meta);
-          if (t.awaitsUser) item.appendChild(createEl('span', 'sticky-thread-menu-waiting', { 'aria-hidden': 'true' }));
+          // ברשימה הפתוחה של "+N" דופקת הנקודה שבשורה של השרשור שעצר ומחכה — כשהחלונית שלו סגורה.
+          const openId = st.open && !st.open.isNew ? st.open.id : null;
+          if (t.awaitsUser) {
+            item.appendChild(this._buildWaitingDot('sticky-thread-menu-waiting', t.blocked && t.id !== openId, st, [t.id]));
+          }
           item.addEventListener('click', (ev) => {
             ev.stopPropagation();
             this._closeThreadMenu(el);
@@ -7167,6 +7376,9 @@
           // בכל רינדור. ``editing`` — ``{commentId}`` של התגובה שבעריכה; ``confirmDelete`` — ``{commentId,
           // morphFrom, morphRadius}`` כששאלת "למחוק?" פתוחה; ``commentBusy`` — מזהה התגובה שבקשה עליה באוויר.
           editing: null, confirmDelete: null, commentBusy: null,
+          // ``popLabel`` — התווית "עצר ומחכה לך" קופצת ברינדור הבא (``_applyThreadSummaries``, תגובה שהגיעה בעמוד פתוח).
+          // ``reloadWanted`` — השרשור השתנה מבחוץ, והחלונית חייבת טעינה שקטה (``_drainThreadReload``).
+          popLabel: false, reloadWanted: false,
         };
         this._raiseToFront(el);
         this._renderThreadRow(el);
@@ -7193,7 +7405,7 @@
         st.open = {
           id: null, isNew: true, phase: 'ready', thread: null,
           error: '', busy: false, request: null, expanded: new Set(), resolvedOpen: false,
-          editing: null, confirmDelete: null, commentBusy: null,
+          editing: null, confirmDelete: null, commentBusy: null, popLabel: false, reloadWanted: false,
         };
         this._raiseToFront(el);
         this._renderThreadRow(el);
@@ -7334,13 +7546,32 @@
         return url;
       }
 
-      /** טוען שרשור אחד עם התגובות שלו, ומציג אותו בחלונית — אם היא עדיין שלו. */
-      async _loadThread(el, threadId){
+      /**
+       * טוען שרשור אחד עם התגובות שלו, ומציג אותו בחלונית — אם היא עדיין שלו.
+       *
+       * ``opts.quiet`` — **טעינה ברקע של חלונית שכבר מציגה את השרשור**, כשהוא השתנה מבחוץ (``_drainThreadReload``):
+       * בלי מצב "טוען", כדי שמה שמוצג — וטקסט שהוקלד בתיבה, עריכה של תגובה, שאלת "למחוק?" — יישארו במקומם עד שהשרשור
+       * החדש מגיע. היא אינה יוצאת כשכתיבה של החלונית באוויר, ואינה מחליפה טעינה שכבר באוויר — **והחוב נשאר רשום**
+       * (``open.reloadWanted``), ונפרע כשהן נגמרות. ותשובה שלה מוחלת רק כשהגרסה בה גדולה מזו שמוצגת — הגרסה של שרשור רק
+       * עולה, ולכן גרסה קטנה או שווה היא קריאה שיצאה לפני מה שכבר מוצג (למשל לפני כתיבה של החלונית עצמה).
+       *
+       * **כל טעינה פורעת את החוב שנרשם לפני שיצאה** — גם טעינה רגילה, שקוראת את המצב העדכני ממילא — ולכן הוא נמחק כשהבקשה
+       * יוצאת. עדכון שמגיע בזמן ההמתנה רושם אותו שוב, ובסוף הטעינה נפרע (``_drainThreadReload``): התשובה שבאוויר יכולה
+       * להיות מלפניו. **כשל של טעינה שקטה** — נשאר מה שמוצג, ונרשם; החוב חוזר, ונפרע בסבב הדגימה הבא, ולא מיד — כשל
+       * מתמשך אינו הופך ללולאה. גם תשובה שהגיעה בזמן שכתיבה של החלונית באוויר נזרקת, והחוב חוזר: הכתיבה תפרע אותו כשתיגמר.
+       * בשני המקרים ``open.popLabel`` נשאר — הקפיצה שייכת לרינדור שיציג את התווית בפעם הראשונה.
+       */
+      async _loadThread(el, threadId, opts){
         const st = this._getEntry(el).threads;
         const open = st.open;
-        open.phase = 'loading';
-        open.error = '';
-        this._renderThreadPanel(el);
+        const quiet = !!(opts && opts.quiet);
+        if (quiet && (open.busy || open.commentBusy || open.request || open.phase !== 'ready')) return;
+        if (!quiet) {
+          open.phase = 'loading';
+          open.error = '';
+          this._renderThreadPanel(el);
+        }
+        open.reloadWanted = false;
         const req = this._apiFetch(this._threadUrl(el, threadId));
         open.request = req;
         const res = await req.result;
@@ -7348,11 +7579,27 @@
         if (this._destroyed || st.open !== open || open.request !== req) return;
         open.request = null;
         const thread = res.ok ? this._threadStateFromServer(res.data.thread) : null;
+        if (quiet) {
+          const shown = open.thread && Number.isInteger(open.thread.revision) ? open.thread.revision : null;
+          if (!thread || !thread.comments) {
+            console.warn('sticky notes: reloading an open thread that changed elsewhere failed', res.status);
+            open.reloadWanted = true;
+            return;
+          }
+          if (open.busy || open.commentBusy) {
+            open.reloadWanted = true;
+            return;
+          }
+          if (shown !== null && thread.revision !== null && thread.revision <= shown) {
+            open.popLabel = false;
+            this._drainThreadReload(el);
+            return;
+          }
+        }
         if (thread && thread.comments) {
           open.thread = thread;
           open.phase = 'ready';
-          const list = this._threadsFromServer(res.data.threads);
-          if (list) st.list = list;
+          this._applyThreadSummaries(el, res.data.threads, res.data.threads_revision);
           this._resumeCommentUi(el);
         } else {
           open.phase = 'error';
@@ -7361,6 +7608,8 @@
         }
         this._renderThreadRow(el);
         this._renderThreadPanel(el);
+        // עדכון מבחוץ שהגיע בזמן ההמתנה — התשובה הזו יכולה להיות מלפניו.
+        this._drainThreadReload(el);
       }
 
       /**
@@ -7401,6 +7650,10 @@
           }).result;
         } finally {
           open.busy = false;
+          // טעינה שקטה שנדחתה בגלל הכתיבה (``open.reloadWanted``) יוצאת עכשיו. היא יוצאת לפני שהתשובה מוחלת, אבל
+          // התשובה שלה אינה יכולה להגיע לפני שהקוד שאחרי ה-``await`` הזה ירוץ עד סופו — והיא מוחלת רק כשהגרסה
+          // בה גדולה ממה שמוצג אז, כלומר ממה שהכתיבה הציגה.
+          this._drainThreadReload(el);
         }
         if (this._destroyed || !this._getEntry(el)) return;
         if (!res.ok) {
@@ -7426,9 +7679,10 @@
           st.drafts.delete(draftKey);
           if (rest) st.drafts.set(created ? res.data.thread_id : draftKey, rest);
         }
-        const list = this._threadsFromServer(res.data.threads);
-        if (list) st.list = list;
-        else this._refreshThreadSummaries(el);
+        // התקצירים שנקראו אחרי הכתיבה — דרך המקום היחיד שמחיל תקצירים, ולא כעדכון מבחוץ: כתיבה שלנו אינה "תגובה
+        // שהגיעה". ``threads: null`` — הקריאה החוזרת בשרת נכשלה, וזה "לא ידוע, קרא שוב".
+        if (!this._threadsFromServer(res.data.threads)) this._refreshThreadSummaries(el);
+        else this._applyThreadSummaries(el, res.data.threads, res.data.threads_revision);
         if (st.open === open) {
           if (sentBody) ui.input.value = this._unsentRemainder(ui.input.value, text);
           const state = this._threadStateFromServer(res.data.thread);
@@ -7485,13 +7739,17 @@
       }
 
       /**
-       * מרענן את תקצירי השרשורים של הפתק (הבועות). רץ כשהתקצירים לא נטענו, ואחרי כתיבה
-       * שבה הקריאה החוזרת בשרת נכשלה (``threads: null`` — "לא ידוע, קרא שוב").
+       * מרענן את תקצירי השרשורים של הפתק (הבועות). רץ כשהתקצירים לא נטענו, אחרי כתיבה
+       * שבה הקריאה החוזרת בשרת נכשלה (``threads: null`` — "לא ידוע, קרא שוב"), **וכשהדגימה מראה שהשרשורים של הפתק
+       * השתנו** (``opts.live`` — ``_applyThreadsFromPoll``): אז התקצירים מוחלים כעדכון מבחוץ (``_applyThreadSummaries``),
+       * וכשל אינו משנה כלום — "לא ידוע" אינו "אין", ודפיקה שכבר מוצגת אינה נעלמת בגללו. הסימן שבבועות לא זז, ולכן
+       * הדגימה הבאה מנסה שוב.
        */
-      async _refreshThreadSummaries(el){
+      async _refreshThreadSummaries(el, opts){
         const entry = this._getEntry(el);
         const st = entry && entry.threads;
         if (!st || st.refreshing) return;
+        const live = !!(opts && opts.live);
         st.refreshing = true;
         let res;
         try {
@@ -7502,11 +7760,18 @@
         if (this._destroyed || this._getEntry(el) !== entry) return;
         const list = res.ok ? this._threadsFromServer(res.data.threads) : null;
         if (list) {
-          st.list = list;
-          st.unavailable = false;
-        } else {
-          st.unavailable = true;
+          if (!this._applyThreadSummaries(el, res.data.threads, res.data.threads_revision, { live })) {
+            // לא חדש ממה שמוצג — אבל "לא נטענו" שהיה על 💬 כבר אינו נכון.
+            st.unavailable = false;
+            this._syncThreadsButton(el);
+          }
+          return;
         }
+        if (live) {
+          console.warn('sticky notes: refreshing the threads of a note that changed failed', res.status);
+          return;
+        }
+        st.unavailable = true;
         this._renderThreadRow(el);
         this._syncThreadsButton(el);
       }
@@ -7684,6 +7949,9 @@
           ed.input.setSelectionRange(editFocus.start, editFocus.end);
         }
         this._morphDeleteConfirm(el);
+        // השעון המשותף, והקפיצה של התווית "עצר ומחכה לך" כשהתגובה הגיעה בעמוד פתוח — אחרי שהיא בעמוד.
+        alignKnocks(ui.body);
+        this._flushKnockPops(ui.body);
       }
 
       /**
@@ -7721,6 +7989,22 @@
           const name = createEl('span', 'sticky-thread-author');
           name.textContent = c.label;
           head.appendChild(avatar); head.appendChild(name);
+          // **"עצר ומחכה לך" — ליד שם הכותב, על התגובה שהשרשור מחכה בגללה** (``_isWaitingComment``). הדפיקה עוברת לכאן
+          // כשהחלונית פתוחה: רק הנקודה דופקת, והכרטיס עצמו אינו זז. הטקסט בדיו של החלונית — האדום של הנקודה על הנייר
+          // של החלונית אינו עומד ב-4.5:1 (``test_text_in_the_panel_is_readable``). הקפיצה של הכניסה (``open.popLabel``)
+          // רצה כשהתגובה הגיעה בעמוד פתוח, ורק ברינדור הראשון שמציג אותה.
+          if (this._isWaitingComment(open.thread, c)) {
+            const tag = createEl('span', 'sticky-thread-blocked', { 'data-testid': 'thread-blocked-label' });
+            tag.appendChild(createEl('span', 'sticky-thread-blocked-dot is-knocking', { 'aria-hidden': 'true' }));
+            const tagText = createEl('span', 'sticky-thread-blocked-text');
+            tagText.textContent = KNOCK_LABEL;
+            tag.appendChild(tagText);
+            if (open.popLabel) {
+              open.popLabel = false;
+              tag.dataset.knockPop = '1';
+            }
+            head.appendChild(tag);
+          }
           if (c.workingOn) {
             const work = createEl('span', 'sticky-thread-working-on');
             work.textContent = `· ${c.workingOn}`;
@@ -8006,6 +8290,8 @@
           }).result;
         } finally {
           open.commentBusy = null;
+          // מה שנדחה בגלל העריכה — כמו אחרי שליחה (``_sendThreadAction``).
+          this._drainThreadReload(el);
         }
         if (this._destroyed || this._getEntry(el) !== entry) return;
         if (!res.ok) {
@@ -8097,6 +8383,8 @@
           res = await this._apiFetch(this._commentUrl(el, open.id, commentId), { method: 'DELETE' }).result;
         } finally {
           open.commentBusy = null;
+          // מה שנדחה בגלל המחיקה — כמו אחרי שליחה (``_sendThreadAction``).
+          this._drainThreadReload(el);
         }
         if (this._destroyed || this._getEntry(el) !== entry) return;
         if (!res.ok) {
@@ -8117,14 +8405,17 @@
         if (st.panel) st.panel.panel.focus({ preventScroll: true });
       }
 
-      /** התקצירים (הבועות) מתשובת כתיבה — או טעינה שלהם, כשהקריאה החוזרת בשרת נכשלה. */
+      /**
+       * התקצירים (הבועות) מתשובת כתיבה שהחלונית שלה כבר נסגרה או הוחלפה — **דרך המקום היחיד שמחיל תקצירים**
+       * (``_applyThreadSummaries``), ולכן תשובה שהגיעה אחרי עדכון חדש ממנה נזרקת, והרשימה והסימן זזים יחד. או טעינה שלהם,
+       * כשהקריאה החוזרת בשרת נכשלה.
+       */
       _applySummariesFrom(el, data){
-        const st = this._getEntry(el).threads;
-        const list = this._threadsFromServer(data && data.threads);
-        if (list) st.list = list;
-        else this._refreshThreadSummaries(el);
-        this._renderThreadRow(el);
-        this._syncThreadsButton(el);
+        if (!this._threadsFromServer(data && data.threads)) {
+          this._refreshThreadSummaries(el);
+          return;
+        }
+        this._applyThreadSummaries(el, data.threads, data.threads_revision);
       }
 
       /**
@@ -8134,10 +8425,8 @@
        * שהתשובה לא נשאה את מה שצריך, השרשור נטען מחדש מהמסד.
        */
       _applyCommentChange(el, open, data, change){
-        const st = this._getEntry(el).threads;
-        const list = this._threadsFromServer(data.threads);
-        if (list) st.list = list;
-        else this._refreshThreadSummaries(el);
+        if (!this._threadsFromServer(data.threads)) this._refreshThreadSummaries(el);
+        else this._applyThreadSummaries(el, data.threads, data.threads_revision);
         const state = this._threadStateFromServer(data.thread);
         const before = (open.thread && open.thread.comments) || null;
         let after = null;
@@ -9357,6 +9646,10 @@
         const id = server.id;
         const entry = this.notes.get(id);
         if (!entry || !entry.el) return 'absent';
+        // **תקצירי השרשורים — לפני בדיקת הסדר, ובלי לשאול עליה:** יש להם סדר משלהם, סימן השינוי (``threads_revision``)
+        // שרק עולה, ו-``_applyThreadSummaries`` מחיל רק תקצירים חדשים ממה שמוצג. כך גם פתק שעבר את הפיוס בטעינת הרשימה
+        // (פתק שהוצג מהקאש ונגעו בו) מקבל את הבועות שלו, ולא נשאר בלעדיהן עד רענון.
+        this._applyServerThreads(entry, server);
         const hasSeq = typeof seq === 'number' && Number.isFinite(seq);
         if (hasSeq && (entry.readSeq || 0) > seq) return 'stale';
         // **התשובה נקלטה גם כשהפיוס שלה ממתין** — המספר נרשם לפני ההמתנה. אחרת קריאה ישנה ממנה, שנענתה בזמן
@@ -9928,6 +10221,36 @@
           if (!ctx.isCurrent()) return;
           this._applyFetchedNote(id, res);
         }
+        // **השרשורים — אחרי המשיכות:** פתק שנמשך כבר הביא איתו את התקצירים שלו (``_applyServerThreads``), ורק מה שעוד
+        // מאחור מתרענן כאן.
+        this._applyThreadsFromPoll(remote);
+      }
+
+      /**
+       * **השרשורים מהדגימה.** תגובה של סוכן אינה מזיזה את ``updated_at`` של הפתק, ולכן הדגימה נושאת לכל פתק את סימן
+       * השינוי של השרשורים שלו (``threads_revision``, שבשרת רק עולה). פתק שהסימן שלו גדול ממה שהבועות שלו משקפות
+       * (``st.revision``), או שהן עוד לא משקפות שום סימן, מרענן את התקצירים — כעדכון מבחוץ, ולכן גם הקפיצה והטעינה השקטה
+       * של חלונית פתוחה. **שורה בלי סימן אינה "אין שינוי"** — דגימה שבה השרת לא הצליח לקרוא את השרשורים
+       * (``threads_unavailable``) אינה נושאת אותו, ואז אין כאן כלום: מה שמוצג נשאר, והדגימה הבאה תנסה שוב. פתק שהבועות
+       * שלו עדכניות פורע חוב של החלונית הפתוחה שלו, אם נשאר כזה — טעינה שקטה שנכשלה (``_drainThreadReload``). ``remote`` —
+       * המפה שבנה ``_applyVersions``. מחזיר את המזהים שמרעננים (לבדיקות).
+       */
+      _applyThreadsFromPoll(remote){
+        const refreshed = [];
+        for (const [id, info] of remote) {
+          const entry = this.notes.get(id);
+          const st = entry && entry.el && entry.threads;
+          const revision = threadsRevisionOf(info && info.row ? info.row.threads_revision : null);
+          if (!st || revision === null) continue;
+          if (st.revision !== null && revision <= st.revision) {
+            // הבועות עדכניות — אבל חלונית פתוחה שהטעינה שלה נכשלה עדיין חייבת אותה (``open.reloadWanted``).
+            this._drainThreadReload(entry.el);
+            continue;
+          }
+          refreshed.push(id);
+          this._refreshThreadSummaries(entry.el, { live: true });
+        }
+        return refreshed;
       }
 
       /** פתק אחד שנמשך מהשרת — פיוס, כניסה למסך, או ירידה ממנו. */
@@ -12057,11 +12380,13 @@
       try {
         // **הקאש אינו שומר שרשורים.** הוא מוצג לפני שהרשימה הטרייה מגיעה, ובועה ישנה
         // הייתה מציגה "מחכה לך" על שרשור שכבר נענה — מצב שאינו קיים. בלי שרשורים בקאש,
-        // הבועות מופיעות רק מהשרת.
+        // הבועות מופיעות רק מהשרת. **וגם לא את סימן השינוי שלהם** (``threads_revision``): פתק שמוצג מהקאש בלי בועות,
+        // עם הסימן של הרשימה הקודמת, היה נראה לדגימה מעודכן — והבועות שלו לא היו מגיעות עד שמשהו בשרשורים משתנה.
         const notes = (Array.isArray(notesArray) ? notesArray : []).map((n) => {
-          if (!n || typeof n !== 'object' || !('threads' in n)) return n;
+          if (!n || typeof n !== 'object' || !('threads' in n || 'threads_revision' in n)) return n;
           const copy = Object.assign({}, n);
           delete copy.threads;
+          delete copy.threads_revision;
           return copy;
         });
         const payload = { ts: Date.now(), notes };
@@ -12085,6 +12410,12 @@
    * אותה פונקציה של הפתק, ולא עותק שלה: מה ש"דולקת" אומר נכתב פעם אחת.
    */
   window.StickyNotesStamp = Object.freeze({ decisionStampOf, stampPlacement, label: DECISION_STAMP_LABEL });
+
+  /**
+   * **הדפיקה של "עצר ומחכה לך" — לכרטיס הסגור בעמוד הקבצים** (``note-cards.js``): אותו שעון משותף ואותו ניסוח של
+   * הבועות, ולא עותק שלהם.
+   */
+  window.StickyNotesKnock = Object.freeze({ align: alignKnocks, label: KNOCK_LABEL });
 
   /**
    * הצורה שבה גוף של פתק נשלח לשרת (``withContentB64``: ``content_b64`` במקום ``content``). "שמור כפתק" של "סכם את

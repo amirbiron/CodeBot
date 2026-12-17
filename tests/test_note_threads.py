@@ -192,12 +192,16 @@ def test_a_users_own_comment_never_notifies_the_user():
 
 
 def test_the_indexes_are_the_two_the_spec_names_and_only_performance_ones():
+    """האינדקס של פתק נושא את ``revision`` במפתח — בשביל סימן השינוי של הדגימה (``note_thread_signals``), שנענה
+    מהאינדקס בלבד — והאינדקס שהוא החליף, ``(user_id, note_id)``, רשום להפלה עם השם שמחליף אותו."""
     specs = nt.note_threads_indexes()
     assert [s["keys"] for s in specs] == [
-        [("user_id", 1), ("note_id", 1)],
+        [("user_id", 1), ("note_id", 1), ("revision", 1)],
         [("user_id", 1), ("status", 1), ("last_author_kind", 1)],
     ]
     assert all(set(s) == {"keys", "name"} for s in specs)  # בלי unique, TTL או פילטר חלקי
+    assert nt.NOTE_THREADS_RETIRED_INDEXES == {"note_threads_user_note_idx": nt.NOTE_THREADS_BY_NOTE_INDEX}
+    assert nt.NOTE_THREADS_BY_NOTE_INDEX not in nt.NOTE_THREADS_RETIRED_INDEXES
 
 
 def test_revised_adds_one_to_every_shape_of_write_without_touching_the_input():
@@ -244,3 +248,35 @@ def test_importing_the_module_pulls_no_database_or_web_framework():
     out = subprocess.run([sys.executable, "-B", "-c", code], cwd=ROOT, capture_output=True, text=True,
                          check=True)
     assert out.stdout.strip() == ""
+
+
+# -- "עצר ומחכה לך" וסימן השינוי — הכללים הטהורים ---------------------------------------------------
+
+
+def test_blocked_on_user_is_awaits_user_and_a_marked_last_comment():
+    """"עצר ומחכה לך" הוא דרגה מעל "מחכה לך": פתוח, האחרונה של סוכן, **והיא מסומנת** — ``True`` ממש, לא כל ערך אמת."""
+    base = {"status": nt.STATUS_OPEN, "last_author_kind": nt.AUTHOR_AGENT}
+    assert nt.blocked_on_user({**base, nt.LAST_BLOCKS_ON_USER_FIELD: True})
+    assert not nt.blocked_on_user(base)                                                # מסמך מלפני השדה
+    assert not nt.blocked_on_user({**base, nt.LAST_BLOCKS_ON_USER_FIELD: 1})
+    assert not nt.blocked_on_user({**base, nt.LAST_BLOCKS_ON_USER_FIELD: "true"})
+    assert not nt.blocked_on_user({**base, "status": nt.STATUS_RESOLVED, nt.LAST_BLOCKS_ON_USER_FIELD: True})
+    assert not nt.blocked_on_user({**base, "last_author_kind": nt.AUTHOR_USER, nt.LAST_BLOCKS_ON_USER_FIELD: True})
+
+
+def test_the_signal_is_the_sum_of_revisions_and_a_missing_one_counts_as_zero():
+    """סימן השינוי — סכום הגרסאות (``thread_revision``): מסמך בלי ``revision`` נספר כאפס, וכך גם ערך שאינו מספר שלם
+    אי-שלילי — אותו כלל של הגרסה בכל מקום אחר."""
+    assert nt.threads_signal([]) == 0
+    assert nt.threads_signal([{"revision": 3}, {"revision": 2}, {}, {"revision": None}, {"revision": True},
+                              {"revision": -1}, {"revision": "4"}]) == 5
+
+
+def test_a_mark_cannot_wait_on_a_write_that_leaves_the_thread_closed():
+    """הכלל במקום אחד (``blocks_on_user_error``): סגירה — וגם תשובה שמשאירה שרשור שנפתר סגור — אינן יכולות לחכות
+    לתשובה."""
+    assert nt.blocks_on_user_error(resolve=True, reopen=True) == {"ok": False, "error": "blocks_on_user_with_resolve"}
+    assert nt.blocks_on_user_error(resolve=True, reopen=False)["error"] == "blocks_on_user_with_resolve"
+    assert nt.blocks_on_user_error(resolve=False, reopen=False) == {"ok": False,
+                                                                    "error": "blocks_on_user_with_reopen_false"}
+    assert nt.blocks_on_user_error(resolve=False, reopen=True) is None

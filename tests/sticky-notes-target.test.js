@@ -9781,7 +9781,7 @@ function threadCommentBodies(bodies){
   // שורת האייקונים שבתחתית כל תגובה (``_buildCommentActions``) נבנית יחד עם הגוף; היא אינה חלק ממה שנבדק כאן.
   const P = StickyNotesManager.prototype;
   const host = { _getEntry: () => ({ threads: st }), _buildCommentActions: P._buildCommentActions,
-                 _commentActionButton: P._commentActionButton };
+                 _commentActionButton: P._commentActionButton, _isWaitingComment: P._isWaitingComment };
   const comments = bodies.map((body, i) => ({
     id: 'c' + i, body, label: 'Claude', initials: 'CL', tone: 'claude', workingOn: '', createdAt: null,
   }));

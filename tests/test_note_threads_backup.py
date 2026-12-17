@@ -237,3 +237,35 @@ def test_a_stored_comment_that_is_not_a_mapping_fails_the_export():
 
     with pytest.raises(TypeError):
         nt.thread_backup_record({"_id": "1" * 24, "status": "open", "comments": [_comment("א"), "not a comment"]})
+
+
+def test_the_mark_goes_out_with_the_comment_and_the_last_mark_is_computed_on_restore():
+    """"עצר ומחכה לך": הסימון יוצא לגיבוי עם התגובה (``_BACKUP_COMMENT_FIELDS``), ובשחזור חוזר איתה — והשדה הנגזר על
+    השרשור (``last_blocks_on_user``) מחושב מהתגובה האחרונה, ולא נלקח מהגיבוי, כמו כל שדה נגזר. תגובה בלי סימון — בלי
+    השדה, וגם ``False`` מפורש הוא "לא סומנה"."""
+    agent = nt.agent_author(client="claude-code", working_on="הגיבוי")
+    marked = _comment("עצרתי: א או ב?", author=agent, blocks_on_user=True)
+    exported = nt.thread_backup_record({"_id": "1" * 24, "status": "open", "created_at": NOW,
+                                        "comments": [_comment("שאלה"), marked]})
+    assert [c.get("blocks_on_user") for c in exported["comments"]] == [None, True]
+
+    coll, result = _restore(json.loads(json.dumps(exported, default=str)),
+                            _record(_comment("שאלה", blocks_on_user=False), _comment("ב", author=agent,
+                                    blocks_on_user=True), _comment("ממשיך", author=agent), last_blocks_on_user=True))
+    assert result["refused"] == [], result
+    first, second = coll.docs
+    assert first["comments"][1][nt.BLOCKS_ON_USER_FIELD] is True and nt.blocked_on_user(first)
+    assert first[nt.LAST_BLOCKS_ON_USER_FIELD] is True
+    # בגיבוי הערוך השדה הנגזר אומר ``True``, אבל התגובה האחרונה אינה מסומנת — מה שנכתב הוא מה שהתגובות אומרות.
+    assert second[nt.LAST_BLOCKS_ON_USER_FIELD] is False and not nt.blocked_on_user(second)
+    assert nt.BLOCKS_ON_USER_FIELD not in second["comments"][0]
+    assert [c.get(nt.BLOCKS_ON_USER_FIELD) for c in second["comments"]] == [None, True, None]
+
+
+def test_a_mark_that_the_writers_would_never_store_refuses_the_thread():
+    """סימון שהכתיבה הרגילה אוסרת — על תגובה של המשתמש — או ערך שאינו בוליאני, הם רשומה ערוכה או פגומה: השרשור כולו
+    נדחה, כמו בכל ערך שנמצא ואינו תקין, ולא נשמר עם מצב שהכותבים לא היו כותבים."""
+    agent = nt.agent_author(client="claude-code", working_on="הגיבוי")
+    coll, result = _restore(_record(_comment("שלי", blocks_on_user=True)),
+                            _record(_comment("של סוכן", author=agent, blocks_on_user="true")))
+    assert coll.docs == [] and result["refused"] == ["invalid_comment", "invalid_comment"], result

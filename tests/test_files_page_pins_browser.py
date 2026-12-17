@@ -417,3 +417,147 @@ def test_the_row_never_overflows(db, admin_live_server, chromium_executable, wid
         }""")
         assert result["overflow"] <= 0 and result["inside"], result
         assert "Gveret Levin" in result["font"]
+
+
+# ---------------------------------------------------------------------------
+# "עצר ומחכה לך" על כרטיס נעוץ
+# ---------------------------------------------------------------------------
+#
+# הכרטיס הסגור דופק כשבפתק שרשור שסוכן עצר בו ומחכה לתשובה (``blocked_on_user`` מ-``GET /api/sticky-notes/files-page``,
+# ``markKnock`` ב-``note-cards.js``): נקודה אדומה בפינה השמאלית של הפס העליון, והחותמת "הוחלט בלעדיך" לידה. בפס
+# הכותרות וברשימה של "+N" — בלי סימון. הנקודה דופקת בשעון של הבועות (``window.StickyNotesKnock.align``).
+
+import note_threads as nt  # noqa: E402
+
+AGENT = nt.agent_author(client="claude-code", working_on="מיגרציה של הטבלה")
+STAMP_LABEL = "יש בפתק החלטות שהתקבלו בלעדיך"
+KNOCK_LABEL = "עצר ומחכה לך"
+
+#: כל אנימציה שנגמרת (כניסה, מעבר) נגמרה. **ולא "רק הדפיקות רצות"**: בעמוד הקבצים רצות כל הזמן גם אנימציות שאינן
+#: של השינוי — הריחוף של החותמת על הכרטיס, הספינר, אייקון השאלות — ולכן התנאי הוא על מה שאמור להיגמר.
+SETTLED_JS = """() => !document.getAnimations().some(a => a.playState === 'running'
+    && a.effect.getComputedTiming().iterations !== Infinity)"""
+
+#: הכרטיס, הפס, הנקודה והחותמת — **במחצית המחזור**, כשהנקודה במנוחה (בלי ``scale``), ואחר כך האנימציה חוזרת לשעון
+#: המשותף (``startTime = 0``, כמו ש-``alignKnocks`` מציב). מה שהאנימציה הייתה לפני כן נקרא קודם.
+KNOCK_CARD_JS = """(nid) => {
+  const card = document.querySelector(`#filesPageCards [data-note-id="${nid}"]`);
+  const dot = card.querySelector('.files-page-card-knock');
+  const anims = dot ? dot.getAnimations().map(a => ({name: a.animationName, state: a.playState, start: a.startTime,
+    duration: a.effect.getComputedTiming().duration})) : [];
+  if (dot) for (const a of dot.getAnimations()) a.currentTime = a.effect.getComputedTiming().duration / 2;
+  const r = (n) => { if (!n) return null; const b = n.getBoundingClientRect();
+    return {left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.width, height: b.height}; };
+  const cs = dot && getComputedStyle(dot);
+  const out = {card: r(card), band: r(card.querySelector('.archive-card-band')), dot: r(dot),
+    stamp: r(card.querySelector('.files-page-card-stamp')), anims, label: card.getAttribute('aria-label'),
+    ariaHidden: dot && dot.getAttribute('aria-hidden'), fill: cs && cs.backgroundColor,
+    ring: cs && cs.borderTopColor, paper: getComputedStyle(card).backgroundColor,
+    dir: getComputedStyle(card).direction};
+  if (dot) for (const a of dot.getAnimations()) a.startTime = 0;
+  return out;
+}"""
+
+KNOCKING_JS = ("() => document.getAnimations()"
+               ".filter(a => String(a.animationName || '').startsWith('sticky-knock')).length")
+
+
+def blocked_thread(db, note_id: str) -> None:
+    """שרשור שהתגובה היחידה בו של סוכן שסימן אותה "עצר ומחכה לך" — כמו ש-``codekeeper_comment_note`` כותב."""
+    res = nt.create_thread(db[nt.NOTE_THREADS_COLLECTION], user_id=USER, note_id=note_id, author=AGENT,
+                           body="לפני שאמשיך: למחוק את הטבלה הישנה, או להשאיר גיבוי?", blocks_on_user=True)
+    assert res["ok"], res
+
+
+def test_a_pinned_card_with_a_blocked_thread_knocks_in_the_left_corner_of_its_band(
+        db, admin_live_server, chromium_executable):
+    """נקודה בגודל של הבועות (10px ועוד טבעת 2px בצבע הנייר), צמודה לראש הכרטיס — בגובה הפס כולו — ו-10px מהקצה
+    השמאלי; החותמת "הוחלט בלעדיך", כשגם היא דולקת, לצידה ולא עליה. שני כרטיסים שדופקים — בשעון אחד. כרטיס בלי שרשור
+    שעצר — בלי נקודה. השם הנגיש אומר את שני הסימונים, והנקודה עצמה מוסתרת מקוראי מסך. בתנועה מופחתת — שקטה."""
+    board = insert_board(db, USER)
+    both = board_note(db, board, "גם וגם", pinned_minutes=0)
+    knock = board_note(db, board, "רק מחכה", pinned_minutes=1, y=380)
+    plain = board_note(db, board, "שקט", pinned_minutes=2, y=720)
+    db.sticky_notes.update_one({"_id": ObjectId(both)}, {"$set": {
+        snt.DECISION_STAMP_FIELD: datetime.now(timezone.utc),
+        snt.DECISION_STAMP_ID_FIELD: snt.new_decision_stamp_id(),
+    }})
+    blocked_thread(db, both)
+    blocked_thread(db, knock)
+
+    with opened(admin_live_server, chromium_executable, "/files") as page:
+        wait_cards(page, 3)
+        poll(page, SETTLED_JS, "כל מה שנגמר — נגמר")
+        a, b, c = (page.evaluate(KNOCK_CARD_JS, nid) for nid in (both, knock, plain))
+
+        assert a["dir"] == "rtl", a
+        assert a["dot"] is not None and b["dot"] is not None, ("אין נקודה על כרטיס של פתק שעצר", a, b)
+        # 10px ועוד טבעת של 2px מכל צד — 14px, בדיוק גובה הפס. הפס (שהנקודה ממוקמת בתוכו) מתחיל בתוך המסגרת של
+        # הכרטיס (1px), ולכן המדידה מול הפס.
+        assert abs(a["dot"]["width"] - 14) < 0.5 and abs(a["dot"]["height"] - 14) < 0.5, a
+        assert abs(a["dot"]["top"] - a["band"]["top"]) < 0.5, a
+        assert abs(a["dot"]["bottom"] - a["band"]["bottom"]) < 0.5, a
+        assert a["band"]["top"] - a["card"]["top"] <= 1, ("הפס בראש הכרטיס", a)
+        assert abs(a["dot"]["left"] - a["band"]["left"] - 10) < 0.5, ("10px מהקצה השמאלי", a)
+        assert a["fill"] == "rgb(255, 93, 79)", a
+        assert a["ring"] == a["paper"], ("הטבעת בצבע הנייר של הכרטיס", a)
+        # החותמת לצד הנקודה, מימין לה, ולא עליה
+        assert a["stamp"]["left"] >= a["dot"]["right"] + 5, a
+        assert a["ariaHidden"] == "true", a
+        assert a["label"] == f"גם וגם — {KNOCK_LABEL} — {STAMP_LABEL}", a
+
+        for card in (a, b):
+            expected = {"name": "sticky-knock-dot", "state": "running", "start": 0, "duration": 6000}
+            assert card["anims"] == [expected], card
+        assert b["label"] == f"רק מחכה — {KNOCK_LABEL}", b
+        assert b["stamp"] is None, b
+        assert c["dot"] is None and c["anims"] == [] and c["label"] is None, c
+        assert page.js_errors == []
+
+        page.emulate_media(reduced_motion="reduce")
+        assert page.evaluate(KNOCKING_JS) == 0
+        assert page.evaluate(f"() => getComputedStyle(document.querySelector('[data-note-id=\"{both}\"] "
+                             ".files-page-card-knock')).animationName") == "none"
+
+
+def test_the_strip_and_the_plus_n_list_carry_no_knock(db, admin_live_server, chromium_executable):
+    """בפס הכותרות (חלון נמוך) ובטלפון, שבו הכרטיס שעצר — השלישי — מאחורי "+N": אין נקודה גלויה ואין דפיקה — לא על
+    הכרטיס, לא על "+N" ולא על השורה שלו ברשימה. השם הנגיש של הכרטיס עדיין אומר "עצר ומחכה לך"."""
+    board = insert_board(db, USER)
+    board_note(db, board, "שקט", pinned_minutes=0)
+    board_note(db, board, "גם שקט", pinned_minutes=1, y=380)
+    waiting = board_note(db, board, "מחכה", pinned_minutes=2, y=720)
+    blocked_thread(db, waiting)
+
+    with opened(admin_live_server, chromium_executable, "/files", PHONE_LANDSCAPE) as page:
+        wait_cards(page, 3)
+        assert page.evaluate("() => document.getElementById('filesPageNotes').dataset.mode") == "strip"
+        poll(page, SETTLED_JS, "כל מה שנגמר — נגמר")
+        assert page.evaluate(KNOCKING_JS) == 0
+        chip = page.evaluate("""(nid) => { const c = document.querySelector(`#filesPageCards [data-note-id="${nid}"]`);
+            const d = c.querySelector('.files-page-card-knock');
+            return {visible: !!d && d.getBoundingClientRect().width > 0, label: c.getAttribute('aria-label')}; }""",
+                             waiting)
+        assert chip == {"visible": False, "label": f"מחכה — {KNOCK_LABEL}"}, chip
+
+    with opened(admin_live_server, chromium_executable, "/files", PHONE) as page:
+        poll(page, "() => !!document.querySelector('#filesPageCards .files-page-more')", "+N בשורה")
+        assert waiting not in card_ids(page)
+        more = page.locator("#filesPageCards .files-page-more")
+        poll(page, SETTLED_JS, "כל מה שנגמר — נגמר")
+        assert page.evaluate(KNOCKING_JS) == 0
+        more_marked = page.evaluate("() => { const m = document.querySelector('#filesPageCards .files-page-more');"
+                                    " return !!m.querySelector('.files-page-card-knock')"
+                                    " || m.getAnimations().length > 0; }")
+        assert more_marked is False
+        more.click()
+        page.locator(f'.files-page-more-list [data-note-id="{waiting}"]').wait_for(state="visible", timeout=10000)
+        poll(page, SETTLED_JS, "הרשימה נפתחה")
+        assert page.evaluate(KNOCKING_JS) == 0
+        listed = page.evaluate("""(nid) => {
+            const c = document.querySelector(`.files-page-more-list [data-note-id="${nid}"]`);
+            const d = c.querySelector('.files-page-card-knock');
+            return {visible: !!d && d.getBoundingClientRect().width > 0, label: c.getAttribute('aria-label')}; }""",
+                               waiting)
+        assert listed == {"visible": False, "label": f"מחכה — {KNOCK_LABEL}"}, listed
+        assert page.js_errors == []

@@ -1227,16 +1227,22 @@ def _versions_requested() -> bool:
     return request.args.get('versions') == '1'
 
 
-def _note_versions_answer(db: Any, query: Dict[str, Any]) -> Any:
+def _note_versions_answer(db: Any, user_id: int, query: Dict[str, Any]) -> Any:
     """**הדגימה של עדכון בזמן אמת: מזהה, אסימון וצבע לכל פתק במשטח — בלי תוכן.**
 
     הלקוח (``sticky-notes.js``) דוגם כל כמה שניות כשהלשונית גלויה, ולכן התשובה פרופורציונלית
     לשאלה "מה השתנה" ולא לגודל הפתקים: הגוף, השרשורים וכל שדה אחר נשלפים רק לפתק שהשתנה, בבקשה
     נפרדת לפתק הבודד (``get_note``). ``query`` הוא **אותו מסנן** של הרשימה המלאה באותו ראוט, כדי
-    שפתק חדש שמופיע כאן הוא פתק שהרשימה הייתה מציגה. בלי כתיבות ובלי תקצירי שרשורים: דגימה היא
-    קריאה טהורה. ``color`` הוא ה-``hex`` של ``_as_note_response`` — שינוי צבע אינו מזיז את
-    ``updated_at`` (``sticky_notes_target.NOTE_EDIT_FIELDS``), ובלעדיו לא היה נראה. ומאותה סיבה גם החותמת
-    "הוחלט בלעדיך" (:func:`_decision_stamp_out`).
+    שפתק חדש שמופיע כאן הוא פתק שהרשימה הייתה מציגה. בלי כתיבות: דגימה היא קריאה טהורה. ``color``
+    הוא ה-``hex`` של ``_as_note_response`` — שינוי צבע אינו מזיז את ``updated_at``
+    (``sticky_notes_target.NOTE_EDIT_FIELDS``), ובלעדיו לא היה נראה. ומאותה סיבה גם החותמת "הוחלט בלעדיך"
+    (:func:`_decision_stamp_out`).
+
+    **ומאותה סיבה גם סימן השינוי של השרשורים** (``threads_revision``, ``nt.note_thread_signals``): תגובה של סוכן אינה
+    מזיזה את ``updated_at`` של הפתק, ובלעדיו "מחכה לך" ו"עצר ומחכה לך" לא היו מגיעים עד רענון. לא התקצירים עצמם —
+    הדפדפן מבקש אותם רק לפתק שהסימן שלו גדל. שאילתה אחת לכל המשטח, שנענית מהאינדקס בלבד. **כשל בה הוא "לא ידוע":**
+    הפתקים חוזרים בלי ``threads_revision`` ועם ``threads_unavailable``, והדגימה עצמה — שמשרתת גם את התוכן — אינה נופלת;
+    רק ``PyMongoError`` נתפס, ובאג אחר עולה (``widened-exception-scope``).
     """
     cursor = db.sticky_notes.find(query, _NOTE_VERSION_PROJECTION)
     if cursor is None:
@@ -1249,7 +1255,19 @@ def _note_versions_answer(db: Any, query: Dict[str, Any]) -> Any:
         }
         for doc in cursor if isinstance(doc, dict)
     ]
-    return _no_store(jsonify({'ok': True, 'notes': versions, 'count': len(versions)}))
+    payload: Dict[str, Any] = {'ok': True, 'notes': versions, 'count': len(versions)}
+    ids = [row['id'] for row in versions if nt.is_canonical_note_id(row['id'])]
+    try:
+        signals = (
+            nt.note_thread_signals(db[nt.NOTE_THREADS_COLLECTION], user_id=user_id, note_ids=ids) if ids else {}
+        )
+    except PyMongoError:
+        logger.warning("sticky notes: reading thread signals for %d notes failed", len(ids), exc_info=True)
+        payload['threads_unavailable'] = True
+    else:
+        for row in versions:
+            row['threads_revision'] = signals.get(row['id'], 0)
+    return _no_store(jsonify(payload))
 
 
 # --- Routes ---
@@ -1277,7 +1295,7 @@ def list_notes(file_id: str):
             query['file_id'] = str(file_id)
         # הדגימה — לפני ההשלמה של ``scope_id`` שמתחת: היא כתיבה, ודגימה כל כמה שניות אינה המקום לה.
         if _versions_requested():
-            return _note_versions_answer(db, query)
+            return _note_versions_answer(db, user_id, query)
         cursor = db.sticky_notes.find(query).sort('created_at', 1)
         raw_docs = list(cursor) if cursor is not None else []
         notes = [
@@ -3185,6 +3203,11 @@ def list_files_page_notes():
     יכולות להשאיר אחד מעל התקרה. ``limit`` היה מסתיר אותו בלי שום סימן, וממנו גם את הדרך
     להסיר אותו מעמוד הקבצים. שאילתה שנכשלה עונה 500 ולא רשימה ריקה: העמוד אומר "לא הצלחתי
     לטעון", ולא מציג עמוד בלי פתקים כאילו אין נעוצים.
+
+    **"עצר ומחכה לך" לכל כרטיס** (``blocked_on_user``) — האם יש בפתק שרשור שעצר ומחכה (``nt.blocked_on_user``), כדי
+    שהכרטיס הסגור ידפוק. שאילתה אחת לכל הרשימה (``nt.list_threads_for_notes``, אותה שאילתה של הבועות), וכשל בה
+    (``PyMongoError`` בלבד) הוא "לא ידוע": ``blocked_on_user: null`` בכל כרטיס, ו-``threads_unavailable`` — ולא
+    ``false``, שהיה אומר "אין" ומוריד דפיקה שהעמוד כבר מציג.
     """
     try:
         _ensure_indexes()
@@ -3194,9 +3217,24 @@ def list_files_page_notes():
             files_page_pinned_filter(user_id), _FILES_PAGE_CARD_PROJECTION
         ).sort(list(FILES_PAGE_PINNED_SORT))
         cards = [_as_files_page_card(doc) for doc in cursor if isinstance(doc, dict)]
-        return _no_store(jsonify({
+        payload: Dict[str, Any] = {
             'ok': True, 'notes': cards, 'count': len(cards), 'max': MAX_FILES_PAGE_PINNED_NOTES,
-        }))
+        }
+        ids = [card['id'] for card in cards if nt.is_canonical_note_id(card['id'])]
+        try:
+            by_note = (
+                nt.list_threads_for_notes(db[nt.NOTE_THREADS_COLLECTION], user_id=user_id, note_ids=ids)
+                if ids else {}
+            )
+        except PyMongoError:
+            logger.warning("sticky notes: reading threads for %d pinned cards failed", len(ids), exc_info=True)
+            payload['threads_unavailable'] = True
+            for card in cards:
+                card['blocked_on_user'] = None
+        else:
+            for card in cards:
+                card['blocked_on_user'] = any(nt.blocked_on_user(row) for row in by_note.get(card['id'], []))
+        return _no_store(jsonify(payload))
     except Exception:
         return _failed('list_files_page_notes', 'Failed to list pinned notes')
 
@@ -3288,7 +3326,7 @@ def list_board_notes(board_id: str):
             return jsonify({'ok': False, 'error': 'board_not_found'}), 404
 
         if _versions_requested():
-            return _note_versions_answer(db, board_notes_filter(user_id, board_id))
+            return _note_versions_answer(db, user_id, board_notes_filter(user_id, board_id))
         cursor = db.sticky_notes.find(board_notes_filter(user_id, board_id)).sort('created_at', 1)
         raw_docs = list(cursor) if cursor is not None else []
         notes = [_as_note_response(doc) for doc in raw_docs if isinstance(doc, dict)]
@@ -3455,7 +3493,7 @@ def list_repo_notes(repo_name: str, repo_path: str):
 
         # הדגימה — בלי בדיקת קיום הקובץ במניפסט: היא שייכת לטעינה המלאה, שמציגה את סימון היתום.
         if _versions_requested():
-            return _note_versions_answer(db, repo_notes_filter(user_id, repo_name, clean_path))
+            return _note_versions_answer(db, user_id, repo_notes_filter(user_id, repo_name, clean_path))
         cursor = db.sticky_notes.find(
             repo_notes_filter(user_id, repo_name, clean_path)
         ).sort('created_at', 1)
@@ -3948,6 +3986,10 @@ _THREAD_ERROR_STATUS = {
     'already_resolved': 409,
     'not_resolved': 409,
     'conflict': 409,
+    # הסימון "עצר ומחכה לך" נשלח רק מה-MCP, והוובאפ אינו מסמן — אבל כל קוד סירוב של המודול ממופה כאן (הטסט שגוזר
+    # אותם מהמקור), כדי שקורא עתידי לא יקבל עליו 400 מקרי.
+    'blocks_on_user_with_resolve': 400,
+    'blocks_on_user_with_reopen_false': 400,
 }
 
 #: הגוון של תגובת סוכן בחלונית, לפי שם הלקוח. **המפתחות הם בדיוק המפתחות של**
@@ -4025,6 +4067,8 @@ def _comment_out(comment: Any, *, user_name: str) -> Optional[Dict[str, Any]]:
     ``deleted`` — "התגובה נמחקה" (``nt.is_deleted_comment``): אין לה כותב ואין לה גוף, ולכן כל
     שדות הכותב והגוף ריקים, ו-``author_kind`` ריק — היא אינה של המשתמש ואינה של סוכן. המפתחות
     זהים בשתי הצורות, כדי שללקוח תהיה צורה אחת לבדוק.
+    ``blocks_on_user`` — הסוכן סימן את התגובה "עצר ומחכה לך" (``nt.BLOCKS_ON_USER_FIELD``). זה הסימון על התגובה,
+    ולא המצב: האם השרשור עדיין מחכה בגללה הוא ``blocked_on_user`` בתקציר (:func:`_thread_summary_out`).
     """
     if not isinstance(comment, dict):
         return None
@@ -4040,6 +4084,7 @@ def _comment_out(comment: Any, *, user_name: str) -> Optional[Dict[str, Any]]:
             'created_at': _iso_utc(comment.get('created_at')),
             'edited_at': None,
             'deleted': True,
+            'blocks_on_user': False,
         }
     raw_author = comment.get('author')
     author: Dict[str, Any] = raw_author if isinstance(raw_author, dict) else {}
@@ -4058,6 +4103,7 @@ def _comment_out(comment: Any, *, user_name: str) -> Optional[Dict[str, Any]]:
         'created_at': _iso_utc(comment.get('created_at')),
         'edited_at': _iso_utc(comment.get('edited_at')),
         'deleted': False,
+        'blocks_on_user': comment.get(nt.BLOCKS_ON_USER_FIELD) is True,
     }
 
 
@@ -4068,6 +4114,8 @@ def _thread_summary_out(row: Dict[str, Any]) -> Dict[str, Any]:
     ``comment_count`` כאן הוא מספר התגובות **שהמשתמש רואה** — בלי "התגובה נמחקה"
     (``nt.live_comment_count``), ולכן שרשור שזה כל מה שיש בו מציג 0 בבועה (הכרעת המשתמש). זה
     אינו ``comment_count`` שבמסד, שסופר כל רשומה במערך: ה-MCP מתכנן לפיו את התקציב.
+
+    ``blocked_on_user`` — "עצר ומחכה לך" (``nt.blocked_on_user``): דרגה מעל ``awaits_user``, והבועה דופקת.
     """
     number = row.get('number')
     return {
@@ -4076,6 +4124,7 @@ def _thread_summary_out(row: Dict[str, Any]) -> Dict[str, Any]:
         'status': nt.STATUS_RESOLVED if row.get('status') == nt.STATUS_RESOLVED else nt.STATUS_OPEN,
         'comment_count': nt.live_comment_count(row),
         'awaits_user': nt.awaits_user(row),
+        'blocked_on_user': nt.blocked_on_user(row),
     }
 
 
@@ -4099,7 +4148,10 @@ def _thread_state_out(row: Dict[str, Any], *, number: Any, user_name: str) -> Di
 def _with_thread_summaries(db: Any, user_id: int, notes: List[Dict[str, Any]]) -> bool:
     """מצרף לכל פתק ברשימה את תקצירי השרשורים שלו (``threads``) — שאילתה אחת לכל הרשימה.
 
-    **``False`` כשהשאילתה נכשלה.** הפתקים עדיין מוחזרים, בלי ``threads``, והקורא מוסיף
+    **ואת סימן השינוי שלהם** (``threads_revision``, ``nt.threads_signal``) — מאותן שורות, כדי שהדפדפן ישמור עם
+    הבועות בדיוק את הסימן שהן משקפות, וישווה אליו את מה שהדגימה מביאה (:func:`_note_versions_answer`).
+
+    **``False`` כשהשאילתה נכשלה.** הפתקים עדיין מוחזרים, בלי ``threads`` ובלי ``threads_revision``, והקורא מוסיף
     לתשובה ``threads_unavailable`` — כדי שהלקוח יבחין בין "אין שרשורים" לבין "לא נטענו", ולא
     יציג פתק בלי בועות כאילו אין עליו שיחה (``silent-fallback-to-worse-path``). רק
     ``PyMongoError`` נתפס: זה הסיכון שהמצב הזה הוצהר בשבילו, ובאג אחר עולה (``widened-
@@ -4116,7 +4168,9 @@ def _with_thread_summaries(db: Any, user_id: int, notes: List[Dict[str, Any]]) -
             logger.warning("sticky notes: loading thread summaries for %d notes failed", len(ids), exc_info=True)
             return False
     for note in notes:
-        note['threads'] = [_thread_summary_out(row) for row in by_note.get(str(note.get('id')), [])]
+        rows = by_note.get(str(note.get('id')), [])
+        note['threads'] = [_thread_summary_out(row) for row in rows]
+        note['threads_revision'] = nt.threads_signal(rows)
     return True
 
 
@@ -4190,6 +4244,8 @@ def _thread_written(db: Any, user_id: int, note_id: str, result: Dict[str, Any],
         ),
         'comment': _comment_out(comment, user_name=user_name) if comment else None,
         'threads': [_thread_summary_out(row) for row in rows] if rows is not None else None,
+        # סימן השינוי של התקצירים האלה (``nt.threads_signal``), מאותן שורות — כמו ב-:func:`_with_thread_summaries`.
+        'threads_revision': nt.threads_signal(rows) if rows is not None else None,
     }
     if 'deleted_comment_id' in result:
         body['deleted_comment_id'] = result['deleted_comment_id']
@@ -4210,7 +4266,11 @@ def list_note_threads(note_id: str):
         if not isinstance(nid, str):
             return nid
         rows = nt.list_threads(db[nt.NOTE_THREADS_COLLECTION], user_id=user_id, note_id=nid)
-        return _no_store(jsonify({'ok': True, 'threads': [_thread_summary_out(row) for row in rows]}))
+        return _no_store(jsonify({
+            'ok': True,
+            'threads': [_thread_summary_out(row) for row in rows],
+            'threads_revision': nt.threads_signal(rows),
+        }))
     except Exception:
         return _failed('threads_list')
 
@@ -4253,6 +4313,8 @@ def get_note_thread(note_id: str, thread_id: str):
             'ok': True,
             'thread': thread,
             'threads': [_thread_summary_out(r) for r in rows],
+            # סימן השינוי של התקצירים האלה — מאותן שורות (``nt.threads_signal``), כמו בכל תשובה שנושאת תקצירים.
+            'threads_revision': nt.threads_signal(rows),
         }))
     except Exception:
         return _failed('thread_get')

@@ -1382,7 +1382,7 @@ CONTRAST_JS = """(nid) => {
     for (const c of p.querySelectorAll('.sticky-thread-comment')) {
       const tone = c.dataset.authorTone;
       for (const sel of ['.sticky-thread-author', '.sticky-thread-working-on', '.sticky-thread-time',
-                         '.sticky-thread-comment-body']) {
+                         '.sticky-thread-comment-body', '.sticky-thread-blocked-text']) {
         check(`${tone} ${sel}`, c.querySelector(sel));
       }
     }
@@ -2400,11 +2400,14 @@ def test_threads_that_did_not_load_are_retried_from_the_button(
         _thread(db, nid, (USER, "שאלה", 40), (CC, "תשובה", 30))
 
         def without_summaries(route):
-            # התשובה האמיתית מהשרת, ושדה אחד שונה — כמו כשהשאילתה של התקצירים נכשלה בשרת
+            # התשובה האמיתית מהשרת, בלי מה שהשרת משמיט כשהשאילתה של השרשורים נכשלה: התקצירים וסימן השינוי שלהם
+            # (``_with_thread_summaries``), וגם בדגימה, שהראוט הזה תופס גם היא (``?versions=1`` —
+            # ``_note_versions_answer``). סימן שהיה נשאר בדגימה היה מביא את הבועות לבד לפני הלחיצה.
             response = route.fetch()
             data = response.json()
             for note in data.get("notes", []):
                 note.pop("threads", None)
+                note.pop("threads_revision", None)
             data["threads_unavailable"] = True
             # בלי ``content-length`` המקורי: הגוף החדש באורך אחר, ואורך ישן היה חותך אותו.
             headers = {k: v for k, v in response.headers.items() if k.lower() != "content-length"}
@@ -2547,4 +2550,450 @@ def test_repo_browser_surface(wired_mongo, admin_live_server, chromium_executabl
         url = urlsplit(tp.page.url)
         assert url.path == "/repo/" and url.query == "", tp.page.url
         assert unquote(url.fragment) == f"file={REPO_PATH}"
+        _assert_clean(tp)
+
+
+# --- "עצר ומחכה לך" ----------------------------------------------------------------------------
+#
+# הפתק "עצר ומחכה לך בשרשורים" ב-Ck, ו"עצר ומחכה לך" (``.fx-knock``) במילון התנועה: סוכן מסמן תגובה שהעבודה שלו
+# נעצרה עליה (``blocks_on_user``), והיא דופקת בעדינות עד שעונים. הערכים — מהפתק: שתי נקישות כל 6 שניות, הבועה עולה
+# 2px, הנקודה גדלה פי 1.35 וטבעת דוהה ממנה עד 9px; כל הדפיקות במסך בשעון אחד; קפיצת כניסה (``bellPop``) פעם אחת,
+# רק כשתגובה מסומנת מגיעה בעמוד פתוח. **הדפיקה היא אנימציה אינסופית**, ולכן ``ThreadsPage.settle`` — שממתין שאף
+# אנימציה לא תרוץ — אינו שמיש כאן: ``_knock_settle`` ממתין לכל השאר.
+
+KNOCK_PERIOD_MS = 6000
+#: אנימציות שרצות כל הזמן כשיש שרשור שמחכה — הדפיקות. כל אנימציה אחרת (כניסה, קפיצה) נגמרת.
+KNOCK_SETTLED_JS = """() => !document.getAnimations().some(a => a.playState === 'running'
+    && !String(a.animationName || '').startsWith('sticky-knock'))"""
+
+#: כל מה שדופק בעמוד, עם השלב שלו בשעון: הזמן המקומי של האנימציה, פחות ההשהיה, ``mod`` המחזור. ``alignKnocks`` מציב
+#: לכל דפיקה ``startTime = 0`` — תחילת ציר הזמן של המסמך — ולכן דפיקות בשעון אחד הן דפיקות עם אותו שלב.
+KNOCKS_JS = """() => document.getAnimations()
+  .filter(a => String(a.animationName || '').startsWith('sticky-knock'))
+  .map(a => { const t = a.effect.getComputedTiming(); const el = a.effect.target;
+    return {name: a.animationName, cls: el.className, state: a.playState, phase: (t.localTime - t.delay) % t.duration,
+            localTime: t.localTime, delay: t.delay, duration: t.duration, iterations: t.iterations,
+            thread: (el.closest('[data-thread-id]')
+              || el.closest('.sticky-thread-slot')?.querySelector('[data-thread-id]'))
+              ?.getAttribute('data-thread-id') || null}; })"""
+
+#: מצב הדפיקה של הבועות של פתק: לכל תא — האם הוא דופק, איזו אנימציה רצה על הבועה ועל הנקודה, והשם הנגיש.
+KNOCK_ROW_JS = """(nid) => {
+  const note = document.querySelector(`.sticky-note[data-note-id="${nid}"]`);
+  const row = note && note.querySelector(':scope > .sticky-threads');
+  if (!row) return null;
+  return [...row.children].map(slot => {
+    const b = slot.querySelector('.sticky-thread-bubble'); const dot = b.querySelector('.sticky-thread-waiting');
+    return {id: b.getAttribute('data-thread-id'), knocking: slot.classList.contains('is-knocking'),
+            active: b.classList.contains('is-active'), label: b.getAttribute('aria-label'),
+            bubbleAnim: getComputedStyle(b).animationName, dotAnim: dot ? getComputedStyle(dot).animationName : null};
+  });
+}"""
+
+#: התווית "עצר ומחכה לך" בחלונית — על איזו תגובה, מה כתוב בה, מה זז, וצבע הטקסט.
+KNOCK_LABEL_JS = """(nid) => {
+  const p = document.querySelector(`.sticky-note[data-note-id="${nid}"] > [data-testid="thread-panel"]`);
+  if (!p) return null;
+  return [...p.querySelectorAll('[data-testid="thread-blocked-label"]')].map(tag => {
+    const card = tag.closest('.sticky-thread-comment'); const dot = tag.querySelector('.sticky-thread-blocked-dot');
+    const text = tag.querySelector('.sticky-thread-blocked-text');
+    return {comment: card.getAttribute('data-comment-id'), text: text.textContent,
+            dotAnim: getComputedStyle(dot).animationName, tagAnim: getComputedStyle(tag).animationName,
+            cardAnim: getComputedStyle(card).animationName, color: getComputedStyle(text).color,
+            dotBg: getComputedStyle(dot).backgroundColor, afterAuthor: tag.previousElementSibling
+              && tag.previousElementSibling.classList.contains('sticky-thread-author')};
+  });
+}"""
+
+#: סופר את הקפיצות של "עצר ומחכה לך" — ``AnimUtils.play`` עם התזמון ``MOTION.knockPop`` — מרגע ההתקנה.
+COUNT_POPS_JS = """() => {
+  const A = window.AnimUtils;
+  if (!A.__popsCounted) {
+    const play = A.play;
+    window.__knockPops = [];
+    A.play = function (nodes, keyframes, timing) {
+      if (timing === A.MOTION.knockPop) for (const n of nodes) window.__knockPops.push(n.className);
+      return play.apply(this, arguments);
+    };
+    A.__popsCounted = true;
+  }
+  window.__knockPops.length = 0;
+}"""
+
+
+def _blocked_thread(db, note_id, *comments):
+    """שרשור שהתגובה האחרונה בו של סוכן שסימן אותה "עצר ומחכה לך" — כמו ש-``codekeeper_comment_note`` כותב.
+    ``comments`` — ``(כותב, גוף, לפני כמה דקות)`` שקודמים לה; התגובה המסומנת אחרונה, לפני דקה."""
+    coll = db[nt.NOTE_THREADS_COLLECTION]
+    now = datetime.now(timezone.utc)
+    if comments:
+        tid = _thread(db, note_id, *comments)
+        res = nt.add_comment(coll, user_id=USER_ID, note_id=note_id, thread_id=tid, author=CC,
+                             body="לפני שאמשיך: למחוק את הטבלה הישנה, או להשאיר גיבוי?", blocks_on_user=True,
+                             now=now - timedelta(minutes=1))
+    else:
+        res = nt.create_thread(coll, user_id=USER_ID, note_id=note_id, author=CC, blocks_on_user=True,
+                               body="לפני שאמשיך: למחוק את הטבלה הישנה, או להשאיר גיבוי?",
+                               now=now - timedelta(minutes=1))
+        tid = res["thread_id"]
+    assert res["ok"], res
+    return tid
+
+
+def _matrix(css):
+    """``transform`` מחושב כרשימת המספרים של ``matrix(a, b, c, d, e, f)`` — ``none`` היא מטריצת היחידה."""
+    if css == "none":
+        return [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+    return [float(x) for x in re.findall(r"-?[\d.]+(?:e-?\d+)?", css)]
+
+
+def _same_matrix(css, expected):
+    return all(abs(a - b) < 1e-6 for a, b in zip(_matrix(css), expected)) and len(_matrix(css)) == 6
+
+
+def _knock_settle(tp):
+    poll(tp.page, KNOCK_SETTLED_JS, "אין אנימציה שרצה חוץ מהדפיקות")
+
+
+def _knock_row(tp, nid, count):
+    """שורת הבועות של הפתק, כשיש בה ``count`` תאים ושום אנימציה חוץ מהדפיקות אינה רצה."""
+    poll(tp.page, "([nid, n]) => { const r = document.querySelector(`.sticky-note[data-note-id=\"${nid}\"]"
+                  " > .sticky-threads`); return {ok: !!r && r.children.length === n}; }",
+         f"{count} בועות מעל הפתק", [nid, count])
+    _knock_settle(tp)
+    return tp.page.evaluate(KNOCK_ROW_JS, nid)
+
+
+def _poll_board(tp):
+    """סבב דגימה של הלוח עכשיו (``_livePoll.pollNow``), בלי לחכות 15 שניות."""
+    tp.page.evaluate("() => window._boardNotes._livePoll.pollNow()")
+
+
+def _transform_at(tp, selector, fraction):
+    """מה שהאנימציה של האלמנט מציירת ב-``fraction`` מהמחזור — ``transform`` ו-``box-shadow``. מזיזים את הזמן שלה לשם,
+    קוראים, ומחזירים אותה לשעון המשותף (``startTime = 0``, כמו ש-``alignKnocks`` מציב)."""
+    return tp.page.evaluate("""([sel, f]) => {
+      const el = document.querySelector(sel); const a = el.getAnimations()[0];
+      a.currentTime = f * a.effect.getComputedTiming().duration;
+      const cs = getComputedStyle(el); const out = {transform: cs.transform, shadow: cs.boxShadow};
+      a.startTime = 0; return out; }""", [selector, fraction])
+
+
+def test_a_blocked_thread_knocks_on_its_bubble_and_on_its_comment_when_open(
+        wired_mongo, admin_live_server, chromium_executable):
+    """החלונית סגורה — הבועה של השרשור שעצר דופקת, ואיתה הנקודה, והשם הנגיש אומר "עצר ומחכה לך". שרשור שרק "מחכה
+    לך" — נקודה אדומה בלי דפיקה. החלונית פתוחה — הבועה, שעכשיו פעילה, שותקת, והדפיקה עוברת לתווית ליד שם הכותב של
+    התגובה האחרונה; הכרטיס של התגובה אינו זז. נסגרת — הבועה חוזרת לדפוק. והתנועה עצמה — לפי הפתק."""
+    db = wired_mongo.get_db()
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=300, y=240, w=300)
+        blocked = _blocked_thread(db, nid, (USER, "אפשר להתחיל במיגרציה?", 10))
+        waiting = _thread(db, nid, (USER, "מה המצב?", 9), (CC, "עובד על זה.", 8))
+        quiet = _thread(db, nid, (USER, "רק לידיעה.", 7))
+        tp.goto(f"/boards/{board}")
+        row = {s["id"]: s for s in _knock_row(tp, nid, 3)}
+
+        assert row[blocked]["knocking"] and not row[blocked]["active"]
+        assert (row[blocked]["bubbleAnim"], row[blocked]["dotAnim"]) == ("sticky-knock-bubble", "sticky-knock-dot")
+        assert row[blocked]["label"] == "שרשור 1 · 2 תגובות · עצר ומחכה לך"
+        assert not row[waiting]["knocking"], row
+        assert (row[waiting]["bubbleAnim"], row[waiting]["dotAnim"]) == ("none", "none"), row
+        assert row[waiting]["label"] == "שרשור 2 · 2 תגובות · מחכה לך"
+        assert not row[quiet]["knocking"] and row[quiet]["dotAnim"] is None
+
+        # התנועה — מהפתק: מחזור של 6 שניות, אינסופי; ב-1.5% מהמחזור הבועה 2px למעלה והנקודה פי 1.35; ב-12% הטבעת 9px.
+        knocks = tp.page.evaluate(KNOCKS_JS)
+        assert {(k["name"], k["duration"], k["iterations"]) for k in knocks} == {
+            ("sticky-knock-bubble", KNOCK_PERIOD_MS, float("inf")),
+            ("sticky-knock-dot", KNOCK_PERIOD_MS, float("inf"))}, knocks
+        slot = f'.sticky-note[data-note-id="{nid}"] .sticky-thread-slot.is-knocking'
+        assert _same_matrix(_transform_at(tp, f"{slot} .sticky-thread-bubble", 0.015)["transform"], [1, 0, 0, 1, 0, -2])
+        # ב-3% הבועה חוזרת למקומה — ``none`` של הפריים מתורגם במעבר למטריצת היחידה (עם שארית של נקודה צפה).
+        assert _same_matrix(_transform_at(tp, f"{slot} .sticky-thread-bubble", 0.03)["transform"], [1, 0, 0, 1, 0, 0])
+        assert _same_matrix(_transform_at(tp, f"{slot} .sticky-thread-waiting", 0.015)["transform"],
+                            [1.35, 0, 0, 1.35, 0, 0])
+        # ב-12% הטבעת ברדיוס 9px ושקופה לגמרי. כרומיום מסדר צבע שקוף לגמרי אחרי מעבר כ-``rgba(0, 0, 0, 0)``.
+        faded = _transform_at(tp, f"{slot} .sticky-thread-waiting", 0.12)["shadow"]
+        assert faded.endswith(", 0) 0px 0px 0px 9px"), faded
+
+        tp.bubble(nid, blocked).click()
+        tp.page.wait_for_selector('[data-testid="thread-blocked-label"]')
+        _knock_settle(tp)
+        row = {s["id"]: s for s in tp.page.evaluate(KNOCK_ROW_JS, nid)}
+        assert row[blocked]["active"] and not row[blocked]["knocking"]
+        assert (row[blocked]["bubbleAnim"], row[blocked]["dotAnim"]) == ("none", "none")
+        doc = _doc(db, blocked)
+        [label] = tp.page.evaluate(KNOCK_LABEL_JS, nid)
+        assert label["comment"] == doc["comments"][-1]["id"] and doc["comments"][-1][nt.BLOCKS_ON_USER_FIELD] is True
+        assert label["text"] == "עצר ומחכה לך" and label["afterAuthor"]
+        assert (label["dotAnim"], label["tagAnim"], label["cardAnim"]) == ("sticky-knock-dot", "none", "none")
+        assert label["dotBg"] == WAITING_RED and label["color"] != WAITING_RED, label
+
+        tp.panel_button(nid, "סגירת השרשור").click()
+        row = {s["id"]: s for s in _knock_row(tp, nid, 3)}
+        assert row[blocked]["knocking"] and row[blocked]["bubbleAnim"] == "sticky-knock-bubble"
+        _assert_clean(tp)
+
+
+def test_knocks_on_one_screen_are_one_knock_also_after_a_rerender(
+        wired_mongo, admin_live_server, chromium_executable):
+    """"קול אחד בכל מסך": כמה שרשורים שמחכים — בפתקים שונים, וגם בועה שנבנתה מחדש אחרי זמן — דופקים באותו שלב של
+    השעון. כל רינדור בונה את הבועות מאפס, ואנימציה על אלמנט חדש מתחילה מההתחלה; בלי ההיסט מהשעון המשותף, בועה שנבנתה
+    מחדש הייתה דופקת לבד. **בלי סטייה:** כל אנימציית דפיקה מקובעת לראשית השעון של המסמך (``alignKnocks``). השהיה
+    שלילית שמחושבת בבנייה — הצורה הקודמת של המימוש — נמדדה כאן בהפרש של 66ms, כי האנימציה מתחילה רק בעדכון הסגנון
+    שאחרי הבנייה."""
+    db = wired_mongo.get_db()
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        board = _board(tp)
+        first = _board_note(tp, board, x=200, y=240, w=280)
+        second = _board_note(tp, board, x=640, y=300, w=280)
+        _blocked_thread(db, first)
+        _blocked_thread(db, second)
+        other = _thread(db, second, (USER, "שרשור נוסף", 5))
+        tp.goto(f"/boards/{board}")
+        _knock_row(tp, first, 1)
+        _knock_row(tp, second, 2)
+        # רינדור של השורה של הפתק השני, שנייה וקצת אחרי הראשון: פתיחה וסגירה של שרשור אחר בו בונות אותה מחדש.
+        tp.page.wait_for_timeout(1300)
+        tp.bubble(second, other).click()
+        # ``wait_panel`` ממתין שאף אנימציה לא תרוץ — והדפיקות רצות תמיד; לכן ממתינים לחלונית ישירות.
+        tp.page.wait_for_selector(
+            f'.sticky-note[data-note-id="{second}"] > [data-testid="thread-panel"][data-state="open"]')
+        tp.panel_button(second, "סגירת השרשור").click()
+        _knock_row(tp, second, 2)
+        knocks = tp.page.evaluate(KNOCKS_JS)
+        assert len(knocks) == 4, knocks       # בועה ונקודה בכל אחד משני הפתקים
+        phases = sorted(k["phase"] for k in knocks)
+        assert phases[-1] - phases[0] <= 1, knocks
+        _assert_clean(tp)
+
+
+def test_hidden_behind_plus_n_the_chip_and_its_row_knock_and_at_the_top_edge_it_still_knocks(
+        wired_mongo, admin_live_server, chromium_executable):
+    """השרשור שעצר מוסתר ב-"+N": "+N" דופק, והשם הנגיש שלו אומר "עצר ומחכה לך"; ברשימה הפתוחה שלו דופקת הנקודה
+    שבשורה של אותו שרשור. ופתק בקצה העליון — שהבועות שלו עוברות לתחתית (``is-threads-below``) — דופק באותו אופן."""
+    db = wired_mongo.get_db()
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        board = _board(tp)
+        # ארבעה תאים — ``floor((210 − 2·10) / 44)`` (``--thread-row-inset``, ``--thread-slot``): שלוש בועות ו-"+N".
+        nid = _board_note(tp, board, x=400, y=260, w=210)
+        threads = [_thread(db, nid, (USER, f"שרשור {k + 1}", 30 - k)) for k in range(4)]
+        hidden = _blocked_thread(db, nid)                            # החמישי — מאחורי "+N"
+        top = _board_note(tp, board, x=800, y=1, w=300)
+        top_thread = _blocked_thread(db, top)
+        tp.goto(f"/boards/{board}")
+        row = _knock_row(tp, nid, 4)
+        assert [s["id"] for s in row] == [*threads[:3], "more"]
+        chip = row[-1]
+        assert chip["knocking"], chip
+        assert (chip["bubbleAnim"], chip["dotAnim"]) == ("sticky-knock-bubble", "sticky-knock-dot"), chip
+        assert chip["label"].endswith("· עצר ומחכה לך"), chip
+        assert not any(s["knocking"] for s in row[:3])
+
+        tp.bubble(nid, "more").click()
+        tp.page.wait_for_selector(".sticky-thread-menu")
+        menu = tp.page.evaluate("""(tid) => {
+          const item = document.querySelector(`.sticky-thread-menu [data-thread-id="${tid}"]`);
+          const dot = item.querySelector('.sticky-thread-menu-waiting');
+          return {anim: getComputedStyle(dot).animationName, label: item.getAttribute('aria-label')}; }""", hidden)
+        assert menu == {"anim": "sticky-knock-dot", "label": "שרשור 5 · 1 תגובה · עצר ומחכה לך"}, menu
+
+        poll(tp.page, "(nid) => document.querySelector(`.sticky-note[data-note-id=\"${nid}\"]`)"
+                      "?.classList.contains('is-threads-below')", "הבועות של הפתק שבקצה עברו למטה", top)
+        [at_top] = _knock_row(tp, top, 1)
+        assert at_top["id"] == top_thread and at_top["knocking"] and at_top["bubbleAnim"] == "sticky-knock-bubble"
+        _assert_clean(tp)
+
+
+def test_a_marked_comment_that_arrives_knocks_without_reload_and_an_answer_elsewhere_stops_it(
+        wired_mongo, admin_live_server, chromium_executable):
+    """בלי רענון: תגובה מסומנת שסוכן כותב כשהלוח פתוח מגיעה בדגימה (תגובה אינה מזיזה את ``updated_at`` של הפתק —
+    הדגימה נושאת את סימן השינוי של השרשורים), והבועה מתחילה לדפוק — עם קפיצה אחת של הנקודה, ולא עוד אחת ברינדור חוזר.
+    תשובה של המשתמש ממכשיר אחר עוצרת את הדפיקה בדגימה הבאה, ומאותו מנגנון גם "מחכה לך" הרגיל מגיע ונעלם בלי רענון.
+    ובטעינה מחדש — דופק, בלי קפיצה."""
+    db = wired_mongo.get_db()
+    coll = db[nt.NOTE_THREADS_COLLECTION]
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=300, y=240, w=300)
+        tid = _thread(db, nid, (USER, "אפשר להתחיל?", 10))
+        tp.goto(f"/boards/{board}")
+        [slot] = _knock_row(tp, nid, 1)
+        assert not slot["knocking"] and slot["dotAnim"] is None
+        tp.page.evaluate(COUNT_POPS_JS)
+
+        # סוכן עונה בלי סימון — "מחכה לך" מגיע בלי רענון, בלי דפיקה ובלי קפיצה.
+        assert nt.add_comment(coll, user_id=USER_ID, note_id=nid, thread_id=tid, author=CC, body="בודק.")["ok"]
+        _poll_board(tp)
+        poll(tp.page, "(nid) => !!document.querySelector("
+                      "`.sticky-note[data-note-id=\"${nid}\"] .sticky-thread-waiting`)",
+             '"מחכה לך" הגיע בלי רענון', nid)
+        [slot] = _knock_row(tp, nid, 1)
+        assert not slot["knocking"] and tp.page.evaluate("() => window.__knockPops") == []
+
+        # ועכשיו הוא עוצר ומחכה.
+        assert nt.add_comment(coll, user_id=USER_ID, note_id=nid, thread_id=tid, author=CC,
+                              body="עצרתי: איזו טבלה להעביר קודם?", blocks_on_user=True)["ok"]
+        _poll_board(tp)
+        poll(tp.page, "(nid) => !!document.querySelector(`.sticky-note[data-note-id=\"${nid}\"] .is-knocking`)",
+             "הדפיקה התחילה בלי רענון", nid)
+        [slot] = _knock_row(tp, nid, 1)
+        assert slot["knocking"] and slot["label"].endswith("עצר ומחכה לך")
+        assert tp.page.evaluate("() => window.__knockPops") == ["sticky-thread-waiting is-knocking"]
+        # רינדור חוזר — שינוי רוחב החלון בונה את השורה מחדש — אינו קופץ שוב.
+        tp.page.set_viewport_size({"width": 1180, "height": 800})
+        _knock_row(tp, nid, 1)
+        assert len(tp.page.evaluate("() => window.__knockPops")) == 1
+
+        # המשתמש עונה ממכשיר אחר (ישירות למסד, כמו ראוט התשובה) — הדפיקה נעצרת בדגימה, בלי רענון.
+        answer = nt.add_comment(coll, user_id=USER_ID, note_id=nid, thread_id=tid, author=USER, body="קודם את users.")
+        assert answer["ok"], answer
+        _poll_board(tp)
+        poll(tp.page, "(nid) => !document.querySelector(`.sticky-note[data-note-id=\"${nid}\"] .is-knocking`)"
+                      " && !document.querySelector(`.sticky-note[data-note-id=\"${nid}\"] .sticky-thread-waiting`)",
+             "הדפיקה ו'מחכה לך' ירדו בלי רענון", nid)
+
+        # הסוכן עוצר שוב, והעמוד נטען מחדש: דופק, ובלי קפיצה — הטעינה אינה "הגעה".
+        assert nt.add_comment(coll, user_id=USER_ID, note_id=nid, thread_id=tid, author=CC,
+                              body="ועכשיו orders?", blocks_on_user=True)["ok"]
+        tp.goto(f"/boards/{board}")
+        tp.page.evaluate(COUNT_POPS_JS)
+        [slot] = _knock_row(tp, nid, 1)
+        assert slot["knocking"]
+        tp.page.wait_for_timeout(300)
+        assert tp.page.evaluate("() => window.__knockPops") == []
+        _assert_clean(tp)
+
+
+def test_with_the_panel_open_a_marked_comment_shows_with_its_label_and_the_reply_text_stays(
+        wired_mongo, admin_live_server, chromium_executable):
+    """החלונית פתוחה על השרשור כשתגובה מסומנת מגיעה: החלונית נטענת שוב בשקט — בלי "טוען" — והתגובה מופיעה עם התווית
+    "עצר ומחכה לך", שקופצת פעם אחת. מה שהוקלד בתיבת התשובה נשאר בה, והפוקוס לא זז."""
+    db = wired_mongo.get_db()
+    coll = db[nt.NOTE_THREADS_COLLECTION]
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=300, y=240, w=300)
+        tid = _thread(db, nid, (USER, "אפשר להתחיל?", 10), (CC, "כן, מתחיל.", 9))
+        tp.goto(f"/boards/{board}")
+        _knock_row(tp, nid, 1)
+        tp.bubble(nid, tid).click()
+        tp.wait_panel(nid, "open", 2)
+        tp.panel_input(nid).click()
+        tp.page.keyboard.type("טיוטה באמצע")
+        tp.page.evaluate(COUNT_POPS_JS)
+        states = tp.page.evaluate("""(nid) => { window.__panelStates = [];
+          const p = document.querySelector(`.sticky-note[data-note-id="${nid}"] > [data-testid="thread-panel"]`);
+          new MutationObserver(() => window.__panelStates.push(p.dataset.state)).observe(p, {attributes: true,
+            attributeFilter: ['data-state']}); return p.dataset.state; }""", nid)
+        assert states == "open"
+
+        assert nt.add_comment(coll, user_id=USER_ID, note_id=nid, thread_id=tid, author=CC,
+                              body="עצרתי: איזו טבלה קודם?", blocks_on_user=True)["ok"]
+        _poll_board(tp)
+        tp.page.wait_for_selector('[data-testid="thread-blocked-label"]')
+        _knock_settle(tp)
+        assert len(tp.comments(nid)) == 3
+        [label] = tp.page.evaluate(KNOCK_LABEL_JS, nid)
+        assert label["comment"] == _doc(db, tid)["comments"][-1]["id"]
+        assert tp.page.evaluate("() => window.__knockPops") == ["sticky-thread-blocked"]
+        assert "loading" not in tp.page.evaluate("() => window.__panelStates")
+        assert tp.panel_input(nid).input_value() == "טיוטה באמצע"
+        assert tp.page.evaluate("() => document.activeElement.classList.contains('sticky-thread-input')")
+        _assert_clean(tp)
+
+
+def test_a_second_comment_that_lands_while_the_quiet_reload_waits_still_reaches_the_open_panel(
+        wired_mongo, admin_live_server, chromium_executable):
+    """המרוץ מהריוויו: החלונית פתוחה, תגובה ראשונה מבחוץ מפעילה טעינה שקטה, והתשובה שלה — שהשרת כבר ענה עליה, עם
+    התגובה הראשונה בלבד — מתעכבת. בזמן הזה נוחתת תגובה שנייה, מסומנת "עצר ומחכה לך", והדגימה מחילה את התקצירים שלה.
+    כשהתשובה המעוכבת מגיעה, החלונית אינה נשארת עליה: החוב שנרשם בזמן ההמתנה (``open.reloadWanted``) נפרע, והתגובה
+    השנייה מגיעה לחלונית — עם התווית — בלי רענון."""
+    db = wired_mongo.get_db()
+    coll = db[nt.NOTE_THREADS_COLLECTION]
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=300, y=240, w=300)
+        tid = _thread(db, nid, (USER, "אפשר להתחיל?", 10), (CC, "כן, מתחיל.", 9))
+        tp.goto(f"/boards/{board}")
+        _knock_row(tp, nid, 1)
+        tp.bubble(nid, tid).click()
+        tp.wait_panel(nid, "open", 2)
+
+        # התשובה נקראת מהשרת ברגע הבקשה (``route.fetch``), ומוחזקת עד שהבדיקה משחררת אותה.
+        held = []
+        thread_url = f"**/api/sticky-notes/note/{nid}/threads/{tid}"
+        tp.page.route(thread_url, lambda route: held.append((route, route.fetch())))
+        assert nt.add_comment(coll, user_id=USER_ID, note_id=nid, thread_id=tid, author=CC,
+                              body="העברתי את הטבלה הראשונה.")["ok"]
+        _poll_board(tp)
+        for _ in range(200):
+            if held:
+                break
+            tp.page.wait_for_timeout(25)
+        assert len(held) == 1, "הטעינה השקטה לא יצאה"
+        tp.page.unroute(thread_url)
+
+        assert nt.add_comment(coll, user_id=USER_ID, note_id=nid, thread_id=tid, author=CC,
+                              body="עצרתי: למחוק את הטבלה הישנה?", blocks_on_user=True)["ok"]
+        _poll_board(tp)
+        # התקצירים של התגובה השנייה הוחלו — הבועה מציגה 4 — כשהתשובה הראשונה עוד מוחזקת.
+        poll(tp.page, "([nid, tid]) => document.querySelector("
+                      "`.sticky-note[data-note-id=\"${nid}\"] > .sticky-threads [data-thread-id=\"${tid}\"]`)"
+                      "?.textContent.trim() === '4'", "התקצירים של התגובה השנייה הוחלו", [nid, tid])
+        assert len(tp.comments(nid)) == 2
+
+        route, response = held[0]
+        route.fulfill(response=response)
+        tp.page.wait_for_selector('[data-testid="thread-blocked-label"]', timeout=10000)
+        _knock_settle(tp)
+        assert len(tp.comments(nid)) == 4
+        _assert_clean(tp)
+
+
+def test_reduced_motion_keeps_the_marks_still(wired_mongo, admin_live_server, chromium_executable):
+    """מי שביקש פחות תנועה: בלי דפיקות ובלי קפיצת הכניסה — ``animation: none`` מפורש, כי הכלל הגלובלי רק מקצר את
+    המשך של אנימציה אינסופית. הנקודה, "עצר ומחכה לך" בשם הנגיש והתווית בחלונית נשארים במקומם."""
+    db = wired_mongo.get_db()
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        tp.page.emulate_media(reduced_motion="reduce")
+        board = _board(tp)
+        nid = _board_note(tp, board, x=300, y=240, w=300)
+        tid = _blocked_thread(db, nid)
+        tp.goto(f"/boards/{board}")
+        [slot] = _knock_row(tp, nid, 1)
+        assert slot["knocking"] and (slot["bubbleAnim"], slot["dotAnim"]) == ("none", "none")
+        assert slot["label"].endswith("עצר ומחכה לך")
+        assert tp.page.evaluate(KNOCKS_JS) == []
+        tp.bubble(nid, tid).click()
+        tp.page.wait_for_selector('[data-testid="thread-blocked-label"]')
+        [label] = tp.page.evaluate(KNOCK_LABEL_JS, nid)
+        assert label["text"] == "עצר ומחכה לך" and label["dotAnim"] == "none"
+        _assert_clean(tp)
+
+
+@pytest.mark.parametrize("theme", ["classic", "dark", "rose-pine-dawn", "high-contrast"])
+def test_the_label_is_readable_and_the_ring_shows_in_every_theme(
+        theme, wired_mongo, admin_live_server, chromium_executable):
+    """התווית בחלונית בדיו של החלונית — עומדת ב-4.5:1 על הכרטיס של CC בכל ערכה. והטבעת המתרחבת של הנקודה שעל הבועה
+    יושבת על רקע הלוח (``--bg-primary``) ונבדלת ממנו: בשיא שלה האדום שקוף-למחצה, ונמדד בפיקסל שבינה לבין הבועה."""
+    db = wired_mongo.get_db()
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=300, y=240, w=300)
+        tid = _blocked_thread(db, nid)
+        tp.goto(f"/boards/{board}")
+        tp.page.evaluate("(t) => { document.documentElement.setAttribute('data-theme', t); }", theme)
+        _knock_row(tp, nid, 1)
+        # השיא של הטבעת — 1.4% מהמחזור (אטימות .55, רדיוס 0) מול 6% (באמצע ההתרחבות): הפיקסל שליד הנקודה משתנה.
+        dot = f'.sticky-note[data-note-id="{nid}"] .sticky-thread-slot.is-knocking .sticky-thread-waiting'
+        ring = _transform_at(tp, dot, 0.04)
+        assert ring["shadow"].startswith("rgba(255, 93, 79,"), ring
+        assert not ring["shadow"].startswith("rgba(255, 93, 79, 0)"), ring
+        tp.bubble(nid, tid).click()
+        tp.page.wait_for_selector('[data-testid="thread-blocked-label"]')
+        _knock_settle(tp)
+        measured = dict(tp.page.evaluate(CONTRAST_JS, nid))
+        assert measured["cc .sticky-thread-blocked-text"] >= 4.5, measured
         _assert_clean(tp)
