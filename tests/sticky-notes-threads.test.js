@@ -410,10 +410,11 @@ function sender({ value = '', isNew = false, resolved = false, comments = [], re
   const st = { list: [], revision: null, popPending: new Set(), drafts: new Map([[isNew ? 'new' : THREAD_ID, value]]),
                 open, panel: ui };
   const entry = { el, threads: st };
-  const log = { requests: [], reloads: 0, refreshed: 0, busyDuring: null };
+  const log = { requests: [], reloads: 0, quietReloads: 0, refreshed: 0, busyDuring: null };
   const mgr = {
     _destroyed: false,
     _getEntry: () => entry,
+    _drainThreadReload: P._drainThreadReload,
     _threadUrl: P._threadUrl,
     _threadsFromServer: P._threadsFromServer,
     _applyThreadSummaries: P._applyThreadSummaries,
@@ -430,7 +431,7 @@ function sender({ value = '', isNew = false, resolved = false, comments = [], re
     },
     _unsentRemainder: P._unsentRemainder,
     _renderThreadPanel() {}, _renderThreadRow() {}, _syncThreadsButton() {},
-    _loadThread() { log.reloads += 1; },
+    _loadThread(_el, _id, opts) { if (opts && opts.quiet) log.quietReloads += 1; else log.reloads += 1; },
     _reloadThreadKeepingError() { log.reloads += 1; },
     _refreshThreadSummaries() { log.refreshed += 1; },
   };
@@ -647,13 +648,15 @@ function summaries({ list = [], revision = null, open = null } = {}) {
   const st = { list, revision, popPending: new Set(), unavailable: true, open };
   const log = { rows: [], pendingAtRender: [], loads: [] };
   const mgr = {
+    _destroyed: false,
     _getEntry: () => ({ el, threads: st }),
+    _drainThreadReload: P._drainThreadReload,
     _threadsFromServer: P._threadsFromServer,
     _renderThreadRow() { log.rows.push(st.list.map((t) => t.id)); log.pendingAtRender.push([...st.popPending]); },
     _syncThreadsButton() {},
     _loadThread(_el, id, opts) { log.loads.push([id, !!(opts && opts.quiet)]); },
   };
-  return { el, st, log, apply: (threads, rev, opts) => P._applyThreadSummaries.call(mgr, el, threads, rev, opts) };
+  return { el, st, log, mgr, apply: (threads, rev, opts) => P._applyThreadSummaries.call(mgr, el, threads, rev, opts) };
 }
 const ROW = (id, extra) => Object.assign({ id, number: 1, status: 'open', comment_count: 1, awaits_user: true }, extra);
 
@@ -685,16 +688,23 @@ check('קפיצה רק בעדכון מבחוץ, רק כשהסימן הקודם �
   eq(first.log.pendingAtRender, [[]], 'הבועות מגיעות לראשונה (קאש, "לא נטענו") — אין קפיצה בטעינה');
 });
 
-check('השרשור שהחלונית שלו פתוחה: הקפיצה שייכת לתווית, והחלונית נטענת שוב בשקט', () => {
-  const open = { id: 'a', isNew: false, phase: 'ready', popLabel: false };
+check('השרשור שהחלונית שלו פתוחה: הקפיצה שייכת לתווית, והחלונית חייבת טעינה שקטה', () => {
+  const open = { id: 'a', isNew: false, phase: 'ready', popLabel: false, reloadWanted: false };
   const s = summaries({ list: P._threadsFromServer([ROW('a')]), revision: 1, open });
   s.apply([ROW('a', { blocked_on_user: true })], 2, { live: true });
-  eq([open.popLabel, s.log.pendingAtRender, s.log.loads], [true, [[]], [['a', true]]]);
-  // לא מבחוץ — אין טעינה; חלונית בטעינה — היא תביא את השרשור ממילא.
+  eq([open.popLabel, open.reloadWanted, s.log.pendingAtRender, s.log.loads], [true, true, [[]], [['a', true]]]);
+  // לא מבחוץ — אין חוב ואין טעינה.
+  open.reloadWanted = false;
   s.apply([ROW('a', { blocked_on_user: true })], 3);
-  open.phase = 'loading';
-  s.apply([ROW('a', { blocked_on_user: true })], 4, { live: true });
-  eq(s.log.loads.length, 1);
+  eq([open.reloadWanted, s.log.loads.length], [false, 1]);
+});
+
+check('עדכון מבחוץ כשהסימן הקודם לא ידוע: בלי קפיצה — אבל החלונית הפתוחה עדיין חייבת טעינה', () => {
+  // הסימן נמחק פעם כשטעינה שקטה נכשלה, ואז ``live`` כבה גם את הטעינה — והחלונית לא התרעננה לעולם.
+  const open = { id: 'a', isNew: false, phase: 'ready', popLabel: false, reloadWanted: false };
+  const s = summaries({ list: P._threadsFromServer([ROW('a')]), revision: null, open });
+  s.apply([ROW('a', { blocked_on_user: true })], 7, { live: true });
+  eq([open.popLabel, s.log.pendingAtRender, open.reloadWanted, s.log.loads], [false, [[]], true, [['a', true]]]);
 });
 
 check('הדגימה מרעננת את השרשורים של פתק שהסימן שלו גדל, או שעוד לא ידוע — ולא כשאין סימן', () => {
@@ -704,7 +714,11 @@ check('הדגימה מרעננת את השרשורים של פתק שהסימן 
     ['n3', { el: 'e3', threads: { revision: null } }], ['n4', { el: 'e4', threads: { revision: 1 } }],
     ['n5', { el: 'e5', threads: null }],
   ]);
-  const mgr = { notes: entries, _refreshThreadSummaries(el, opts) { refreshed.push([el, opts.live]); } };
+  const drained = [];
+  const mgr = {
+    notes: entries, _refreshThreadSummaries(el, opts) { refreshed.push([el, opts.live]); },
+    _drainThreadReload(el) { drained.push(el); },
+  };
   const remote = new Map([
     ['n1', { row: { threads_revision: 4 } }], ['n2', { row: { threads_revision: 3 } }],
     ['n3', { row: { threads_revision: 0 } }], ['n4', { row: {} }], ['n5', { row: { threads_revision: 9 } }],
@@ -712,6 +726,7 @@ check('הדגימה מרעננת את השרשורים של פתק שהסימן 
   ]);
   eq(P._applyThreadsFromPoll.call(mgr, remote), ['n1', 'n3']);
   eq(refreshed, [['e1', true], ['e3', true]]);
+  eq(drained, ['e2'], 'הבועות עדכניות — חוב של החלונית (טעינה שנכשלה) נפרע בסבב הזה; שורה בלי סימן — כלום');
 });
 
 check('התווית "עצר ומחכה לך": רק על התגובה האחרונה, רק כשהיא מסומנת, ורק כשהשרשור עדיין מחכה', () => {
@@ -756,49 +771,107 @@ check('"+N" דופק כשהשרשור שעצר מוסתר בו — אבל לא �
   eq(openHidden.classList.contains('is-knocking'), false);
 });
 
-check('טעינה שקטה: אינה יוצאת כשכתיבה באוויר; תשובה בגרסה שאינה חדשה ממה שמוצג נזרקת; כשל — הסימן נשכח', async () => {
-  const shown = { revision: 4, comments: [], number: 1 };
-  const make = (open, answer) => {
-    const st = { open, revision: 7, list: [], popPending: new Set() };
-    const log = { applied: 0, fetched: 0, panels: 0 };
-    const mgr = {
-      _destroyed: false, _getEntry: () => ({ threads: st }), _threadUrl: P._threadUrl,
-      _threadStateFromServer: P._threadStateFromServer, _threadsFromServer: P._threadsFromServer,
-      _commentFromServer: P._commentFromServer,
-      _apiFetch() { log.fetched += 1; return { result: Promise.resolve(answer), abort() {} }; },
-      _applyThreadSummaries() { log.applied += 1; }, _resumeCommentUi() {},
-      _renderThreadRow() {}, _renderThreadPanel() { log.panels += 1; },
-      _refreshThreadSummaries() {},
-    };
-    return { st, log, run: () => P._loadThread.call(mgr, fakeEl('div'), 'a', { quiet: true }) };
+/**
+ * מנהל מדומה ל-``_loadThread`` השקט, עם ``_drainThreadReload`` ו-``_loadThread`` האמיתיים — כך שטעינה שהפירעון מתחיל רצה
+ * באמת. ``answers`` — התשובות לפי הסדר (האחרונה חוזרת); ``during(n, open)`` — מה שקורה בזמן שהבקשה ה-n באוויר.
+ */
+function quietLoader(open, answers, during = null) {
+  const st = { open, revision: 7, list: [], popPending: new Set() };
+  const log = { applied: 0, fetched: 0, panels: 0 };
+  const mgr = {
+    _destroyed: false, _getEntry: () => ({ threads: st }), _threadUrl: P._threadUrl,
+    _threadStateFromServer: P._threadStateFromServer, _threadsFromServer: P._threadsFromServer,
+    _commentFromServer: P._commentFromServer, _loadThread: P._loadThread, _drainThreadReload: P._drainThreadReload,
+    _apiFetch() {
+      const n = log.fetched;
+      log.fetched += 1;
+      const answer = answers[Math.min(n, answers.length - 1)];
+      return { result: Promise.resolve().then(() => { if (during) during(n, open); return answer; }), abort() {} };
+    },
+    _applyThreadSummaries() { log.applied += 1; }, _resumeCommentUi() {},
+    _renderThreadRow() {}, _renderThreadPanel() { log.panels += 1; },
+    _refreshThreadSummaries() {},
   };
-  const state = (revision) => ({ id: 'a', number: 1, status: 'open', comment_count: 1, revision, comments: [] });
+  const el = fakeEl('div');
+  return { st, log, run: () => P._loadThread.call(mgr, el, 'a', { quiet: true }), settle: () => new Promise((r) => setTimeout(r, 0)) };
+}
+const SHOWN = { revision: 4, comments: [], number: 1 };
+const QSTATE = (revision) => ({ id: 'a', number: 1, status: 'open', comment_count: 1, revision, comments: [] });
+const OK = (revision) => ({ ok: true, status: 200, data: { ok: true, thread: QSTATE(revision), threads: [] } });
 
-  const busy = make({ id: 'a', phase: 'ready', busy: true, thread: shown }, null);
-  await busy.run();
-  eq(busy.log.fetched, 0);
+check('טעינה שקטה: אינה יוצאת כשכתיבה או טעינה באוויר — והחוב נשאר רשום', async () => {
+  for (const blocking of [{ busy: true }, { commentBusy: 'c1' }, { request: {} }, { phase: 'loading' }]) {
+    const q = quietLoader(Object.assign({ id: 'a', phase: 'ready', thread: SHOWN, reloadWanted: true }, blocking), [OK(5)]);
+    await q.run();
+    eq([q.log.fetched, q.st.open.reloadWanted], [0, true], JSON.stringify(blocking));
+  }
+});
 
-  const stale = make({ id: 'a', phase: 'ready', thread: shown, popLabel: true },
-                     { ok: true, status: 200, data: { ok: true, thread: state(4), threads: [] } });
+check('טעינה שקטה: תשובה שאינה חדשה ממה שמוצג נזרקת; חדשה — מוחלת; והחוב נפרע כשהבקשה יוצאת', async () => {
+  const stale = quietLoader({ id: 'a', phase: 'ready', thread: SHOWN, popLabel: true, reloadWanted: true }, [OK(4)]);
   await stale.run();
-  eq([stale.st.open.thread, stale.st.open.popLabel, stale.log.panels], [shown, false, 0]);
-
-  const fresh = make({ id: 'a', phase: 'ready', thread: shown },
-                     { ok: true, status: 200, data: { ok: true, thread: state(5), threads: [] } });
+  eq([stale.st.open.thread, stale.st.open.popLabel, stale.log.panels, stale.st.open.reloadWanted, stale.log.fetched],
+     [SHOWN, false, 0, false, 1]);
+  const fresh = quietLoader({ id: 'a', phase: 'ready', thread: SHOWN, reloadWanted: true }, [OK(5)]);
   await fresh.run();
-  eq([fresh.st.open.thread.revision, fresh.log.applied, fresh.log.panels > 0], [5, 1, true]);
+  eq([fresh.st.open.thread.revision, fresh.log.applied, fresh.log.panels > 0, fresh.st.open.reloadWanted],
+     [5, 1, true, false]);
+});
 
+check('עדכון נוסף מבחוץ בזמן שהטעינה השקטה באוויר — היא נטענת שוב, ולא נשארת על התשובה שיצאה לפניו', async () => {
+  // הריוויו: התשובה הראשונה (גרסה 5) הוחלה, והתקצירים שלה ישנים מהסימן שכבר הוחל — והחלונית נשארה בלי התגובה השנייה.
+  const q = quietLoader({ id: 'a', phase: 'ready', thread: SHOWN, reloadWanted: true }, [OK(5), OK(6)],
+                        (n, open) => { if (n === 0) open.reloadWanted = true; });
+  await q.run();
+  await q.settle();
+  eq([q.log.fetched, q.st.open.thread.revision, q.st.open.reloadWanted], [2, 6, false]);
+});
+
+check('טעינה שקטה שנכשלה: מה שמוצג נשאר, הסימן של הבועות לא זז, והחוב חוזר — לסבב הדגימה הבא, לא מיד', async () => {
   const warn = console.warn;
   console.warn = () => {};
   try {
-    const failedLoad = make({ id: 'a', phase: 'ready', thread: shown, popLabel: true },
-                            { ok: false, status: 0, data: null });
-    await failedLoad.run();
-    eq([failedLoad.st.open.thread, failedLoad.st.open.phase, failedLoad.st.revision, failedLoad.st.open.popLabel],
-       [shown, 'ready', null, false]);
+    const q = quietLoader({ id: 'a', phase: 'ready', thread: SHOWN, popLabel: true, reloadWanted: true },
+                          [{ ok: false, status: 0, data: null }]);
+    await q.run();
+    await q.settle();
+    eq([q.st.open.thread, q.st.open.phase, q.st.revision, q.st.open.reloadWanted, q.st.open.popLabel, q.log.fetched],
+       [SHOWN, 'ready', 7, true, true, 1]);
   } finally {
     console.warn = warn;
   }
+});
+
+check('תשובה של טעינה שקטה שמגיעה בזמן שכתיבה התחילה — נזרקת, והחוב חוזר לכתיבה', async () => {
+  const q = quietLoader({ id: 'a', phase: 'ready', thread: SHOWN, popLabel: true, reloadWanted: true }, [OK(5)],
+                        (n, open) => { open.busy = true; });
+  await q.run();
+  eq([q.st.open.thread, q.st.open.reloadWanted, q.st.open.popLabel, q.log.fetched], [SHOWN, true, true, 1]);
+});
+
+check('כתיבה של החלונית פורעת כשהיא נגמרת חוב שנרשם בזמן שהייתה באוויר', async () => {
+  const s = sender({ value: 'כן', comments: [P._commentFromServer(COMMENT('c1', 'שאלה'))], revision: 4,
+                     answer: { ok: true, status: 200, data: { ok: true, action: 'replied', thread_id: THREAD_ID,
+                                                              thread: STATE(2, 5), comment: COMMENT('c2', 'כן'), threads: [] } },
+                     during: ({ open }) => { open.reloadWanted = true; } });
+  await s.run('reply');
+  eq([s.log.quietReloads, s.log.reloads], [1, 0]);
+  const quiet = sender({ value: 'כן', answer: FAIL });
+  await quiet.run('reply');
+  eq(quiet.log.quietReloads, 0, 'בלי חוב — בלי טעינה');
+});
+
+check('תקצירים מתשובת כתיבה שהחלונית שלה כבר אינה — דרך המקום היחיד: ישנים נזרקים, והסימן זז עם הרשימה', () => {
+  const s = summaries({ list: P._threadsFromServer([ROW('a')]), revision: 5 });
+  let refreshed = 0;
+  s.mgr._applyThreadSummaries = P._applyThreadSummaries;
+  s.mgr._refreshThreadSummaries = () => { refreshed += 1; };
+  P._applySummariesFrom.call(s.mgr, s.el, { threads: [ROW('a', { blocked_on_user: true }), ROW('b')], threads_revision: 4 });
+  eq([s.st.list.map((t) => t.id), s.st.revision], [['a'], 5], 'ישנים מהמוצג');
+  P._applySummariesFrom.call(s.mgr, s.el, { threads: [ROW('a'), ROW('b', { number: 2 })], threads_revision: 6 });
+  eq([s.st.list.map((t) => t.id), s.st.revision], [['a', 'b'], 6]);
+  P._applySummariesFrom.call(s.mgr, s.el, { threads: null, threads_revision: null });
+  eq(refreshed, 1, '"לא ידוע" — נקראים שוב');
 });
 
 await chain;

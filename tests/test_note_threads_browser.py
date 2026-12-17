@@ -2904,6 +2904,54 @@ def test_with_the_panel_open_a_marked_comment_shows_with_its_label_and_the_reply
         _assert_clean(tp)
 
 
+def test_a_second_comment_that_lands_while_the_quiet_reload_waits_still_reaches_the_open_panel(
+        wired_mongo, admin_live_server, chromium_executable):
+    """המרוץ מהריוויו: החלונית פתוחה, תגובה ראשונה מבחוץ מפעילה טעינה שקטה, והתשובה שלה — שהשרת כבר ענה עליה, עם
+    התגובה הראשונה בלבד — מתעכבת. בזמן הזה נוחתת תגובה שנייה, מסומנת "עצר ומחכה לך", והדגימה מחילה את התקצירים שלה.
+    כשהתשובה המעוכבת מגיעה, החלונית אינה נשארת עליה: החוב שנרשם בזמן ההמתנה (``open.reloadWanted``) נפרע, והתגובה
+    השנייה מגיעה לחלונית — עם התווית — בלי רענון."""
+    db = wired_mongo.get_db()
+    coll = db[nt.NOTE_THREADS_COLLECTION]
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=300, y=240, w=300)
+        tid = _thread(db, nid, (USER, "אפשר להתחיל?", 10), (CC, "כן, מתחיל.", 9))
+        tp.goto(f"/boards/{board}")
+        _knock_row(tp, nid, 1)
+        tp.bubble(nid, tid).click()
+        tp.wait_panel(nid, "open", 2)
+
+        # התשובה נקראת מהשרת ברגע הבקשה (``route.fetch``), ומוחזקת עד שהבדיקה משחררת אותה.
+        held = []
+        thread_url = f"**/api/sticky-notes/note/{nid}/threads/{tid}"
+        tp.page.route(thread_url, lambda route: held.append((route, route.fetch())))
+        assert nt.add_comment(coll, user_id=USER_ID, note_id=nid, thread_id=tid, author=CC,
+                              body="העברתי את הטבלה הראשונה.")["ok"]
+        _poll_board(tp)
+        for _ in range(200):
+            if held:
+                break
+            tp.page.wait_for_timeout(25)
+        assert len(held) == 1, "הטעינה השקטה לא יצאה"
+        tp.page.unroute(thread_url)
+
+        assert nt.add_comment(coll, user_id=USER_ID, note_id=nid, thread_id=tid, author=CC,
+                              body="עצרתי: למחוק את הטבלה הישנה?", blocks_on_user=True)["ok"]
+        _poll_board(tp)
+        # התקצירים של התגובה השנייה הוחלו — הבועה מציגה 4 — כשהתשובה הראשונה עוד מוחזקת.
+        poll(tp.page, "([nid, tid]) => document.querySelector("
+                      "`.sticky-note[data-note-id=\"${nid}\"] > .sticky-threads [data-thread-id=\"${tid}\"]`)"
+                      "?.textContent.trim() === '4'", "התקצירים של התגובה השנייה הוחלו", [nid, tid])
+        assert len(tp.comments(nid)) == 2
+
+        route, response = held[0]
+        route.fulfill(response=response)
+        tp.page.wait_for_selector('[data-testid="thread-blocked-label"]', timeout=10000)
+        _knock_settle(tp)
+        assert len(tp.comments(nid)) == 4
+        _assert_clean(tp)
+
+
 def test_reduced_motion_keeps_the_marks_still(wired_mongo, admin_live_server, chromium_executable):
     """מי שביקש פחות תנועה: בלי דפיקות ובלי קפיצת הכניסה — ``animation: none`` מפורש, כי הכלל הגלובלי רק מקצר את
     המשך של אנימציה אינסופית. הנקודה, "עצר ומחכה לך" בשם הנגיש והתווית בחלונית נשארים במקומם."""

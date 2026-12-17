@@ -6821,8 +6821,10 @@
        *   לראשונה (מהקאש, או אחרי ``threads_unavailable``) אינו "תגובה שהגיעה בעמוד פתוח", וקפיצה שם הייתה קפיצה בטעינה.
        *   הקפיצה של שרשור שהחלונית שלו פתוחה שייכת לתווית בחלונית (``open.popLabel``); של כל השאר — לבועה, ל-"+N" או
        *   לרשימה שלו, ברינדור הזה בלבד.
-       * - **החלונית הפתוחה נטענת שוב בשקט** (``_loadThread`` עם ``quiet``): הבועה שלה פעילה ולכן שותקת, ובלי הטעינה
-       *   התגובה החדשה — והתווית "עצר ומחכה לך" — לא היו מוצגות בה.
+       * - **החלונית הפתוחה חייבת טעינה שקטה** — ובלי תנאי על הסימן הקודם: הבועה שלה פעילה ולכן שותקת, ובלי הטעינה
+       *   התגובה החדשה — והתווית "עצר ומחכה לך" — לא היו מוצגות בה. **החוב נרשם על החלונית** (``open.reloadWanted``)
+       *   ונפרע ב-``_drainThreadReload``, ולא נזרק כשאי אפשר לטעון ברגע הזה (טעינה או כתיבה באוויר): הסימן שהוחל כאן
+       *   מתאר את הבועות, ולא את מה שהחלונית מציגה.
        *
        * :returns: ``true`` כשהתקצירים הוחלו.
        */
@@ -6834,13 +6836,14 @@
         if (!list) return false;
         const revision = threadsRevisionOf(rawRevision);
         if (revision !== null && st.revision !== null && revision <= st.revision) return false;
-        const live = !!(opts && opts.live) && st.revision !== null;
+        const live = !!(opts && opts.live);
+        const pops = live && st.revision !== null;
         const wasBlocked = new Set(st.list.filter((t) => t.blocked).map((t) => t.id));
         st.list = list;
         st.unavailable = false;
         if (revision !== null) st.revision = revision;
         const open = st.open && !st.open.isNew ? st.open : null;
-        if (live) {
+        if (pops) {
           for (const t of list) {
             if (!t.blocked || wasBlocked.has(t.id)) continue;
             if (open && open.id === t.id) open.popLabel = true;
@@ -6851,8 +6854,30 @@
         // הקפיצה שייכת לעדכון הזה בלבד: מה שלא נבנה בו (פתק ממוזער, שורה שלא הוצגה) אינו קופץ ברינדור מאוחר יותר.
         st.popPending.clear();
         this._syncThreadsButton(el);
-        if (live && open && open.phase === 'ready') this._loadThread(el, open.id, { quiet: true });
+        if (live && open) {
+          open.reloadWanted = true;
+          this._drainThreadReload(el);
+        }
         return true;
+      }
+
+      /**
+       * **פורע את החוב של החלונית הפתוחה — טעינה שקטה — כשמותר** (``open.reloadWanted``). החוב נרשם כשעדכון מבחוץ אמר
+       * שהשרשורים של הפתק השתנו בזמן שהחלונית פתוחה (``_applyThreadSummaries``), ונשאר רשום עד שטעינה של החלונית הזו
+       * באמת יצאה אחריו. **הוא רשומה משלו, ולא סימן השינוי** (``st.revision``): הסימן מתאר את הבועות, והוא כבר זז כשהתקצירים
+       * הוחלו — גם כשהחלונית עוד מציגה את השרשור הישן.
+       *
+       * מה שעוצר את הטעינה (``_loadThread``, השער של ``quiet``) — טעינה שכבר באוויר, כתיבה של החלונית, חלונית שאינה
+       * ``ready`` — משאיר את החוב רשום, ולכן הפונקציה נקראת מכל מקום שבו העצירה נגמרת: בסוף כל טעינה, כשהדגל של כתיבה
+       * יורד (שליחה, עריכה ומחיקה), ובכל סבב דגימה (``_applyThreadsFromPoll``) — שם נפרע גם חוב של טעינה שנכשלה, בקצב
+       * הדגימה ולא בלולאה.
+       */
+      _drainThreadReload(el){
+        if (this._destroyed) return;
+        const entry = this._getEntry(el);
+        const open = entry && entry.threads && entry.threads.open;
+        if (!open || open.isNew || !open.reloadWanted) return;
+        this._loadThread(el, open.id, { quiet: true });
       }
 
       /**
@@ -7352,7 +7377,8 @@
           // morphFrom, morphRadius}`` כששאלת "למחוק?" פתוחה; ``commentBusy`` — מזהה התגובה שבקשה עליה באוויר.
           editing: null, confirmDelete: null, commentBusy: null,
           // ``popLabel`` — התווית "עצר ומחכה לך" קופצת ברינדור הבא (``_applyThreadSummaries``, תגובה שהגיעה בעמוד פתוח).
-          popLabel: false,
+          // ``reloadWanted`` — השרשור השתנה מבחוץ, והחלונית חייבת טעינה שקטה (``_drainThreadReload``).
+          popLabel: false, reloadWanted: false,
         };
         this._raiseToFront(el);
         this._renderThreadRow(el);
@@ -7379,7 +7405,7 @@
         st.open = {
           id: null, isNew: true, phase: 'ready', thread: null,
           error: '', busy: false, request: null, expanded: new Set(), resolvedOpen: false,
-          editing: null, confirmDelete: null, commentBusy: null, popLabel: false,
+          editing: null, confirmDelete: null, commentBusy: null, popLabel: false, reloadWanted: false,
         };
         this._raiseToFront(el);
         this._renderThreadRow(el);
@@ -7523,12 +7549,17 @@
       /**
        * טוען שרשור אחד עם התגובות שלו, ומציג אותו בחלונית — אם היא עדיין שלו.
        *
-       * ``opts.quiet`` — **טעינה ברקע של חלונית שכבר מציגה את השרשור**, כשהוא השתנה מבחוץ (``_applyThreadSummaries``):
+       * ``opts.quiet`` — **טעינה ברקע של חלונית שכבר מציגה את השרשור**, כשהוא השתנה מבחוץ (``_drainThreadReload``):
        * בלי מצב "טוען", כדי שמה שמוצג — וטקסט שהוקלד בתיבה, עריכה של תגובה, שאלת "למחוק?" — יישארו במקומם עד שהשרשור
-       * החדש מגיע. היא אינה יוצאת כשכתיבה של החלונית באוויר, ואינה מחליפה טעינה שכבר באוויר: התשובות שלהן מביאות את
-       * השרשור ממילא. ותשובה שלה מוחלת רק כשהגרסה בה גדולה מזו שמוצגת — הגרסה של שרשור רק עולה, ולכן גרסה קטנה או
-       * שווה היא קריאה שיצאה לפני מה שכבר מוצג (למשל לפני כתיבה של החלונית עצמה). כשל — נשאר מה שמוצג, ונרשם; וסימן
-       * השינוי של הפתק נשכח (``st.revision``), כדי שהדגימה הבאה תביא את התקצירים ותנסה שוב.
+       * החדש מגיע. היא אינה יוצאת כשכתיבה של החלונית באוויר, ואינה מחליפה טעינה שכבר באוויר — **והחוב נשאר רשום**
+       * (``open.reloadWanted``), ונפרע כשהן נגמרות. ותשובה שלה מוחלת רק כשהגרסה בה גדולה מזו שמוצגת — הגרסה של שרשור רק
+       * עולה, ולכן גרסה קטנה או שווה היא קריאה שיצאה לפני מה שכבר מוצג (למשל לפני כתיבה של החלונית עצמה).
+       *
+       * **כל טעינה פורעת את החוב שנרשם לפני שיצאה** — גם טעינה רגילה, שקוראת את המצב העדכני ממילא — ולכן הוא נמחק כשהבקשה
+       * יוצאת. עדכון שמגיע בזמן ההמתנה רושם אותו שוב, ובסוף הטעינה נפרע (``_drainThreadReload``): התשובה שבאוויר יכולה
+       * להיות מלפניו. **כשל של טעינה שקטה** — נשאר מה שמוצג, ונרשם; החוב חוזר, ונפרע בסבב הדגימה הבא, ולא מיד — כשל
+       * מתמשך אינו הופך ללולאה. גם תשובה שהגיעה בזמן שכתיבה של החלונית באוויר נזרקת, והחוב חוזר: הכתיבה תפרע אותו כשתיגמר.
+       * בשני המקרים ``open.popLabel`` נשאר — הקפיצה שייכת לרינדור שיציג את התווית בפעם הראשונה.
        */
       async _loadThread(el, threadId, opts){
         const st = this._getEntry(el).threads;
@@ -7540,6 +7571,7 @@
           open.error = '';
           this._renderThreadPanel(el);
         }
+        open.reloadWanted = false;
         const req = this._apiFetch(this._threadUrl(el, threadId));
         open.request = req;
         const res = await req.result;
@@ -7551,12 +7583,16 @@
           const shown = open.thread && Number.isInteger(open.thread.revision) ? open.thread.revision : null;
           if (!thread || !thread.comments) {
             console.warn('sticky notes: reloading an open thread that changed elsewhere failed', res.status);
-            open.popLabel = false;
-            st.revision = null;
+            open.reloadWanted = true;
             return;
           }
-          if (open.busy || open.commentBusy || (shown !== null && thread.revision !== null && thread.revision <= shown)) {
+          if (open.busy || open.commentBusy) {
+            open.reloadWanted = true;
+            return;
+          }
+          if (shown !== null && thread.revision !== null && thread.revision <= shown) {
             open.popLabel = false;
+            this._drainThreadReload(el);
             return;
           }
         }
@@ -7572,6 +7608,8 @@
         }
         this._renderThreadRow(el);
         this._renderThreadPanel(el);
+        // עדכון מבחוץ שהגיע בזמן ההמתנה — התשובה הזו יכולה להיות מלפניו.
+        this._drainThreadReload(el);
       }
 
       /**
@@ -7612,6 +7650,10 @@
           }).result;
         } finally {
           open.busy = false;
+          // טעינה שקטה שנדחתה בגלל הכתיבה (``open.reloadWanted``) יוצאת עכשיו. היא יוצאת לפני שהתשובה מוחלת, אבל
+          // התשובה שלה אינה יכולה להגיע לפני שהקוד שאחרי ה-``await`` הזה ירוץ עד סופו — והיא מוחלת רק כשהגרסה
+          // בה גדולה ממה שמוצג אז, כלומר ממה שהכתיבה הציגה.
+          this._drainThreadReload(el);
         }
         if (this._destroyed || !this._getEntry(el)) return;
         if (!res.ok) {
@@ -8248,6 +8290,8 @@
           }).result;
         } finally {
           open.commentBusy = null;
+          // מה שנדחה בגלל העריכה — כמו אחרי שליחה (``_sendThreadAction``).
+          this._drainThreadReload(el);
         }
         if (this._destroyed || this._getEntry(el) !== entry) return;
         if (!res.ok) {
@@ -8339,6 +8383,8 @@
           res = await this._apiFetch(this._commentUrl(el, open.id, commentId), { method: 'DELETE' }).result;
         } finally {
           open.commentBusy = null;
+          // מה שנדחה בגלל המחיקה — כמו אחרי שליחה (``_sendThreadAction``).
+          this._drainThreadReload(el);
         }
         if (this._destroyed || this._getEntry(el) !== entry) return;
         if (!res.ok) {
@@ -8359,14 +8405,17 @@
         if (st.panel) st.panel.panel.focus({ preventScroll: true });
       }
 
-      /** התקצירים (הבועות) מתשובת כתיבה — או טעינה שלהם, כשהקריאה החוזרת בשרת נכשלה. */
+      /**
+       * התקצירים (הבועות) מתשובת כתיבה שהחלונית שלה כבר נסגרה או הוחלפה — **דרך המקום היחיד שמחיל תקצירים**
+       * (``_applyThreadSummaries``), ולכן תשובה שהגיעה אחרי עדכון חדש ממנה נזרקת, והרשימה והסימן זזים יחד. או טעינה שלהם,
+       * כשהקריאה החוזרת בשרת נכשלה.
+       */
       _applySummariesFrom(el, data){
-        const st = this._getEntry(el).threads;
-        const list = this._threadsFromServer(data && data.threads);
-        if (list) st.list = list;
-        else this._refreshThreadSummaries(el);
-        this._renderThreadRow(el);
-        this._syncThreadsButton(el);
+        if (!this._threadsFromServer(data && data.threads)) {
+          this._refreshThreadSummaries(el);
+          return;
+        }
+        this._applyThreadSummaries(el, data.threads, data.threads_revision);
       }
 
       /**
@@ -10182,7 +10231,8 @@
        * השינוי של השרשורים שלו (``threads_revision``, שבשרת רק עולה). פתק שהסימן שלו גדול ממה שהבועות שלו משקפות
        * (``st.revision``), או שהן עוד לא משקפות שום סימן, מרענן את התקצירים — כעדכון מבחוץ, ולכן גם הקפיצה והטעינה השקטה
        * של חלונית פתוחה. **שורה בלי סימן אינה "אין שינוי"** — דגימה שבה השרת לא הצליח לקרוא את השרשורים
-       * (``threads_unavailable``) אינה נושאת אותו, ואז אין כאן כלום: מה שמוצג נשאר, והדגימה הבאה תנסה שוב. ``remote`` —
+       * (``threads_unavailable``) אינה נושאת אותו, ואז אין כאן כלום: מה שמוצג נשאר, והדגימה הבאה תנסה שוב. פתק שהבועות
+       * שלו עדכניות פורע חוב של החלונית הפתוחה שלו, אם נשאר כזה — טעינה שקטה שנכשלה (``_drainThreadReload``). ``remote`` —
        * המפה שבנה ``_applyVersions``. מחזיר את המזהים שמרעננים (לבדיקות).
        */
       _applyThreadsFromPoll(remote){
@@ -10192,7 +10242,11 @@
           const st = entry && entry.el && entry.threads;
           const revision = threadsRevisionOf(info && info.row ? info.row.threads_revision : null);
           if (!st || revision === null) continue;
-          if (st.revision !== null && revision <= st.revision) continue;
+          if (st.revision !== null && revision <= st.revision) {
+            // הבועות עדכניות — אבל חלונית פתוחה שהטעינה שלה נכשלה עדיין חייבת אותה (``open.reloadWanted``).
+            this._drainThreadReload(entry.el);
+            continue;
+          }
           refreshed.push(id);
           this._refreshThreadSummaries(entry.el, { live: true });
         }
