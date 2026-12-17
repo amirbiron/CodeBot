@@ -52,6 +52,7 @@ def client(monkeypatch):
 #: המפתחות של שורה בדגימה — כתוב ביד, ולא נגזר מהקוד.
 VERSION_KEYS = {
     "id", "updated_at", "color", "decided_without_you_at", "decided_without_you_id", "decided_without_you_seen",
+    "threads_revision",
 }
 
 

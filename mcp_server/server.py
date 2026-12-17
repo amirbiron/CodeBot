@@ -800,6 +800,32 @@ _REOPEN_PARAM_DOC = (
     "it resolved."
 )
 
+
+# תיאור הפרמטר ``blocks_on_user`` של ``codekeeper_comment_note`` — "עצר ומחכה לך". **נפתח במתי לסמן**, כי לפיו סוכן
+# מחליט, ולקוח שמקצר תיאורי פרמטרים מציג רק את תחילתם; והוא אומר במפורש "לא על כל תגובה" — תיאור הפרמטר הוא הדבר
+# היחיד שכל סוכן קורא, וסימון של כל תגובה היה הופך את הדפיקה לרעש. שמות הסירובים נשתלים מהקוד שמחזיר אותם
+# (``note_threads.blocks_on_user_error``), וההתנהגות — ``handlers.comment_note``.
+def _build_blocks_on_user_doc() -> str:
+    with_resolve = note_threads.blocks_on_user_error(resolve=True, reopen=True)
+    with_reopen_false = note_threads.blocks_on_user_error(resolve=False, reopen=False)
+    return (
+        "Set true ONLY when your work has stopped and cannot continue until the user answers this "
+        "comment — a question whose answer you need before going on, an approval you are waiting for. "
+        "Not on every comment, and not on a comment that only reports or informs: those are shown as "
+        "waiting for the user anyway. It makes the comment knock gently in the web UI until the user "
+        "answers in the thread, and the push notification says you stopped and are waiting. Allowed "
+        "only with body, on a new thread or a reply: with resolve=true it is refused ("
+        + str(with_resolve["error"]) + "), and so is reopen=false (" + str(with_reopen_false["error"])
+        + "), because a thread left closed cannot wait for an answer. A note in the archive cannot "
+        "take it (note_archived), and nothing of that call is written. The knocking stops by itself "
+        "when the user answers, when the thread is resolved, or when a later comment of yours without "
+        "it becomes the last one. The comment in the answer, and in codekeeper_get_note, then carries "
+        "blocks_on_user: true."
+    )
+
+
+_BLOCKS_ON_USER_PARAM_DOC = _build_blocks_on_user_doc()
+
 # השער האופטימי של כלי העריכה (``expected_content_sha256``) — **משפט אחד בתיאור הכלי
 # ותיאור אחד לפרמטר, משותפים ל-``codekeeper_edit_file``, ל-``codekeeper_append_file``
 # ול-``codekeeper_multi_edit_file``**, מאותו נימוק שמאחורי ``_WRITE_SHA256_DOC``: שלושה
@@ -4554,7 +4580,8 @@ def build_mcp(
             "thread_id: answer in that thread; answering a resolved thread reopens it unless "
             "reopen=false. thread_id + resolve=true: close the thread, with an optional closing "
             "summary in body. working_on is required on every call, closing included — the task "
-            "you are on now. "
+            "you are on now. blocks_on_user=true marks a comment your work is stopped on until the "
+            "user answers — only then, not on every comment. "
             "Your name is not a parameter: it comes from your connection. Read the threads with "
             'codekeeper_get_note (part="threads" for every thread in full). A note you cannot '
             "read answers not_found and nothing is written. A thread holds up to "
@@ -4576,6 +4603,7 @@ def build_mcp(
         thread_id: Annotated[str | None, Field(description=_COMMENT_THREAD_ID_PARAM_DOC)] = None,
         resolve: Annotated[bool, Field(description=_RESOLVE_PARAM_DOC)] = False,
         reopen: Annotated[bool, Field(description=_REOPEN_PARAM_DOC)] = True,
+        blocks_on_user: Annotated[bool, Field(description=_BLOCKS_ON_USER_PARAM_DOC)] = False,
         # ``StrictInt | None`` — הנימוק בפרמטר של ``codekeeper_edit_file``.
         expected_unicode_escapes: Annotated[
             StrictInt | None, Field(description=_COMMENT_ESCAPES_DOC)
@@ -4592,6 +4620,7 @@ def build_mcp(
             thread_id=thread_id,
             resolve=resolve,
             reopen=reopen,
+            blocks_on_user=blocks_on_user,
             client=connected_client_name(ctx),
             is_admin=is_admin_user(user_id),
             expected_unicode_escapes=expected_unicode_escapes,

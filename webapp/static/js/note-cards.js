@@ -130,9 +130,9 @@
    * - **השם הנגיש של הכרטיס אומר את זה** — ``aria-label`` עם השם ועם "יש בפתק החלטות שהתקבלו בלעדיך". הניסוח והקריאה של
    *   השדה מהפתק עצמו (``window.StickyNotesStamp``), ולא עותק שלהם.
    */
-  function markDecisionStamp(card, note, fallback) {
+  function markDecisionStamp(card, note) {
     var stamp = window.StickyNotesStamp;
-    if (!stamp || typeof stamp.decisionStampOf !== 'function' || !stamp.decisionStampOf(note).id) return;
+    if (!stamp || typeof stamp.decisionStampOf !== 'function' || !stamp.decisionStampOf(note).id) return null;
     var band = card.querySelector('.archive-card-band');
     var ring = document.createElement('span');
     ring.className = 'sticky-stamp files-page-card-stamp';
@@ -146,14 +146,37 @@
     ring.appendChild(face);
     (band || card).appendChild(ring);
     card.classList.add('has-decision-stamp');
-    card.setAttribute('aria-label', (note.title || fallback || 'ללא שם') + ' — ' + stamp.label);
+    return stamp.label;
+  }
+
+  /**
+   * **"עצר ומחכה לך" על כרטיס סגור** — רק בעמוד הקבצים (``opts.knock``), כשבפתק יש שרשור שסוכן עצר בו ומחכה לתשובה
+   * (``blocked_on_user`` של הכרטיס — ``true`` ממש; ``null`` הוא "לא ידוע", ו-``files-page-notes.js`` מחליט עליו).
+   *
+   * - **נקודה אדומה שדופקת בפינה השמאלית של הפס העליון** (``inset-inline-end`` — ב-RTL השמאלית), והחותמת "הוחלט בלעדיך",
+   *   כשגם היא על הכרטיס, יושבת לידה (``.has-knock`` ב-``note-cards.css``). השלב של הדפיקה מהשעון המשותף של הבועות —
+   *   העמוד מיישר אותו אחרי שהכרטיסים בעמוד (``window.StickyNotesKnock.align``), כדי שכמה כרטיסים יישמעו כדפיקה אחת.
+   * - **רק מקשטת** (``aria-hidden``), מאותה סיבה כמו החותמת: הכרטיס הוא ``<button>``. השם הנגיש של הכרטיס אומר את זה.
+   * - בכרטיס של שורה אחת (``files-page-chip``) הפס מוסתר, ואיתו הנקודה; השם הנגיש נשאר.
+   */
+  function markKnock(card, note) {
+    var knock = window.StickyNotesKnock;
+    if (!knock || note.blocked_on_user !== true) return null;
+    var band = card.querySelector('.archive-card-band');
+    var dot = document.createElement('span');
+    dot.className = 'files-page-card-knock';
+    dot.setAttribute('aria-hidden', 'true');
+    (band || card).appendChild(dot);
+    card.classList.add('has-knock');
+    return knock.label;
   }
 
   /**
    * בונה כרטיס — ``<button>``, כדי שיהיה נגיש במקלדת. ``opts.variant`` הוא מחלקה נוספת
    * (``files-page-card`` בעמוד הקבצים), ``opts.onOpen`` נקרא בלחיצה עם הכרטיס עצמו, ו-
    * ``opts.fallback`` הוא מה שמוצג במקום שם ריק. ``opts.decisionStamp`` — עמוד הקבצים: טבעת כשהחותמת
-   * "הוחלט בלעדיך" דולקת (``markDecisionStamp``).
+   * "הוחלט בלעדיך" דולקת (``markDecisionStamp``). ``opts.knock`` — עמוד הקבצים: נקודה דופקת כשבפתק שרשור "עצר ומחכה
+   * לך" (``markKnock``). **השם הנגיש נבנה פעם אחת מכל הסימונים** — השם, ואחריו מה שכל סימון אומר.
    */
   function buildCard(note, opts) {
     var options = opts || {};
@@ -172,7 +195,11 @@
     card.appendChild(band);
     card.appendChild(body);
     paintCard(card, note, options.fallback);
-    if (options.decisionStamp === true) markDecisionStamp(card, note, options.fallback);
+    var marks = [];
+    if (options.knock === true) marks.push(markKnock(card, note));
+    if (options.decisionStamp === true) marks.push(markDecisionStamp(card, note));
+    marks = marks.filter(Boolean);
+    if (marks.length) card.setAttribute('aria-label', [note.title || options.fallback || 'ללא שם'].concat(marks).join(' — '));
     if (typeof options.onOpen === 'function') {
       card.addEventListener('click', function () { options.onOpen(card); });
     }

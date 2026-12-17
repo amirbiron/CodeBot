@@ -173,10 +173,10 @@ Endpoints
      - ``{"ok": true, "already_unpinned": false, "files_page_pinned_at": null}``
    * - ``/api/sticky-notes/files-page``
      - GET
-     - כרטיסי ראש עמוד הקבצים — הפתקים הנעוצים, מהראשון שננעץ לאחרון. ``label`` הוא השם, ובלעדיו השורה הראשונה של הפתק (``sticky_notes_target.note_label``). ``max`` היא התקרה הכללית (``sticky_notes_target.MAX_FILES_PAGE_PINNED_NOTES``). שאילתה שנכשלה ← ``500``, ולא רשימה ריקה
+     - כרטיסי ראש עמוד הקבצים — הפתקים הנעוצים, מהראשון שננעץ לאחרון. ``label`` הוא השם, ובלעדיו השורה הראשונה של הפתק (``sticky_notes_target.note_label``). ``max`` היא התקרה הכללית (``sticky_notes_target.MAX_FILES_PAGE_PINNED_NOTES``). ``blocked_on_user`` — "עצר ומחכה לך" לכל כרטיס: ``true`` או ``false``, ו-``null`` בכל הכרטיסים, עם ``threads_unavailable: true``, כשקריאת השרשורים נכשלה (:ref:`sticky-notes-files-page-pin`). שאילתה שנכשלה ← ``500``, ולא רשימה ריקה
      - ✅
      - -
-     - ``{"ok": true, "notes": [{"id": "...", "label": "...", "color": "#...", "color_id": "...", "files_page_pinned_at": "..."}], "count": 1, "max": 5}``
+     - ``{"ok": true, "notes": [{"id": "...", "label": "...", "color": "#...", "color_id": "...", "files_page_pinned_at": "...", "blocked_on_user": false}], "count": 1, "max": 5}``
    * - ``/api/sticky-notes/files-page/<note_id>``
      - GET
      - פתק נעוץ אחד, מלא, עם תקצירי השרשורים שלו — כשפותחים כרטיס בעמוד הקבצים. פתק שאינו נעוץ, בארכיון או אינו של המשתמש ← ``404 note_not_found``; מזהה פגום ← ``400 invalid_note_id``. כשל בקריאת השרשורים: ``threads_unavailable: true``
@@ -191,22 +191,22 @@ Endpoints
      - ``{"ok": true, "query": "...", "color_id": "", "include_archived": false, "count": 1, "truncated": false, "results": [{"id": "...", "url": "/note/...?thread=...", "title": "...", "preview": "...", "preview_truncated": false, "body_match": false, "thread_match": {"thread_id": "...", "status": "open", "snippet": "...", "snippet_cut_start": false, "snippet_cut_end": true}, "color": "#...", "color_id": "...", "updated_at": "...", "target": "board", "board_id": "..."}]}``
    * - ``/api/sticky-notes/note/<note_id>/threads``
      - GET
-     - תקצירי שרשורי התגובות של הפתק, בלי התגובות — לבועות. ``comment_count`` הוא מספר התגובות שהמשתמש רואה, בלי "התגובה נמחקה" (``nt.live_comment_count``). פתק שאינו של המשתמש ← ``404 note_not_found`` (:ref:`sticky-notes-threads-server`)
+     - תקצירי שרשורי התגובות של הפתק, בלי התגובות — לבועות. ``comment_count`` הוא מספר התגובות שהמשתמש רואה, בלי "התגובה נמחקה" (``nt.live_comment_count``). ``blocked_on_user`` — השרשור "עצר ומחכה לך" (:ref:`sticky-notes-threads-blocked-server`). ``threads_revision`` — סימן השינוי של השרשורים של הפתק, שרק עולה; גם בכל תשובה שנושאת תקצירים, ובדגימה ``?versions=1`` של רשימות הפתקים (:ref:`סימן השינוי של השרשורים <sticky-notes-threads-signal>`). פתק שאינו של המשתמש ← ``404 note_not_found`` (:ref:`sticky-notes-threads-server`)
      - ✅
      - -
-     - ``{"ok": true, "threads": [{"id": "...", "number": 1, "status": "open", "comment_count": 2, "awaits_user": true}]}``
+     - ``{"ok": true, "threads": [{"id": "...", "number": 1, "status": "open", "comment_count": 2, "awaits_user": true, "blocked_on_user": false}], "threads_revision": 3}``
    * - ``/api/sticky-notes/note/<note_id>/threads/<thread_id>``
      - GET
-     - שרשור אחד עם כל התגובות שלו, ותקצירי כל השרשורים של הפתק. ``edited_at`` — מתי התגובה נערכה (``null`` אם לא); ``deleted: true`` — "התגובה נמחקה", ואז שדות הכותב והגוף ריקים. ``revision`` — גרסת השרשור, שעולה באחת בכל כתיבה; גם ב-``thread`` של כל תשובת כתיבה, והלקוח משווה ביניהן (:ref:`sticky-notes-threads-comment-actions`)
+     - שרשור אחד עם כל התגובות שלו, ותקצירי כל השרשורים של הפתק. ``edited_at`` — מתי התגובה נערכה (``null`` אם לא); ``deleted: true`` — "התגובה נמחקה", ואז שדות הכותב והגוף ריקים. ``blocks_on_user`` — הסוכן סימן את התגובה "עצר ומחכה לך". ``revision`` — גרסת השרשור, שעולה באחת בכל כתיבה; גם ב-``thread`` של כל תשובת כתיבה, והלקוח משווה ביניהן (:ref:`sticky-notes-threads-comment-actions`)
      - ✅
      - -
-     - ``{"ok": true, "thread": {..., "resolved_by_label": "", "resolved_at": null, "revision": 3, "comments": [{"id", "author_kind", "author_label", "author_initials", "author_tone", "working_on", "body", "created_at", "edited_at", "deleted"}]}, "threads": [...]}``
+     - ``{"ok": true, "thread": {..., "resolved_by_label": "", "resolved_at": null, "revision": 3, "comments": [{"id", "author_kind", "author_label", "author_initials", "author_tone", "working_on", "body", "created_at", "edited_at", "deleted", "blocks_on_user"}]}, "threads": [...], "threads_revision": 3}``
    * - ``/api/sticky-notes/note/<note_id>/threads``
      - POST
      - שרשור חדש עם התגובה הראשונה שלו (``201``)
      - ✅
      - ``{"body": "..."}`` — עד ``MAX_COMMENT_CHARS`` תווים; ריק ← ``400 empty_body``, ארוך ← ``400 body_too_long``
-     - ``{"ok": true, "action": "created", "thread_id": "...", "thread": {...}, "comment": {...}, "threads": [...]}`` — נקרא מהמסד אחרי הכתיבה. כל אחד משני השדות יכול להיות ``null`` לבד, כי הם נקראים בנפרד: ``thread`` — כשהקריאה החוזרת של השרשור החדש נכשלה (רק ביצירה; בשאר הכתיבות הוא המסמך שהכתיבה עצמה החזירה), ו-``threads`` — כשקריאת התקצירים נכשלה. ``null`` פירושו "לא ידוע, קראו שוב", ולא "ריק"
+     - ``{"ok": true, "action": "created", "thread_id": "...", "thread": {...}, "comment": {...}, "threads": [...], "threads_revision": 1}`` — נקרא מהמסד אחרי הכתיבה. כל אחד משני השדות יכול להיות ``null`` לבד, כי הם נקראים בנפרד: ``thread`` — כשהקריאה החוזרת של השרשור החדש נכשלה (רק ביצירה; בשאר הכתיבות הוא המסמך שהכתיבה עצמה החזירה), ו-``threads``, ואיתו ``threads_revision`` — כשקריאת התקצירים נכשלה. ``null`` פירושו "לא ידוע, קראו שוב", ולא "ריק"
    * - ``/api/sticky-notes/note/<note_id>/threads/<thread_id>/comments``
      - POST
      - תשובה בשרשור. ``reopen`` (ברירת מחדל ``true``) פותח שרשור שנפתר באותה כתיבה; ``false`` משאיר אותו נפתר

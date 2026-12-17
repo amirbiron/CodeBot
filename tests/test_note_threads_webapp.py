@@ -274,7 +274,8 @@ def test_creating_a_thread_answers_from_what_was_stored(api, db):
     assert data["thread_id"] == str(doc["_id"])
     assert data["thread"] == {
         "id": str(doc["_id"]), "number": 1, "status": "open", "comment_count": 1,
-        "awaits_user": False, "resolved_by_label": "", "resolved_at": None, "revision": 1,
+        "awaits_user": False, "blocked_on_user": False, "resolved_by_label": "", "resolved_at": None,
+        "revision": 1,
     }
     assert doc["revision"] == 1
     assert data["comment"] == {
@@ -288,11 +289,15 @@ def test_creating_a_thread_answers_from_what_was_stored(api, db):
         "created_at": stored_comment["created_at"].astimezone(timezone.utc).isoformat(),
         "edited_at": None,
         "deleted": False,
+        "blocks_on_user": False,
     }
     assert data["comment"]["created_at"].endswith("+00:00"), "בלי היסט הדפדפן קורא את הזמן כמקומי (R7)"
     assert data["threads"] == [{"id": str(doc["_id"]), "number": 1, "status": "open",
-                                "comment_count": 1, "awaits_user": False}]
+                                "comment_count": 1, "awaits_user": False, "blocked_on_user": False}]
+    # סימן השינוי של התקצירים — מאותן שורות: שרשור אחד בגרסה 1.
+    assert data["threads_revision"] == 1
     assert doc["last_author_kind"] == "user"
+    assert doc[nt.LAST_BLOCKS_ON_USER_FIELD] is False and nt.BLOCKS_ON_USER_FIELD not in stored_comment
 
 
 def test_a_second_thread_gets_the_next_number(api, db):
@@ -491,9 +496,13 @@ def test_lists_carry_thread_summaries_on_every_surface(api, db):
 
     notes = api.get(f"/board/{board}").get_json()["notes"]
     assert notes[0]["threads"] == [
-        {"id": open_thread, "number": 1, "status": "open", "comment_count": 1, "awaits_user": True},
-        {"id": resolved, "number": 2, "status": "resolved", "comment_count": 1, "awaits_user": False},
+        {"id": open_thread, "number": 1, "status": "open", "comment_count": 1, "awaits_user": True,
+         "blocked_on_user": False},
+        {"id": resolved, "number": 2, "status": "resolved", "comment_count": 1, "awaits_user": False,
+         "blocked_on_user": False},
     ]
+    # סימן השינוי: גרסה 1 של הפתוח, ו-2 של זה שנסגר (יצירה וסגירה) — ולא השרשור של המשתמש האחר.
+    assert notes[0]["threads_revision"] == 3
     notes = api.get(f"/{file_id}").get_json()["notes"]
     assert [t["id"] for t in notes[0]["threads"]] == [file_thread]
     notes = api.get("/repo/CodeBot/docs/a.rst").get_json()["notes"]
@@ -619,9 +628,10 @@ def test_deleting_the_only_comment_leaves_deleted_and_the_bubble_counts_zero(api
     assert data["comment"] == {
         "id": only, "author_kind": "", "author_label": "", "author_initials": "", "author_tone": "",
         "working_on": "", "body": "", "created_at": data["comment"]["created_at"], "edited_at": None,
-        "deleted": True,
+        "deleted": True, "blocks_on_user": False,
     }
-    assert data["threads"] == [{"id": tid, "number": 1, "status": "open", "comment_count": 0, "awaits_user": False}]
+    assert data["threads"] == [{"id": tid, "number": 1, "status": "open", "comment_count": 0, "awaits_user": False,
+                                "blocked_on_user": False}]
     doc = api.thread(tid)
     assert doc["comments"][0].keys() == {"id", "created_at", "deleted_at"}
     assert api.get(f"/board/{board}").get_json()["notes"][0]["threads"] == data["threads"]
@@ -688,3 +698,114 @@ def test_every_known_agent_client_has_a_tone():
     import webapp.sticky_notes_api as sticky_notes_api
 
     assert set(sticky_notes_api._AGENT_CLIENT_TONES) == set(nt.AGENT_CLIENT_LABELS)
+
+
+# -- "עצר ומחכה לך": התקצירים, הדגימה ועמוד הקבצים -----------------------------------------------
+
+
+def _blocked_reply(db: Any, note: str, tid: str, *, minutes: int = 1) -> str:
+    """תשובה של סוכן שסימן אותה "עצר ומחכה לך" — כמו ש-``codekeeper_comment_note`` כותב."""
+    res = nt.add_comment(db[nt.NOTE_THREADS_COLLECTION], user_id=USER, note_id=note, thread_id=tid, author=_agent(),
+                         body="עצרתי: איזו טבלה קודם?", blocks_on_user=True, now=T0 + timedelta(minutes=minutes))
+    assert res["ok"], res
+    return res["comment_id"]
+
+
+def test_a_blocked_thread_says_so_in_the_bubble_and_its_comment_carries_the_mark(api, db):
+    """התקציר נושא ``blocked_on_user`` — "עצר ומחכה לך", דרגה מעל ``awaits_user`` — והתגובה בחלונית נושאת את הסימון
+    שלה (``blocks_on_user``). תשובה של המשתמש מכבה את המצב, והסימון נשאר על התגובה עצמה: זה סימון, לא מצב."""
+    board = insert_board(db, USER)
+    note = insert_note(db, USER, board_id=board)
+    tid = _thread(db, note, body="אפשר להתחיל?")
+    marked = _blocked_reply(db, note, tid)
+
+    [summary] = api.get(f"/board/{board}").get_json()["notes"][0]["threads"]
+    assert (summary["awaits_user"], summary["blocked_on_user"]) == (True, True), summary
+    thread = api.get(f"/note/{note}/threads/{tid}").get_json()["thread"]
+    assert thread["blocked_on_user"] is True
+    assert [c["blocks_on_user"] for c in thread["comments"]] == [False, True]
+    assert thread["comments"][1]["id"] == marked
+
+    res = api.post(f"/note/{note}/threads/{tid}/comments", {"body": "קודם את users."})
+    assert res.status_code == 200, res.get_json()
+    data = res.get_json()
+    assert data["thread"]["blocked_on_user"] is False and data["thread"]["awaits_user"] is False
+    assert data["threads"][0]["blocked_on_user"] is False and data["comment"]["blocks_on_user"] is False
+    after = api.get(f"/note/{note}/threads/{tid}").get_json()["thread"]
+    assert [c["blocks_on_user"] for c in after["comments"]] == [False, True, False]
+
+
+def test_the_poll_carries_a_threads_signal_that_rises_with_every_thread_write(api, db):
+    """הדגימה (``?versions=1``) נושאת לכל פתק את ``threads_revision`` — סכום הגרסאות של השרשורים שלו — ובאותו מספר
+    שהרשימה המלאה ותשובות הכתיבה נושאות עם התקצירים. תגובה של סוכן אינה מזיזה את ``updated_at`` של הפתק, והסימן הוא
+    מה שמגלה אותה לדפדפן. פתק בלי שרשורים — 0."""
+    board = insert_board(db, USER)
+    note = insert_note(db, USER, board_id=board)
+    quiet = insert_note(db, USER, board_id=board, minutes=1)
+    tid = _thread(db, note)
+
+    def poll() -> dict:
+        res = api.get(f"/board/{board}?versions=1")
+        assert res.status_code == 200 and "threads_unavailable" not in res.get_json()
+        return {row["id"]: (row["updated_at"], row["threads_revision"]) for row in res.get_json()["notes"]}
+
+    first = poll()
+    assert first[quiet][1] == 0 and first[note][1] == 1
+    full = {n["id"]: n["threads_revision"] for n in api.get(f"/board/{board}").get_json()["notes"]}
+    assert full == {note: 1, quiet: 0}
+
+    _blocked_reply(db, note, tid)
+    second = poll()
+    assert second[note][0] == first[note][0], "תגובה אינה עריכה של הפתק — האסימון לא זז"
+    assert second[note][1] == 2 and second[quiet] == first[quiet]
+    written = api.post(f"/note/{note}/threads/{tid}/resolve").get_json()
+    assert written["threads_revision"] == 3 == poll()[note][1]
+    assert api.get(f"/note/{note}/threads").get_json()["threads_revision"] == 3
+
+
+def test_a_failed_thread_signal_keeps_the_poll_and_says_it_is_unknown(api, db, monkeypatch):
+    """כשל בשאילתת סימן השינוי (``PyMongoError``) אינו מפיל את הדגימה — היא משרתת גם את התוכן: הפתקים חוזרים, בלי
+    ``threads_revision`` ועם ``threads_unavailable`` ("לא ידוע", ולא "לא השתנה"). באג אחר עולה."""
+    board = insert_board(db, USER)
+    note = insert_note(db, USER, board_id=board)
+    _thread(db, note)
+
+    def _broken(*args, **kwargs):
+        raise PyMongoError("simulated")
+
+    monkeypatch.setattr(nt, "note_thread_signals", _broken)
+    res = api.get(f"/board/{board}?versions=1")
+    assert res.status_code == 200
+    data = res.get_json()
+    assert data["threads_unavailable"] is True and [n["id"] for n in data["notes"]] == [note]
+    assert "threads_revision" not in data["notes"][0]
+
+    def _bug(*args, **kwargs):
+        raise AttributeError("a bug, not the database")
+
+    monkeypatch.setattr(nt, "note_thread_signals", _bug)
+    assert api.get(f"/board/{board}?versions=1").status_code == 500
+
+
+def test_a_pinned_card_knocks_when_its_note_has_a_blocked_thread_and_says_unknown_on_failure(api, db, monkeypatch):
+    """הכרטיס בעמוד הקבצים נושא ``blocked_on_user`` — יש בפתק שרשור שעצר ומחכה — בשאילתה אחת לכל הרשימה. כשל בה
+    הוא ``null`` בכל כרטיס ו-``threads_unavailable``, ולא ``false``: הכרטיס שכבר דופק אינו מפסיק בגלל כשל."""
+    board = insert_board(db, USER)
+    pinned = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    blocked = insert_note(db, USER, board_id=board, files_page_pinned_at=pinned)
+    waiting = insert_note(db, USER, board_id=board, files_page_pinned_at=pinned + timedelta(minutes=1))
+    _blocked_reply(db, blocked, _thread(db, blocked))
+    nt.add_comment(db[nt.NOTE_THREADS_COLLECTION], user_id=USER, note_id=waiting, thread_id=_thread(db, waiting),
+                   author=_agent(), body="לידיעה")
+
+    data = api.get("/files-page").get_json()
+    assert {c["id"]: c["blocked_on_user"] for c in data["notes"]} == {blocked: True, waiting: False}
+    assert "threads_unavailable" not in data
+
+    def _broken(*args, **kwargs):
+        raise PyMongoError("simulated")
+
+    monkeypatch.setattr(nt, "list_threads_for_notes", _broken)
+    data = api.get("/files-page").get_json()
+    assert data["threads_unavailable"] is True
+    assert {c["id"]: c["blocked_on_user"] for c in data["notes"]} == {blocked: None, waiting: None}

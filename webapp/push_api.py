@@ -1603,7 +1603,16 @@ def _build_note_comment_payload(
     # מסר בחיבור (``nt.author_label``), והוא חלק מהכותרת שבמסך הנעילה בדיוק כמו שם הפתק.
     label = " ".join(redact_secrets(nt.author_label(author, user_name="")).split())
     note_title = _cut_for_display(" ".join(redact_secrets(note_titles[note_id]).split()), _PUSH_NOTE_TITLE_MAX_CHARS)
-    if note_title:
+    # **תגובה מסומנת "עצר ומחכה לך"** (``nt.BLOCKS_ON_USER_FIELD``) — "עצר ומחכה לך" בא במקום "הגיב על", כך שכבר
+    # מההתראה רואים שהעבודה נעצרה. הסימון נקרא מהתגובה הטרייה (``comments``), ולא מהאירוע.
+    if comment.get(nt.BLOCKS_ON_USER_FIELD) is True:
+        if note_title:
+            title_text = _notification_text(
+                '💬 {label} עצר ומחכה לך ב"{note_title}"', label=label, note_title=note_title
+            )
+        else:
+            title_text = _notification_text("💬 {label} עצר ומחכה לך בפתק", label=label)
+    elif note_title:
         title_text = _notification_text(
             '💬 {label} הגיב על "{note_title}"', label=label, note_title=note_title
         )

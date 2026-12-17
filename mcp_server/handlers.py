@@ -40,6 +40,7 @@ from file_description import description_length_error
 # שרשורי התגובות על פתקים — המודל והכללים, מודול שורש טהור שמשותף עם הוובאפ.
 from note_threads import (
     AUTHOR_AGENT,
+    BLOCKS_ON_USER_FIELD,
     MAX_CLIENT_NAME_CHARS,
     MAX_COMMENT_CHARS,
     MAX_COMMENTS_PER_THREAD,
@@ -47,6 +48,7 @@ from note_threads import (
     STATUS_OPEN,
     STATUS_RESOLVED,
     agent_author,
+    blocks_on_user_error,
     comment_body_error,
     parse_thread_id,
     utf8_encodable,
@@ -3760,7 +3762,8 @@ def _thread_cost_bounds() -> tuple[int, int, int, int]:
     מ-``body_bytes`` השמור, ולכן כאן התגובה נמדדת עם גוף ריק.
 
     **לתגובה יש שתי צורות** (``ProductionBackend._as_comment``): תגובה, וכשנערכה — עם
-    ``edited_at``; ו"התגובה נמחקה" — ``id``, ``created_at`` ו-``deleted_at``, בלי כותב ובלי גוף.
+    ``edited_at``, וכשסוכן סימן אותה "עצר ומחכה לך" — עם ``blocks_on_user`` (הכבדה נמדדת עם שניהם); ו"התגובה
+    נמחקה" — ``id``, ``created_at`` ו-``deleted_at``, בלי כותב ובלי גוף.
     התוספת לכל תגובה היא הכבדה מבין שתיהן, כפי שהן נמדדות, ולא הנחה על איזו מהן כבדה: שדה שיתווסף
     לאחת מהן נכנס לחסם מעצמו, כל עוד הוא נוסף גם כאן.
     """
@@ -3779,7 +3782,8 @@ def _thread_cost_bounds() -> tuple[int, int, int, int]:
         "earlier_comments": MAX_COMMENTS_PER_THREAD,
     }
     shapes = (
-        {"id": "f" * 24, "author": who, "body": "", "created_at": when, "edited_at": when},
+        {"id": "f" * 24, "author": who, "body": "", "created_at": when, "edited_at": when,
+         BLOCKS_ON_USER_FIELD: True},
         {"id": "f" * 24, "created_at": when, "deleted_at": when},
     )
     collapsed = list_item_cost(row, depth=0)
@@ -3969,7 +3973,22 @@ _COMMENT_HINTS = {
     "thread_not_found": 'list this note\'s threads with codekeeper_get_note part="threads"',
     "already_resolved": "the thread is already resolved — reply with thread_id to reopen it",
     "conflict": "the thread kept changing while this was written — read it and try again",
+    "blocks_on_user_with_resolve": (
+        "closing a thread cannot wait for an answer — reply without resolve to wait for the user, "
+        "or close it without blocks_on_user"
+    ),
+    "blocks_on_user_with_reopen_false": (
+        "a reply that leaves the thread resolved cannot wait for an answer — leave reopen at its "
+        "default to reopen the thread, or reply without blocks_on_user"
+    ),
 }
+
+#: הסירוב על סימון "עצר ומחכה לך" על פתק בארכיון — אותו קוד של החותמת "הוחלט בלעדיך" (``note_archived``). ``hint``
+#: אומר מה כן אפשר: תגובה רגילה על פתק בארכיון עדיין נכתבת, כמו לפני שהסימון נוסף.
+_BLOCKS_ON_ARCHIVED_NOTE_HINT = (
+    "This note is in the archive, so no comment on it can wait for the user (blocks_on_user), and nothing "
+    "of this call was written. A comment without blocks_on_user is still possible."
+)
 
 
 def comment_note(
@@ -3982,6 +4001,7 @@ def comment_note(
     thread_id: Any = None,
     resolve: Any = False,
     reopen: Any = True,
+    blocks_on_user: Any = False,
     client: Any,
     is_admin: bool,
     expected_unicode_escapes: Any = None,
@@ -3992,6 +4012,11 @@ def comment_note(
     | ``body`` בלי ``thread_id`` | שרשור חדש על הפתק |
     | ``body`` + ``thread_id`` | תשובה. שרשור שנפתר נפתח מחדש — אלא אם ``reopen=False`` |
     | ``thread_id`` + ``resolve=True`` | סגירה; ``body`` אופציונלי, כמשפט סיכום |
+
+    **``blocks_on_user=True`` — "עצר ומחכה לך"** (``note_threads.BLOCKS_ON_USER_FIELD``): התגובה הזו עצרה את העבודה של
+    הסוכן עד שהמשתמש יענה, והבועה שלה דופקת בוובאפ. נדלק רק ב-``True`` ממש, כמו ``resolve``. מותר רק עם ``body``,
+    בשרשור חדש או בתשובה: עם ``resolve`` או עם ``reopen=False`` — סירוב בשלב הקלט
+    (``note_threads.blocks_on_user_error``), ועל פתק בארכיון — ``note_archived`` אחרי השער, ושום דבר לא נכתב.
 
     **הסדר הוא החוזה.** קודם הקלט (``note_id``, ``working_on``, הגוף, ``thread_id``) — בלי
     לגעת במסד; אחר כך **השער של הפתק** (:func:`_readable_note`, אותו קוד של
@@ -4032,6 +4057,11 @@ def comment_note(
         refused = comment_body_error(body)
         if refused:
             return refused
+    blocking = blocks_on_user is True
+    if blocking:
+        refused = blocks_on_user_error(resolve=resolving, reopen=reopen is not False)
+        if refused:
+            return {**refused, "hint": _COMMENT_HINTS[str(refused["error"])]}
     counted = UNICODE_ESCAPES_COUNTED["codekeeper_comment_note"]
     bad_count = _invalid_expected_unicode_escapes(expected_unicode_escapes, counted)
     if bad_count is not None:
@@ -4050,6 +4080,13 @@ def comment_note(
         backend, user_id, note_id=nid, is_admin=is_admin, with_version=False, for_note_view=False)
     if not current.get("ok"):
         return current
+    # **סימון על פתק בארכיון — סירוב, ושום דבר לא נכתב.** ``archived_at`` שאינו ``None`` הוא ההגדרה של פתק בארכיון
+    # (``active_notes_filter``), והשער מחזיר אותו בתוך ``note`` רק כשהוא קיים (``_NOTE_FIELDS``: ``WHEN_SET``). תגובה
+    # בלי סימון על פתק כזה נכתבת כמו קודם. **הבדיקה והכתיבה אינן אטומיות** — השרשורים באוסף אחר — וזה מתועד
+    # ב-``docs/mcp-server-state.rst``, בסעיף ``mcp-note-threads-blocked``.
+    note = current.get("note")
+    if blocking and isinstance(note, dict) and note.get("archived_at") is not None:
+        return {"ok": False, "error": "note_archived", "hint": _BLOCKS_ON_ARCHIVED_NOTE_HINT}
 
     target_ref = {key: current.get(key) for key in ("target", "file_name", "file_id", "board_id",
                                                      "repo_name", "repo_path") if current.get(key)}
@@ -4061,6 +4098,7 @@ def comment_note(
         body=body,
         resolve=resolving,
         reopen=reopen is not False,
+        blocks_on_user=blocking,
         target_ref=target_ref,
     )
     if not result.get("ok") and result.get("error") in _COMMENT_HINTS and "hint" not in result:

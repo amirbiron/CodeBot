@@ -202,3 +202,29 @@
   pointer-events: none;
 }
 .files-page-card-stamp .sticky-stamp-face { border-width: 1.5px; }
+
+/* **"עצר ומחכה לך" על כרטיס סגור בעמוד הקבצים** (``markKnock`` ב-``note-cards.js``) — הנקודה האדומה של הבועות (10px,
+   ``#ff5d4f``), שדופקת בפינה של הפס העליון שבה השורות נגמרות (בעמוד RTL — השמאלית, ולכן ``inset-inline-end``). **עם הטבעת
+   שלה היא 14px — בדיוק גובה הפס** (``flex-basis`` של ``.files-page-card .archive-card-band``), ולכן ``top: 0``. הטבעת
+   יושבת על הנייר של הכרטיס, ולכן בצבע הכרטיס (``--archive-card-color``) ולא ב-``--bg-primary`` כמו על הבועה. **10px
+   מהקצה ולא 0:** זה רדיוס הפינה של הכרטיס, וקרוב יותר העיגול היה חותך את הנקודה עצמה. הטבעת המתרחבת של הדפיקה (9px)
+   נחתכת בקצה העליון של הכרטיס, שחותך (``overflow: hidden``) — הכרעת המשתמש, ולא טבעת קטנה יותר. ה-keyframes וה-
+   ``--knock-period`` הם של הבועות (``sticky-notes.css``, שעמוד הקבצים טוען), והשלב מהשעון המשותף (``alignKnocks``). */
+.files-page-card-knock {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 10px;
+  box-sizing: content-box;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ff5d4f;
+  border: 2px solid var(--archive-card-color, #fef3c7);
+  pointer-events: none;
+  animation: sticky-knock-dot var(--knock-period) ease-out infinite;
+}
+/* **החותמת "הוחלט בלעדיך" יושבת ליד הנקודה**, ולא עליה: הנקודה בפינה (10px), ברוחב 14px, ועוד 6px רווח. */
+.files-page-card.has-knock .files-page-card-stamp { inset-inline-end: 30px; }
+@media (prefers-reduced-motion: reduce) {
+  .files-page-card-knock { animation: none; }
+}

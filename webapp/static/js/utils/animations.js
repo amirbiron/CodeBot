@@ -224,6 +224,11 @@
     stampPress: Object.freeze({ duration: 400, easing: 'cubic-bezier(.5, 0, .3, 1.4)' }),
     stampFade: Object.freeze({ duration: 220, easing: 'ease' }),
     stampSpark: Object.freeze({ duration: 900, easing: 'linear', count: 14 }),
+    // **הקפיצה של "עצר ומחכה לך"** — כשתגובה מסומנת מגיעה בעמוד פתוח, הנקודה (ובחלונית פתוחה גם התווית) נכנסת בקפיצה אחת
+    // (``_knockPop`` ב-``sticky-notes.js``): ``bellPop`` של ``bell-button`` ב-finesse — ``scale(.4)`` ← ``scale(1)``,
+    // ``.4s cubic-bezier(.2,1.8,.3,1)`` (נקרא ב-17.12.2026 מ-``bell-button.tsx`` דרך ``get_component`` של finesse). ``from``
+    // הוא קנה המידה שממנו היא מתחילה. פעם אחת לכל הגעה — מעבר מצב, ולא הדפיקה עצמה, שהיא ``animation`` של CSS.
+    knockPop: Object.freeze({ duration: 400, easing: 'cubic-bezier(.2, 1.8, .3, 1)', from: 0.4 }),
   });
 
   /**

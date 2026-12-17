@@ -907,3 +907,152 @@ def test_every_service_declares_the_indexes_at_startup():
     called = {node.func.attr for node in ast.walk(create)
               if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
     assert "_create_note_threads_indexes" in called
+
+
+# -- "עצר ומחכה לך": הסימון, השדה הנגזר וסימן השינוי ---------------------------------------------
+
+
+def _blocked(coll, tid: str) -> bool:
+    return nt.blocked_on_user(_doc(coll, tid))
+
+
+def test_the_last_comment_decides_through_every_writer(coll):
+    """השדה הנגזר ``last_blocks_on_user`` נכתב באותה פעולה של כל כתיבה שמשנה את התגובה האחרונה — מול מונגו אמיתי,
+    כולל ה-pipeline של המחיקה, שמחשב אותו מהתגובה שנשארה אחרונה. "עצר ומחכה לך" נגזר ממנו, ולכן כל אחת מהכתיבות כאן
+    מדליקה או מכבה אותו לבד, בלי כיבוי ידני."""
+    note = _note()
+    res = nt.create_thread(coll, user_id=USER, note_id=note, author=_agent(), body="עצרתי: א או ב?",
+                           blocks_on_user=True)
+    tid, first = res["thread_id"], res["comment_id"]
+    doc = _doc(coll, tid)
+    assert doc[nt.LAST_BLOCKS_ON_USER_FIELD] is True and doc["comments"][0][nt.BLOCKS_ON_USER_FIELD] is True
+    assert _blocked(coll, tid)
+
+    # תשובה של הסוכן בלי סימון — עכשיו היא האחרונה: "מחכה לך", אבל לא "עצר".
+    plain = nt.add_comment(coll, user_id=USER, note_id=note, thread_id=tid, author=_agent(), body="ממשיך.")
+    assert plain["ok"] and _doc(coll, tid)[nt.LAST_BLOCKS_ON_USER_FIELD] is False
+    assert not _blocked(coll, tid) and nt.awaits_user(_doc(coll, tid))
+    assert nt.BLOCKS_ON_USER_FIELD not in _doc(coll, tid)["comments"][1]
+
+    # שוב מסומנת — ומחיקה שלה מחזירה את ההכרעה לתגובה שנשארה אחרונה (בלי סימון).
+    marked = nt.add_comment(coll, user_id=USER, note_id=note, thread_id=tid, author=_agent(), body="ועכשיו?",
+                            blocks_on_user=True)
+    assert _blocked(coll, tid)
+    assert nt.delete_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=marked["comment_id"])["ok"]
+    doc = _doc(coll, tid)
+    assert doc[nt.LAST_BLOCKS_ON_USER_FIELD] is False and not _blocked(coll, tid) and nt.awaits_user(doc)
+
+    # מחיקה של תגובה שאינה האחרונה אינה משנה כלום: האחרונה עדיין מסומנת.
+    nt.add_comment(coll, user_id=USER, note_id=note, thread_id=tid, author=_agent(), body="שוב?", blocks_on_user=True)
+    assert nt.delete_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=first)["ok"]
+    assert _doc(coll, tid)[nt.LAST_BLOCKS_ON_USER_FIELD] is True and _blocked(coll, tid)
+
+    # עריכה אינה פעילות — גם לא כאן: תגובה של המשתמש שנערכת אינה נוגעת בשדה.
+    mine = nt.add_comment(coll, user_id=USER, note_id=note, thread_id=tid, author=nt.user_author(), body="א")
+    assert _doc(coll, tid)[nt.LAST_BLOCKS_ON_USER_FIELD] is False and not nt.awaits_user(_doc(coll, tid))
+    assert nt.edit_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=mine["comment_id"],
+                           body="א, ערוך")["action"] == "edited"
+    assert _doc(coll, tid)[nt.LAST_BLOCKS_ON_USER_FIELD] is False
+
+
+def test_a_closing_summary_turns_it_off_and_reopening_follows_the_last_comment(coll):
+    """סגירה עם משפט סיכום — הסיכום הוא האחרון ואינו מסומן, ולכן השדה נכבה באותה פעולה; פתיחה מחדש אחריה אינה
+    מחזירה דפיקה. סגירה **בלי** סיכום אינה משנה את התגובה האחרונה — ופתיחה מחדש מחזירה את השרשור לחכות, כי התגובה
+    האחרונה עדיין המסומנת (הכלל: המצב נגזר מהתגובה האחרונה)."""
+    note = _note()
+    tid = nt.create_thread(coll, user_id=USER, note_id=note, author=_agent(), body="?",
+                           blocks_on_user=True)["thread_id"]
+    assert nt.resolve_thread(coll, user_id=USER, note_id=note, thread_id=tid, author=nt.user_author(),
+                             body="סגור — הוחלט ב-Ck.")["ok"]
+    doc = _doc(coll, tid)
+    assert doc["status"] == nt.STATUS_RESOLVED and doc[nt.LAST_BLOCKS_ON_USER_FIELD] is False
+    assert nt.reopen_thread(coll, user_id=USER, note_id=note, thread_id=tid)["ok"]
+    assert not _blocked(coll, tid)
+
+    other = nt.create_thread(coll, user_id=USER, note_id=note, author=_agent(), body="?",
+                             blocks_on_user=True)["thread_id"]
+    assert nt.resolve_thread(coll, user_id=USER, note_id=note, thread_id=other, author=nt.user_author())["ok"]
+    assert not _blocked(coll, other) and _doc(coll, other)[nt.LAST_BLOCKS_ON_USER_FIELD] is True
+    assert nt.reopen_thread(coll, user_id=USER, note_id=note, thread_id=other)["ok"]
+    assert _blocked(coll, other)
+
+
+def test_the_module_refuses_a_mark_that_cannot_wait_and_a_mark_by_the_user(coll):
+    """המודול — הכותב היחיד — אוכף בעצמו: תשובה עם ``reopen=False`` אינה יכולה לחכות (סירוב, ושום דבר לא נכתב), ו"עצר
+    ומחכה לך" הוא של סוכן בלבד — סימון של תגובת משתמש, או ערך שאינו ``bool``, הוא באג אצל הקורא ועולה."""
+    note = _note()
+    tid = _create(coll, note)
+    before = _doc(coll, tid)
+    res = nt.add_comment(coll, user_id=USER, note_id=note, thread_id=tid, author=_agent(), body="?", reopen=False,
+                         blocks_on_user=True)
+    assert res == {"ok": False, "error": "blocks_on_user_with_reopen_false"}
+    assert _doc(coll, tid) == before
+    with pytest.raises(ValueError):
+        nt.add_comment(coll, user_id=USER, note_id=note, thread_id=tid, author=nt.user_author(), body="?",
+                       blocks_on_user=True)
+    with pytest.raises(ValueError):
+        nt.create_thread(coll, user_id=USER, note_id=note, author=_agent(), body="?", blocks_on_user="yes")
+    assert _doc(coll, tid) == before
+
+
+def test_the_signal_rises_on_every_write_and_is_answered_from_the_index_alone(db, coll):
+    """סימן השינוי של פתק (``note_thread_signals``) — סכום הגרסאות — עולה בכל כתיבה בשרשורים שלו: יצירה, תשובה,
+    עריכה, מחיקה, סגירה, פתיחה מחדש והסגירה שבהעברה לארכיון. **והשאילתה של הדגימה אינה קוראת אף מסמך שרשור**: ההיטלה
+    היא ``note_id`` ו-``revision``, שניהם במפתח של האינדקס — ``PROJECTION_COVERED`` ו-``totalDocsExamined`` 0."""
+    from database.manager import DatabaseManager
+
+    dbm = _Dbm(db)
+    DatabaseManager._create_note_threads_indexes(dbm, dbm.safe_create_index)
+    note, other = _note(), _note()
+    signal = lambda: nt.note_thread_signals(coll, user_id=USER, note_ids=[note, other]).get(note, 0)  # noqa: E731
+    seen = [signal()]
+    res = nt.create_thread(coll, user_id=USER, note_id=note, author=nt.user_author(), body="א")
+    tid = res["thread_id"]
+    seen.append(signal())
+    nt.add_comment(coll, user_id=USER, note_id=note, thread_id=tid, author=_agent(), body="ב")
+    seen.append(signal())
+    nt.edit_comment(coll, user_id=USER, note_id=note, thread_id=tid, comment_id=res["comment_id"], body="א2")
+    seen.append(signal())
+    second = nt.create_thread(coll, user_id=USER, note_id=note, author=_agent(), body="ג", blocks_on_user=True)
+    seen.append(signal())
+    nt.delete_comment(coll, user_id=USER, note_id=note, thread_id=second["thread_id"], comment_id=second["comment_id"])
+    seen.append(signal())
+    nt.resolve_thread(coll, user_id=USER, note_id=note, thread_id=tid, author=nt.user_author())
+    seen.append(signal())
+    nt.reopen_thread(coll, user_id=USER, note_id=note, thread_id=tid)
+    seen.append(signal())
+    nt.resolve_open_threads(coll, user_id=USER, note_id=note, author=nt.user_author())
+    seen.append(signal())
+    assert seen == sorted(set(seen)) and len(seen) == 9, seen       # עולה בכל אחת, ואף פעם לא חוזר
+    assert nt.note_thread_signals(coll, user_id=USER, note_ids=[other]) == {}        # פתק בלי שרשורים — אין שורה
+    assert seen[-1] == nt.threads_signal(nt.list_threads(coll, user_id=USER, note_id=note))  # אותו כלל של התקצירים
+
+    plan = coll.find({"user_id": USER, "note_id": {"$in": [note, other]}},
+                     {"_id": 0, "note_id": 1, "revision": 1}).explain()
+    stats = plan["executionStats"]
+    winning = str(plan["queryPlanner"]["winningPlan"])
+    assert "PROJECTION_COVERED" in winning and nt.NOTE_THREADS_BY_NOTE_INDEX in winning, winning
+    assert stats["totalDocsExamined"] == 0, stats
+
+
+def test_the_retired_index_is_dropped_only_once_its_replacement_exists(db, coll, monkeypatch):
+    """האינדקס ``(user_id, note_id)`` שהוחלף מופל בעלייה — **רק כשהאינדקס שמחליף אותו נוצר**. כשהיצירה נכשלת
+    (``safe_create_index`` מחזיר ``False``) הישן נשאר, כדי שהאוסף לא יישאר בלי אינדקס על ``(user_id, note_id)``."""
+    from database.manager import DatabaseManager
+
+    (old, new), = nt.NOTE_THREADS_RETIRED_INDEXES.items()
+    coll.create_index([("user_id", 1), ("note_id", 1)], name=old)
+    dbm = _Dbm(db)
+
+    real = dbm.safe_create_index
+    monkeypatch.setattr(dbm, "safe_create_index", lambda *a, **kw: False if kw.get("name") == new else real(*a, **kw))
+    results = DatabaseManager._create_note_threads_indexes(dbm, dbm.safe_create_index)
+    names = {ix["name"] for ix in coll.list_indexes()}
+    assert results[new] is False and old in names and new not in names
+
+    monkeypatch.setattr(dbm, "safe_create_index", real)
+    results = DatabaseManager._create_note_threads_indexes(dbm, dbm.safe_create_index)
+    names = {ix["name"] for ix in coll.list_indexes()}
+    assert results[new] is True and new in names and old not in names
+    # ועלייה נוספת — אין מה להפיל, ואין כשל.
+    assert DatabaseManager._drop_retired_note_threads_indexes(dbm, results) == []

@@ -346,6 +346,7 @@ Starlette עם ``lifespan=`` משלה, ולכן ``on_startup`` אינו רץ כ�
        ``reopen=false``. ``thread_id`` עם ``resolve=true``: סגירה, ו-``body`` אופציונלי
        כמשפט סיכום. ``working_on`` חובה בכל קריאה לכלי, גם בסגירה בלי תגובה; שם הכותב
        מגיע מהחיבור ולא מפרמטר.
+       ``blocks_on_user=true`` מסמן את התגובה "עצר ומחכה לך" — רק עם גוף, לא בסגירה, לא עם ``reopen=false`` ולא על פתק בארכיון. ראו :ref:`"עצר ומחכה לך" ב-MCP <mcp-note-threads-blocked>`.
        אותה הרשאה בדיוק של ``codekeeper_get_note``, מאותו קוד. ראו :ref:`mcp-note-threads`.
        ``expected_unicode_escapes`` מסרב לכתוב כש-escape של יוניקוד שנועד להיות טקסט לא הגיע ב-``body`` כטקסט — ראו :ref:`mcp-expected-unicode-escapes`. בסגירה בלי ``body`` ההצהרה נענית
        ``expected_unicode_escapes_without_body``.
@@ -1872,7 +1873,9 @@ Claude Desktop
    * - ``decided_without_you_user_only`` בפתק
      - נשלח ``decided_without_you`` שנקרא כ-``false`` — ``false``, ``0``, ``"false"`` ושכניהם (ההמרה של pydantic, ב-:ref:`mcp-decision-stamp`). רק המשתמש מכבה את החותמת "הוחלט בלעדיך", ידנית מהממשק; שום דבר מהקריאה לא נכתב. שלחו ``true`` כדי להדליק, או השמיטו את הפרמטר. ערך שאינו נקרא כבוליאני כלל נדחה עוד קודם, בוולידציה של הכלי
    * - ``note_archived`` בפתק
-     - ניסיון להדליק את החותמת "הוחלט בלעדיך" על פתק בארכיון. הארכיון אינו מקום להחלטות למימוש, ושום דבר מהקריאה לא נכתב, גם לא גוף שנשלח איתה (:ref:`mcp-decision-stamp`)
+     - ניסיון להדליק את החותמת "הוחלט בלעדיך" על פתק בארכיון. הארכיון אינו מקום להחלטות למימוש, ושום דבר מהקריאה לא נכתב, גם לא גוף שנשלח איתה (:ref:`mcp-decision-stamp`). ב-``codekeeper_comment_note`` — ``blocks_on_user=true`` על פתק בארכיון: שום דבר לא נכתב, ותגובה בלי הסימון עדיין אפשרית (:ref:`"עצר ומחכה לך" ב-MCP <mcp-note-threads-blocked>`)
+   * - ``blocks_on_user_with_resolve`` / ``blocks_on_user_with_reopen_false`` בתגובה על פתק
+     - ``blocks_on_user=true`` נשלח עם סגירה (``resolve=true``), או עם תשובה שמשאירה שרשור נפתר סגור (``reopen=false``). שרשור סגור אינו מחכה לאיש, ולכן שום דבר לא נכתב: עונים בלי ``resolve`` (או בלי ``reopen=false``) כדי לחכות למשתמש, או בלי הסימון (:ref:`"עצר ומחכה לך" ב-MCP <mcp-note-threads-blocked>`)
    * - ``duplicate_title`` בפתק
      - השם כבר תפוס — על אותו לוח, או על אותו קובץ בריפו. גם בשינוי שם ב-``codekeeper_update_note``, ושם שום דבר מהקריאה לא נכתב, גם לא גוף שנשלח איתה (:ref:`mcp-note-rename`)
    * - ``invalid_line_range`` בקריאת קובץ

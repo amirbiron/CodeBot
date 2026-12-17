@@ -164,7 +164,7 @@ from file_deletion import (
 )
 from mcp_uploads import MCP_UPLOADS_COLLECTION, mcp_uploads_indexes
 # שרשורי התגובות על פתקים — המפרט במודול השורש הטהור שגם הכותבים משתמשים בו.
-from note_threads import NOTE_THREADS_COLLECTION, note_threads_indexes
+from note_threads import NOTE_THREADS_COLLECTION, NOTE_THREADS_RETIRED_INDEXES, note_threads_indexes
 from note_reminder_store import NOTE_REMINDERS_COLLECTION, note_reminders_indexes
 from drive_owner import WEBAPP as DRIVE_OWNER_WEBAPP, drive_fields
 # זיכרון השיחה והמכסה היומית של מצב היועץ — המפרט במודול השורש הטהור שגם הכותב משתמש בו.
@@ -2492,6 +2492,9 @@ class DatabaseManager:
         שינוי התנהגות, ולכן ``safe_create_index`` שאינו זורק מספיק כאן, והתוצאה חוזרת
         לטסטים ולא מפעילה אירוע.
 
+        **אינדקס שהוחלף מופל אחרי היצירה** (``note_threads.NOTE_THREADS_RETIRED_INDEXES``) — ראו
+        :meth:`_drop_retired_note_threads_indexes`.
+
         Returns:
             ``{שם אינדקס: האם הוא במצב המבוקש בסוף הקריאה}``.
         """
@@ -2505,7 +2508,69 @@ class DatabaseManager:
                     background=True,
                 )
             )
+        DatabaseManager._drop_retired_note_threads_indexes(self, results)
         return results
+
+    def _drop_retired_note_threads_indexes(self, results: Dict[str, bool]) -> List[str]:
+        """מפיל מ-``note_threads`` אינדקס שהוחלף — **רק כשזה שמחליף אותו במצב המבוקש** (``results``).
+
+        האינדקס ``(user_id, note_id)`` הוחלף ב-``(user_id, note_id, revision)``, שהוא הרחבה שלו: כל השאילתות שהשתמשו
+        בישן משתמשות בתחילית של החדש. בלי ההפלה הישן היה נשאר באשכול לנצח — מתוחזק בכל כתיבה, ותופס זיכרון — כי
+        ההצהרה בעלייה רק יוצרת. **הסדר הוא יצירה ואז הפלה,** ולא להפך: כשהיצירה נכשלה (``results`` אומר ``False``) הישן
+        נשאר, כדי שהאוסף לא יישאר בלי אינדקס על ``(user_id, note_id)`` — ערך ההחזרה של ``safe_create_index`` הוא ערוץ
+        הכשל היחיד שלו (K11). זו הסרה מכוונת של אינדקס ביצועים שהתיישן, ולא הפלה זמנית: אין מה לשחזר אחריה
+        (``mongo-index-and-operator-traps`` §10).
+
+        שני השירותים עוברים כאן בעלייה, ולכן ההפלה יכולה לרוץ פעמיים, או כשהשירות השני עוד רץ בגרסה הקודמת: אינדקס
+        שכבר איננו מדולג, וגרסה קודמת שעולה שוב יוצרת אותו מחדש — והעלייה הבאה של הגרסה הזו מפילה אותו שוב.
+        רק ``PyMongoError`` נתפס, ונרשם כאירוע (``db_drop_index_error``): כשל כאן משאיר אינדקס מיותר, ולא אוסף
+        בלי אינדקס.
+
+        Returns:
+            שמות האינדקסים שהופלו בקריאה הזו.
+        """
+        from pymongo.errors import PyMongoError
+
+        db = getattr(self, "db", None)
+        wanted = {old: new for old, new in NOTE_THREADS_RETIRED_INDEXES.items() if results.get(new) is True}
+        if db is None or not wanted:
+            return []
+        collection = db[NOTE_THREADS_COLLECTION]
+        try:
+            existing = {ix.get("name") for ix in collection.list_indexes()}
+        except PyMongoError as e:
+            emit_event(
+                "db_drop_index_error",
+                severity="warn",
+                collection=NOTE_THREADS_COLLECTION,
+                index_name=",".join(sorted(wanted)),
+                error=f"list_indexes_failed: {e}",
+            )
+            return []
+        dropped: List[str] = []
+        for old, new in wanted.items():
+            if old not in existing:
+                continue
+            try:
+                collection.drop_index(old)
+            except PyMongoError as e:
+                emit_event(
+                    "db_drop_index_error",
+                    severity="warn",
+                    collection=NOTE_THREADS_COLLECTION,
+                    index_name=old,
+                    error=str(e),
+                )
+                continue
+            dropped.append(old)
+            emit_event(
+                "db_index_dropped",
+                severity="warn",
+                collection=NOTE_THREADS_COLLECTION,
+                index_name=old,
+                reason=f"replaced_by:{new}",
+            )
+        return dropped
 
     def _create_note_reminders_indexes(self, safe_create_index) -> Dict[str, bool]:
         """האינדקס של ``note_reminders`` שהכתיבה והביטול של תזכורת נשענים עליו (``user_note_idx``).

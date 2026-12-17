@@ -3151,9 +3151,10 @@ class ProductionBackend:
 
         **תגובה שהמשתמש ערך נושאת ``edited_at``** — כך סוכן שפעל לפי הנוסח הקודם רואה שהוא
         השתנה. ושדה שאינו רלוונטי נעדר, כמו ב-:meth:`_as_author`: תגובה שלא נערכה — בלי
-        ``edited_at``. **"התגובה נמחקה"** (``note_threads.is_deleted_comment``) חוזרת כ-``id``,
-        ``created_at`` ו-``deleted_at`` בלבד: הכותב והגוף נמחקו מהמסד. שתי הצורות נמדדות ב-
-        ``handlers._thread_cost_bounds``, ושדה חדש כאן חייב להיכנס גם לשם.
+        ``edited_at``. **תגובה שסוכן סימן "עצר ומחכה לך"** נושאת ``blocks_on_user: true``
+        (``note_threads.BLOCKS_ON_USER_FIELD``), ותגובה שלא סומנה — בלעדיו, באותו כלל. **"התגובה נמחקה"**
+        (``note_threads.is_deleted_comment``) חוזרת כ-``id``, ``created_at`` ו-``deleted_at`` בלבד: הכותב והגוף נמחקו
+        מהמסד. שתי הצורות נמדדות ב-``handlers._thread_cost_bounds``, ושדה חדש כאן חייב להיכנס גם לשם.
         """
         comment = comment if isinstance(comment, dict) else {}
         if note_threads.is_deleted_comment(comment):
@@ -3170,6 +3171,8 @@ class ProductionBackend:
         }
         if comment.get("edited_at") is not None:
             out["edited_at"] = _json_safe(comment.get("edited_at"))
+        if comment.get(note_threads.BLOCKS_ON_USER_FIELD) is True:
+            out[note_threads.BLOCKS_ON_USER_FIELD] = True
         return out
 
     def note_threads(self, user_id: int, *, note_id: str) -> list[dict[str, Any]] | None:
@@ -3234,8 +3237,13 @@ class ProductionBackend:
         resolve: bool,
         reopen: bool,
         target_ref: dict[str, Any],
+        blocks_on_user: bool = False,
     ) -> dict[str, Any]:
         """הכתיבה של ``codekeeper_comment_note`` — **אחרי** שהשער של הפתק עבר (``handlers``).
+
+        ``blocks_on_user`` — התגובה מסומנת "עצר ומחכה לך" (שרשור חדש או תשובה; ``handlers`` כבר סירב לצירוף עם סגירה,
+        עם ``reopen=False`` ועם פתק בארכיון). הסימון חוזר ב-``comment.blocks_on_user`` **מהתגובה כפי שנשמרה**, ולא
+        מהבקשה — אותו כלל של ``body_sha256``.
 
         הפעולה עצמה היא אחת מארבע הפעולות של ``note_threads`` (שרשור חדש, תשובה, סגירה),
         ותשובת הכלי נבנית ממה שהמסד החזיר אחריה — לא ממה שביקשו לכתוב: ``comment`` נושא
@@ -3255,12 +3263,12 @@ class ProductionBackend:
         coll = self._threads_coll()
         common = {"user_id": int(user_id), "note_id": note_id, "author": author}
         if thread_id is None:
-            result = note_threads.create_thread(coll, body=body, **common)
+            result = note_threads.create_thread(coll, body=body, blocks_on_user=blocks_on_user, **common)
         elif resolve:
             result = note_threads.resolve_thread(coll, thread_id=thread_id, body=body, **common)
         else:
             result = note_threads.add_comment(coll, thread_id=thread_id, body=body, reopen=reopen,
-                                              **common)
+                                              blocks_on_user=blocks_on_user, **common)
         if not result.get("ok"):
             return result
 
@@ -3291,6 +3299,9 @@ class ProductionBackend:
                 "created_at": _json_safe(stored.get("created_at")),
                 "body_sha256": _content_sha256(body_text) if isinstance(body_text, str) else None,
             }
+            if stored.get(note_threads.BLOCKS_ON_USER_FIELD) is True:
+                # מהתגובה כפי שנשמרה: כך הסוכן רואה שהסימון נקלט, ולא רק שביקש אותו.
+                out["comment"][note_threads.BLOCKS_ON_USER_FIELD] = True
             if result.get("action") == "resolved":
                 # משפט סיכום נכתב באותה פעולה של הסגירה ובאותו רגע (``note_threads.resolve_thread``),
                 # והזמן של סגירה הוא ``thread.resolved_at`` — לא אותו זמן פעמיים.

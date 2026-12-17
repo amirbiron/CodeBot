@@ -186,11 +186,15 @@
     if (opts && opts.returnFocus) mm.button.focus({ preventScroll: true });
   }
 
-  /** מה שהכרטיס צריך מהשורה ש-``GET /api/sticky-notes/files-page`` החזיר — גם החותמת "הוחלט בלעדיך" (``markDecisionStamp``). */
+  /**
+   * מה שהכרטיס צריך מהשורה ש-``GET /api/sticky-notes/files-page`` החזיר — גם החותמת "הוחלט בלעדיך" (``markDecisionStamp``)
+   * ו"עצר ומחכה לך" (``markKnock``; ``blocked_on_user`` כבר הוכרע ב-``load``, ``knockedFrom``).
+   */
   function cardNote(note) {
     return {
       id: note.id, title: note.label, color: note.color,
       decided_without_you_id: note.decided_without_you_id,
+      blocked_on_user: note.blocked_on_user === true,
     };
   }
 
@@ -198,8 +202,24 @@
     return Cards.buildCard(cardNote(note), {
       variant: mode === 'strip' ? 'files-page-chip' : 'files-page-card',
       decisionStamp: true,
+      knock: true,
       onOpen: function (el) { openNote(note.id, el); },
     });
+  }
+
+  /**
+   * **"עצר ומחכה לך" לכל כרטיס, כשהשרת לא הצליח לקרוא את השרשורים** (``blocked_on_user: null`` ו-``threads_unavailable``):
+   * "לא ידוע" אינו "אין" — כרטיס שכבר הוצג דופק ממשיך לדפוק לפי מה שהוצג (``previous``), וכרטיס שלא הוצג מוצג בלי
+   * נקודה, כי אין ראיה שהוא מחכה. ``true`` / ``false`` מהשרת הם התשובה כמו שהיא. הרשימה אינה נדגמת, ולכן הנקודה
+   * מתעדכנת בטעינת העמוד ובסגירת פתק (``load`` השקט).
+   */
+  function knockedFrom(fresh, previous) {
+    var before = {};
+    (previous || []).forEach(function (n) { before[n.id] = n.blocked_on_user === true; });
+    fresh.forEach(function (n) {
+      if (n.blocked_on_user !== true && n.blocked_on_user !== false) n.blocked_on_user = before[n.id] === true;
+    });
+    return fresh;
   }
 
   /**
@@ -231,6 +251,7 @@
         var item = Cards.buildCard(cardNote(note), {
           variant: 'files-page-chip',
           decisionStamp: true,
+          knock: true,
           onOpen: function () { closeMoreMenu(); openNote(note.id, button); },
         });
         list.appendChild(item);
@@ -296,6 +317,9 @@
     }
     for (var i = 0; i < shown; i++) row.appendChild(buildItem(notes[i], mode));
     if (more) row.appendChild(more);
+    // "עצר ומחכה לך" — הנקודות שעל הכרטיסים דופקות בשעון אחד, כמו הבועות בלוח (``alignKnocks`` ב-``sticky-notes.js``):
+    // רק אחרי שהן בעמוד יש להן אנימציה ליישר.
+    if (window.StickyNotesKnock && typeof window.StickyNotesKnock.align === 'function') window.StickyNotesKnock.align(row);
     if (focusedId || focusedMore) {
       // הכרטיס עצמו אם הוא עדיין בשורה; אם הוא עבר אל מאחורי "+N" — ל-"+N".
       var target = focusedId ? cardFor(focusedId) : null;
@@ -332,7 +356,8 @@
       showError();
       return;
     }
-    notes = data.notes.filter(function (n) { return n && typeof n.id === 'string' && n.id; });
+    if (data.threads_unavailable === true) console.warn('files page notes: the threads of the pinned notes could not be read');
+    notes = knockedFrom(data.notes.filter(function (n) { return n && typeof n.id === 'string' && n.id; }), notes);
     // שמות הכרטיסים בכתב יד תמיד (``.archive-card-title`` ב-``note-cards.css``). הגופן נטען רק
     // כשיש מה להציג בו — עמוד בלי נעוצים אינו מוריד אותו בכלל.
     if (notes.length && typeof window.ensureHandwritingFont === 'function') window.ensureHandwritingFont();

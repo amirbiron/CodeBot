@@ -70,6 +70,19 @@
 חדש — דרך :func:`restore_threads`, שבונה כל שרשור מחדש, מחשב את המונים שלו מהתגובות, ושומר את הזהות
 כ-``restored_from``; על פתק שכבר היה בחשבון הוא משלים רק שרשורים שאינם עליו עדיין.
 
+**"עצר ומחכה לך"** (:data:`BLOCKS_ON_USER_FIELD`, :func:`blocked_on_user`). סוכן יכול לסמן תגובה שלו כתגובה
+שהעבודה שלו נעצרה עד שהמשתמש יענה. הסימון נשמר **על התגובה**, ועל השרשור נשמר שדה נגזר — האם התגובה האחרונה
+מסומנת (:data:`LAST_BLOCKS_ON_USER_FIELD`) — שמחושב באותה פעולה של כל כתיבה שמשנה את התגובה האחרונה, בדיוק כמו
+``last_author_kind``: יצירה, תשובה, סגירה עם משפט סיכום, מחיקה (מהתגובה שנשארה אחרונה) ושחזור מגיבוי. המצב
+"עצר ומחכה לך" נגזר ממנו ומ-:func:`awaits_user`, ולכן אין מה לכבות: תשובה, סגירה, או מחיקה של התגובה המסומנת
+מכבות אותו מעצמן.
+
+**סימן השינוי של פתק** (:func:`threads_signal`, :func:`note_thread_signals`). סכום הגרסאות של כל השרשורים על
+הפתק: כל כתיבה מעלה גרסה של שרשור אחד באחת (או של כמה, בסגירה שבהעברה לארכיון), שרשור חדש נכנס בגרסה 1,
+ושרשור יורד רק עם הפתק שלו — ולכן הסכום **רק עולה**. הדגימה של הוובאפ נושאת אותו לכל פתק, ולפיו הדפדפן יודע
+שהבועות שלו ישנות; ומכיוון שהוא רק עולה, הדפדפן יכול להשוות "חדש יותר ממה שיש לי" בלי לסמוך על הסדר שבו
+התשובות חוזרות.
+
 **מחיקת פתק.** מחיקת פתק בוובאפ היא מחיקה קשה (``delete_one``), ואין לפתקים סל מחזור.
 :func:`delete_note_threads` מוחקת את שרשורי הפתק, וראוט המחיקה בוובאפ
 (``webapp/sticky_notes_api.py:delete_note``) קורא לה **רק אחרי** שמחיקת הפתק עצמו הצליחה
@@ -94,6 +107,7 @@ __all__ = [
     "AGENT_CLIENT_LABELS",
     "AUTHOR_AGENT",
     "AUTHOR_USER",
+    "BLOCKS_ON_USER_FIELD",
     "COMMENT_SNIPPET_CHARS",
     "COMMENT_SNIPPET_LEAD_CHARS",
     "MAX_CLIENT_NAME_CHARS",
@@ -101,10 +115,12 @@ __all__ = [
     "MAX_COMMENT_CHARS",
     "MAX_THREAD_BODY_BYTES",
     "MAX_WORKING_ON_CHARS",
+    "LAST_BLOCKS_ON_USER_FIELD",
     "NOTE_COMMENT_PUSH_KIND",
     "NOTE_THREADS_BY_NOTE_INDEX",
     "NOTE_THREADS_COLLECTION",
     "NOTE_THREADS_PENDING_INDEX",
+    "NOTE_THREADS_RETIRED_INDEXES",
     "STATUS_OPEN",
     "STATUS_RESOLVED",
     "THREAD_SUMMARY_FIELDS",
@@ -113,6 +129,8 @@ __all__ = [
     "agent_author",
     "author_label",
     "awaits_user",
+    "blocked_on_user",
+    "blocks_on_user_error",
     "body_wire_bytes",
     "comment_body_error",
     "comment_search_pipeline",
@@ -131,6 +149,7 @@ __all__ = [
     "load_thread",
     "normalize_client_name",
     "note_comment_push_event",
+    "note_thread_signals",
     "note_threads_indexes",
     "open_thread_counts",
     "parse_thread_id",
@@ -145,6 +164,7 @@ __all__ = [
     "thread_revision",
     "thread_scope",
     "threads_for_backup",
+    "threads_signal",
     "user_author",
     "utf8_encodable",
     "working_on_or_error",
@@ -215,8 +235,20 @@ UNKNOWN_AGENT_LABEL = "סוכן"
 #: ``kind`` של אירוע התראה על תגובת סוכן באוסף ``push_events``.
 NOTE_COMMENT_PUSH_KIND = "note_comment"
 
-NOTE_THREADS_BY_NOTE_INDEX = "note_threads_user_note_idx"
+#: האינדקס של השרשורים של פתק — ``(user_id, note_id, revision)``. **``revision`` במפתח בשביל סימן השינוי**
+#: (:func:`note_thread_signals`): הדגימה של הוובאפ שואלת אותו לכל המשטח כל כמה שניות, ועם הגרסה במפתח היא נענית
+#: מהאינדקס בלבד, בלי לקרוא אף מסמך שרשור (נמדד מול mongod 8.0.4: ``PROJECTION_COVERED`` מעל ``IXSCAN``,
+#: ``totalDocsExamined`` 0). כל שאר הקוראים — השרשורים של פתק, הספירה, המחיקה עם הפתק והגיבוי — משתמשים בתחילית
+#: ``(user_id, note_id)``, כמו באינדקס שהוא החליף (:data:`NOTE_THREADS_RETIRED_INDEXES`).
+NOTE_THREADS_BY_NOTE_INDEX = "note_threads_user_note_rev_idx"
 NOTE_THREADS_PENDING_INDEX = "note_threads_user_status_last_author_idx"
+
+#: אינדקסים שהוחלפו, ולכן מופלים בעלייה — ``{שם ישן: השם שמחליף אותו}``.
+#: ``DatabaseManager._create_note_threads_indexes`` מפיל אינדקס ישן **רק אחרי** שהאינדקס שמחליף אותו נמצא במצב
+#: המבוקש, כך שבשום רגע האוסף אינו בלי אינדקס על ``(user_id, note_id)``. ``note_threads_user_note_idx`` —
+#: ``(user_id, note_id)``, שהוא תחילית של :data:`NOTE_THREADS_BY_NOTE_INDEX`: בלי ההפלה הוא היה נשאר באשכול,
+#: מתוחזק בכל כתיבה, ואף שאילתה לא הייתה צריכה אותו.
+NOTE_THREADS_RETIRED_INDEXES: dict[str, str] = {"note_threads_user_note_idx": NOTE_THREADS_BY_NOTE_INDEX}
 
 #: כמה פעמים פעולת CAS נשלחת שוב כשהקריאה החוזרת מראה שהמצב זז בין השתיים (סטטוס
 #: שהתהפך באמצע). אחרי זה — ``conflict``.
@@ -235,17 +267,30 @@ _PUSH_TARGET_FIELDS = ("target", "file_name", "file_id", "board_id", "repo_name"
 #: (``last_author_kind``), והסדר (``created_at``). בלי התגובות, ובלי ``body_bytes`` /
 #: ``resolved_by`` שרק חלונית פתוחה צריכה. היטלת **הכללה** ולא החרגה: שדה שיתווסף למסמך
 #: בעתיד לא ייגרר מעצמו לכל טעינת לוח (``work-disproportionate-to-answer`` §5).
+#:
+#: **ועוד שניים, בשביל "עצר ומחכה לך" ובשביל סימן השינוי:** ``last_blocks_on_user`` (:func:`blocked_on_user`), ו-
+#: ``revision`` — ממנה נגזר סימן השינוי של הפתק (:func:`threads_signal`) שנשלח עם התקצירים, כדי שהדפדפן ישמור אותו
+#: מאותה קריאה שממנה הבועות שלו. הגרסה עצמה אינה נשלחת בתקציר (``_thread_summary_out`` בוובאפ בונה מרשימה מפורשת).
 THREAD_SUMMARY_FIELDS = ("note_id", "status", "comment_count", "deleted_count", "last_author_kind",
-                         "created_at")
+                         "last_blocks_on_user", "revision", "created_at")
 
 #: השדה של גרסת השרשור — ראו בראש המודול, :func:`_revised` ו-:func:`thread_revision`.
 _REVISION_FIELD = "revision"
 
+#: **הסימון "עצר ומחכה לך" על תגובה** — ``True``, ורק על תגובה של סוכן שסימן אותה (``blocks_on_user`` של
+#: ``codekeeper_comment_note``). תגובה שלא סומנה **אינה נושאת את השדה**, כמו ``edited_at`` של תגובה שלא נערכה.
+BLOCKS_ON_USER_FIELD = "blocks_on_user"
+
+#: **השדה הנגזר על השרשור: האם התגובה האחרונה בו מסומנת** (:data:`BLOCKS_ON_USER_FIELD`). כמו ``last_author_kind`` —
+#: נכתב באותה פעולה של כל כתיבה שמשנה את התגובה האחרונה, ומחושב מחדש במחיקה ובשחזור. מסמך שנכתב לפני שהשדה נוסף
+#: אינו נושא אותו, וזה "לא" — אז אף תגובה בו לא סומנה, ולכן אין מיגרציה.
+LAST_BLOCKS_ON_USER_FIELD = "last_blocks_on_user"
+
 #: מה שתשובה לעריכה או למחיקה של תגובה צריכה מהשרשור, **בלי** התגובות: המצב שהחלונית מציגה
 #: (``_thread_state_out`` בוובאפ), המונים, והגרסה שהכתיבה השאירה. התגובה עצמה נוספת להיטלה
 #: ב-``$elemMatch`` לפי המזהה (:func:`_one_comment_projection`), ולכן גם היא נקראת לבד, ולא השרשור כולו.
-_COMMENT_CHANGE_FIELDS = ("status", "resolved_by", "resolved_at", "last_author_kind", "last_at",
-                          "comment_count", "deleted_count", "body_bytes", _REVISION_FIELD)
+_COMMENT_CHANGE_FIELDS = ("status", "resolved_by", "resolved_at", "last_author_kind", LAST_BLOCKS_ON_USER_FIELD,
+                          "last_at", "comment_count", "deleted_count", "body_bytes", _REVISION_FIELD)
 
 
 # -- גדלים, מזהים וקלט ------------------------------------------------------
@@ -353,6 +398,33 @@ def working_on_or_error(value: Any) -> str | dict[str, Any]:
     return text
 
 
+def blocks_on_user_error(*, resolve: bool, reopen: bool) -> dict[str, Any] | None:
+    """הסירוב לסימון "עצר ומחכה לך" (:data:`BLOCKS_ON_USER_FIELD`) בצירוף הזה — או ``None`` כשהסימון מותר.
+
+    **הכלל במקום אחד** (R6): ה-MCP שואל אותו בשלב הקלט, לפני שהוא נוגע במסד, ו-:func:`add_comment` שואל אותו שוב
+    לפני הכתיבה. הסימון אומר "העבודה שלי עצרה עד שתענה", ולכן הוא סותר כל כתיבה שמשאירה את השרשור סגור: סגירה
+    (``resolve``) אינה יכולה לחכות לתשובה, וגם תשובה עם ``reopen=False`` — שמשאירה שרשור שנפתר נפתר — אינה יכולה.
+    """
+    if resolve:
+        return {"ok": False, "error": "blocks_on_user_with_resolve"}
+    if not reopen:
+        return {"ok": False, "error": "blocks_on_user_with_reopen_false"}
+    return None
+
+
+def _checked_blocks(blocks_on_user: Any, author: dict[str, Any]) -> bool:
+    """הסימון כפי שיישמר — ``ValueError`` על ערך שאינו ``bool``, או על סימון של תגובה שאינה של סוכן.
+
+    הערך מגיע מהקוד שלנו (ה-MCP בודק את הקלט של הסוכן לפני שהוא מגיע לכאן, והוובאפ אינו מסמן), ולכן ערך שגוי הוא
+    באג אצל הקורא ועולה, כמו :func:`_checked_author`: **רק סוכן עוצר ומחכה למשתמש** — המשתמש אינו מחכה לעצמו.
+    """
+    if not isinstance(blocks_on_user, bool):
+        raise ValueError("blocks_on_user must be a bool")
+    if blocks_on_user and author.get("kind") != AUTHOR_AGENT:
+        raise ValueError("only an agent's comment can block on the user")
+    return blocks_on_user
+
+
 def normalize_client_name(value: Any) -> str | None:
     """שם הלקוח לשמירה ליד תגובת סוכן — שורה אחת, עד :data:`MAX_CLIENT_NAME_CHARS` תווים.
 
@@ -438,10 +510,14 @@ def _now(now: datetime | None) -> datetime:
     return now.astimezone(timezone.utc)
 
 
-def _new_comment(author: dict[str, Any], body: str, now: datetime) -> dict[str, Any]:
+def _new_comment(author: dict[str, Any], body: str, now: datetime, *, blocks_on_user: bool = False) -> dict[str, Any]:
+    """תגובה חדשה. ``blocks_on_user`` (אחרי :func:`_checked_blocks`) — השדה נכתב רק כשהוא ``True``."""
     from bson import ObjectId  # נטען כאן: המודול טהור בזמן הייבוא
 
-    return {"id": str(ObjectId()), "author": dict(author), "body": body, "created_at": now}
+    comment: dict[str, Any] = {"id": str(ObjectId()), "author": dict(author), "body": body, "created_at": now}
+    if blocks_on_user:
+        comment[BLOCKS_ON_USER_FIELD] = True
+    return comment
 
 
 def is_deleted_comment(comment: Any) -> bool:
@@ -513,9 +589,19 @@ def _primary(coll: Any) -> Any:
 
 
 def create_thread(
-    coll: Any, *, user_id: int, note_id: str, author: Any, body: Any, now: datetime | None = None
+    coll: Any,
+    *,
+    user_id: int,
+    note_id: str,
+    author: Any,
+    body: Any,
+    blocks_on_user: bool = False,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """שרשור חדש על פתק, עם התגובה הראשונה שלו — פתוח, והכותב שלו הוא האחרון.
+
+    ``blocks_on_user`` — התגובה הראשונה מסומנת "עצר ומחכה לך" (:data:`BLOCKS_ON_USER_FIELD`), ו-
+    :data:`LAST_BLOCKS_ON_USER_FIELD` נכתב באותו מסמך.
 
     **התשובה נבנית מקריאה חוזרת** לפי ה-``_id`` שה-insert החזיר, מה-primary: ``insert_one``
     מחזיר מזהה ולא מסמך, והכלל הוא לקרוא את המצב ולא להדהד את הבקשה. כשהקריאה החוזרת
@@ -533,14 +619,16 @@ def create_thread(
         return refused
     scope = thread_scope(user_id, note_id)
     author = _checked_author(author)
+    blocks = _checked_blocks(blocks_on_user, author)
     when = _now(now)
-    comment = _new_comment(author, body, when)
+    comment = _new_comment(author, body, when, blocks_on_user=blocks)
     doc = {
         **scope,
         "status": STATUS_OPEN,
         "resolved_by": None,
         "resolved_at": None,
         "last_author_kind": author["kind"],
+        LAST_BLOCKS_ON_USER_FIELD: blocks,
         "last_at": when,
         "comment_count": 1,
         "body_bytes": body_wire_bytes(body),
@@ -578,6 +666,7 @@ def add_comment(
     author: Any,
     body: Any,
     reopen: bool = True,
+    blocks_on_user: bool = False,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """תשובה בשרשור קיים — פעולה אטומית אחת.
@@ -586,7 +675,11 @@ def add_comment(
     חוזר ל-``open`` ו-``resolved_by`` / ``resolved_at`` מתאפסים — באותו עדכון שדוחף את
     התגובה. על שרשור פתוח אלה אותם ערכים, ולכן הפילטר אינו תלוי בסטטוס ואין כאן מרוץ על
     הסטטוס. ``reopen=False`` עונה בלי לגעת בסטטוס, ו-``last_author_kind`` / ``last_at``
-    מתעדכנים בכל מקרה: הם מתארים את התגובה האחרונה, לא את הסטטוס.
+    מתעדכנים בכל מקרה: הם מתארים את התגובה האחרונה, לא את הסטטוס. וכך גם
+    :data:`LAST_BLOCKS_ON_USER_FIELD`: תשובה בלי סימון מכבה אותו, כי היא האחרונה עכשיו.
+
+    ``blocks_on_user`` — התשובה מסומנת "עצר ומחכה לך". עם ``reopen=False`` זה סירוב (:func:`blocks_on_user_error`):
+    שרשור שנשאר נפתר אינו יכול לחכות לתשובה.
 
     הפילטר נושא את שתי התקרות (:data:`MAX_COMMENTS_PER_THREAD`, :data:`MAX_THREAD_BODY_BYTES`),
     ולכן שתי תשובות מקבילות אינן יכולות לעבור אותן יחד.
@@ -599,10 +692,15 @@ def add_comment(
         return {"ok": False, "error": "invalid_thread_id"}
     scope = thread_scope(user_id, note_id)
     author = _checked_author(author)
+    blocks = _checked_blocks(blocks_on_user, author)
+    if blocks:
+        refused = blocks_on_user_error(resolve=False, reopen=reopen is not False)
+        if refused:
+            return refused
     when = _now(now)
-    comment = _new_comment(author, body, when)
+    comment = _new_comment(author, body, when, blocks_on_user=blocks)
     cost = body_wire_bytes(body)
-    fields: dict[str, Any] = {"last_author_kind": author["kind"], "last_at": when}
+    fields: dict[str, Any] = {"last_author_kind": author["kind"], LAST_BLOCKS_ON_USER_FIELD: blocks, "last_at": when}
     if reopen is not False:
         fields.update(status=STATUS_OPEN, resolved_by=None, resolved_at=None)
     update = {
@@ -629,6 +727,10 @@ def resolve_thread(
     נשמר מי סגר (``resolved_by``: ``kind``, ``client``, ``working_on`` — אותם שדות של כותב)
     ומתי. שרשור שכבר נפתר עונה ``already_resolved`` ושום דבר לא נכתב, גם לא הסיכום.
     בלי ``body`` אין תגובה חדשה, ולכן ``last_author_kind`` / ``last_at`` אינם זזים.
+
+    **משפט הסיכום אינו מסומן לעולם** (:func:`blocks_on_user_error` — סגירה אינה מחכה לתשובה), ולכן כשהוא נכתב
+    :data:`LAST_BLOCKS_ON_USER_FIELD` נכבה באותה פעולה. בלי זה, שרשור שתגובה מסומנת עמדה בו לפני הסיכום היה
+    חוזר לדפוק אחרי פתיחה מחדש (:func:`reopen_thread`), כשהתגובה האחרונה בו היא הסיכום.
     """
     oid = _thread_oid(thread_id)
     if oid is None:
@@ -652,7 +754,7 @@ def resolve_thread(
         comment = _new_comment(author, body, when)
         cost = body_wire_bytes(body)
         comment_id = comment["id"]
-        fields.update(last_author_kind=author["kind"], last_at=when)
+        fields.update({"last_author_kind": author["kind"], LAST_BLOCKS_ON_USER_FIELD: False, "last_at": when})
         update["$push"] = {"comments": comment}
         update["$inc"] = {"comment_count": 1, "body_bytes": cost}
     return _apply(coll, scope, oid, update, require_status=STATUS_OPEN, adds_bytes=cost,
@@ -719,8 +821,8 @@ def edit_comment(
     סוכן עונה ``comment_not_editable``, ו"התגובה נמחקה" — ``comment_not_found``. הגוף החדש עובר
     את :func:`comment_body_error`, כמו תגובה חדשה.
 
-    **עריכה אינה פעילות חדשה** (הכרעת המשתמש): ``last_at``, ``last_author_kind`` והסטטוס אינם
-    זזים — השרשור נשאר במקומו בסדר, "מחכה לך" והפריימר אינם משתנים, שרשור שנפתר נשאר נפתר,
+    **עריכה אינה פעילות חדשה** (הכרעת המשתמש): ``last_at``, ``last_author_kind``, :data:`LAST_BLOCKS_ON_USER_FIELD`
+    והסטטוס אינם זזים — השרשור נשאר במקומו בסדר, "מחכה לך", "עצר ומחכה לך" והפריימר אינם משתנים, שרשור שנפתר נשאר נפתר,
     ואין התראה (היא נשלחת רק על תגובת סוכן שנכתבה, ב-MCP). גוף זהה לשמור אינו נכתב כלל ועונה
     ``action: "unchanged"``, כדי ש"נערכה" לא יופיע על תגובה שלא השתנתה.
 
@@ -796,9 +898,10 @@ def delete_comment(
     **בתוך העדכון**, מהמערך שבמסד ברגע הכתיבה, ולא מספירה שנקראה קודם.
 
     הכול עדכון אחד ב-pipeline: באותה פעולה המסד מחשב מחדש מהמערך שנשאר את ``comment_count``,
-    ``deleted_count``, ``last_at`` ו-``last_author_kind`` (של הרשומה האחרונה במערך — "התגובה
-    נמחקה" אינה נושאת כותב, ולכן שרשור שזה כל מה שיש בו אינו מחכה לאף אחד: לא "מחכה לך" ולא שורה
-    בפריימר, עד שמישהו כותב בו שוב). ``body_bytes`` יורד בגודל של הגוף **שנקרא מהמסד**, וה-CAS
+    ``deleted_count``, ``last_at``, ``last_author_kind`` ו-:data:`LAST_BLOCKS_ON_USER_FIELD` (של הרשומה האחרונה במערך —
+    "התגובה נמחקה" אינה נושאת כותב ואינה מסומנת, ולכן שרשור שזה כל מה שיש בו אינו מחכה לאף אחד: לא "מחכה לך" ולא שורה
+    בפריימר, עד שמישהו כותב בו שוב). מחיקה של התגובה המסומנת, כשהיא האחרונה, מכבה כך את "עצר ומחכה לך" — והתגובה
+    שנשארה אחרונה קובעת אם השרשור עדיין מחכה. ``body_bytes`` יורד בגודל של הגוף **שנקרא מהמסד**, וה-CAS
     נושא את אותו גוף — כמו ב-:func:`edit_comment`.
 
     "התגובה נמחקה" עצמה אינה נמחקת שוב: ``comment_not_found``.
@@ -905,6 +1008,10 @@ def _delete_comment_pipeline(comment_id: str, cost: int, now: datetime) -> list[
             "body_bytes": {"$subtract": ["$body_bytes", cost]},
             "last_at": {"$let": {"vars": {"last": last}, "in": "$$last.created_at"}},
             "last_author_kind": {"$let": {"vars": {"last": last}, "in": {"$ifNull": ["$$last.author.kind", None]}}},
+            # ``$eq`` מול ``true`` ולא קריאת השדה: לתגובה שלא סומנה ול"התגובה נמחקה" אין את השדה בכלל, ואז ``$eq``
+            # נותן ``false`` — כמו שכל כותב אחר כאן כותב, ולא ``null`` שהיה נשמר במקום "לא".
+            LAST_BLOCKS_ON_USER_FIELD: {"$let": {"vars": {"last": last},
+                                                 "in": {"$eq": [f"$$last.{BLOCKS_ON_USER_FIELD}", True]}}},
         }},
     ]
 
@@ -1028,9 +1135,10 @@ def _backup_author(raw: Any) -> dict[str, Any] | None:
 def _backup_thread_doc(record: Any, *, scope: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
     """מסמך שרשור מרשומת גיבוי — ``(מסמך, None)``, או ``(None, סיבת_סירוב)``.
 
-    **אף שדה נגזר אינו נלקח מהגיבוי.** ``comment_count``, ``deleted_count``, ``body_bytes``, ``last_at`` ו-
-    ``last_author_kind`` מחושבים כאן מהתגובות עצמן, כמו שכל כתיבה אחרת במודול מחשבת אותם, כי התקרות נאכפות
-    מולם: מונה שהגיע מקובץ ערוך היה פותח שרשור שעבר את :data:`MAX_THREAD_BODY_BYTES` בלי שאיש יידע.
+    **אף שדה נגזר אינו נלקח מהגיבוי.** ``comment_count``, ``deleted_count``, ``body_bytes``, ``last_at``,
+    ``last_author_kind`` ו-:data:`LAST_BLOCKS_ON_USER_FIELD` מחושבים כאן מהתגובות עצמן, כמו שכל כתיבה אחרת במודול
+    מחשבת אותם, כי התקרות נאכפות מולם: מונה שהגיע מקובץ ערוך היה פותח שרשור שעבר את
+    :data:`MAX_THREAD_BODY_BYTES` בלי שאיש יידע.
 
     **סירוב לשרשור כולו, לא חיתוך** (``silent-truncation-at-sink``): תגובה אחת פסולה, או שרשור שעובר תקרה,
     מחזירים סיבה — והשרשור לא נכתב. שרשור חתוך היה נראה שלם ולא היה.
@@ -1076,6 +1184,16 @@ def _backup_thread_doc(record: Any, *, scope: dict[str, Any]) -> tuple[dict[str,
         if author is None:
             return None, "invalid_comment"
         comment = {"id": comment_id, "author": author, "body": body, "created_at": created_at}
+        # **הסימון "עצר ומחכה לך"** — ``True`` על תגובה של סוכן, כמו שהכתיבה הרגילה שומרת (:func:`_checked_blocks`).
+        # ``False`` הוא "לא סומנה", ושדה שאינו נושא אותו. כל ערך אחר, או סימון על תגובה של המשתמש — סירוב, כמו בכל ערך
+        # שנמצא ואינו תקין כאן: השמטה שקטה הייתה מורידה בשקט את מה שהסוכן ביקש, וקבלה הייתה שומרת מצב שהכתיבה אוסרת.
+        mark = raw.get(BLOCKS_ON_USER_FIELD)
+        if mark is True:
+            if author["kind"] != AUTHOR_AGENT:
+                return None, "invalid_comment"
+            comment[BLOCKS_ON_USER_FIELD] = True
+        elif mark is not None and mark is not False:
+            return None, "invalid_comment"
         if raw.get("edited_at") is not None:
             # ``edited_at`` שנמצא ואינו זמן תקין — סירוב, כמו בכל חותמת זמן אחרת כאן. השמטה שקטה הייתה מציגה
             # תגובה שנערכה כאילו לא נערכה.
@@ -1114,6 +1232,8 @@ def _backup_thread_doc(record: Any, *, scope: dict[str, Any]) -> tuple[dict[str,
         "resolved_at": resolved_at,
         # "התגובה נמחקה" אינה נושאת כותב — ``None``, כמו ש-:func:`_delete_comment_pipeline` כותב.
         "last_author_kind": (last.get("author") or {}).get("kind"),
+        # ומאותה תגובה — האם היא מסומנת (:data:`LAST_BLOCKS_ON_USER_FIELD`), ולא מהגיבוי.
+        LAST_BLOCKS_ON_USER_FIELD: last.get(BLOCKS_ON_USER_FIELD) is True,
         "last_at": last["created_at"],
         "comment_count": len(comments),
         "body_bytes": body_bytes,
@@ -1263,8 +1383,9 @@ def threads_for_backup(
     אינו במילון. כשל של המסד עולה לקורא.
 
     **המסד אינו ממיין.** סדר היצירה, ``(created_at, _id)`` כמו בכל קורא אחר כאן, נקבע כאן בזיכרון לכל פתק
-    בנפרד (:func:`_creation_key`): ``NOTE_THREADS_BY_NOTE_INDEX`` מכסה את ``(user_id, note_id)`` בלבד, ומיון במסד
-    של המסמכים **המלאים** — עד :data:`MAX_THREAD_BODY_BYTES` לשרשור — היה מיון חוסם על כל השרשורים של המשתמש.
+    בנפרד (:func:`_creation_key`): ``NOTE_THREADS_BY_NOTE_INDEX`` מתחיל ב-``(user_id, note_id)`` ואין בו
+    ``created_at``, ומיון במסד של המסמכים **המלאים** — עד :data:`MAX_THREAD_BODY_BYTES` לשרשור — היה מיון חוסם
+    על כל השרשורים של המשתמש.
     אותה החלטה של ``_export_regular_files`` בגיבוי.
     """
     ids = sorted({_canonical_note_id(nid) for nid in note_ids})
@@ -1287,8 +1408,9 @@ def _creation_key(row: Mapping[str, Any]) -> tuple[datetime, str]:
     return when, str(row.get("_id") or "")
 
 
-#: השדות של תגובה שנכנסים לגיבוי. ``author`` של "התגובה נמחקה" חסר, וכך גם ``edited_at`` של תגובה שלא נערכה.
-_BACKUP_COMMENT_FIELDS = ("id", "author", "body", "created_at", "edited_at", "deleted_at")
+#: השדות של תגובה שנכנסים לגיבוי. ``author`` של "התגובה נמחקה" חסר, וכך גם ``edited_at`` של תגובה שלא נערכה, ו-
+#: :data:`BLOCKS_ON_USER_FIELD` של תגובה שלא סומנה.
+_BACKUP_COMMENT_FIELDS = ("id", "author", "body", "created_at", "edited_at", "deleted_at", BLOCKS_ON_USER_FIELD)
 
 
 def thread_backup_record(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -1342,6 +1464,50 @@ def awaits_user(row: Mapping[str, Any]) -> bool:
     הצד השני של :func:`pending_for_agent`, שם — פתוח והאחרונה של המשתמש.
     """
     return row.get("status") == STATUS_OPEN and row.get("last_author_kind") == AUTHOR_AGENT
+
+
+def blocked_on_user(row: Mapping[str, Any]) -> bool:
+    """"עצר ומחכה לך" — דרגה מעל :func:`awaits_user`: השרשור מחכה לך, **והתגובה האחרונה בו מסומנת**
+    (:data:`LAST_BLOCKS_ON_USER_FIELD`), כלומר העבודה של הסוכן נעצרה עד שתענה.
+
+    המצב נגזר מהתגובה האחרונה, כמו :func:`awaits_user`, ולכן אין מה לכבות ידנית: תשובה של המשתמש, סגירה, תגובה של
+    סוכן בלי סימון, או מחיקה שמשאירה תגובה אחרת אחרונה — כל אחת מהן מכבה אותו. ``True`` ממש, ולא כל ערך אמת: השדה
+    נכתב רק במודול הזה, כבוליאני.
+    """
+    return awaits_user(row) and row.get(LAST_BLOCKS_ON_USER_FIELD) is True
+
+
+def threads_signal(rows: Iterable[Mapping[str, Any]]) -> int:
+    """**סימן השינוי** של השרשורים של פתק אחד — סכום הגרסאות שלהם (:func:`thread_revision`).
+
+    כל כתיבה כאן מעלה גרסה באחת, שרשור חדש נכנס בגרסה 1, ושרשור יורד רק עם הפתק — ולכן הסכום **רק עולה**, וכל כתיבה
+    בשרשורים של הפתק משנה אותו. ``rows`` הם שרשורים של פתק אחד, כל אחד עם ``revision`` (או בלעדיו — מסמך מלפני
+    השדה, שנספר כאפס). **מקום אחד לכלל** (R6): הדגימה (:func:`note_thread_signals`) ותשובות הוובאפ שנושאות תקצירים
+    עוברות כאן, כדי שהסימן שהדפדפן שומר עם הבועות וזה שהדגימה מביאה יהיו אותו מספר.
+    """
+    return sum(thread_revision(row) for row in rows)
+
+
+def note_thread_signals(coll: Any, *, user_id: int, note_ids: Iterable[str]) -> dict[str, int]:
+    """סימן השינוי (:func:`threads_signal`) של כל פתק ברשימה — **שאילתה אחת, שנענית מהאינדקס בלבד**.
+
+    בשביל הדגימה של הוובאפ (``?versions=1``), שרצה כל כמה שניות בכל לשונית: ההיטלה היא ``note_id`` ו-``revision``
+    בלבד, בלי ``_id``, ושניהם במפתח של :data:`NOTE_THREADS_BY_NOTE_INDEX` — ולכן השאילתה אינה קוראת אף מסמך שרשור,
+    שיכול להגיע ל-:data:`MAX_THREAD_BODY_BYTES` (``work-disproportionate-to-answer``; נמדד מול mongod 8.0.4, וב-
+    ``tests/test_note_threads_mongo.py``). מסמך בלי ``revision`` חוזר מהאינדקס עם ``None``, ו-:func:`thread_revision`
+    סופר אותו כאפס.
+
+    תחומה למשתמש ולפתקים שהקורא העביר. פתק בלי שרשורים אינו במילון — הסימן שלו 0 (סכום ריק). כשל של המסד עולה
+    לקורא, שמחליט מה "לא ידוע" אצלו.
+    """
+    ids = sorted({_canonical_note_id(nid) for nid in note_ids})
+    if not ids:
+        return {}
+    by_note: dict[str, list[Mapping[str, Any]]] = {}
+    for row in coll.find({"user_id": int(user_id), "note_id": {"$in": ids}},
+                         {"_id": 0, "note_id": 1, _REVISION_FIELD: 1}):
+        by_note.setdefault(row["note_id"], []).append(row)
+    return {note_id: threads_signal(rows) for note_id, rows in by_note.items()}
 
 
 def comments_by_ref(
@@ -1712,12 +1878,14 @@ def note_threads_indexes() -> list[dict[str, Any]]:
 
     ``DatabaseManager._create_indexes`` מצהיר עליהם בכל עלייה, בשני השירותים — שניהם כותבים
     לאוסף. אינדקסי ביצועים בלבד: בלי ``unique``, בלי TTL ובלי פילטר חלקי, ולכן כשל ביצירה
-    הוא איטיות ולא שינוי התנהגות.
+    הוא איטיות ולא שינוי התנהגות. אינדקס שהוחלף מופל שם, אחרי שזה שמחליף אותו קיים
+    (:data:`NOTE_THREADS_RETIRED_INDEXES`).
     """
     return [
         {
-            # קריאת השרשורים של פתק (get_note), הספירה לרשימה הרזה, והמחיקה עם הפתק.
-            "keys": [("user_id", 1), ("note_id", 1)],
+            # קריאת השרשורים של פתק (get_note), הספירה לרשימה הרזה, והמחיקה עם הפתק — בתחילית ``(user_id, note_id)``;
+            # וסימן השינוי של הדגימה (:func:`note_thread_signals`) — מהאינדקס בלבד, בזכות ``revision`` שבמפתח.
+            "keys": [("user_id", 1), ("note_id", 1), (_REVISION_FIELD, 1)],
             "name": NOTE_THREADS_BY_NOTE_INDEX,
         },
         {
