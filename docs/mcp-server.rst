@@ -327,6 +327,7 @@ Starlette עם ``lifespan=`` משלה, ולכן ``on_startup`` אינו רץ כ�
    * - ``codekeeper_create_note``
      - **כתיבה:** יצירת פתק דביק על קובץ קיים; ``line`` אופציונלי מעגן
        לשורת מקור (בלעדיו הפתק צף). ``expected_unicode_escapes`` מסרב לכתוב כש-escape של יוניקוד שנועד להיות טקסט לא הגיע ב-``content`` כטקסט — ראו :ref:`mcp-expected-unicode-escapes`.
+       ``decided_without_you=true`` מדליק על הפתק את החותמת "הוחלט בלעדיך" — כמו בארבעת הכלים האחרים שכותבים פתק (``codekeeper_create_board_note``, ``codekeeper_create_repo_note``, ``codekeeper_update_note``, ``codekeeper_note_str_replace``); ראו :ref:`mcp-decision-stamp`.
        דורש ``write``
    * - ``codekeeper_update_note``
      - **כתיבה:** עדכון חלקי של פתק לפי ``note_id`` (תוכן/שם/שורה/צבע/מוזער)
@@ -1868,6 +1869,10 @@ Claude Desktop
    * - ``conflict`` ב-``note_str_replace``
      - הפתק השתנה בין הקריאה לכתיבה (עריכה מקבילה). קראו אותו מחדש ונסו
        שוב — שום דבר לא נדרס
+   * - ``decided_without_you_user_only`` בפתק
+     - נשלח ``decided_without_you`` שנקרא כ-``false`` — ``false``, ``0``, ``"false"`` ושכניהם (ההמרה של pydantic, ב-:ref:`mcp-decision-stamp`). רק המשתמש מכבה את החותמת "הוחלט בלעדיך", ידנית מהממשק; שום דבר מהקריאה לא נכתב. שלחו ``true`` כדי להדליק, או השמיטו את הפרמטר. ערך שאינו נקרא כבוליאני כלל נדחה עוד קודם, בוולידציה של הכלי
+   * - ``note_archived`` בפתק
+     - ניסיון להדליק את החותמת "הוחלט בלעדיך" על פתק בארכיון. הארכיון אינו מקום להחלטות למימוש, ושום דבר מהקריאה לא נכתב, גם לא גוף שנשלח איתה (:ref:`mcp-decision-stamp`)
    * - ``duplicate_title`` בפתק
      - השם כבר תפוס — על אותו לוח, או על אותו קובץ בריפו. גם בשינוי שם ב-``codekeeper_update_note``, ושם שום דבר מהקריאה לא נכתב, גם לא גוף שנשלח איתה (:ref:`mcp-note-rename`)
    * - ``invalid_line_range`` בקריאת קובץ

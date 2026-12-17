@@ -211,6 +211,11 @@ class _NoteFieldRule(_enum.Enum):
 #: לראש עמוד הקבצים. אינו יעד, אבל הוא עוד מקום שבו הפתק נראה, וסוכן שקורא פתק צריך לראות אותו
 #: כמו שהדפדפן רואה.
 #:
+#: ``decided_without_you_at`` (``sticky_notes_target.DECISION_STAMP_FIELD``) — מתי סוכן הדליק על הפתק את
+#: החותמת "הוחלט בלעדיך", כלומר שיש בו החלטות מוצר שהמשתמש עוד לא הכריע עליהן. חוזר רק כשהיא דולקת, כדי שסוכן
+#: שקורא את הפתק ידע שההחלטות שבו עוד פתוחות. **"נראתה"** (``DECISION_STAMP_SEEN_FIELD``) **אינו כאן**: הוא מצב של
+#: הממשק — איפה החותמת מוצגת — ואינו משנה את מה שהסוכן עושה עם הפתק.
+#:
 #: **``is_minimized`` ו-``mode`` הם מצב ממשק**, שאינו משנה את מה שהסוכן עושה עם הפתק, ולכן הם
 #: חוזרים רק בקריאה שכתבה אותם — שם הסוכן רוצה לראות שהשינוי נקלט.
 _NOTE_FIELDS: dict[str, _NoteFieldRule] = {
@@ -223,12 +228,26 @@ _NOTE_FIELDS: dict[str, _NoteFieldRule] = {
     "anchor_text": _NoteFieldRule.FILE_ANCHOR,
     "archived_at": _NoteFieldRule.WHEN_SET,
     "files_page_pinned_at": _NoteFieldRule.WHEN_SET,
+    "decided_without_you_at": _NoteFieldRule.WHEN_SET,
     "is_minimized": _NoteFieldRule.UI_STATE,
     "mode": _NoteFieldRule.UI_STATE,
     "created_at": _NoteFieldRule.ALWAYS,
     "updated_at": _NoteFieldRule.ALWAYS,
     "content": _NoteFieldRule.BODY,
 }
+
+#: הסירוב על הדלקה של החותמת "הוחלט בלעדיך" על פתק בארכיון — אותו קוד של הוובאפ (``409 note_archived`` בנעיצה
+#: ובהעברה). ``hint`` אומר לסוכן מה כן אפשר: הארכיון אינו מקום להחלטות למימוש, ופתק שחוזר ממנו ללוח חוזר בלי חותמת.
+_STAMP_ON_ARCHIVED_NOTE_HINT = (
+    "This note is in the archive, which is no place for decisions waiting to be implemented, so the "
+    "decided_without_you stamp cannot be lit on it and nothing of this call was written. Write the "
+    "decisions in a note on a board or a file instead."
+)
+
+
+def _stamp_on_archived_note() -> dict[str, Any]:
+    return {"ok": False, "error": "note_archived", "hint": _STAMP_ON_ARCHIVED_NOTE_HINT}
+
 
 #: הסוג של כל כלל יעד, בשמות של ``sticky_notes_target.note_target_kind``.
 _TARGET_RULE_KIND = {
@@ -1238,6 +1257,8 @@ def _lean_notes_pipeline(query: dict[str, Any]) -> list[dict[str, Any]]:
                 "color": 1,
                 "updated_at": 1,
                 "created_at": 1,
+                # החותמת "הוחלט בלעדיך" — שדה קטן, כדי שסוכן שסורק לוח יראה אילו פתקים מחכים להכרעה.
+                "decided_without_you_at": 1,
                 "content_bytes": {
                     "$cond": [
                         {"$eq": [{"$type": "$content"}, "string"]},
@@ -1257,7 +1278,7 @@ def _lean_notes_pipeline(query: dict[str, Any]) -> list[dict[str, Any]]:
 #: משווה את המפתחות שלה לכאן; תיאורי הכלים ב-``mcp_server/server.py`` נגזרים
 #: מכאן ולא מקלידים את הרשימה, כך ששדה שיתווסף מופיע אצל הסוכן מאליו.
 LEAN_NOTE_FIELDS: tuple[str, ...] = (
-    "id", "title", "color", "color_id", "content_bytes", "updated_at", "open_threads"
+    "id", "title", "color", "color_id", "content_bytes", "updated_at", "open_threads", "decided_without_you_at"
 )
 
 
@@ -1280,6 +1301,10 @@ def _as_note_summary(doc: dict[str, Any] | None) -> dict[str, Any]:
     ``open_threads`` — כמה שרשורי תגובות פתוחים יש על הפתק — **גם הוא אינו מחושב כאן.**
     :meth:`ProductionBackend._with_open_threads` מצמיד אותו לשורות בשאילתה אחת לכל הרשימה;
     שורה בלעדיו, או כשהספירה נכשלה, מדווחת ``None`` — "לא ידוע", ולא אפס.
+
+    ``decided_without_you_at`` — מתי סוכן הדליק את החותמת "הוחלט בלעדיך", ו-``None`` כשאין חותמת. **בשורה הזו
+    המפתח קבוע** (:data:`LEAN_NOTE_FIELDS`), ולכן חותמת כבויה היא ``None`` ולא מפתח נעדר — כמו ``title`` של פתק
+    בלי שם כאן. בצורה המלאה (:data:`_NOTE_FIELDS`) הוא נעדר כשהחותמת כבויה.
     """
     from sticky_notes_target import note_color_hex, note_color_id
 
@@ -1294,6 +1319,7 @@ def _as_note_summary(doc: dict[str, Any] | None) -> dict[str, Any]:
         "content_bytes": _json_safe(doc.get("content_bytes")),
         "updated_at": _json_safe(doc.get("updated_at")),
         "open_threads": _json_safe(doc.get("open_threads")),
+        "decided_without_you_at": _json_safe(doc.get("decided_without_you_at")),
     }
 
 
@@ -2352,7 +2378,14 @@ class ProductionBackend:
 
     @staticmethod
     def _new_note_doc(
-        user_id: int, *, target: dict[str, Any], content: str, color: str, mode: str, title: str
+        user_id: int,
+        *,
+        target: dict[str, Any],
+        content: str,
+        color: str,
+        mode: str,
+        title: str,
+        decided_without_you: bool = False,
     ) -> dict[str, Any]:
         """שלד פתק חדש — ברירות המחדל הוויזואליות במקום אחד.
 
@@ -2362,7 +2395,12 @@ class ProductionBackend:
         שם ריק ← השדה כלל אינו נכתב. זה לא קוסמטי: האינדקס הייחודי משתמש
         ב-``partialFilterExpression`` עם ``$exists``, ולכן שני פתקים עם
         ``title: ""`` היו מתנגשים זה בזה.
+
+        ``decided_without_you`` — הפתק נולד עם החותמת "הוחלט בלעדיך" דולקת, באותה כתיבה
+        (``sticky_notes_target.decision_stamp_insert_fields``).
         """
+        from sticky_notes_target import decision_stamp_insert_fields
+
         now = _dt.datetime.now(_dt.timezone.utc)
         return {
             "user_id": int(user_id),
@@ -2380,6 +2418,7 @@ class ProductionBackend:
             "color": color,
             "is_minimized": False,
             "mode": mode,
+            **decision_stamp_insert_fields(now if decided_without_you else None),
             "created_at": now,
             "updated_at": now,
         }
@@ -2566,10 +2605,15 @@ class ProductionBackend:
         color: str,
         anchor_text: str | None,
         anchor_id: str | None,
+        decided_without_you: bool = False,
     ) -> dict[str, Any]:
-        """Insert a webapp-schema note attached to an existing file."""
+        """Insert a webapp-schema note attached to an existing file.
+
+        ``decided_without_you`` — הפתק נולד עם החותמת "הוחלט בלעדיך" דולקת, באותה כתיבה, כמו ב-:meth:`_new_note_doc`.
+        """
         from .handlers import MAX_NOTES_PER_SCOPE
         from sticky_notes_scope import make_scope_id
+        from sticky_notes_target import decision_stamp_insert_fields
 
         # Fresh, not the cached getter: the note is bound to the name and the
         # ``_id`` read here, and a cached hit still points at a file the webapp
@@ -2617,6 +2661,7 @@ class ProductionBackend:
             "anchor_text": anchor_text,
             "scope_id": scope_id,
             "file_name": canonical_name,
+            **decision_stamp_insert_fields(now if decided_without_you else None),
             "created_at": now,
             "updated_at": now,
         }
@@ -2735,11 +2780,13 @@ class ProductionBackend:
         mode: str,
         title: str = "",
         mode_sent: bool = False,
+        decided_without_you: bool = False,
     ) -> dict[str, Any]:
         """פתק חדש על לוח.
 
         ``mode_sent`` — האם הסוכן בחר ``mode`` בקריאה (``mode`` עצמו מגיע תמיד, עם ברירת המחדל
         כשלא נבחר). מצב ממשק חוזר בתשובה רק כשהקריאה קבעה אותו (:data:`_NOTE_FIELDS`).
+        ``decided_without_you`` — :meth:`_new_note_doc`.
 
         התקרה נאכפת ב-``check_note_quota``, שדוחה גם כשהספירה **נכשלה**.
         זו סטייה מכוונת מ-``create_note`` של הקובץ, שם כשל ספירה מעביר את
@@ -2785,6 +2832,7 @@ class ProductionBackend:
             color=color,
             mode=mode,
             title=title,
+            decided_without_you=decided_without_you,
         )
         # גיבוי לאכיפה כשהאינדקס לא אומת (:meth:`_title_taken_by_code`). במצב התקין האינדקס
         # מאומת, ואין כאן שום שאילתה נוספת.
@@ -2861,10 +2909,11 @@ class ProductionBackend:
         mode: str,
         title: str = "",
         mode_sent: bool = False,
+        decided_without_you: bool = False,
     ) -> dict[str, Any]:
         """פתק חדש על קובץ בריפו ממורר.
 
-        ``mode_sent`` — כמו ב-:meth:`create_board_note`.
+        ``mode_sent`` ו-``decided_without_you`` — כמו ב-:meth:`create_board_note`.
 
         **שני השערים לפני התקרות הם fail-closed:** מניפסט שלא נענה מחזיר
         ``repo_list_unavailable``/``repo_file_unavailable`` ולא "לא קיים".
@@ -2924,6 +2973,7 @@ class ProductionBackend:
             color=color,
             mode=mode,
             title=title,
+            decided_without_you=decided_without_you,
         )
         # גיבוי לאכיפה כשהאינדקס לא אומת — אותה פונקציה של הלוח ושל שינוי שם
         # (:meth:`_title_taken_by_code`, ושם גם למה גיבוי ולא דחייה). מסלול הכתיבה הזה הוא גם מה
@@ -3976,6 +4026,16 @@ class ProductionBackend:
         except Exception:
             logger.warning("file name backfill for search hits failed", exc_info=True)
 
+    @staticmethod
+    def _archived_since_read(read_back: Any, oid: Any, user_id: int) -> bool:
+        """אחרי כתיבה מותנית שלא תפסה: האם הפתק קיים ובארכיון (``archived_at`` שאינו ``None`` — ההגדרה של
+        ``active_notes_filter``). קריאה שנכשלה עולה הלאה, כמו כל כשל מסד בכתיבה עצמה: "לא ידוע" אינו "לא בארכיון".
+
+        ``read_back`` — האוסף מ-:meth:`_primary_reader`, שנקשר **לפני** הכתיבה: משני שמפגר עוד לא ראה את ההעברה לארכיון,
+        והסירוב היה יוצא ``not_found`` במקום ``note_archived``."""
+        row = read_back.find_one({"_id": oid, "user_id": int(user_id)}, {"archived_at": 1})
+        return row is not None and row.get("archived_at") is not None
+
     def update_note(
         self,
         user_id: int,
@@ -3984,6 +4044,7 @@ class ProductionBackend:
         fields: dict[str, Any],
         expected_content: str | None = None,
         for_note_view: bool = False,
+        decided_without_you: bool = False,
     ) -> dict[str, Any]:
         """Partial in-place update by ObjectId, ownership enforced in the filter.
 
@@ -4011,10 +4072,24 @@ class ProductionBackend:
         ב-``normalize_note_title``), בכל סוג פתק — גם בארכיון. שם חדש על פתק לוח או ריפו כפוף לאינדקס
         הייחודי של אותו יעד, ושם תפוס נענה ``duplicate_title`` **בלי שום כתיבה**: לא השם, לא שאר
         השדות, ולא גרסה בהיסטוריה (:meth:`_title_taken_by_code`, ושורת ה-``except`` של הכתיבה).
+
+        **``decided_without_you`` מדליק את החותמת "הוחלט בלעדיך"** (``sticky_notes_target.decision_stamp_lit``),
+        באותה כתיבה של שאר השדות — גם כשהיא כל מה שנשלח. זו אינה עריכה: ``updated_at`` לא זז בגללה ואין צילום.
+        **על פתק בארכיון — ``note_archived``, ושום דבר מהקריאה לא נכתב**, גם לא גוף שנשלח איתה: הארכיון אינו מקום
+        להחלטות למימוש. הבדיקה כפולה, כמו בכל כתיבה מותנית כאן: לפני הצילום, מול הפתק שנקרא; ובכתיבה עצמה, שהמסנן
+        שלה דורש פתק פעיל (``active_notes_filter``) — העברה לארכיון שנחתה בין השתיים מחטיאה את הכתיבה, והפתק נקרא
+        שוב כדי לומר למה.
         """
         from bson import ObjectId  # lazy heavy import
         from pymongo import ReturnDocument
-        from sticky_notes_target import NoteTitleTypeError, drop_unchanged_edits, title_update_fields
+        from sticky_notes_target import (
+            NoteTitleTypeError,
+            StampWrite,
+            active_notes_filter,
+            decision_stamp_lit,
+            drop_unchanged_edits,
+            title_update_fields,
+        )
 
         try:
             oid = ObjectId(str(note_id))
@@ -4035,6 +4110,10 @@ class ProductionBackend:
         if expected_content is not None and expected_content != raw_stored:
             # הפתק כבר השתנה מאז שהקורא קרא אותו — עוד לפני שצילמנו.
             return {"ok": False, "error": "conflict"}
+        # **הדלקה על פתק בארכיון — לפני הצילום ולפני כל כתיבה.** ``archived_at`` שאינו ``None`` הוא ההגדרה של
+        # ``active_notes_filter`` על מסמך שבידינו (חסר או ``null`` = פעיל) — אותו תנאי שמסנן הכתיבה נושא למטה.
+        if decided_without_you and note.get("archived_at") is not None:
+            return _stamp_on_archived_note()
 
         # **הצילום לפני הדריסה, וכשל בו עוצר אותה.** זו הנקודה שאכלה פתק
         # בפועל: העדכון מחליף את התוכן כולו, ועד היום לא היה ממה לשחזר.
@@ -4100,6 +4179,10 @@ class ProductionBackend:
 
         if edit.edited:
             updates["updated_at"] = _dt.datetime.now(_dt.timezone.utc)
+        # **החותמת — מצב ולא עריכה**: לא נספרת ב-``edit.edited``, ולכן אינה מזיזה את ``updated_at`` ואינה מצלמת.
+        # השדות שלה נכתבים רק מהפונקציה של השכבה הטהורה, שמחזירה את שניהם יחד (``DECISION_STAMP_FIELDS``).
+        stamp = decision_stamp_lit(_dt.datetime.now(_dt.timezone.utc)) if decided_without_you else StampWrite({}, {})
+        updates.update(stamp.set_fields)
         if not updates and not edit.unset_fields:
             # שום דבר לא משתנה — למשל אותו תוכן שנשלח שוב. אין כתיבה (וגם אין צילום: התוכן לא
             # משתנה), והתשובה מתארת את הפתק כמו שנקרא לפני רגע — אותו מסמך שההחלטה נשענה עליו.
@@ -4124,6 +4207,12 @@ class ProductionBackend:
         write_filter: dict[str, Any] = {"_id": oid, "user_id": int(user_id)}
         if expected_content is not None:
             write_filter["content"] = raw_stored
+        read_back = None
+        if decided_without_you:
+            # רק על פתק פעיל — ההגדרה האחת של "לא בארכיון" (ההסבר ב-docstring). והאוסף לקריאה שמסווגת כתיבה שלא תפסה
+            # (``_archived_since_read``) נקשר כאן, לפני הכתיבה.
+            write_filter.update(active_notes_filter(int(user_id)))
+            read_back = self._primary_reader(coll)
         # **התשובה נבנית מהמסמך שהכתיבה עצמה מחזירה, ולא מקריאה אחריה.**
         # ``find_one_and_update`` עם ``ReturnDocument.AFTER`` מחזיר, באותה פעולה
         # אטומית, את המסמך כפי שהכתיבה הזו השאירה אותו, ו-``None`` כשהמסנן לא
@@ -4137,8 +4226,9 @@ class ProductionBackend:
         ops: dict[str, Any] = {}
         if updates:
             ops["$set"] = updates
-        if edit.unset_fields:
-            ops["$unset"] = dict(edit.unset_fields)
+        unset_ops = {**edit.unset_fields, **stamp.unset_fields}
+        if unset_ops:
+            ops["$unset"] = unset_ops
         try:
             stored = coll.find_one_and_update(write_filter, ops, return_document=ReturnDocument.AFTER)
         except Exception as exc:
@@ -4192,6 +4282,9 @@ class ProductionBackend:
             # הפתק השתנה או נעלם בין הקריאה לכתיבה. בלי הבדיקה הזו היינו
             # מחזירים ``ok`` על כתיבה שלא כתבה דבר, ומשאירים גרסה יתומה.
             self._discard_snapshot(snap_ref)
+            if read_back is not None and self._archived_since_read(read_back, oid, int(user_id)):
+                # הפתק הועבר לארכיון בין הקריאה לכתיבה — זו הסיבה שהמסנן לא תפס, ולא "נמחק" או "השתנה".
+                return _stamp_on_archived_note()
             return {
                 "ok": False,
                 "error": "conflict" if expected_content is not None else "not_found",

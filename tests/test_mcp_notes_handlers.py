@@ -2079,7 +2079,7 @@ def test_as_note_summary_carries_identity_colour_size_and_time_only():
     })
 
     assert set(out) == {
-        "id", "title", "color", "color_id", "content_bytes", "updated_at", "open_threads",
+        "id", "title", "color", "color_id", "content_bytes", "updated_at", "open_threads", "decided_without_you_at",
     }
     # השמות והסדר — ``LEAN_NOTE_FIELDS``, המקור שתיאורי הכלים נגזרים ממנו:
     # שדה שיתווסף לשורה בלי להתווסף לרשימה נופל כאן, ולא מגיע לסוכן חסר.
@@ -2091,6 +2091,8 @@ def test_as_note_summary_carries_identity_colour_size_and_time_only():
     # היא "לא ידוע" — ``None``, ולא אפס.
     assert out["open_threads"] is None
     assert out["title"] is None
+    # בלי חותמת "הוחלט בלעדיך" — ``None``: בשורה הזו המפתח קבוע (``LEAN_NOTE_FIELDS``).
+    assert out["decided_without_you_at"] is None
     assert (out["color"], out["color_id"]) == ("#ffffcc", "yellow")
     assert out["updated_at"].startswith("2026-01-02")
 

@@ -355,6 +355,32 @@ def _build_update_note_title_doc() -> str:
 
 _UPDATE_NOTE_TITLE_PARAM_DOC = _build_update_note_title_doc()
 
+# תיאור הפרמטר ``decided_without_you`` — **אחד, משותף לחמשת הכלים שכותבים פתק**: ``codekeeper_create_note``,
+# ``codekeeper_create_board_note``, ``codekeeper_create_repo_note``, ``codekeeper_update_note`` ו-
+# ``codekeeper_note_str_replace``. **נפתח במתי להדליק**, כי לפיו סוכן מחליט, ולקוח שמקצר תיאורי פרמטרים מציג רק את
+# תחילתם; והוא מפורט ולא מתומצת, כי ההחלטה תלויה בהבנה מה נחשב "החלטת מוצר". שמות הסירובים נשתלים מהקבועים שהקוד
+# מחזיר. ההתנהגות — ``handlers._decision_stamp_request`` (מה מדליק ומה נדחה) ו-``backend.update_note`` (ארכיון, כתיבה
+# אחת). **התיאור אומר במפורש שעריכה ותשובה בשרשור אינן מכבות:** הניסוח הקודם ("the user turns it off by hand once they
+# have handled them, by editing the note or answering in its threads") נקרא כאילו העריכה עצמה היא הכיבוי.
+def _build_decided_without_you_doc() -> str:
+    return (
+        "Set true when this note holds product decisions you made on your own and the user has not "
+        "decided on yet — for example an implementation plan where you chose a behavior, a default, a "
+        "name, a limit or a trade-off without asking. It lights a 'decided without you' stamp on the "
+        "note in the web UI, so the user sees there are decisions waiting for them. Only the user turns "
+        "it off, by hand in the web UI, once they have handled the decisions: nothing an agent does "
+        "clears it — not editing the note, not replying in its threads, and not false here, which is "
+        "refused (" + handlers.DECIDED_WITHOUT_YOU_USER_ONLY + "). "
+        "Lighting it again on a note the user has already seen brings the stamp back over the text, "
+        "because the decisions in it are new. "
+        "A note in the archive cannot be stamped (note_archived), and nothing of that call is written. "
+        "Lighting is not an edit: it does not move updated_at and keeps no version. The note in the "
+        "answer, and in codekeeper_get_note, then carries decided_without_you_at — when it was lit."
+    )
+
+
+_DECIDED_WITHOUT_YOU_PARAM_DOC = _build_decided_without_you_doc()
+
 # תיאור הפרמטר ``layout_debug`` של ``codekeeper_show_note``. **נפתח במתי להשתמש** — רק כשהמשתמש מבקש,
 # כי זה כלי לבדיקה במכשיר ולא חלק מההצגה — ולקוח שמקצר תיאורי פרמטרים רואה בדיוק את זה.
 _LAYOUT_DEBUG_PARAM_DOC = (
@@ -434,6 +460,8 @@ _INCLUDE_CONTENT_PARAM_DOC = (
     "stored body in UTF-8 BYTES (a Hebrew note is about twice its character count), "
     "which is exactly the size of the content codekeeper_get_note returns for it. "
     "open_threads is how many open comment threads the note has (null: not counted). "
+    "decided_without_you_at is when an agent lit the decided-without-you stamp on the note "
+    "(it holds product decisions the user has not made yet), null when it is off. "
     "Use false on a board or file you have not read yet — a full listing too big for "
     "one reply is refused (answer_too_large) — then read the notes you need one at a "
     "time with codekeeper_get_note by id."
@@ -1681,15 +1709,12 @@ _WRITE_TOOL = {
 }
 
 # In-place update: overwrites a stored value rather than appending a version.
-# Idempotent (same input twice ⇒ same final state). Three tools carry it —
-# ``codekeeper_update_note``, ``codekeeper_update_file_description`` and
-# ``codekeeper_cancel_note_reminder`` — and ``destructiveHint`` is ``True`` for
-# each for a *different* reason:
+# Idempotent (same input twice ⇒ same final state). Two tools carry it —
+# ``codekeeper_update_file_description`` and ``codekeeper_cancel_note_reminder``
+# — and ``destructiveHint`` is ``True`` for each for a *different* reason
+# (``codekeeper_update_note`` carried it too, until the stamp: see
+# ``_REPLACE_IN_PLACE_TOOL``):
 #
-# - **פתק:** ``destructiveHint`` נשאר ``True`` גם אחרי שנוספה היסטוריה.
-#   השחזור חסום ל-``NOTE_VERSION_RETENTION`` גרסאות אחרונות, ולכן אחרי
-#   מספיק עריכות המקור נדחף החוצה — כלומר אובדן עדיין אפשרי. ההנחיה
-#   ללקוח מתארת את המקרה הגרוע, לא את הרגיל.
 # - **תיאור קובץ:** אין היסטוריה **בכלל**. העדכון הוא ``$set`` על מסמך
 #   הגרסה האחרונה ואינו יוצר גרסה, ולכן התיאור הקודם נעלם ברגע הכתיבה
 #   ואינו ניתן לשחזור משום מקום. כאן ``True`` אינו המקרה הגרוע אלא המקרה
@@ -1719,6 +1744,18 @@ _UPDATE_IN_PLACE_TOOL = {
 # מחליפה את התזכורת הקיימת של הפתק, בלי היסטוריה (``destructiveHint``),
 # וקביעה חוזרת עם ``in_minutes`` נמדדת מעכשיו של **אותה** קריאה, כך שניסיון
 # חוזר אחרי timeout דוחה את התזכורת (``idempotentHint: False``).
+#
+# **וגם ``codekeeper_update_note``**, מאז החותמת "הוחלט בלעדיך". דורס במקום
+# (``destructiveHint``), וזה נשאר ``True`` גם אחרי שנוספה היסטוריה: השחזור חסום
+# ל-``NOTE_VERSION_RETENTION`` גרסאות אחרונות, ולכן אחרי מספיק עריכות המקור נדחף
+# החוצה — ההנחיה ללקוח מתארת את המקרה הגרוע, לא את הרגיל. **ואינו אידמפוטנטי:**
+# ``decided_without_you=true`` בקריאה חוזרת הוא הדלקה חדשה — זמן ואסימון חדשים,
+# ו"נראתה" נמחק (``sticky_notes_target.decision_stamp_lit``) — כלומר ניסיון חוזר
+# אחרי timeout מחזיר את החותמת מעל הטקסט אצל משתמש שכבר ראה אותה. בלי החותמת
+# הכלי כן אידמפוטנטי, אבל האנוטציה היא של הכלי ולא של קריאה אחת. ההגדרה של
+# ``idempotentHint`` — ``ToolAnnotations`` ב-``mcp/types.py`` (``mcp`` 1.28.1):
+# "calling the tool repeatedly with the same arguments will have no additional
+# effect on the its environment".
 _REPLACE_IN_PLACE_TOOL = {
     "readOnlyHint": False,
     "destructiveHint": True,
@@ -4060,6 +4097,8 @@ def build_mcp(
         expected_unicode_escapes: Annotated[
             StrictInt | None, Field(description=_CREATE_NOTE_ESCAPES_DOC)
         ] = None,
+        # ``bool | None`` בלי strict, כמו ``is_minimized``: ``None`` הוא "לא נשלח", ו-``false`` נדחה ב-handler.
+        decided_without_you: Annotated[bool | None, Field(description=_DECIDED_WITHOUT_YOU_PARAM_DOC)] = None,
     ) -> dict:
         require_write(ctx)  # דחיית טוקן קריאה-בלבד לפני כל נגיעה בנתונים
         return handlers.create_note(
@@ -4071,6 +4110,7 @@ def build_mcp(
             color=color,
             anchor_text=anchor_text,
             expected_unicode_escapes=expected_unicode_escapes,
+            decided_without_you=decided_without_you,
         )
 
     @mcp.tool(
@@ -4131,6 +4171,7 @@ def build_mcp(
         expected_unicode_escapes: Annotated[
             StrictInt | None, Field(description=_CREATE_BOARD_NOTE_ESCAPES_DOC)
         ] = None,
+        decided_without_you: Annotated[bool | None, Field(description=_DECIDED_WITHOUT_YOU_PARAM_DOC)] = None,
     ) -> dict:
         require_write(ctx)  # דחיית טוקן קריאה-בלבד לפני כל נגיעה בנתונים
         return handlers.create_board_note(
@@ -4142,6 +4183,7 @@ def build_mcp(
             mode=mode,
             title=title,
             expected_unicode_escapes=expected_unicode_escapes,
+            decided_without_you=decided_without_you,
         )
 
     @mcp.tool(
@@ -4150,13 +4192,14 @@ def build_mcp(
             "Update an existing sticky note by note_id (from codekeeper_list_notes or "
             "codekeeper_get_note): any "
             "of content, title (rename; empty removes it), line, color, anchor_text, "
-            "is_minimized. Overwrites in place; "
+            "is_minimized, decided_without_you. Overwrites in place; "
             "when the content changes, the previous body is kept as a version (up to a "
             "fixed number of recent revisions), readable with "
             "codekeeper_list_note_versions. Requires write permission."
             + _NOTE_WRITE_SHA256_DOC
         ),
-        annotations=_UPDATE_IN_PLACE_TOOL,
+        # לא ``_UPDATE_IN_PLACE_TOOL``: הדלקה חוזרת של החותמת אינה אידמפוטנטית (ההערה מעל ``_REPLACE_IN_PLACE_TOOL``).
+        annotations=_REPLACE_IN_PLACE_TOOL,
     )
     def update_note(
         ctx: Context,
@@ -4171,6 +4214,7 @@ def build_mcp(
         expected_unicode_escapes: Annotated[
             StrictInt | None, Field(description=_UPDATE_NOTE_ESCAPES_DOC)
         ] = None,
+        decided_without_you: Annotated[bool | None, Field(description=_DECIDED_WITHOUT_YOU_PARAM_DOC)] = None,
     ) -> dict:
         require_write(ctx)  # דחיית טוקן קריאה-בלבד לפני כל נגיעה בנתונים
         return handlers.update_note(
@@ -4184,6 +4228,7 @@ def build_mcp(
             anchor_text=anchor_text,
             is_minimized=is_minimized,
             expected_unicode_escapes=expected_unicode_escapes,
+            decided_without_you=decided_without_you,
         )
 
     # -- פתקי ריפו + חיפוש -------------------------------------------------
@@ -4252,6 +4297,7 @@ def build_mcp(
         expected_unicode_escapes: Annotated[
             StrictInt | None, Field(description=_CREATE_REPO_NOTE_ESCAPES_DOC)
         ] = None,
+        decided_without_you: Annotated[bool | None, Field(description=_DECIDED_WITHOUT_YOU_PARAM_DOC)] = None,
     ) -> dict:
         # **אדמין לפני כתיבה, ולא ההפך.** בסדר ההפוך משתמש רגיל היה מקבל
         # "צריך טוקן כתיבה" — רמז שטוקן אחר יפתח לו את הכלי, וזה שקר.
@@ -4267,6 +4313,7 @@ def build_mcp(
             mode=mode,
             title=title,
             expected_unicode_escapes=expected_unicode_escapes,
+            decided_without_you=decided_without_you,
         )
 
     @mcp.tool(
@@ -4324,6 +4371,7 @@ def build_mcp(
         expected_unicode_escapes: Annotated[
             StrictInt | None, Field(description=_NOTE_STR_REPLACE_ESCAPES_DOC)
         ] = None,
+        decided_without_you: Annotated[bool | None, Field(description=_DECIDED_WITHOUT_YOU_PARAM_DOC)] = None,
     ) -> dict:
         require_write(ctx)  # דחיית טוקן קריאה-בלבד לפני כל נגיעה בנתונים
         return handlers.note_str_replace(
@@ -4334,6 +4382,7 @@ def build_mcp(
             new_string=new_string,
             replace_all=replace_all,
             expected_unicode_escapes=expected_unicode_escapes,
+            decided_without_you=decided_without_you,
         )
 
     @mcp.tool(

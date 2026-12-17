@@ -213,6 +213,17 @@
     restoreChevron: Object.freeze({ duration: 400, easing: 'cubic-bezier(.4, 0, .2, 1)' }),
     restoreRow: Object.freeze({ duration: 400, easing: 'cubic-bezier(.2, 1.4, .3, 1)', step: 60, maxIndex: 7 }),
     restoreRowFade: Object.freeze({ duration: 300, easing: 'ease', step: 60, maxIndex: 7 }),
+    // החותמת "הוחלט בלעדיך" על פתק (``sticky-notes.js``). ``stampFlight`` — בנגיעה הראשונה בפתק היא עפה בקשת קצרה מעל
+    // הטקסט לשורת השם (``_stampLand``): המשך — "בערך 0.45 שניות" מהפתק שבו המשתמש אפיין אותה ב-Ck; ``lift`` — כמה פיקסלים
+    // אמצע הקשת עולה מעל הקו הישר. ``stampPress`` — הנעיצה בכיבוי (``_stampPress``): 0.4 שניות ו-``cubic-bezier(.5,0,.3,1.4)``
+    // מאותו אפיון. ``stampFade`` — ההיעלמות ההדרגתית שאחרי הנעיצה: האפיון אומר רק "ואז היעלמות הדרגתית", ו-220ms עם ``ease``
+    // הם ערך שנבחר במימוש, ולא מהאפיון. ``stampSpark`` — הניצוצות כשהחותמת נוחתת (``_stampSparks``),
+    // מ-``spark-badge`` של finesse (נקרא ב-15.12.2026 דרך ``get_component``): ``count`` הוא מספר הניצוצות שם (14). שם
+    // הם חגים בלולאה אינסופית על קנבס; כאן — הבזק אחד שנגמר.
+    stampFlight: Object.freeze({ duration: 450, easing: 'cubic-bezier(.3, .7, .3, 1)', lift: 28 }),
+    stampPress: Object.freeze({ duration: 400, easing: 'cubic-bezier(.5, 0, .3, 1.4)' }),
+    stampFade: Object.freeze({ duration: 220, easing: 'ease' }),
+    stampSpark: Object.freeze({ duration: 900, easing: 'linear', count: 14 }),
   });
 
   /**

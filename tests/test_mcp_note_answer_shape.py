@@ -40,10 +40,10 @@ USER = 6161
 STAMP = dt.datetime(2026, 11, 26, 9, 0, tzinfo=dt.timezone.utc)
 
 #: השדות שאסור שיופיעו בפתק לוח — בשום תשובה — כשהקריאה לא כתבה אותם: עיגון של פתק קובץ, יעד
-#: של ריפו, ארכיון ונעיצה ריקים, ומצב ממשק. כתוב ביד, ולא נגזר מ-``backend._NOTE_FIELDS``.
+#: של ריפו, ארכיון, נעיצה וחותמת "הוחלט בלעדיך" ריקים, ומצב ממשק. כתוב ביד, ולא נגזר מ-``backend._NOTE_FIELDS``.
 NOT_ON_A_BOARD_NOTE = {
     "line_start", "anchor_text", "repo_name", "repo_path", "archived_at", "files_page_pinned_at",
-    "is_minimized", "mode",
+    "decided_without_you_at", "is_minimized", "mode",
 }
 
 
@@ -73,6 +73,7 @@ class _NotesColl(_ObjectIdCollection):
             rows.append({
                 "_id": doc["_id"], "title": doc.get("title"), "color": doc.get("color"),
                 "updated_at": doc.get("updated_at"), "created_at": doc.get("created_at"),
+                "decided_without_you_at": doc.get("decided_without_you_at"),
                 "content_bytes": len(body.encode("utf-8")) if isinstance(body, str) else None,
             })
         return iter(rows)
@@ -466,7 +467,9 @@ async def test_the_lean_row_keeps_its_shape(server):
 
     (row,) = (await server.ok("codekeeper_list_board_notes", board_id=board, include_content=False))["notes"]
 
-    assert tuple(row) == ("id", "title", "color", "color_id", "content_bytes", "updated_at", "open_threads")
+    assert tuple(row) == (
+        "id", "title", "color", "color_id", "content_bytes", "updated_at", "open_threads", "decided_without_you_at",
+    )
 
 
 #: ההכרעה על כל שדה במודל של פתק, **כתובה ביד** — לא נגזרת מ-``backend._NOTE_FIELDS``. שדה חדש
@@ -481,6 +484,7 @@ DECISIONS = {
     "anchor_text": "file_anchor",
     "archived_at": "when_set",
     "files_page_pinned_at": "when_set",
+    "decided_without_you_at": "when_set",
     "is_minimized": "ui_state",
     "mode": "ui_state",
     "created_at": "always",
@@ -502,7 +506,7 @@ async def test_each_decision_holds_in_a_read_and_in_a_write(server):
     ולא בגלל שהיה ריק."""
     board = await server.board()
     full = {"title": "שם", "line_start": 4, "anchor_text": "## כותרת", "is_minimized": True,
-            "mode": "screen", "files_page_pinned_at": STAMP}
+            "mode": "screen", "files_page_pinned_at": STAMP, "decided_without_you_at": STAMP}
     kinds = {
         "file": server.insert_note(file_id=str(ObjectId()), file_name="a.md", **full),
         "board": server.insert_note(board_id=board, **full),

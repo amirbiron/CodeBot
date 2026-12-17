@@ -534,6 +534,44 @@
   }
   /** הכתובת של עמוד הקבצים — הקישור בהודעה אחרי נעיצה. */
   const FILES_PAGE_URL = '/files';
+
+  /**
+   * **החותמת "הוחלט בלעדיך".** סוכן מדליק אותה דרך ה-MCP על פתק שיש בו החלטות מוצר שהוא קיבל לבד, ורק המשתמש מכבה
+   * אותה, מכאן. שם השדה — עותק של ``sticky_notes_target.DECISION_STAMP_ID_FIELD`` (``tests/sticky-notes-target.test.js``
+   * משווה ביניהם, כמו את ``FILES_PAGE_PIN_FIELD``): **האסימון של ההדלקה**, כמו שהשרת שלח (``_decision_stamp_out`` ב-
+   * ``webapp/sticky_notes_api.py``) — הזהות שלה, שהכיבוי וה"נראתה" שולחים בחזרה כמו שהיא, ושלפיה "זו אותה הדלקה?".
+   * ``…_seen`` — האם ההדלקה הזו כבר נראתה, כלומר האם החותמת כבר עפה מעל הטקסט לשורת השם.
+   */
+  const DECISION_STAMP_ID = 'decided_without_you_id';
+  const DECISION_STAMP_SEEN = 'decided_without_you_seen';
+  /**
+   * מצב החותמת מתוך פתק או תשובה של השרת — ``{id, seen}``. קלט חיצוני (U3): האסימון הוא מחרוזת לא ריקה או ``null``,
+   * ו"נראתה" הוא ``true`` ממש — ורק כשיש חותמת, אותו אינווריאנט של ``decision_stamp_state`` בשרת.
+   */
+  function decisionStampOf(note){
+    const raw = note && typeof note === 'object' ? note[DECISION_STAMP_ID] : null;
+    const id = (typeof raw === 'string' && raw) ? raw : null;
+    return { id, seen: !!id && note[DECISION_STAMP_SEEN] === true };
+  }
+  /**
+   * **איפה החותמת מוצגת** — ``'none'``, ``'over'`` (מעל הטקסט, עוד לא נראתה), ``'title'`` (בשורת השם) או ``'ring'``
+   * (טבעת קטנה מתחת לכותרת, כשאין בשורת השם מקום). ההכרעה במקום אחד, מהמצב ומהפתק:
+   *
+   * - **פתק ממוזער** — אין לו גוף, ולכן אין "מעל הטקסט" ואין טבעת מתחת לכותרת: שורת השם אם יש בה מקום, ואחרת כלום
+   *   עד שפותחים אותו.
+   * - **עוד לא נראתה** — מעל הטקסט.
+   * - **נראתה** — שורת השם, ואם אין בה מקום (``titleRoom`` — ``_stampTitleRoom``, לפי מדידה) — הטבעת.
+   */
+  function stampPlacement(state, ctx){
+    if (!state || !state.id) return 'none';
+    const room = !!(ctx && ctx.titleRoom);
+    if (ctx && ctx.minimized) return room ? 'title' : 'none';
+    if (!state.seen) return 'over';
+    return room ? 'title' : 'ring';
+  }
+  /** השם הנגיש של החותמת, ושל הכרטיס הסגור שיש בו חותמת (``note-cards.js`` קורא אותו מכאן). */
+  const DECISION_STAMP_LABEL = 'יש בפתק החלטות שהתקבלו בלעדיך';
+  const DECISION_STAMP_CLEAR_LABEL = 'הוחלט בלעדיך — לחיצה מכבה את החותמת';
   /**
    * **כרטיס בראש עמוד הקבצים: רוחב קבוע, ושורה אחת.** מוצגים כמה שנכנסים, ומה שלא נכנס מוסתר
    * מאחורי "+N" (``files-page-notes.js``). שני הקבועים כאן ולא ב-CSS, כי שני עמודים צריכים אותם:
@@ -2081,6 +2119,8 @@
         this._markTitleConflict(el.dataset.noteId, false);
         this._queueSave(el, { title: titleInput.value });
         this._syncRemoteNotice(el);
+        // שם ארוך יותר יכול להשאיר את החותמת בלי מקום בשורת השם, וקצר יותר — לפנות לה מקום (``_stampTitleRoom``).
+        this._syncStamp(el);
       });
       // 409 מהשרת פירושו שהשם תפוס בלוח הזה. חיווי גלוי — לא כתיבה
       // שנראית שנשמרה ולא נשמרה.
@@ -2205,10 +2245,16 @@
       // **והמאזין שקט: בלי ``preventDefault`` ובלי ``stopPropagation``.** הוא רק משנה
       // ``z-index``, ולכן הלחיצה ממשיכה לעריכה, לבחירת טקסט, לגרירה וללחיצה הממושכת
       // בדיוק כמו בלעדיו.
-      el.addEventListener('pointerdown', () => {
+      el.addEventListener('pointerdown', (ev) => {
         this._raiseToFront(el);
         this._trackPress(el);
+        // **הנגיעה הראשונה בפתק מעבירה את החותמת "הוחלט בלעדיך" מעל הטקסט לשורת השם** (``_onStampTouch``). מאותה
+        // סיבה בשלב הלכידה: מטפל פנימי שעוצר את האירוע אינו חוסם אותה, והלחיצה ממשיכה למה שהיא עושה היום.
+        this._onStampTouch(el, ev);
       }, { capture: true });
+      // **ומהמקלדת — מקש בתוך הפתק.** לא ``focusin``: גם מיקוד מתוך הקוד (פתק שנפתח מעל עמוד הקבצים מקבל פוקוס)
+      // היה נספר כנגיעה, והחותמת הייתה עפה לכותרת לפני שהמשתמש ראה אותה מעל הטקסט.
+      el.addEventListener('keydown', (ev) => this._onStampTouch(el, ev), { capture: true });
       textarea.addEventListener('focus', () => {
         try {
           if (!this._isPinned(el)) {
@@ -2299,6 +2345,8 @@
         unconfirmed: [],
       });
       this._initNoteThreads(el, note);
+      // החותמת "הוחלט בלעדיך" — אחרי שהרשומה קיימת, כי המקום שלה נגזר ממנה (``_syncStamp``).
+      this._syncStamp(el);
       // הפתק נכנס באנימציית קנה מידה (``noteAppear``), ובזמנה המלבנים שלו קטנים
       // מהאמיתיים. חלונית שנפתחה בזמן הזה — קישור ישיר לשרשור — נמדדה מולם, ולכן
       // ממוקמת שוב כשהאנימציה נגמרת.
@@ -4615,6 +4663,482 @@
       this._notify(messages[answer.error] || fallback, 'error');
     }
 
+    // ── החותמת "הוחלט בלעדיך" ─────────────────────────────────────────────────────────────────────────
+    //
+    // סוכן מדליק אותה דרך ה-MCP (``decided_without_you``), כאן היא מוצגת, עוברת לשורת השם בנגיעה הראשונה בפתק, ונכבית
+    // בלחיצה. **מצב אחד** — ``entry.data`` (``decisionStampOf``): מה שהשרת שלח אחרון, או מה שהמשתמש עשה עכשיו — **ושלושה
+    // מקומות** (``stampPlacement``). הכיבוי וה"נראתה" נוקבים בהדלקה שהמסך הציג (האסימון שלה), ולכן לחיצה על מסך ישן אינה
+    // מכבה הדלקה חדשה שסוכן הוסיף בינתיים. התנועה — ``AnimUtils`` (``MOTION.stampFlight``, ``stampPress``, ``stampSpark``),
+    // לפי שלושת הכללים שלו: המצב משתנה מיד והאנימציה היא שכבה מעליו, שום דבר לא נשאר אחרי הסוף, ובלי ``transition``.
+
+    /**
+     * **השכבה של החותמת: ילד ישיר של הפתק, בגודל שלו** (``.sticky-stamp-layer``, ``inset: 0``). היא מחזיקה את החותמת
+     * שמעל הטקסט, את הטבעת הקטנה, ואת מה שעף בין המקומות. **למה שכבה בגודל הפתק ולא בתוך הגוף או הכותרת:** בפתק שאינו
+     * חותך (``.is-unclipped`` — בועות שרשור, חיפוש או תפריט ⋮ פתוחים) כל ילד ישיר נחתך לתיבה של עצמו, ולכן חותמת
+     * שעפה מהגוף לכותרת הייתה נחתכת בגבול ביניהם באמצע הקשת. השכבה נחתכת לתיבה של הפתק — כמו שהפתק הרגיל חותך את עצמו.
+     */
+    _stampLayer(el){
+      let layer = el.querySelector('.sticky-stamp-layer');
+      if (!layer) {
+        layer = createEl('div', 'sticky-stamp-layer');
+        el.appendChild(layer);
+      }
+      return layer;
+    }
+
+    /** הפנים של החותמת — צל ועיגול מקווקו עם ``?``, תו טקסט ולא אימוג'י, כמו ✎ ו-#, כדי שיקבל את הדיו. */
+    _buildStampFace(node){
+      const shadow = createEl('span', 'sticky-stamp-shadow', { 'aria-hidden': 'true' });
+      const face = createEl('span', 'sticky-stamp-face', { 'aria-hidden': 'true' });
+      face.textContent = '?';
+      node.appendChild(shadow);
+      node.appendChild(face);
+      return node;
+    }
+
+    /** לחיצה על החותמת בכותרת או בטבעת — כיבוי. ``mousedown``/``touchstart`` אינם מגיעים לכותרת, ידית הגרירה. */
+    _wireStampButton(el, btn){
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation(); ev.preventDefault();
+        this._clearStamp(el, btn);
+      });
+      btn.addEventListener('mousedown', (ev) => { ev.stopPropagation(); });
+      btn.addEventListener('touchstart', (ev) => { ev.stopPropagation(); }, { passive: true });
+    }
+
+    /**
+     * החותמת בשורת השם — ליד ✎, החיפוש ו-#, לפני השם. **בשורת השם ולא בשורת הפעולות**, מאותה סיבה כמו החיפוש והמזהה:
+     * שורת הפעולות אינה נשברת (#3478), וכפתור נוסף בה היה דוחף את המחיקה אל מחוץ לפתק גם ברוחב רגיל. נבנית פעם אחת,
+     * ומוסתרת כשהחותמת במקום אחר.
+     */
+    _stampTitleButton(el){
+      const found = el.querySelector('.sticky-stamp-title');
+      if (found) return found;
+      const drag = el.querySelector('.sticky-note-drag');
+      if (!drag) return null;
+      const btn = this._buildStampFace(createEl('button', 'sticky-note-btn sticky-stamp sticky-stamp-title', {
+        type: 'button', title: DECISION_STAMP_CLEAR_LABEL, 'aria-label': DECISION_STAMP_CLEAR_LABEL,
+      }));
+      this._wireStampButton(el, btn);
+      const input = el.querySelector('.sticky-note-title');
+      if (input && typeof drag.insertBefore === 'function' && input.parentNode === drag) drag.insertBefore(btn, input);
+      else drag.appendChild(btn);
+      return btn;
+    }
+
+    /**
+     * **האם יש לחותמת מקום בשורת השם — לפי מדידה, ולא לפי חישוב.** "אין מקום" הוא מה שהפתק אומר: אי אפשר בלי לקצר את
+     * השם או לדחוף כפתורים. לכן נמדדים שני דברים, פעם בלי החותמת ופעם איתה: כמה מהשם לא נכנס בשדה שלו
+     * (``scrollWidth − clientWidth``), וגובה הכותרת — שורת השם יורדת לשורה משלה כשהיא לא נכנסת ליד שורת הפעולות
+     * (``flex-wrap``), כלומר דוחפת אותה. אם אחד מהם גדל — אין מקום. מדידה שאינה מספר (סביבה בלי פריסה) — אין מקום.
+     *
+     * **השם הוא המדד, ולא רוחב השדה:** פתק בלי שם, או עם שם קצר, נותן לחותמת את המקום שהשדה הריק תופס; פתק עם שם
+     * ארוך שכבר נחתך מאבד ממנו עוד, ולכן אין בו מקום. ההסתרה למדידה היא ``style.display`` ולא ``hidden``: ``display`` של
+     * ``.sticky-note-btn`` היה גובר על ה-``display: none`` של ``[hidden]`` מגיליון הדפדפן.
+     *
+     * ``btn`` — החותמת בשורת השם, ש-``_syncStamp`` בנה לפני המדידה (``_stampTitleButton``). **המדידה אינה בונה דבר:** היא
+     * רק מחליפה את ה-``display`` שלו ומחזירה אותו כמו שהיה.
+     */
+    _stampTitleRoom(el, btn){
+      const header = el.querySelector('.sticky-note-header');
+      const input = el.querySelector('.sticky-note-title');
+      if (!header || !input || !btn) return false;
+      const measure = () => ({
+        height: header.getBoundingClientRect().height,
+        cut: input.scrollWidth - input.clientWidth,
+      });
+      const shown = btn.style.display;
+      btn.style.display = 'none';
+      const without = measure();
+      btn.style.display = '';
+      const withIt = measure();
+      btn.style.display = shown;
+      if (![without.height, without.cut, withIt.height, withIt.cut].every(Number.isFinite)) return false;
+      return withIt.height <= without.height + 0.5 && withIt.cut <= Math.max(0, without.cut) + 0.5;
+    }
+
+    /** הגוף של הפתק כמו שהוא מוצג — תצוגת המשימות או תיבת העריכה (אחת מהן מוסתרת), או ``null`` בפתק ממוזער. */
+    _stampBody(el){
+      const shown = (node) => !!node && typeof node.getClientRects === 'function' && node.getClientRects().length > 0;
+      const view = el.querySelector('.sticky-note-tasks');
+      if (shown(view)) return view;
+      const textarea = el.querySelector('.sticky-note-content');
+      return shown(textarea) ? textarea : null;
+    }
+
+    /**
+     * **החותמת שמעל הטקסט והטבעת יושבות בפינה העליונה של הגוף** — ``--sticky-stamp-top`` על השכבה הוא המקום שבו הגוף
+     * מתחיל, כמו שהוא נפרש (``offsetTop`` של הגוף, מול הפתק, שהוא ה-``offsetParent`` שלו: פריסה, בלי ``transform`` של
+     * אנימציית הכניסה). **הגוף ולא הכותרת:** בין הכותרת לגוף יכולה לעמוד רצועה ("יש עדכון חדש", "נמצאה טיוטה"), והחותמת
+     * הייתה מכסה אותה. הגוף זז כשהכותרת או רצועה משנות גובה, ולכן הצופה בגודל מעדכן את זה (``_observeStampSize``).
+     */
+    _placeStampLayer(el){
+      const layer = el.querySelector('.sticky-stamp-layer');
+      const body = this._stampBody(el);
+      if (!body || !layer || !layer.style || typeof layer.style.setProperty !== 'function') return;
+      const top = body.offsetTop;
+      if (Number.isFinite(top)) layer.style.setProperty('--sticky-stamp-top', `${top}px`);
+    }
+
+    /**
+     * **מציב את החותמת לפי המצב** — ובונה, מסתיר או מוריד את החלקים שלה. מחזיר את המקום (``stampPlacement``). נקרא
+     * מכל מקום שמשנה משהו שהמקום נגזר ממנו: הרינדור, מצב שהגיע מהשרת, נגיעה, כיבוי, מיזעור, שינוי של השם, ושינוי גודל
+     * של הפתק. המדידה של שורת השם רצה רק כשהיא משנה משהו — חותמת שנראתה, או פתק ממוזער.
+     */
+    _syncStamp(el){
+      const entry = this._getEntry(el);
+      if (!entry || !entry.el) return 'none';
+      const state = decisionStampOf(entry.data);
+      const over = el.querySelector('.sticky-stamp-over');
+      const ring = el.querySelector('.sticky-stamp-ring');
+      if (!state.id) {
+        const title = el.querySelector('.sticky-stamp-title');
+        if (over) over.remove();
+        if (ring) ring.remove();
+        if (title) title.remove();
+        el.classList.remove('has-decision-stamp');
+        this._unobserveStampSize(el);
+        return 'none';
+      }
+      el.classList.add('has-decision-stamp');
+      const minimized = el.classList.contains('is-minimized');
+      // **החותמת בשורת השם נבנית כאן, לפני המדידה, והמדידה רק מודדת** (``_stampTitleRoom``). כשהמדידה בנתה אותה בעצמה,
+      // מה שנקרא כאן לפניה היה ``null``, והחותמת שהיא בנתה נשארה גלויה בשורת השם גם כשהמקום הוא הטבעת (נמדד בכרומיום).
+      const measure = minimized || state.seen;
+      const title = measure ? this._stampTitleButton(el) : el.querySelector('.sticky-stamp-title');
+      const titleRoom = measure ? this._stampTitleRoom(el, title) : false;
+      const where = stampPlacement(state, { minimized, titleRoom });
+      if (title) title.style.display = where === 'title' ? '' : 'none';
+      if (where === 'over' && !over) {
+        // **מעל הטקסט היא אינה כפתור** — נגיעה בה רק מעבירה אותה לשורת השם (``_onStampTouch``, מהלכידה של הפתק), ואינה
+        // מכבה. ``role="img"`` עם השם, כדי שקורא מסך ישמע שיש בפתק החלטות שמחכות.
+        this._stampLayer(el).appendChild(this._buildStampFace(createEl('div', 'sticky-stamp sticky-stamp-over', {
+          role: 'img', 'aria-label': DECISION_STAMP_LABEL,
+        })));
+      } else if (where !== 'over' && over) over.remove();
+      if (where === 'ring' && !ring) {
+        const btn = this._buildStampFace(createEl('button', 'sticky-stamp sticky-stamp-ring', {
+          type: 'button', title: DECISION_STAMP_CLEAR_LABEL, 'aria-label': DECISION_STAMP_CLEAR_LABEL,
+        }));
+        this._wireStampButton(el, btn);
+        this._stampLayer(el).appendChild(btn);
+      } else if (where !== 'ring' && ring) ring.remove();
+      this._placeStampLayer(el);
+      this._observeStampSize(el);
+      return where;
+    }
+
+    /**
+     * **צופה בגודל — אחד לכל המנהל.** על הפתק: רוחב חדש (שינוי גודל ביד, צמצום למסך, סיבוב) יכול לפנות לחותמת מקום
+     * בשורת השם או לקחת אותו, ולכן המקום נקבע מחדש (``_syncStamp``). על הגוף (תצוגת המשימות ותיבת העריכה): רק המקום
+     * שבו הוא מתחיל (``_placeStampLayer``) — בלי מדידה של שורת השם, שמשנה את הכותרת והייתה מזינה את הצופה בחזרה. הגוף
+     * משנה גובה כשמשהו מעליו משנה גובה, כי הגובה של הפתק קבוע. רק פתק שהחותמת שלו דולקת נצפה.
+     */
+    _observeStampSize(el){
+      if (typeof ResizeObserver !== 'function') return;
+      const entry = this._getEntry(el);
+      if (!entry || entry.stampObserved) return;
+      if (!this._stampSizeObserver) {
+        this._stampSizeObserver = new ResizeObserver((records) => {
+          for (const rec of records) {
+            const node = rec.target;
+            if (!node || !node.isConnected) continue;
+            if (node.classList.contains('sticky-note')) this._syncStamp(node);
+            else {
+              const note = node.closest('.sticky-note');
+              if (note) this._placeStampLayer(note);
+            }
+          }
+        });
+      }
+      entry.stampObserved = true;
+      for (const node of this._stampObserved(el)) this._stampSizeObserver.observe(node);
+    }
+
+    /** מה שהצופה בגודל של החותמת צופה בו — הפתק, והגוף בשתי הצורות שלו. */
+    _stampObserved(el){
+      return [el, el.querySelector('.sticky-note-tasks'), el.querySelector('.sticky-note-content')].filter(Boolean);
+    }
+
+    _unobserveStampSize(el){
+      const entry = this._getEntry(el);
+      if (!entry || !entry.stampObserved) return;
+      entry.stampObserved = false;
+      if (!this._stampSizeObserver) return;
+      for (const node of this._stampObserved(el)) this._stampSizeObserver.unobserve(node);
+    }
+
+    /**
+     * **מצב שהגיע מקריאה של השרת** — הפתק המלא (``_reconcileServerNote``) או הדגימה (``_applyVersions``). ``seq`` — המספר
+     * של הקריאה (``_nextReadSeq``), **ובלעדיו אין החלה:** פיוס חוזר של פתק שנשמר (``_afterEditExit`` מעביר את
+     * ``entry.remote``) מתאר את השרת ברגע שבו הקריאה שלו הגיעה — והחותמת שלו כבר הוחלה אז.
+     *
+     * **למצב של החותמת מונה משלו, ``entry.stampSeq``** — המספר של המקור שהמצב שבמסך נשען עליו: קריאה, או תשובה של כיבוי
+     * או "נראתה" (``_takeStampAnswer``). קריאה ישנה ממנו אינה מחזירה חותמת שכובתה. **מונה נפרד מ-``readSeq``,** כי קריאה
+     * שיצאה לפני הכיבוי עדיין טובה לתוכן — הכיבוי לא שינה אותו — ורק החותמת שבה ישנה; והמונה מתעדכן בכל קריאה שמגיעה, גם
+     * כשהמצב בה זהה למה שבמסך, כדי שקריאה ישנה יותר שנענתה אחריה לא תחזיר מצב קודם. **ובזמן שבקשה של החותמת באוויר**
+     * (``entry.stampInFlight``) קריאות אינן נוגעות בה: התשובה של הבקשה היא שתכריע — אחרת קריאה שיצאה אחרי הלחיצה ונענתה
+     * לפני שהשרת כתב הייתה מחזירה את החותמת לרגע. **תשובה שאין בה השדה אינה "אין חותמת"** (U3) — היא נשארת כמו שהיא,
+     * ואינה מקדמת את המונה. מחזיר אם משהו השתנה.
+     */
+    _applyServerStamp(entry, server, seq){
+      if (!entry || !entry.el || !entry.data || !server || typeof server !== 'object') return false;
+      if (typeof seq !== 'number' || !Number.isFinite(seq)) return false;
+      if (entry.stampInFlight > 0) return false;
+      if ((entry.stampSeq || 0) > seq) return false;
+      if (!Object.prototype.hasOwnProperty.call(server, DECISION_STAMP_ID)) return false;
+      entry.stampSeq = seq;
+      const next = decisionStampOf(server);
+      const cur = decisionStampOf(entry.data);
+      if (next.id === cur.id && next.seen === cur.seen) return false;
+      entry.data[DECISION_STAMP_ID] = next.id;
+      entry.data[DECISION_STAMP_SEEN] = next.seen;
+      this._syncStamp(entry.el);
+      this._afterRemoteApplied();
+      return true;
+    }
+
+    /** הכתובת של "נראתה" ושל כיבוי (``mark_decision_stamp_seen``, ``clear_decision_stamp`` ב-``webapp/sticky_notes_api.py``). */
+    _stampRequest(el, action, stampId){
+      const url = `/api/sticky-notes/note/${encodeURIComponent(String(el.dataset.noteId))}/decision-stamp/${action}`;
+      return this._noteActionRequest(url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stamp_id: stampId }),
+      });
+    }
+
+    /**
+     * **פעולה של המשתמש על החותמת — "נראתה" או כיבוי — והאחרונה מכריעה.** כל פעולה מקבלת מספר (``entry.stampAction``),
+     * והתשובה שלה מוחזרת רק אם אחריה לא התחילה פעולה אחרת; תשובה של פעולה שנדחקה היא ``null``, וגם כשהפתק כבר לא במסך.
+     * כך כיבוי שנלחץ בזמן ש"נראתה" עוד באוויר **אינו נבלע** — הוא יוצא מיד, ותשובת ה"נראתה", שיכולה להגיע אחריו עם המצב
+     * שלפני הכיבוי, אינה מחזירה את החותמת. **שתי הבקשות יכולות להגיע לשרת בכל סדר:** "נראתה" נכתב רק על הדלקה שעוד דולקת
+     * (``decision_stamp_seen_filter``), ולכן אינו מחזיר חותמת שכובתה. ``entry.stampInFlight`` — כמה בקשות באוויר; כל עוד
+     * יש, קריאות אינן נוגעות בחותמת (``_applyServerStamp``). הוא יורד ב-``finally``, וההמתנה עצמה חסומה בתקרת הזמן של
+     * ``_noteActionRequest`` (``wait-without-own-deadline``).
+     */
+    async _stampAction(el, entry, action, stampId){
+      entry.stampAction = (entry.stampAction || 0) + 1;
+      const mine = entry.stampAction;
+      entry.stampInFlight = (entry.stampInFlight || 0) + 1;
+      let answer;
+      try {
+        answer = await this._stampRequest(el, action, stampId);
+      } finally {
+        entry.stampInFlight -= 1;
+      }
+      if (this.notes.get(String(el.dataset.noteId)) !== entry || entry.stampAction !== mine) return null;
+      return answer;
+    }
+
+    /**
+     * **הנגיעה הראשונה בפתק** — לחיצה בכל מקום בו, או מקש בתוכו (המאזינים ב-``_renderNote``, בשלב הלכידה). חותמת שעוד
+     * לא נראתה עפה בקשת קצרה מעל הטקסט לשורת השם (או לטבעת, כשאין שם מקום), ו"נראתה" נשלח לשרת. **המצב משתנה מיד**
+     * (``AnimUtils``, הכלל הראשון), ולכן הלחיצה ממשיכה למה שהיא עושה היום — עריכה, גרירה, כפתור. נגיעה בחותמת עצמה
+     * כשהיא מעל הטקסט עושה רק את זה: היא אינה כפתור.
+     *
+     * **נגיעה בכפתור של החותמת — בשורת השם או בטבעת — אינה "נראתה":** הלחיצה שלה היא כיבוי (``_clearStamp``), והכיבוי
+     * מוחק גם את "נראתה". בפתק ממוזער החותמת שעוד לא נראתה כבר יושבת שם ככפתור (``stampPlacement``), ובלי זה הנגיעה
+     * הייתה שולחת "נראתה" לפני הכיבוי — שתי בקשות על לחיצה אחת.
+     */
+    _onStampTouch(el, ev){
+      const entry = this._getEntry(el);
+      if (!entry || !entry.data) return;
+      const target = ev && ev.target;
+      if (target && typeof target.closest === 'function' && target.closest('.sticky-stamp-title, .sticky-stamp-ring')) return;
+      const state = decisionStampOf(entry.data);
+      if (!state.id || state.seen) return;
+      const over = el.querySelector('.sticky-stamp-over');
+      const from = over ? over.getBoundingClientRect() : null;
+      // המצב משתנה לפני התשובה, ואינו חוזר כשהבקשה נכשלת — המשתמש כבר ראה אותה (``_sendStampSeen``).
+      entry.data[DECISION_STAMP_SEEN] = true;
+      const where = this._syncStamp(el);
+      if (from) this._stampLand(el, from, where);
+      this._sendStampSeen(el, entry, state.id);
+    }
+
+    /**
+     * "נראתה" לשרת — על ההדלקה שהמסך הציג. **בקשה שנכשלה אינה מחזירה את החותמת מעל הטקסט:** המשתמש כבר ראה אותה, והשרת
+     * ימשיך להחזיק "לא נראתה" עד הנגיעה הבאה — הקריאה הבאה של הפתק תציג אותה שוב מעל הטקסט, כי זה מה שהשרת זוכר.
+     */
+    async _sendStampSeen(el, entry, stampId){
+      const answer = await this._stampAction(el, entry, 'seen', stampId);
+      if (!answer) return;
+      if (!answer.ok) {
+        console.warn('sticky notes: marking the decision stamp as seen failed', el.dataset.noteId, answer.status);
+        return;
+      }
+      this._takeStampAnswer(entry, answer);
+    }
+
+    /**
+     * **כיבוי** — לחיצה על החותמת בשורת השם או בטבעת. בלי אישור ובלי חלון (החלטת המשתמש): החותמת ננעצת ונעלמת מיד,
+     * והבקשה יוצאת ברקע, על ההדלקה שהמסך הציג — **גם כש"נראתה" עוד באוויר** (``_stampAction``). **התשובה מכריעה:** סוכן
+     * הדליק שוב בינתיים — החותמת חוזרת מעל הטקסט (``relit``); הבקשה נכשלה — החותמת חוזרת למקומה, עם הודעה; הפתק נמחק —
+     * הודעה, והדגימה מורידה אותו.
+     */
+    async _clearStamp(el, btn){
+      const entry = this._getEntry(el);
+      if (!entry || !entry.data) return;
+      const state = decisionStampOf(entry.data);
+      if (!state.id) return;
+      const from = btn && typeof btn.getBoundingClientRect === 'function' ? btn.getBoundingClientRect() : null;
+      entry.data[DECISION_STAMP_ID] = null;
+      entry.data[DECISION_STAMP_SEEN] = false;
+      this._syncStamp(el);
+      if (from) this._stampPress(el, from);
+      const answer = await this._stampAction(el, entry, 'clear', state.id);
+      if (!answer) return;
+      if (!answer.ok) {
+        if (answer.status === 404) {
+          this._notify('הפתק כבר לא קיים.', 'info');
+          return;
+        }
+        entry.data[DECISION_STAMP_ID] = state.id;
+        entry.data[DECISION_STAMP_SEEN] = state.seen;
+        this._syncStamp(el);
+        this._notify('כיבוי החותמת נכשל. נסו שוב.', 'error');
+        return;
+      }
+      this._takeStampAnswer(entry, answer);
+      if (answer.outcome === 'relit') {
+        this._notify('בינתיים סוכן הדליק את החותמת שוב — יש בפתק החלטות חדשות.', 'info');
+      }
+    }
+
+    /**
+     * המצב שבתשובה של "נראתה" או של כיבוי — כמו שהמסד מחזיק אותו. תשובה בלי המצב משאירה את מה שבמסך (U3). **מבט טרי על
+     * החותמת בלבד:** קריאה שיצאה לפני כן אינה מחזירה מצב קודם (``entry.stampSeq``), אבל התוכן שלה עדיין נקלט — הכיבוי
+     * וה"נראתה" אינם נוגעים בו, ולכן אין כאן ``_markServerObserved``.
+     */
+    _takeStampAnswer(entry, answer){
+      if (!answer || !Object.prototype.hasOwnProperty.call(answer, DECISION_STAMP_ID)) return;
+      entry.stampSeq = this._nextReadSeq();
+      const next = decisionStampOf(answer);
+      entry.data[DECISION_STAMP_ID] = next.id;
+      entry.data[DECISION_STAMP_SEEN] = next.seen;
+      this._syncStamp(entry.el);
+      this._afterRemoteApplied();
+    }
+
+    /**
+     * רוח של החותמת בתוך השכבה, במלבן ``rect`` (מלבן שנמדד ב-``getBoundingClientRect``). **המיקום הוא הפרש בין שני
+     * מלבנים שנמדדו** — היעד מול השכבה — ולכן ``left``/``top`` פיזיים כאן נכונים בכל כיוון של העמוד (H7: מה שאסור הוא
+     * נוסחה שמניחה שהציר מתחיל משמאל, ולא מלבן שנמדד).
+     */
+    _stampGhost(el, rect){
+      const layer = this._stampLayer(el);
+      const base = layer.getBoundingClientRect();
+      const ghost = this._buildStampFace(createEl('span', 'sticky-stamp sticky-stamp-ghost', { 'aria-hidden': 'true' }));
+      ghost.style.left = `${rect.left - base.left}px`;
+      ghost.style.top = `${rect.top - base.top}px`;
+      // הגודל דרך ``--stamp-size`` ולא ``width``: ממנו נגזרים גם ה-``?`` והצל (``.sticky-stamp`` ב-CSS).
+      if (typeof ghost.style.setProperty === 'function') ghost.style.setProperty('--stamp-size', `${rect.width}px`);
+      layer.appendChild(ghost);
+      return ghost;
+    }
+
+    /**
+     * מוריד אלמנט כשהאנימציה שלו נגמרת או בוטלה — שום דבר לא נשאר אחרי הסוף (``AnimUtils``, הכלל השני). **שני הענפים של
+     * ``finished``:** ביטול דוחה אותה ב-``AbortError`` ("Reject the current finished promise with a DOMException named
+     * \"AbortError\"", Web Animations 1, §4.4.14, https://www.w3.org/TR/web-animations-1/#canceling-an-animation-section),
+     * ורוח שהאנימציה שלה בוטלה הייתה נשארת בשכבה אילו רק ההצלחה הייתה מורידה אותה.
+     */
+    _removeWhenDone(node, anim){
+      const drop = () => { node.remove(); };
+      if (anim && anim.finished && typeof anim.finished.then === 'function') anim.finished.then(drop, drop);
+      else drop();
+    }
+
+    /**
+     * **הקשת לשורת השם** (או לטבעת): רוח שמתחילה במלבן של החותמת שמעל הטקסט, ועפה בקשת קצרה אל המקום החדש, שכבר
+     * מוצג — מוסתר רק לאורך הטיסה, באנימציה בלי ``fill``. בסוף — ניצוצות (``spark-badge`` של finesse, ``_stampSparks``).
+     */
+    _stampLand(el, fromRect, where){
+      const AU = window.AnimUtils;
+      if (!AU || typeof AU.canAnimate !== 'function' || !AU.canAnimate(el) || !AU.MOTION || !AU.MOTION.stampFlight) return;
+      const target = where === 'title' ? el.querySelector('.sticky-stamp-title')
+        : where === 'ring' ? el.querySelector('.sticky-stamp-ring') : null;
+      if (!target || !fromRect || !fromRect.width) return;
+      const to = target.getBoundingClientRect();
+      if (!to.width || !to.height) return;
+      const t = AU.MOTION.stampFlight;
+      const ghost = this._stampGhost(el, to);
+      const d = AU.rectDelta(to, fromRect);
+      const lift = Number(t.lift) || 0;
+      const flight = ghost.animate([
+        { transform: `translate(${d.dx}px, ${d.dy}px) scale(${d.sx}, ${d.sy})` },
+        { transform: `translate(${d.dx / 2}px, ${d.dy / 2 - lift}px) scale(${(d.sx + 1) / 2}, ${(d.sy + 1) / 2})`, offset: 0.5 },
+        { transform: 'none' },
+      ], { duration: t.duration, easing: t.easing });
+      this._removeWhenDone(ghost, flight);
+      // היעד כבר במקומו (המצב השתנה מיד) — הוא רק אינו נראה עד שהרוח נוחתת בו.
+      target.animate([{ opacity: 0 }, { opacity: 0 }], { duration: t.duration });
+      this._stampSparks(el, to, t.duration);
+    }
+
+    /**
+     * **ניצוצות סביב החותמת כשהיא נוחתת** — ``spark-badge`` של finesse (נקרא דרך ``get_component``, 15.12.2026): ארבעה-עשר
+     * ניצוצות שחגים במסלול אליפטי סביב התווית (הגובה פי 0.55 מהרוחב), כל אחד ברדיוס, במהירות ובבהירות משלו, ומהבהבים.
+     * מהרכיב נלקחה התנועה — הזוויות, היחסים בין הרדיוסים והמהירויות וההבהוב — ולא הקנבס והצבע: כאן כל ניצוץ הוא נקודה
+     * בדיו של החותמת, באנימציה של ``Element.animate`` שנגמרת (``MOTION.stampSpark``), ולא לולאה אינסופית.
+     */
+    _stampSparks(el, rect, delay){
+      const AU = window.AnimUtils;
+      const t = AU && AU.MOTION && AU.MOTION.stampSpark;
+      if (!t) return;
+      const layer = this._stampLayer(el);
+      const base = layer.getBoundingClientRect();
+      const cx = rect.left - base.left + rect.width / 2;
+      const cy = rect.top - base.top + rect.height / 2;
+      const unit = Math.max(rect.width, rect.height) / 2;
+      const seconds = t.duration / 1000;
+      for (let i = 0; i < t.count; i += 1) {
+        const a = (i / t.count) * Math.PI * 2;
+        const r = unit * (1.15 + (i % 4) * 0.25);
+        const speed = 0.6 + (i % 3) * 0.35;
+        const glow = 0.4 + (i % 5) * 0.12;
+        const spark = createEl('span', 'sticky-stamp-spark', { 'aria-hidden': 'true' });
+        spark.style.left = `${cx}px`;
+        spark.style.top = `${cy}px`;
+        layer.appendChild(spark);
+        const frames = [];
+        for (let k = 0; k <= 6; k += 1) {
+          const time = (k / 6) * seconds;
+          const ang = a + time * speed * 3;
+          const twinkle = 0.5 + 0.5 * Math.sin(time * 9 + a * 7);
+          const fade = Math.min(1, k, 6 - k);
+          frames.push({
+            transform: `translate(${Math.cos(ang) * r}px, ${Math.sin(ang) * r * 0.55}px)`,
+            opacity: glow * twinkle * fade,
+          });
+        }
+        this._removeWhenDone(spark, spark.animate(frames, {
+          duration: t.duration, easing: t.easing, delay: Number(delay) || 0, fill: 'backwards',
+        }));
+      }
+    }
+
+    /**
+     * **הנעיצה בכיבוי**: רוח במלבן של החותמת שנלחצה — שכבר ירדה מהפתק — ננעצת ונעלמת בהדרגה (``MOTION.stampPress``,
+     * ``stampFade``). בגדלים הקטנים אותה תנועה בקנה מידה קטן יותר — ביחס ל-44 פיקסלים, כמו הריחוף ב-CSS (``stamp-hover``).
+     */
+    _stampPress(el, rect){
+      const AU = window.AnimUtils;
+      if (!AU || typeof AU.canAnimate !== 'function' || !AU.canAnimate(el) || !AU.MOTION || !AU.MOTION.stampPress) return;
+      if (!rect || !rect.width) return;
+      const ghost = this._stampGhost(el, rect);
+      const k = rect.width / 44;
+      const press = AU.MOTION.stampPress;
+      const fade = AU.MOTION.stampFade;
+      ghost.animate([
+        { transform: `translateY(${-12 * k}px) rotate(-14deg) scale(1.12)` },
+        { transform: 'translateY(0) rotate(-10deg) scale(.9)', offset: 0.6 },
+        { transform: 'rotate(-10deg)' },
+      ], { duration: press.duration, easing: press.easing });
+      this._removeWhenDone(ghost, ghost.animate([{ opacity: 1 }, { opacity: 0 }], {
+        duration: fade.duration, easing: fade.easing, delay: press.duration, fill: 'backwards',
+      }));
+    }
+
     /**
      * פותח פתק מעל הכרטיסים של העמוד — **אותו רכיב פתק**, במרכז המסך. ``note`` הוא מה שהשרת
      * החזיר לפתק אחד: ``GET /api/sticky-notes/archive/<id>`` בארכיון, ו-
@@ -4744,7 +5268,8 @@
      */
     _toggleMinimizedAnimated(el){
       const AU = window.AnimUtils;
-      const flip = () => { el.classList.toggle('is-minimized'); };
+      // החותמת "הוחלט בלעדיך" עוברת עם המצב, מיד — לפתק ממוזער אין גוף (``stampPlacement``).
+      const flip = () => { el.classList.toggle('is-minimized'); this._syncStamp(el); };
       if (!AU || !AU.animateHeight) { flip(); return; }
       AU.animateHeight(el, flip, AU.MOTION.noteFold);
       if (el.classList.contains('is-minimized')) return;
@@ -8792,6 +9317,8 @@
           base.title = canonicalTitleText(nextTitle);
           if (pending && Object.prototype.hasOwnProperty.call(pending, 'title')) delete pending.title;
           this._markTitleConflict(String(el.dataset.noteId), false);
+          // שם אחר — המקום של החותמת בשורת השם נקבע מחדש (``_stampTitleRoom``).
+          this._syncStamp(el);
         }
         if (pending && !Object.keys(pending).length) this._pending.delete(String(el.dataset.noteId));
       }
@@ -8842,6 +9369,9 @@
         // הלוח הלא נכון.
         // ``board_id`` בתשובה הוא מחרוזת תמיד (``_as_note_response``; ריקה לפתק שאינו פתק לוח); ערך אחר הוא קלט פגום (U3).
         if (entry.data && typeof server.board_id === 'string') entry.data.board_id = server.board_id;
+        // **החותמת "הוחלט בלעדיך" — מצב ולא עריכה, ולכן מוחלת תמיד**, כמו הלוח והצבע, עם המספר של הקריאה: יש לה מונה
+        // משלה (``entry.stampSeq``), ופיוס בלי מספר — עדכון שנשמר ומוחל ביציאה מעריכה — אינו נוגע בה (``_applyServerStamp``).
+        this._applyServerStamp(entry, server, seq);
         // לחיצה באמצע — התצוגה שתחת האצבע היא זו שההיסט של הלחיצה מחושב מולה.
         if (this._deferWhilePressed(entry, server, source, seq)) return 'deferred';
         // טיוטה מהאחסון מחכה בפתק להחלטה — התיבה מציגה את מה שהשרת מחזיק, והטיוטה נבדקת מולו מחדש. הפיוס שמתחת, שמשווה
@@ -9307,6 +9837,9 @@
       /** סבב אחד: דגימה, ואז החלה של מה שהשתנה. ראו ``VisiblePoll`` לחוזה של ``ctx``. */
       async _livePollRun(ctx){
         if (this.overlayMode) return this._livePollOverlay(ctx);
+        // **המספר של הקריאה — כשהיא יוצאת** (``_nextReadSeq``): החותמת מוחלת מהדגימה בלי קריאה נוספת של הפתק, ותשובה של
+        // כיבוי או "נראתה" שנענתה אחרי שהדגימה יצאה חדשה ממנה (``_applyServerStamp``).
+        const seq = this._nextReadSeq();
         const res = await fetch(`${this._scopeUrl}?versions=1`, ctx.fetchOptions());
         if (!ctx.isCurrent()) return ctx.stale();
         if (res.status === 429) return ctx.rateLimited(res, LIVE_POLL_RATE_LIMIT_MS);
@@ -9320,7 +9853,7 @@
         // **ההחלה אינה הבקשה.** באג כאן אינו "השרת לא ענה", ולכן נתפס כאן, נרשם כשגיאה בשם שלו, והדגימה
         // ממשיכה בקצב הרגיל — ולא נכנסת ל-backoff בשם של תקלת רשת (R10).
         try {
-          await this._applyVersions(body.notes, ctx);
+          await this._applyVersions(body.notes, ctx, seq);
         } catch (e) {
           console.error('[sticky-notes] applying server changes failed', e);
         }
@@ -9337,13 +9870,15 @@
        * לבד, והוא יורד רק על ראיה — 404, או שדות שאומרים שעזב (``_noteBelongsHere``) — ולא כי לא הופיע
        * ברשימה; ופתק שהמשתמש באמצע עבודה עליו (עריכה, שינוי שלא נשמר, שמירה בדרך) אינו יורד.
        */
-      async _applyVersions(rows, ctx){
+      async _applyVersions(rows, ctx, seq){
         const remote = new Map();
         for (const row of rows) {
           if (!row || typeof row !== 'object' || typeof row.id !== 'string' || !isSavedNoteId(row.id)) continue;
           remote.set(row.id, {
             updated_at: typeof row.updated_at === 'string' ? row.updated_at : null,
             color: typeof row.color === 'string' ? row.color : null,
+            // השורה עצמה — ``_applyServerStamp`` קורא ממנה את החותמת, ומבחין בין "אין חותמת" לבין שדה שלא הגיע.
+            row,
           });
         }
         const toFetch = [];
@@ -9361,6 +9896,9 @@
           // נשמרה): בלוח שבו הוא היה היחיד הדגימה חוזרת ריקה, ובלי הקריאה הזו הוא היה נשאר במסך עד רענון.
           if (!row) { if (entry.heldDraft || entry.leftOnServer) toFetch.push(id); else missing.push(id); continue; }
           overlap += 1;
+          // **החותמת "הוחלט בלעדיך" — מהדגימה עצמה, ובכל פתק**, גם כשטיוטה מחכה בו או שמירה בדרך: היא אינה עריכה ואינה
+          // מזיזה את ``updated_at``, ולכן בלי זה חותמת שסוכן הדליק לא הייתה מופיעה עד רענון.
+          this._applyServerStamp(entry, row.row, seq);
           // **פתק שטיוטה מחכה בו להחלטה מתעדכן כמו פתק שלא נגעו בו** — התיבה שלו מציגה את מה שהשרת מחזיק, ואין בה טקסט
           // מקומי שעדכון היה מחליף. וטיוטה שהוצגה מול הקאש ועוד לא נבדקה מול השרת נמשכת תמיד: הקריאה הטרייה מכריעה עליה.
           if (entry.heldDraft) {
@@ -10809,6 +11347,8 @@
       this._teardownNoteSearchOf(this._getEntry(el));
       // וגם של השרשורים — החיישן, מעקב הגודל, וטעינה שבאוויר.
       this._teardownThreadsOf(this._getEntry(el));
+      // וצופה הגודל של החותמת "הוחלט בלעדיך" (``_observeStampSize``).
+      this._unobserveStampSize(el);
       // **וחלון התזכורת שלו נסגר** (``this._openReminder``): הוא קשור לאלמנט הזה, וחלון שנשאר היה מציג מועד של פתק שכבר
       // אינו במסך — נמחק, או עבר מהמשטח — וכל לחיצה בו הייתה נגמרת ב"הפתק כבר לא קיים". כתיבה שבדרך מעדכנת אחר כך רשומה
       // שכבר אינה קיימת, ואינה מודיעה "נשמרה" (``afterSet`` בודק שהחלון שלה עדיין פתוח).
@@ -11156,6 +11696,8 @@
         if (!entry || !entry.el || !entry.el.classList.contains('is-minimized')) return;
         entry.el.classList.remove('is-minimized');
         this._syncSearchButton(entry.el);
+        // פתיחה מתוך הקוד אינה נגיעה: חותמת שעוד לא נראתה מוצגת עכשיו מעל הטקסט (``stampPlacement``).
+        this._syncStamp(entry.el);
         // אותו מסלול שבו הכפתור בכותרת שומר, ולכן גם ``entry.data``
         // מתעדכן דרך ``_syncEntryFromFragment``.
         this._queueSave(entry.el, { is_minimized: false });
@@ -11462,6 +12004,7 @@
       // אינו זורק (DOM Standard), ולכן בלי ``try``.
       if (this._threadRoomObserver) { this._threadRoomObserver.disconnect(); this._threadRoomObserver = null; }
       if (this._threadSizeObserver) { this._threadSizeObserver.disconnect(); this._threadSizeObserver = null; }
+      if (this._stampSizeObserver) { this._stampSizeObserver.disconnect(); this._stampSizeObserver = null; }
       if (this._threadPanelSizeObserver) { this._threadPanelSizeObserver.disconnect(); this._threadPanelSizeObserver = null; }
       // 4) להסיר את הפתקים ואת ה-FAB — ואת סימן המחווה, אם פירוק קרה באמצע גרירה (``_setGestureActive``).
       this._setGestureActive(false);
@@ -11536,6 +12079,12 @@
   window.StickyNotesManager = StickyNotesManager;
 
   window.StickyNotesText = Object.freeze({ inlineCodeSegments, fillInlineCode });
+
+  /**
+   * **הקריאה של החותמת "הוחלט בלעדיך" — לכרטיס הסגור בעמוד הקבצים** (``note-cards.js``), שמציג טבעת כשהחותמת דולקת.
+   * אותה פונקציה של הפתק, ולא עותק שלה: מה ש"דולקת" אומר נכתב פעם אחת.
+   */
+  window.StickyNotesStamp = Object.freeze({ decisionStampOf, stampPlacement, label: DECISION_STAMP_LABEL });
 
   /**
    * הצורה שבה גוף של פתק נשלח לשרת (``withContentB64``: ``content_b64`` במקום ``content``). "שמור כפתק" של "סכם את

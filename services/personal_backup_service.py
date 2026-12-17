@@ -484,14 +484,18 @@ class PersonalBackupService:
             except Exception:
                 pass
             # המרת datetime ל-string
-            from sticky_notes_target import FILES_PAGE_PIN_FIELD
+            from sticky_notes_target import DECISION_STAMP_FIELDS, FILES_PAGE_PIN_FIELD
 
             for note in notes:
                 # ``archived_at`` — הזמן שבו הפתק הועבר לארכיון, ושדה היעד שלו
                 # (``sticky_notes_target``). ``_restore_archive_note`` קורא אותו בחזרה.
                 # ``FILES_PAGE_PIN_FIELD`` — מתי פתק הלוח ננעץ לעמוד הקבצים;
                 # ``_restore_files_page_pins`` קורא אותו בחזרה.
-                for key in ("created_at", "updated_at", "remind_at", "archived_at", FILES_PAGE_PIN_FIELD):
+                # ``DECISION_STAMP_FIELDS`` — החותמת "הוחלט בלעדיך" ו"נראתה"; ``_restored_note_doc`` קורא אותם בחזרה.
+                # האסימון של ההדלקה אינו תאריך ויוצא כמו שהוא; השחזור נותן אסימון חדש
+                # (``decision_stamp_restored_fields``).
+                for key in ("created_at", "updated_at", "remind_at", "archived_at", FILES_PAGE_PIN_FIELD,
+                            *DECISION_STAMP_FIELDS):
                     if key in note and isinstance(note[key], datetime):
                         note[key] = note[key].isoformat()
         except Exception as e:
@@ -2463,6 +2467,9 @@ def _restored_note_doc(
     שדות היעד (``target``) נבנו כבר ב-``build_note_target``.
     """
     from sticky_notes_target import (
+        DECISION_STAMP_FIELD,
+        DECISION_STAMP_SEEN_FIELD,
+        decision_stamp_restored_fields,
         normalize_note_anchor,
         normalize_note_line,
         normalize_note_title,
@@ -2483,11 +2490,16 @@ def _restored_note_doc(
         "updated_at": _str_to_dt(note.get("updated_at")) or now,
     }
     if kind == "archive":
-        # בארכיון אין משטח: הפתק מוצג ככרטיס, ולכן אין לו מיקום והוא אינו ממוזער.
+        # בארכיון אין משטח: הפתק מוצג ככרטיס, ולכן אין לו מיקום והוא אינו ממוזער. ואין בו החותמת "הוחלט בלעדיך":
+        # ההעברה לארכיון מוחקת אותה (``archive_note_update``), ופתק ארכיון בגיבוי שנושא אותה נערך ביד.
         doc["is_minimized"] = False
     else:
         doc["is_minimized"] = note.get("is_minimized") is True
         doc.update(note_position_fields(note.get("position_x"), note.get("position_y")))
+        # החותמת ו"נראתה" עוברים עם הפתק, ורק במצב חוקי (``decision_stamp_restored_fields``).
+        doc.update(decision_stamp_restored_fields(
+            _str_to_dt(note.get(DECISION_STAMP_FIELD)), _str_to_dt(note.get(DECISION_STAMP_SEEN_FIELD))
+        ))
     if kind in ("board", "repo"):
         doc["mode"] = _restored_board_mode(note.get("mode"))
     if kind == "file":

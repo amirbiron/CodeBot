@@ -94,11 +94,15 @@ def note(nid, content, *, w=260, h=220, x=40, y=160, mode="surface", color="yell
 
 
 def build_page(notes, *, theme=None, with_module=True, file_mode=False, md_html="",
-               surface_style="position:relative;", tail_px=0):
+               surface_style="position:relative;", tail_px=0, with_animations=False):
     theme_attr = f' data-theme="{theme}"' if theme else ""
     links = "\n".join(f'<link rel="stylesheet" href="/{s}">' for s in STYLESHEETS)
     # ``utils/file-name.js`` לפני ``rtl-code.js``, כמו ב-``<head>`` של ``base.html``: משם הוא קורא את הפירוק של שם קובץ.
     scripts = ["js/admonition-icons.js", "js/utils/file-name.js", "js/utils/rtl-code.js"]
+    # ``with_animations`` — ``utils/animations.js`` (``AnimUtils``), ש-``base.html`` טוען בכל עמוד. ברירת המחדל בלעדיו,
+    # כמו שהעמוד הזה נבנה מאז ומתמיד: בלעדיו כל מעבר מצב מיידי, והבדיקות שכאן אינן מחכות לאנימציות.
+    if with_animations:
+        scripts.append("js/utils/animations.js")
     if with_module:
         scripts.append(MODULE)
     # מנוע התצוגה לפני המודול, כמו בכל תבנית (``sticky-md-render.js``).
