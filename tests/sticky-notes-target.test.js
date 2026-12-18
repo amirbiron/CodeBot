@@ -6437,8 +6437,8 @@ check('ארכיון: × מוחק, והעמוד מוריד את הכרטיס רק
 });
 
 check('מחיקה שנכשלה בשרת: הפתק נשאר, החלון נשאר פתוח עם הסיבה ו"נסו שוב", והעמוד לא מוריד כרטיס', async () => {
-  // נופל על הצורה הקודמת של ``_deleteNoteEl``: הפתק ירד מהמסך גם כשהשרת ענה 500. והכשל מוצג **בחלון** (הכרעת
-  // המשתמש) — ולא בטוסט, כמו עד דצמבר 2026, כשהאישור היה ``confirm`` שנעלם ברגע הלחיצה.
+  // הכשל מוצג **בחלון** (הכרעת המשתמש). עד דצמבר 2026 האישור היה ``confirm`` שנעלם ברגע הלחיצה: הפתק נשאר במקום, והכשל
+  // הגיע בטוסט — ועל הצורה הזו הבדיקה נופלת. (ההסרה של הפתק גם כשהשרת ענה 500 היא צורה מוקדמת יותר, שתוקנה בנובמבר 2026.)
   const env = archiveSandbox((req) => (req.method === 'DELETE' ? [500, { ok: false }] : [200, { ok: true }]));
   const { m, el, deleted } = await openArchive(env, { id: 'ar4' });
   const dlg = await deleteThroughDialog(env, el);
@@ -6473,8 +6473,10 @@ check('מחיקה: × פותח חלון של הפתק — לא confirm של הד
   eq(deleteRequests(env.requests).length, 0, 'עוד לא נשלחה מחיקה');
   const dlg = deleteDialog(env.sb);
   eq(dlg !== null, true, 'החלון פתוח');
-  eq(dlg.card.getAttribute('role'), 'alertdialog', 'role');
-  eq(dlg.card.getAttribute('aria-modal'), 'true', 'aria-modal');
+  eq(dlg.modal.tagName, 'dialog', '<dialog>');
+  eq(dlg.modal.getAttribute('role'), 'alertdialog', 'role');
+  eq(dlg.modal.getAttribute('aria-labelledby'), dlg.title.getAttribute('id'), 'הכותרת היא השם שלו');
+  eq(dlg.modal.hasAttribute('open'), true, 'בלי showModal (ה-DOM המדומה) — open רגיל');
   eq(dlg.modal.getAttribute('dir'), 'rtl', 'הכיוון מוצהר על החלון');
   eq(dlg.title.textContent, 'למחוק את הפתק?', 'הכותרת');
   eq(dlg.text.textContent, 'הפתק יימחק לגמרי, לא ניתן לשחזר.', 'הטקסט, בניסוח של המשתמש');
@@ -6565,13 +6567,129 @@ check('מחיקה: "נסו שוב" אחרי כשל שולח שוב, ואחרי �
   eq(deleteDialog(env.sb), null, 'החלון נסגר');
 });
 
-check('מחיקה: בלי רשת — הסיבה אומרת שהמחיקה לא הגיעה לשרת', async () => {
+check('מחיקה: בלי תשובה — הסיבה אומרת שלא התקבל אישור, ולא שהבקשה לא הגיעה', async () => {
+  // רשת שנפלה או תקרת הזמן: הבקשה אולי כבר הגיעה לשרת והמחיקה קרתה. נופל על הניסוח הקודם, "המחיקה לא הגיעה לשרת".
   const env = archiveSandbox();
   env.sb.fetch = async () => { throw new TypeError('Failed to fetch'); };
   const { m, el } = await openArchive(env, { id: 'ar12' });
   const dlg = await deleteThroughDialog(env, el);
-  eq(dlg.status.textContent, 'המחיקה לא הגיעה לשרת — נסו שוב.', 'הסיבה');
+  eq(dlg.status.textContent, 'לא התקבל אישור על המחיקה — נסו שוב.', 'הסיבה');
   eq(m.notes.has('ar12'), true, 'הפתק נשאר');
+});
+
+check('מחיקה: הנעילה של הפתק ולא של החלון — חלון של פתק אחר באמצע, ו-× של הפתק הראשון אינו שולח מחיקה שנייה', async () => {
+  // נופל על הנעילה הקודמת, שבדקה את החלון הפתוח (``openDeleteConfirm.busy``): החלון של B החליף את של A, ו-× של A שלח שוב.
+  const answers = [];
+  const env = archiveSandbox();
+  env.sb.fetch = (url, init) => {
+    env.requests.push({ url: String(url), method: (init && init.method) || 'GET' });
+    return new Promise((resolve) => { answers.push(resolve); });
+  };
+  const a = await openArchive(env, { id: 'ar20', title: 'פתק א' });
+  const b = await openArchive(env, { id: 'ar21', title: 'פתק ב' });
+  actionBtn(a.el, '×')._listeners.click(clickEv());
+  const pending = deleteDialog(env.sb).del._listeners.click(clickEv());
+  await tick();
+  actionBtn(b.el, '×')._listeners.click(clickEv());
+  eq(deleteDialog(env.sb).name.textContent, 'פתק ב', 'החלון של B פתוח');
+  actionBtn(a.el, '×')._listeners.click(clickEv());
+  eq(deleteDialog(env.sb).name.textContent, 'פתק ב', 'עדיין החלון של B — × של A לא פתח חלון');
+  // ומה שהמשתמש היה עושה בחלון שנפתח, אילו נפתח: "מחיקה". בחלון של B זו מחיקה של B — בקשה של פתק אחר.
+  deleteDialog(env.sb).del._listeners.click(clickEv());
+  eq(deleteRequests(env.requests).filter((r) => r.url.endsWith('/ar20')).length, 1, 'מחיקה אחת של A');
+  answers.forEach((answer) => answer({ ok: true, status: 200, json: async () => ({ ok: true }) }));
+  await pending;
+  eq(a.m.notes.has('ar20'), false, 'A ירד כשהשרת אישר');
+});
+
+check('מחיקה: _deleteNoteEl פעמיים — בקשה אחת והבטחה אחת, וכשל משחרר את הנעילה ל"נסו שוב"', async () => {
+  let fail = true;
+  const env = archiveSandbox((req) => (req.method === 'DELETE' ? (fail ? [500, { ok: false }] : [200, { ok: true }]) : [200, { ok: true }]));
+  const { m, el } = await openArchive(env, { id: 'ar22' });
+  const first = m._deleteNoteEl(el);
+  const second = m._deleteNoteEl(el);
+  eq(first === second, true, 'אותה הבטחה');
+  const answer = await first;
+  eq(deleteRequests(env.requests).length, 1, 'בקשה אחת');
+  eq(answer.gone, false, 'הכשל חוזר');
+  eq(m.notes.get('ar22').deleting, null, 'הנעילה שוחררה');
+  fail = false;
+  eq((await m._deleteNoteEl(el)).gone, true, 'ניסיון חוזר שולח, ומוחק');
+  eq(deleteRequests(env.requests).length, 2, 'שתי בקשות בסך הכול');
+});
+
+check('מחיקה: חריגה בזרימה — מצב משלה ולוג מלא, ולא "המחיקה נכשלה" של הרשת', async () => {
+  // ``_deleteNoteEl`` מחזיר כשל כערך ואינו זורק, ולכן זריקה היא באג. נופל על הצורה הקודמת: החלון נשאר "נסו שוב" בלי סיבה,
+  // והחריגה עלתה מהלחיצה בלי לוג משלה.
+  const env = archiveSandbox();
+  const { m, el } = await openArchive(env, { id: 'ar23' });
+  m._sendNoteDelete = async () => { throw new TypeError('באג בזרימה'); };
+  const errors = [];
+  const realError = console.error;
+  console.error = (...args) => errors.push(args);
+  let dlg;
+  try {
+    dlg = await deleteThroughDialog(env, el);
+  } finally {
+    console.error = realError;
+  }
+  eq(dlg.status.textContent, 'משהו השתבש, ולא ברור אם הפתק נמחק. נסו שוב, או רעננו את העמוד.', 'הודעה משלה');
+  eq([dlg.del.textContent, dlg.del.disabled, dlg.cancel.disabled].join('|'), 'נסו שוב|false|false', 'הכפתורים נדלקו');
+  eq(errors.length, 1, 'לוג אחד');
+  eq(String(errors[0][2] && errors[0][2].message), 'באג בזרימה', 'עם החריגה עצמה');
+  eq(m.notes.get('ar23').deleting, null, 'והנעילה שוחררה');
+});
+
+check('מחיקה: פירוק המנהל סוגר את החלון שלו, ואינו מבטל מחיקה שכבר יצאה', async () => {
+  let answer = null;
+  const env = archiveSandbox();
+  env.sb.fetch = (url, init) => {
+    env.requests.push({ url: String(url), method: (init && init.method) || 'GET' });
+    return new Promise((resolve) => { answer = resolve; });
+  };
+  const { m, el } = await openArchive(env, { id: 'ar24' });
+  actionBtn(el, '×')._listeners.click(clickEv());
+  const pending = deleteDialog(env.sb).del._listeners.click(clickEv());
+  await tick();
+  const gone = m.destroy();
+  eq(deleteDialog(env.sb), null, 'החלון נסגר מיד, לפני ריקון התור');
+  eq(env.docKeys.size, 0, 'ומאזין המקשים שלו הוסר');
+  answer({ ok: false, status: 500, json: async () => ({ ok: false }) });
+  await pending;
+  await gone;
+  eq(deleteRequests(env.requests).length, 1, 'הבקשה לא בוטלה ולא נשלחה שוב');
+  eq(env.toasts.map((t) => t.message).join(), 'המחיקה נכשלה — נסו שוב.', 'והכשל שלה מגיע בטוסט');
+});
+
+check('מחיקה: <dialog> אמיתי — showModal, cancel וסגירה של הדפדפן עוברים באותו מסלול', async () => {
+  const env = archiveSandbox();
+  const calls = [];
+  const make = env.sb.document.createElement;
+  env.sb.document.createElement = (tag) => {
+    const node = make(tag);
+    if (tag === 'dialog') {
+      node.open = false;
+      node.showModal = () => { calls.push(node.isConnectedTo || (node.parentNode ? 'connected' : 'detached')); node.open = true; };
+      node.close = () => { node.open = false; calls.push('close'); };
+    }
+    return node;
+  };
+  const { el } = await openArchive(env, { id: 'ar25' });
+  actionBtn(el, '×')._listeners.click(clickEv());
+  let dlg = deleteDialog(env.sb);
+  eq(calls.join(), 'connected', 'showModal נקרא אחרי שהחלון חובר — אחרת InvalidStateError');
+  eq(dlg.modal.hasAttribute('open'), false, 'ולא open ידני');
+  let prevented = false;
+  dlg.modal._listeners.cancel({ preventDefault() { prevented = true; } });
+  eq(prevented, true, 'cancel מבוטל — הסגירה שלנו');
+  eq(deleteDialog(env.sb), null, 'ו-cancel סוגר כשאין מחיקה בדרך');
+  eq(calls.join(), 'connected,close', 'דרך close() של הדיאלוג');
+  actionBtn(el, '×')._listeners.click(clickEv());
+  dlg = deleteDialog(env.sb);
+  dlg.modal.open = false;   // הדפדפן סגר בעצמו — cancel שאי אפשר לבטל
+  dlg.modal._listeners.close({});
+  eq(deleteDialog(env.sb), null, 'סגירה של הדפדפן מנקה את החלון');
+  eq(env.docKeys.size, 0, 'ואת מאזין המקשים');
 });
 
 check('מחיקה: פתק שיורד בדרך אחרת בזמן שהחלון פתוח — החלון שלו נסגר', async () => {
@@ -6635,7 +6753,9 @@ check('מחיקה: חלון לפתק אחר סוגר את הקודם, וכשל �
 check('מחיקה: _deleteNoteEl עובר ב-_apiFetch — עם תקרת זמן', () => {
   // בלי תקרה, בקשה תקועה הייתה משאירה את החלון "מוחק…" עד רענון (wait-without-own-deadline).
   const src = repoFile('webapp', 'static', 'js', 'sticky-notes.js');
-  const body = src.slice(src.indexOf('async _deleteNoteEl(el){'), src.indexOf('_crumbleNote(el){'));
+  const at = src.indexOf('async _sendNoteDelete(el){');
+  eq(at >= 0, true, 'בקרה: הבקשה נמצאה');
+  const body = src.slice(at, src.indexOf('_crumbleNote(el){', at));
   eq(/this\._apiFetch\(/.test(body), true, 'דרך _apiFetch');
   eq(/[^_.a-zA-Z]fetch\(/.test(body), false, 'ולא fetch ישיר');
 });

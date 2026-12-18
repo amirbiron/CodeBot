@@ -271,15 +271,21 @@ class DeletePage:
         self.html = _page_html(notes, theme=theme, surface_style=surface_style, **html_opts)
         self.ctx = browser.new_context(viewport={"width": viewport[0], "height": viewport[1]},
                                        reduced_motion="reduce" if reduced_motion else "no-preference")
-        self.page = self.ctx.new_page()
-        self.errors: list[str] = []
-        self.page.on("pageerror", lambda e: self.errors.append(str(e)))
-        self.page.route("**/*", self._serve)
-        self.page.goto("http://notes.test/page.html")
-        for n in notes:
-            self.page.wait_for_function(
-                """(nid) => { const n = document.querySelector(`.sticky-note[data-note-id="${nid}"]`);
-                    return !!n && n.getAnimations().every((a) => a.playState === 'finished'); }""", arg=n["id"])
+        # **כשל באתחול סוגר את ההקשר שכבר נפתח**, ומעלה את החריגה המקורית. בלעדיו ``close`` של הקורא אינו מגיע — הוא
+        # ב-``finally`` שאחרי הבנייה — וכל אתחול שנכשל היה משאיר הקשר פתוח בדפדפן של כל הקובץ.
+        try:
+            self.page = self.ctx.new_page()
+            self.errors: list[str] = []
+            self.page.on("pageerror", lambda e: self.errors.append(str(e)))
+            self.page.route("**/*", self._serve)
+            self.page.goto("http://notes.test/page.html")
+            for n in notes:
+                self.page.wait_for_function(
+                    """(nid) => { const n = document.querySelector(`.sticky-note[data-note-id="${nid}"]`);
+                        return !!n && n.getAnimations().every((a) => a.playState === 'finished'); }""", arg=n["id"])
+        except BaseException:
+            self.ctx.close()
+            raise
 
     def _serve(self, route):
         path = urlsplit(route.request.url).path
@@ -569,39 +575,70 @@ def test_without_the_clip_the_crumble_leaks_out_of_the_surface(browser):
         np.close()
 
 
-SCROLLED_JS = """() => {
+#: הגלילה הגדולה ביותר בהעתק, בציר שנבדק (``Math.abs`` — ``scrollLeft`` של אלמנט מימין לשמאל שלילי).
+SCROLLED_JS = """(axis) => {
   const ghost = document.querySelector('.sticky-note-crumble .sticky-note');
-  return [...ghost.querySelectorAll('*')].reduce((m, n) => Math.max(m, n.scrollTop), 0);
+  return [...ghost.querySelectorAll('*')].reduce((m, n) => Math.max(m, Math.abs(n[axis])), 0);
 }"""
+SCROLL_IT_JS = """([axis, size, client]) => { const n = document.querySelector('.sticky-note[data-note-id="n1"]');
+  let moved = 0;
+  for (const el of n.querySelectorAll('*')) if (el[size] > el[client] + 40) {
+    el[axis] = (axis === 'scrollLeft' && getComputedStyle(el).direction === 'rtl') ? -200 : 200; moved += 1; }
+  return moved; }"""
+#: פתק ארוך (גלילה לגובה, בשדה), וטבלה רחבה (גלילה לרוחב, ב-``.sticky-md-table-wrap``; בלוק קוד בפתק שובר שורות). הצ'קבוקס
+#: מעביר את הפתק לתצוגה, שבה הטבלה מרונדרת.
+WIDE_TABLE = ("| " + " | ".join(f"עמודה {i}" for i in range(16)) + " |\n|" + "---|" * 16 + "\n| "
+              + " | ".join("תא ארוך למדי" for _ in range(16)) + " |")
+SCROLL_NOTES = {
+    "scrollTop": note("n1", "\n".join(f"שורה {i}" for i in range(80)), w=300, h=240, x=60, y=40),
+    "scrollLeft": note("n1", "- [ ] משימה\n\n" + WIDE_TABLE, w=300, h=240, x=60, y=40),
+}
+SCROLL_COPY = (
+    "        if (node.scrollTop) twin.scrollTop = node.scrollTop;\n"
+    "        if (node.scrollLeft) twin.scrollLeft = node.scrollLeft;\n"
+)
 
 
+@pytest.mark.parametrize("axis", ["scrollTop", "scrollLeft"])
 @pytest.mark.parametrize("copy_scroll", [True, False], ids=["the-code", "control-without-the-copy"])
-def test_a_scrolled_note_crumbles_from_where_it_was_scrolled(browser, copy_scroll):
-    """``cloneNode`` אינו מעתיק גלילה. בלי ההעתקה (ריצת הבקרה) ההעתק של פתק ארוך שגלול באמצע קופץ לראש."""
-    mutations = {} if copy_scroll else {"js/sticky-notes.js": [(
-        "from.forEach((node, i) => { if (node.scrollTop && to[i]) to[i].scrollTop = node.scrollTop; });", "")]}
-    n = note("n1", "\n".join(f"שורה {i}" for i in range(80)), w=300, h=240, x=60, y=40)
-    np = DeletePage(browser, [n], mutations=mutations)
+def test_a_scrolled_note_crumbles_from_where_it_was_scrolled(browser, copy_scroll, axis):
+    """``cloneNode`` אינו מעתיק גלילה — לא לגובה ולא לרוחב. בלי ההעתקה (ריצת הבקרה) ההעתק של פתק ארוך שגלול באמצע קופץ
+    לראש, ובלוק קוד שגלול לרוחב קופץ להתחלה."""
+    mutations = {} if copy_scroll else {"js/sticky-notes.js": [(SCROLL_COPY, "")]}
+    size, client = ("scrollHeight", "clientHeight") if axis == "scrollTop" else ("scrollWidth", "clientWidth")
+    np = DeletePage(browser, [SCROLL_NOTES[axis]], mutations=mutations)
     try:
-        np.page.evaluate("""() => { const n = document.querySelector('.sticky-note[data-note-id="n1"]');
-            for (const el of n.querySelectorAll('*')) if (el.scrollHeight > el.clientHeight + 20) el.scrollTop = 300; }""")
+        assert np.page.evaluate(SCROLL_IT_JS, [axis, size, client]) > 0, f"בקרה: יש בפתק מה לגלול ב-{axis}"
         np.press_delete("n1")
         np.page.click(".sticky-confirm-delete")
-        top = np.page.evaluate(SCROLLED_JS)
-        assert (top >= 250) is copy_scroll, top
+        moved = np.page.evaluate(SCROLLED_JS, axis)
+        assert (moved >= 150) is copy_scroll, moved
     finally:
         np.close()
 
 
+#: עוצר את כל התנועה במסגרות של ההתפוררות — כדי שהשכבה הראשונה לא תצא בזמן שהשנייה נבנית, כמה שהדפדפן איטי.
+PAUSE_CRUMBLES_JS = """() => document.querySelectorAll('.sticky-note-crumble')
+  .forEach((f) => f.getAnimations({ subtree: true }).forEach((a) => a.pause()))"""
+FINISH_CRUMBLES_JS = """() => document.querySelectorAll('.sticky-note-crumble')
+  .forEach((f) => f.getAnimations({ subtree: true }).forEach((a) => a.finish()))"""
+
+
 def test_two_quick_deletes_both_crumble_and_clean_up(browser):
+    """שתי מחיקות ברצף: שתי שכבות בו-זמנית, וכל אחת יוצאת כשהתנועה שלה נגמרת. **התנועה נעצרת מיד כשכל שכבה נבנית**, ורק
+    בסוף מושלמת — אחרת השכבה הראשונה יכלה לצאת לפני שהחלון השני נפתח ונסגר (הצמיחה שלו לבדה 500ms), והבדיקה הייתה תלויה
+    במהירות המכונה."""
     notes = [note("n1", "א", x=60, y=40), note("n2", "ב", x=400, y=40)]
     np = DeletePage(browser, notes)
     try:
-        for nid in ("n1", "n2"):
+        for count, nid in enumerate(("n1", "n2"), start=1):
             np.press_delete(nid)
             np.page.click(".sticky-confirm-delete")
-            np.page.wait_for_selector(np.sel(nid), state="detached")
+            np.page.wait_for_function("(n) => document.querySelectorAll('.sticky-note-crumble').length === n", arg=count)
+            np.page.evaluate(PAUSE_CRUMBLES_JS)
+            assert np.page.query_selector(np.sel(nid)) is None
         assert len(np.page.evaluate(CRUMBLE_JS)) == 2
+        np.page.evaluate(FINISH_CRUMBLES_JS)
         np.page.wait_for_function("() => !document.querySelector('.sticky-note-crumble')", timeout=5000)
         assert not np.errors, np.errors
     finally:
@@ -659,5 +696,103 @@ def test_thread_bubbles_above_the_note_stay_whole_until_the_wipe_reaches_them(br
         np.page.click(".sticky-confirm-delete")
         reach = np.page.evaluate(REACH_JS)
         assert (reach >= bubbles) is measured, (reach, bubbles)
+    finally:
+        np.close()
+
+
+# --- מודאלי באמת: מלכודת המיקוד, גובה המסך, ופירוק המנהל -------------------------------------------------------
+
+#: איפה המיקוד אחרי כל ``Tab`` — בתוך החלון, מחוץ לעמוד (``hasFocus`` שקרי: אחרי הכפתור האחרון כרומיום מעביר אותו
+#: לממשק של הדפדפן עצמו, ו-``activeElement`` חוזר ל-``body``; זה נמדד, וגם בריצת הבקרה זה קורה), או על משהו בעמוד
+#: שמאחורי החלון (ועל מה).
+TAB_WALK_JS = """() => { const m = document.querySelector('.sticky-confirm-modal'); const a = document.activeElement;
+  if (!document.hasFocus()) return 'browser-ui';
+  return m && m.contains(a) ? 'inside' : (a ? (a.className || a.tagName) : 'none'); }"""
+NOT_MODAL = {"js/sticky-notes.js": [(
+    "      if (typeof modal.showModal === 'function') modal.showModal();\n      else modal.setAttribute('open', '');",
+    "      modal.setAttribute('open', '');")]}
+
+
+@pytest.mark.parametrize("modal", [True, False], ids=["the-code", "control-open-without-showModal"])
+def test_focus_stays_in_the_dialog_and_the_page_behind_is_inert(browser, modal):
+    """``showModal`` — כל השאר אינרטי, ו-``Tab`` אינו יוצא מהחלון אל הכפתורים של הפתק שמאחוריו. ריצת הבקרה פותחת אותו
+    ב-``open`` רגיל, כמו ה-``div`` שהיה כאן, ו-``Tab`` מגיע לפתק."""
+    np = DeletePage(browser, [NOTE], mutations={} if modal else NOT_MODAL)
+    try:
+        np.press_delete("n1")
+        walk = []
+        for _ in range(8):
+            np.page.keyboard.press("Tab")
+            walk.append(np.page.evaluate(TAB_WALK_JS))
+        outside = [w for w in walk if w not in ("inside", "browser-ui")]
+        if modal:
+            assert not outside, walk
+            assert np.page.evaluate("document.querySelector('.sticky-note').inert") is False, "האינרטיות של הדפדפן, לא מסומנת"
+            assert np.page.evaluate("document.querySelector('.sticky-confirm-modal').matches(':modal')") is True
+        else:
+            assert outside, walk
+    finally:
+        np.close()
+
+
+def test_escape_closes_the_idle_dialog_and_gives_the_focus_back_to_the_x(browser):
+    np = DeletePage(browser, [NOTE])
+    try:
+        np.press_delete("n1")
+        np.page.keyboard.press("Escape")
+        np.page.wait_for_selector(".sticky-confirm-modal", state="detached")
+        assert np.page.evaluate("document.activeElement.textContent") == "×"
+        assert np.page.query_selector(np.sel("n1")) is not None
+    finally:
+        np.close()
+
+
+#: הכרטיס במסך נמוך — טלפון לרוחב — עם שם ארוך וסיבה של כשל. האם הוא בתוך המסך, ונגלל.
+SHORT_SCREEN_JS = """() => { const c = document.querySelector('.sticky-confirm-card'); const r = c.getBoundingClientRect();
+  return { top: Math.round(r.top), bottom: Math.round(r.bottom), vh: innerHeight, scrolls: c.scrollHeight > c.clientHeight }; }"""
+LONG_NAME = note("n1", "גוף", x=20, y=20, w=200, h=150, title="שם ארוך מאוד של פתק שממשיך וממשיך " * 2)
+
+
+@pytest.mark.parametrize("capped", [True, False], ids=["the-code", "control-without-the-cap"])
+def test_on_a_short_screen_the_card_stays_inside_and_scrolls(browser, capped):
+    """בגובה 260 (טלפון לרוחב), עם שם ארוך וסיבה של כשל: הכרטיס בתוך המסך ונגלל, ו"נסו שוב" נגיש. בלי התקרה (ריצת
+    הבקרה) הכרטיס יוצא מהמסך, והכפתורים מחוץ לו."""
+    mutations = {} if capped else {"css/sticky-notes.css": [("  max-block-size: calc(100% - 16px);\n  overflow-y: auto;\n", "")]}
+    np = DeletePage(browser, [LONG_NAME], viewport=(700, 260), mutations=mutations)
+    try:
+        np.page.evaluate("window.__deleteMode = 'fail'")
+        np.press_delete("n1")
+        np.page.click(".sticky-confirm-delete")
+        np.page.wait_for_function("() => !document.querySelector('.sticky-confirm-status').hidden")
+        box = np.page.evaluate(SHORT_SCREEN_JS)
+        inside = box["top"] >= 0 and box["bottom"] <= box["vh"]
+        assert inside is capped, box
+        if capped:
+            assert box["scrolls"] is True, box
+            np.page.evaluate("window.__deleteMode = 'ok'")
+            np.page.click(".sticky-confirm-delete")
+            np.page.wait_for_selector(np.sel("n1"), state="detached")
+    finally:
+        np.close()
+
+
+def test_destroying_the_manager_closes_its_dialogs_and_frees_the_page(browser):
+    """פירוק המנהל (החלפת יעד) סוגר את חלון המחיקה ואת חלון התזכורת של הפתקים שלו — אחרת העמוד נשאר אינרטי מאחורי
+    ``showModal`` עד רענון, ומועד של פתק שאינו נשאר במסך."""
+    np = DeletePage(browser, [NOTE])
+    try:
+        np.press_delete("n1")
+        np.page.evaluate("window.__mgr.destroy()")
+        np.page.wait_for_selector(".sticky-confirm-modal", state="detached")
+        assert np.page.evaluate("document.querySelectorAll('dialog[open]').length") == 0
+    finally:
+        np.close()
+    np = DeletePage(browser, [NOTE])
+    try:
+        np.page.click(np.sel("n1", ".sticky-note-more"))
+        np.page.click(np.sel("n1", '.sticky-note-menu-item[data-menu-item="reminder"]'))
+        np.page.wait_for_selector(".sticky-reminder-modal")
+        np.page.evaluate("window.__mgr.destroy()")
+        np.page.wait_for_selector(".sticky-reminder-modal", state="detached")
     finally:
         np.close()

@@ -704,9 +704,10 @@
    */
   let cancelOpenBoardPicker = null;
   /**
-   * חלון אישור המחיקה הפתוח (``_openDeleteConfirm``), או ``null`` — ``{el, busy, close}``. אחד בעמוד, גם כשיש בו כמה
-   * מנהלים: חלון חדש סוגר את הקודם דרך ``close``, כדי שמאזין המקשים שלו יוסר. מחיקה שכבר יצאה ממנו ממשיכה לבד, והתשובה
-   * שלה מגיעה למשתמש גם בלי החלון — ראו ``confirmDelete`` שם.
+   * חלון אישור המחיקה הפתוח (``_openDeleteConfirm``), או ``null`` — ``{el, mgr, busy, close}``. אחד בעמוד, גם כשיש בו
+   * כמה מנהלים: חלון חדש סוגר את הקודם דרך ``close``, כדי שמאזין המקשים שלו יוסר, ו-``destroy`` סוגר את החלון של המנהל
+   * שלו (``mgr``). מחיקה שכבר יצאה מחלון שנסגר ממשיכה לבד, והתשובה שלה מגיעה למשתמש גם בלי החלון — ראו ``confirmDelete``
+   * שם. **מה שמונע מחיקה שנייה של אותו פתק אינו החלון אלא הפתק** (``entry.deleting``, ``_deleteNoteEl``).
    */
   let openDeleteConfirm = null;
   /** רשימת הלוחות של המשתמש — ``webapp/note_boards_api.list_user_boards``. */
@@ -2361,7 +2362,7 @@
         this._flushFor(el);
       });
       // × שואל קודם בחלון משלו (``_openDeleteConfirm``), ובפתק שנפתח מעל עמוד מוחק כמו בכל פתק — והעמוד מוריד את
-      // הכרטיס רק אחרי שהשרת אישר (``_deleteNoteEl`` ← ``_noteLeftSurface``).
+      // הכרטיס רק אחרי שהשרת אישר (``_deleteNoteEl`` ← ``_sendNoteDelete`` ← ``_noteLeftSurface``).
       deleteBtn.addEventListener('click', () => this._openDeleteConfirm(el, deleteBtn));
       moreBtn.addEventListener('click', (ev) => {
         // בלי ``try``: שתי הקריאות אינן זורקות (DOM Standard), כמו בכפתור החיפוש.
@@ -7519,7 +7520,7 @@
        * הודעה למשתמש על בקשה שנכשלה — בעברית, בלי פרטים טכניים (H5). קודי השרת הם
        * של ``note_threads.py`` (דרך ``_THREAD_ERROR_STATUS``), ו-``max`` מגיע מהתשובה.
        * ``action`` — ``'edit'`` או ``'delete'`` כשהבקשה היא עריכה או מחיקה של תגובה: שם ההודעה
-       * הכללית מדברת על הפעולה הזו, ולא על שליחה או טעינה. **גם מחיקה של פתק שלם** (``_deleteNoteEl``) עוברת
+       * הכללית מדברת על הפעולה הזו, ולא על שליחה או טעינה. **גם מחיקה של פתק שלם** (``_sendNoteDelete``) עוברת
        * כאן עם ``'delete'``: הראוט שלה אינו עונה בקודים של השרשורים, ולכן היא מקבלת את ההודעות של 401, 429,
        * חוסר רשת וכשל כללי — אותן הודעות, ולא עותק שני שלהן.
        */
@@ -7546,7 +7547,9 @@
         if (res && res.status === 401) return 'החיבור פג — יש לרענן את העמוד ולהתחבר שוב.';
         if (res && res.status === 429) return 'יותר מדי פעולות ברצף — נסו שוב בעוד רגע.';
         if (action === 'delete') {
-          return (res && res.status === 0) ? 'המחיקה לא הגיעה לשרת — נסו שוב.' : 'המחיקה נכשלה — נסו שוב.';
+          // ``status: 0`` — לא הגיעה תשובה: רשת שנפלה, או תקרת הזמן של ``_apiFetch``. הבקשה אולי כבר הגיעה לשרת והמחיקה
+          // קרתה, ולכן ההודעה אומרת מה ידוע — שלא התקבל אישור — ולא שהיא לא הגיעה. "נסו שוב" בטוח: מה שכבר נמחק עונה 404.
+          return (res && res.status === 0) ? 'לא התקבל אישור על המחיקה — נסו שוב.' : 'המחיקה נכשלה — נסו שוב.';
         }
         if (res && res.status === 0) {
           return sending ? 'השליחה לא הגיעה לשרת — הטקסט נשאר בתיבה, נסו שוב.' : 'לא הצלחנו להגיע לשרת.';
@@ -11623,21 +11626,32 @@
      * (``_suggestNoteTitle``), ואם גם היא ריקה, "פתק ללא כותרת", כמו בחלון התזכורות.
      *
      * **"מחיקה" מחכה לשרת, והחלון נשאר פתוח בזמן הזה** (הכרעת המשתמש): "מוחק…", ושני הכפתורים כבויים. הצלחה סוגרת אותו
-     * דרך ``_removeNoteLocally``; כשל משאיר אותו פתוח, עם הסיבה בתוכו ו"נסו שוב". ההמתנה תחומה בזמן, כי ``_deleteNoteEl``
-     * עובר ב-``_apiFetch`` — בלי תקרה, בקשה תקועה הייתה משאירה את החלון כבוי עד רענון (``wait-without-own-deadline``).
+     * דרך ``_removeNoteLocally``; כשל משאיר אותו פתוח, עם הסיבה בתוכו ו"נסו שוב". ההמתנה תחומה בזמן, כי הבקשה
+     * (``_sendNoteDelete``) עוברת ב-``_apiFetch`` — בלי תקרה, בקשה תקועה הייתה משאירה את החלון כבוי עד רענון
+     * (``wait-without-own-deadline``).
      * בזמן שהמחיקה בדרך ביטול אינו אפשרי: Escape ונגיעה ברקע אינם עושים כלום.
      *
-     * **הכול בצמתים, בלי ``innerHTML``**, כמו חלון השם וחלון הלוח. ``Escape`` נתפס בשלב הלכידה על ``document`` ואינו
-     * מבעבע, כי בארכיון ובעמוד הקבצים ``Escape`` של העמוד סוגר את הפתק הפתוח. אין מלכודת מיקוד, כמו בשאר החלונות כאן.
+     * **``<dialog>`` שנפתח ב-``showModal()``**, כמו חלון הסיכום ב-``md-summary.js``: כל השאר בעמוד אינרטי ("every node that
+     * is connected to document, with the exception of the subject element and its flat tree descendants, must become
+     * inert" — HTML Standard, https://html.spec.whatwg.org/multipage/interaction.html#modal-dialogs-and-inert-subtrees),
+     * ולכן ``Tab`` אינו יוצא ממנו אל העמוד ואף ``×`` אחר אינו נגיש מאחוריו (אחרי הכפתור האחרון המיקוד עובר לממשק של הדפדפן
+     * עצמו, וחוזר לחלון); והחלון בשכבה העליונה, ולכן נראה גם מעל מסך מלא. ``aria-modal``
+     * שהיה כאן על ``div`` הבטיח לקורא מסך בדיוק את זה, בלי שזה היה נכון. **הכול בצמתים, בלי ``innerHTML``**, כמו חלון השם.
+     *
+     * **Escape — שני מסלולים לאותה סגירה.** ``onKey`` תופס אותו בשלב הלכידה על ``document`` ואינו מבעבע, כי בארכיון ובעמוד
+     * הקבצים ``Escape`` של העמוד סוגר את הפתק הפתוח; וה-``preventDefault`` שלו מבטל גם את בקשת הסגירה של הדפדפן ("If the web
+     * developer cancels the event by calling preventDefault(), then nothing further happens" — שם, ``#close-requests``).
+     * ``cancel`` מטופל בכל זאת, כי בקשת סגירה מגיעה גם בדרכים אחרות; ו-``close``, כי ``cancel`` אינו תמיד ניתן לביטול
+     * (``canPreventClose`` שם) — חלון שהדפדפן סגר בעצמו עובר אז את אותו ניקוי.
      */
     _openDeleteConfirm(el, fromBtn){
       const id = el && el.dataset ? String(el.dataset.noteId || '') : '';
       if (!id) return;
-      // **מחיקה של הפתק הזה כבר בדרך** — החלון שלה נשאר. אין מלכודת מיקוד, ולכן ה-× של אותו פתק נגיש במקלדת מאחורי
-      // הרקע, וחלון חדש היה שולח מחיקה שנייה במקביל לראשונה.
-      if (openDeleteConfirm && openDeleteConfirm.el === el && openDeleteConfirm.busy) return;
-      if (openDeleteConfirm) openDeleteConfirm.close({ returnFocus: false });
       const entry = this._getEntry(el);
+      // **מחיקה של הפתק הזה כבר בדרך** (``entry.deleting``, ``_deleteNoteEl``) — אין חלון שני. הנעילה של הפתק ולא של החלון:
+      // חלון שנסגר בזמן שהמחיקה שלו בדרך (פירוק המנהל, פתק אחר) לא היה משאיר נעילה, ו-``×`` של אותו פתק היה שולח מחיקה שנייה.
+      if (entry && entry.deleting) return;
+      if (openDeleteConfirm) openDeleteConfirm.close({ returnFocus: false });
       const data = (entry && entry.data) || {};
       const titleField = el.querySelector('.sticky-note-title');
       const bodyField = el.querySelector('.sticky-note-content');
@@ -11647,12 +11661,14 @@
 
       // **הכיוון מוצהר על החלון**, ולא נלקח מהעמוד: במסך מלא הוא נתלה באלמנט שבמסך מלא (``_dialogHost``), שיכול
       // להיות משמאל לימין — כמו בחלון התזכורת.
-      const modal = createEl('div', 'sticky-confirm-modal', { dir: 'rtl' });
-      const backdrop = createEl('div', 'sticky-confirm-backdrop');
-      const card = createEl('div', 'sticky-confirm-card', {
-        role: 'alertdialog', 'aria-modal': 'true',
+      // ``<dialog>`` על כל המסך, שקוף, ובתוכו הרקע והכרטיס — כמו שאר החלונות כאן — כדי שהצמיחה תמשיך להניע את שניהם.
+      const modal = createEl('dialog', 'sticky-confirm-modal', {
+        dir: 'rtl', role: 'alertdialog',
         'aria-labelledby': 'stickyDeleteConfirmTitle', 'aria-describedby': 'stickyDeleteConfirmText',
       });
+      const backdrop = createEl('div', 'sticky-confirm-backdrop');
+      // ``tabindex="-1"``: בזמן ההמתנה שני הכפתורים כבויים, וכפתור כבוי מאבד את המיקוד — הוא עובר לכרטיס, ולא נופל מהחלון.
+      const card = createEl('div', 'sticky-confirm-card', { tabindex: '-1' });
       // ``div`` ולא ``p``: ``dark-mode.css`` צובע כל ``p`` בערכות הכהות ובמיובאות בצבע המשני (``.sticky-confirm-card``).
       const head = createEl('div', 'sticky-confirm-title');
       const icon = createEl('span', 'sticky-confirm-icon');
@@ -11682,11 +11698,13 @@
       card.appendChild(status); card.appendChild(actions);
       modal.appendChild(backdrop); modal.appendChild(card);
 
-      const dlg = { el, busy: false, close: null };
+      const dlg = { el, mgr: this, busy: false, close: null };
       const close = (opts) => {
         if (openDeleteConfirm !== dlg) return;
         openDeleteConfirm = null;
         document.removeEventListener('keydown', onKey, true);
+        // ``close()`` מוציא אותו מהשכבה העליונה ומשחרר את העמוד; ה-``close`` שהוא שולח מגיע לכאן, ויוצא בשורה הראשונה.
+        if (modal.open && typeof modal.close === 'function') modal.close();
         modal.remove();
         if (opts && opts.returnFocus && fromBtn && fromBtn.isConnected) fromBtn.focus({ preventScroll: true });
       };
@@ -11706,9 +11724,16 @@
         del.disabled = true;
         cancel.disabled = true;
         del.textContent = 'מוחק…';
+        card.focus({ preventScroll: true });
         let answer = null;
         try {
           answer = await this._deleteNoteEl(el);
+        } catch (err) {
+          // **באג, ולא תקלה של השרת** — ``_deleteNoteEl`` מחזיר כשל של רשת ושל שרת כערך ואינו זורק. זה הגבול של הלחיצה, ולכן
+          // לוג מלא ומצב משלו, ולא "המחיקה נכשלה": הודעת הרשת הייתה מתייגת את הבאג כתקלה צפויה (R10), וגם אומרת שהפתק לא
+          // נמחק — כשהזריקה יכולה לבוא אחרי שהשרת כבר מחק אותו. "נסו שוב" בטוח: פתק שכבר נמחק עונה 404 ויורד בשקט.
+          console.error('sticky note: the delete flow threw', id, err);
+          answer = { gone: false, message: 'משהו השתבש, ולא ברור אם הפתק נמחק. נסו שוב, או רעננו את העמוד.' };
         } finally {
           dlg.busy = false;
           // **גם כשמשהו זרק**, הכפתורים נדלקים: חלון שנשאר "מוחק…" לתמיד הוא בדיוק מה שהתקרה של ``_apiFetch`` מונעת.
@@ -11719,8 +11744,8 @@
           }
         }
         if (answer.gone) return;
-        // **הכשל מגיע למשתמש גם כשהחלון כבר לא שלו** — נסגר כי נפתח חלון לפתק אחר. בלי זה המחיקה נכשלת בשקט, והפתק
-        // נשאר במסך בלי שאיש אמר למה (K11).
+        // **הכשל מגיע למשתמש גם כשהחלון כבר לא שלו** — נסגר באמצע: המנהל פורק, הדפדפן סגר אותו בעצמו, או שנפתח חלון של
+        // מנהל אחר. בלי זה המחיקה נכשלת בשקט, והפתק נשאר במסך בלי שאיש אמר למה (K11).
         if (openDeleteConfirm !== dlg) { this._notify(answer.message, 'error'); return; }
         status.textContent = answer.message;
         status.hidden = false;
@@ -11729,9 +11754,16 @@
       cancel.addEventListener('click', cancelByUser);
       backdrop.addEventListener('click', cancelByUser);
       del.addEventListener('click', confirmDelete);
+      modal.addEventListener('cancel', (ev) => { ev.preventDefault(); cancelByUser(); });
+      modal.addEventListener('close', () => close({ returnFocus: true }));
       document.addEventListener('keydown', onKey, true);
       openDeleteConfirm = dlg;
+      // ``showModal`` זורק ``InvalidStateError`` על חלון שאינו מחובר (HTML Standard, "show a modal dialog", שלב 4), ולכן
+      // הוא אחרי ההוספה. דפדפן בלי ``showModal`` — הכרעה סטטית על יכולת, וגם ה-DOM המדומה בבדיקות — פותח ``open`` רגיל,
+      // כמו ב-``md-summary.js``.
       this._dialogHost().appendChild(modal);
+      if (typeof modal.showModal === 'function') modal.showModal();
+      else modal.setAttribute('open', '');
       this._growDeleteConfirm(card, backdrop, fromBtn);
       cancel.focus({ preventScroll: true });
     }
@@ -11766,7 +11798,21 @@
      * עמוד). **404 — הפתק כבר אינו קיים** (נמחק ממכשיר אחר), והמסך מתיישר עם השרת בשקט, בלי התפוררות: כמו פתק שנמחק
      * ממקום אחר והגיע בדגימה. ההתפוררות היא רק של המחיקה שהמשתמש עשה עכשיו, והשרת אישר.
      */
-    async _deleteNoteEl(el){
+    _deleteNoteEl(el){
+      const entry = this._getEntry(el);
+      // **מחיקה אחת בכל רגע לכל פתק** — הקורא השני מקבל את אותה הבטחה, ולא בקשה שנייה. הנעילה יושבת על הרשומה, כמו
+      // ``entry.archiving``, ומשתחררת כשהבקשה נגמרה, גם בכשל וגם כשמשהו זרק, כדי ש"נסו שוב" יוכל לשלוח שוב.
+      if (entry && entry.deleting) return entry.deleting;
+      const run = this._sendNoteDelete(el);
+      if (!entry) return run;
+      entry.deleting = run;
+      const release = () => { if (entry.deleting === run) entry.deleting = null; };
+      run.then(release, release);
+      return run;
+    }
+
+    /** הבקשה עצמה, והמסך אחריה — ראו ``_deleteNoteEl``. */
+    async _sendNoteDelete(el){
       const id = String(el.dataset.noteId || '');
       const res = await this._apiFetch(`/api/sticky-notes/note/${encodeURIComponent(id)}`, { method: 'DELETE' }).result;
       if (res.ok) {
@@ -11788,15 +11834,15 @@
     }
 
     /**
-     * **פתק שהמשתמש מחק מתפורר ל-300 חתיכות שנסחפות שמאלה** — "נמחק לתמיד" (``.fx-dust``) ממילון התנועה של המשתמש ב-Ck,
+     * **פתק שהמשתמש מחק מתפורר לכ-300 חתיכות שנסחפות שמאלה** — "נמחק לתמיד" (``.fx-dust``) ממילון התנועה של המשתמש ב-Ck,
      * בקוד שהמשתמש מסר בפתק "מחיקת פתק: התפוררות ל-300 חתיכות" (שם גם הוכרע ש-300 מתאים לגדלים של פתקים). המשמעות
      * במילון: רק למחיקה שאין ממנה חזרה — ולפתקים אין סל מחזור. לכן
-     * ``_deleteNoteEl`` הוא המקום היחיד שקורא לכאן: ארכיון, העברה ללוח, הסרה מעמוד הקבצים וסגירה הם הפיכים, ופתק שנמחק
+     * ``_sendNoteDelete`` הוא המקום היחיד שקורא לכאן: ארכיון, העברה ללוח, הסרה מעמוד הקבצים וסגירה הם הפיכים, ופתק שנמחק
      * ממקום אחר יורד בשקט — כולם עוברים ב-``_removeNoteLocally``, ולא כאן.
      *
      * **הפתק עצמו אינו מונפש.** הוא יורד מהמנהל ומה-DOM מיד אחרי הקריאה (הכלל הראשון של ``AnimUtils``) — פתק שהיה נשאר
      * רשום עוד שנייה וחצי היה ממשיך להישמר ולהידגם כשהוא כבר אינו קיים בשרת. מה שמתפורר הוא העתק שלו (``cloneNode``)
-     * ו-300 חתיכות בצבע הנייר, בשכבה משלהן, שיורדת כשכל האנימציות נגמרו. ``fill`` נשאר על הרכיבים הזמניים האלה בלבד, ולכן
+     * וכ-300 חתיכות בצבע הנייר, בשכבה משלהן, שיורדת כשכל האנימציות נגמרו. ``fill`` נשאר על הרכיבים הזמניים האלה בלבד, ולכן
      * הכלל "שום דבר לא נשאר אחרי הסוף" נשמר: השכבה כולה יוצאת מה-DOM.
      *
      * **השכבה** (``.sticky-note-crumble``, ה-``z-index`` שלה ב-CSS):
@@ -11825,7 +11871,8 @@
       if (view.right <= view.left || view.bottom <= view.top) return;
       const w = box.width, h = box.height;
 
-      // כמות קבועה, וחתיכה כמעט ריבועית בכל גודל של פתק.
+      // **``t.pieces`` הוא היעד, וחתיכה כמעט ריבועית בכל גודל של פתק** — העמודות והשורות מעוגלות כל אחת לחוד, ולכן המספר
+      // בפועל קרוב ליעד ולא בדיוק (``cols × rows``), כמו בקוד שהמשתמש מסר. ``cols`` לפחות 2, ולכן ``cols - 1`` שבהשהיה לא אפס.
       const cols = Math.max(2, Math.round(Math.sqrt(t.pieces * w / h)));
       const rows = Math.max(1, Math.round(t.pieces / cols));
 
@@ -11870,9 +11917,15 @@
       }
       this._dialogHost().appendChild(frame);
 
-      // העתקה של אלמנט אינה מעתיקה את מצב הגלילה שלו — פתק ארוך שגלול באמצע היה קופץ לראש.
+      // העתקה של אלמנט אינה מעתיקה את מצב הגלילה שלו — פתק ארוך שגלול באמצע היה קופץ לראש, ובלוק קוד או טבלה שגלולים
+      // לרוחב היו קופצים להתחלה. ``scrollLeft`` עובר כמו שהוא: ההעתק באותו כיוון כמו המקור, ולכן אותו ערך הוא אותו מקום.
       const from = el.querySelectorAll('*'), to = ghost.querySelectorAll('*');
-      from.forEach((node, i) => { if (node.scrollTop && to[i]) to[i].scrollTop = node.scrollTop; });
+      from.forEach((node, i) => {
+        const twin = to[i];
+        if (!twin) return;
+        if (node.scrollTop) twin.scrollTop = node.scrollTop;
+        if (node.scrollLeft) twin.scrollLeft = node.scrollLeft;
+      });
 
       // הערכים השליליים משאירים את הצל של הפתק עד שהפתק עצמו נעלם — ואת מה שיושב מחוץ למלבן שלו (``.sticky-note-outside``:
       // בועות השרשורים, תיבת החיפוש) עד שהקו עובר בו. הבועות יושבות 39 פיקסלים מעל הפתק (נמדד בכרומיום ב-18.12.2026),
@@ -11897,7 +11950,8 @@
         const x = xNear + Math.random() * (xFar - xNear);
         const y = yUp + Math.random() * (yDown - yUp);
         const turn = Math.random() * t.turn;
-        // העמודה הימנית ראשונה: בעמוד מימין לשמאל קדימה זה שמאלה (כללי הדקדוק של המילון).
+        // העמודה הימנית ראשונה: בעמוד מימין לשמאל קדימה זה שמאלה (כללי הדקדוק של המילון). **גל, ולא תור:** ``jitter`` גדול
+        // מהמרווח בין שתי עמודות, ולכן שכנות מתערבבות בקצה הגל — כמו בדוגמה במילון (65ms בין עמודות ו-120 אקראיים).
         const delay = ((cols - 1 - c) / (cols - 1)) * t.stagger + Math.random() * t.jitter;
         const anim = bit.animate([
           { opacity: 0, transform: 'none' },
@@ -12590,6 +12644,11 @@
     async destroy(){
       // מסומן מיד, כדי ש-``_init`` שעדיין באוויר יבטל את עצמו אחרי הטעינה.
       this._destroyed = true;
+      // 0) **החלונות של הפתקים של המנהל הזה נסגרים מיד**, בלי להחזיר מיקוד לפתק שעומד לרדת: חלון אישור מחיקה שנשאר היה
+      //    משאיר את העמוד אינרטי מאחוריו (``showModal``) עד רענון, וחלון תזכורת שנשאר — מועד של פתק שאינו. מחיקה שכבר יצאה
+      //    אינה מבוטלת: היא נגמרת לבד, וכשל שלה מגיע בטוסט (``confirmDelete``).
+      if (openDeleteConfirm && openDeleteConfirm.mgr === this) openDeleteConfirm.close({ returnFocus: false });
+      if (this._openReminder) this._openReminder.close({ returnFocus: false });
       // 1) לרוקן את התור — **לפני** ביטול הטיימרים והניקוי.
       try { await this._flushAll(); } catch(_) {}
       // 1א) פתק שעדכון מהשרת מחכה בו להחלטה לא נשלח (``_flushAll`` מדלג עליו), ומה שהוקלד בו נשמר בדפדפן

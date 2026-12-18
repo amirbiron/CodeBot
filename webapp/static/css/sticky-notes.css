@@ -698,8 +698,15 @@
  * **משטח של הערכה, ולא משטח קשיח כמו שאר החלונות כאן** (הכרעת המשתמש, דצמבר 2026): בורר הצבע מציג את צבעי
  * הנייר עצמם ולכן חייב להיות קשיח, וחלון שאלה אינו מציג דבר כזה. המשטח עצמו — הרקע, הטקסט, המסגרת, הפינות והצל —
  * הוא של ``.notif-popover`` (חלון התזכורות של הבועה), בבורר מקובץ ב-``base.html``, יחד עם הדריסה של Classic
- * והכלל של ``high-contrast.css``. כאן רק הפריסה, והיא אותה פריסה של חלון התזכורות: כותרת עם אייקון בעיגול, הפתק
- * כשורה עם ריבוע בצבע שלו, קווים דקים ב-``color-mix`` של ``currentColor``, וכפתורים בגובה 44.
+ * והכלל של ``high-contrast.css``. **וגם המבנה שלו** — הכותרת עם העיגול, הקווים, השורה של הפתק עם הריבוע בצבע שלו,
+ * וכפתורי ה-44 — בבוררים מקובצים עם חלון התזכורות באותו מקום. כאן רק מה שקיים בחלון הזה בלבד: הכרטיס, הצבע של
+ * העיגול, הריפוד של השורה, שורת הסיבה וכפתור המחיקה — והאיפוס של ``<dialog>``.
+ *
+ * **``.sticky-confirm-modal`` הוא ``<dialog>`` שנפתח ב-``showModal()``** (העמוד שמאחוריו אינרטי, ו-``Tab`` אינו יוצא אליו), בגודל המסך
+ * ושקוף, ובתוכו הרקע והכרטיס. העיצוב של הדפדפן ל-``<dialog>`` מודאלי — רוחב וגובה לפי התוכן, ``max-*``, מסגרת, ריפוד
+ * ו-``Canvas`` — מתאפס כאן, ו-``::backdrop`` שקוף, כי הרקע הוא ``.sticky-confirm-backdrop``, שהצמיחה מניעה. **הכרטיס
+ * מוגבל לגובה המסך ונגלל בתוכו**: שם ארוך וסיבה של כשל במסך נמוך (טלפון לרוחב) היו דוחפים את הכפתורים אל מתחת
+ * לתחתית, ואז אי אפשר למחוק ואי אפשר לבטל.
  *
  * **בלי ``<p>`` בתוך החלון:** ``dark-mode.css`` צובע כל ``p`` בערכות הכהות ובמיובאות ב-``--text-secondary``, ובערכה
  * מיובאת זה הצבע המשני של VS Code. ב-Everforest Dark הכותרת יצאה כך 3.33:1, ואחרי המעבר ל-``div`` 6.4:1 (נמדד
@@ -714,67 +721,47 @@
   position: relative;
   box-sizing: border-box;
   inline-size: min(360px, 92vw);
+  max-block-size: calc(100% - 16px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 10px;
   padding: 12px;
   --sticky-confirm-danger: var(--error, var(--danger));
 }
-.sticky-confirm-title{
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding-block-end: 10px;
-  border-block-end: 1px solid color-mix(in srgb, currentColor 14%, transparent);
-  font-weight: 700;
-  overflow-wrap: anywhere;
+/* האיפוס של ``<dialog>`` — (0,1,1) מול ה-UA. ``auto`` בשני הצירים, יחד עם ``inset: 0`` שבכלל המקובץ למעלה, ממתח אותו על
+   כל המסך; ``margin: 0`` במפורש, כי ``margin: auto`` של ה-UA הוא מה שממרכז ``<dialog>`` מודאלי בגודל התוכן. */
+dialog.sticky-confirm-modal{
+  inline-size: auto;
+  block-size: auto;
+  max-inline-size: none;
+  max-block-size: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
 }
-.sticky-confirm-icon{
-  flex: none;
-  inline-size: 30px;
-  block-size: 30px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: color-mix(in srgb, var(--sticky-confirm-danger) 28%, transparent);
-}
+/* ``display: flex`` בכלל המקובץ גובר על ``display: none`` שה-UA נותן ל-``<dialog>`` סגור. */
+dialog.sticky-confirm-modal:not([open]){ display: none; }
+dialog.sticky-confirm-modal::backdrop{ background: transparent; }
+.sticky-confirm-card:focus{ outline: none; }
+.sticky-confirm-icon{ background: color-mix(in srgb, var(--sticky-confirm-danger) 28%, transparent); }
 .sticky-confirm-icon svg{ inline-size: 16px; block-size: 16px; }
 .sticky-confirm-note{
-  display: flex;
-  align-items: center;
   gap: 10px;
   min-block-size: 44px;
   box-sizing: border-box;
   padding: 8px 12px;
-  border-radius: 10px;
-  background: color-mix(in srgb, currentColor 8%, transparent);
 }
-/* צבע הפתק, כמו בשורה של חלון התזכורות. הטבעת בצבע הטקסט: פתק צהוב בהיר על חלון בהיר היה נבלע בלעדיה. */
-.sticky-confirm-swatch{
-  flex: none;
-  inline-size: 12px;
-  block-size: 12px;
-  border-radius: 4px;
-  box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent);
-}
+.sticky-confirm-swatch{ flex: none; }
 .sticky-confirm-name{
   min-inline-size: 0;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 .sticky-confirm-status{ font-size: .9rem; font-weight: 600; }
-.sticky-confirm-actions{
-  display: flex;
-  flex-wrap: wrap;
-  gap: .5rem;
-  justify-content: flex-end;
-  padding-block-start: 10px;
-  border-block-start: 1px solid color-mix(in srgb, currentColor 14%, transparent);
-}
-/* (0,2,0) מול ``.btn`` של ``base.html``, ששם הריפוד והגודל לכפתור גדול. שטח לחיצה של 44 — בטאבלט האצבע היא העכבר. */
-.sticky-confirm-actions .btn{ min-block-size: 44px; padding: 0 16px; font-size: .9rem; }
-.sticky-confirm-actions .btn:disabled{ opacity: .6; cursor: default; }
 .sticky-confirm-actions .sticky-confirm-delete{
   background: color-mix(in srgb, var(--sticky-confirm-danger) 25%, transparent);
   color: inherit;

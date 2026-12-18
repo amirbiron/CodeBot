@@ -1387,8 +1387,11 @@
             display: none;
         }
         .notif-popover[data-open="true"] { display: block; }
+        .sticky-confirm-title,
         .notif-popover__title { font-weight: 700; margin-bottom: 6px; }
+        .sticky-confirm-actions,
         .notif-popover__actions { display: flex; gap: .5rem; justify-content: flex-end; margin-top: .5rem; }
+        .sticky-confirm-actions .btn,
         .notif-popover .btn { padding: 0.4rem 0.75rem; font-size: 0.9rem; }
 
         /* כאשר רונדר דרך פורטל (מחוץ ל-navbar) נמנע חיתוך ע"י הורה */
@@ -1426,15 +1429,22 @@
            נגללת כש-place() מגביל את הגובה — במסך נמוך, או כשיש הרבה פתקים. הצבעים הם של החלונית, מהערכה (``.notif-popover``
            למעלה); כאן המבנה: כותרת עם פעמון בעיגול, כל פתק כשורה שלמה ללחיצה, ושורת כפתורים, עם קווים דקים ביניהם.
            הקווים ורקע השורה הם ``currentColor`` בעוצמה נמוכה (``color-mix``), ולכן הם עוקבים אחרי הטקסט של כל ערכה —
-           גם מיובאת — בלי טוקן חדש. בניגודיות גבוהה הם לבנים, בלי שקיפות (``high-contrast.css``). */
+           גם מיובאת — בלי טוקן חדש. בניגודיות גבוהה הם לבנים, בלי שקיפות (``high-contrast.css``).
+           **חלון אישור המחיקה של פתק חולק את המבנה** — הכותרת, העיגול, הקווים, השורה של הפתק, הריבוע בצבע שלו וכפתורי
+           ה-44 — בבוררים מקובצים, כמו המשטח (``.sticky-confirm-*``, ``_openDeleteConfirm`` ב-``sticky-notes.js``): שני
+           עותקים של אותה פריסה היו נסחפים. הצבע של העיגול של כל אחד, ומה שקיים רק באחד מהם, נשאר אצלו. */
         .notif-popover--reminders[data-open="true"] { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
+        .sticky-confirm-title,
         .notif-popover--reminders .notif-popover__title {
             flex: none; display: flex; align-items: center; gap: 10px; margin: 0; padding-bottom: 10px;
             border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); overflow-wrap: anywhere;
         }
+        .sticky-confirm-icon,
         .notif-popover--reminders .notif-popover__title-icon {
             flex: none; inline-size: 30px; block-size: 30px; border-radius: 999px;
             display: inline-flex; align-items: center; justify-content: center;
+        }
+        .notif-popover--reminders .notif-popover__title-icon {
             background: color-mix(in srgb, var(--primary, currentColor) 28%, transparent);
         }
         .notif-popover--reminders .notif-popover__body {
@@ -1444,6 +1454,7 @@
             list-style: none; margin: 0; padding: 0; min-height: 0; flex: 1 1 auto; overflow-y: auto;
             display: flex; flex-direction: column; gap: 6px;
         }
+        .sticky-confirm-actions,
         .notif-popover--reminders .notif-popover__actions {
             flex: none; flex-wrap: wrap; margin-top: 10px; padding-top: 10px;
             border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
@@ -1452,10 +1463,13 @@
            רשימה ריקה. */
         .notif-popover--reminders .reminder-list:empty ~ .notif-popover__actions { margin-top: 0; padding-top: 0; border-top: 0; }
         /* שטח לחיצה של 44 פיקסלים לכפתורים, כמו לשורות ול-✕ — בטאבלט האצבע היא העכבר. */
+        .sticky-confirm-actions .btn,
         .notif-popover[data-kind="reminder"] .notif-popover__actions .btn { min-height: 44px; padding: 0 16px; }
+        .sticky-confirm-actions .btn:disabled,
         .notif-popover[data-kind="reminder"] .btn:disabled { opacity: .6; cursor: default; }
         .notif-popover--reminders .reminder-status { margin: .6rem 0 0; font-size: .9rem; font-weight: 600; }
         .notif-popover--reminders .reminder-status:empty { margin: 0; }
+        .sticky-confirm-note,
         .notif-popover--reminders .reminder-item {
             display: flex; align-items: center; margin: 0; border-radius: 10px;
             background: color-mix(in srgb, currentColor 8%, transparent);
@@ -1478,6 +1492,7 @@
         }
         .notif-popover[data-kind="reminder"] .reminder-link__mark svg { opacity: .7; }
         /* צבע הפתק, כמו שהוא בלוח. הטבעת בצבע הטקסט: פתק צהוב בהיר על חלונית בהירה היה נבלע בלעדיה. */
+        .sticky-confirm-swatch,
         .notif-popover[data-kind="reminder"] .reminder-link__swatch {
             inline-size: 12px; block-size: 12px; border-radius: 4px;
             box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent);
