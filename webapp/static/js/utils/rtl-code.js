@@ -265,7 +265,15 @@
    * אותה סוגרת גם את זו שמתחתיה, והחיצונית מנצחת.
    */
   function innerFences(text) {
-    var lines = String(text == null ? '' : text).split('\n');
+    // **שורה בלי סיום השורה שלה.** ב-CommonMark 0.31.2 (סעיף 2.1) שורה אינה כוללת את סיום השורה, וסיום שורה הוא
+    // גם CR ואחריו LF. markdown-it@14.1.0 מנרמל לפני כל פרסור (``lib/rules_core/normalize.mjs``), ולכן מתצוגת המסמך
+    // הטקסט מגיע בלי CR; הפתק מעביר את המקור כמו שנשמר, והשרת שומר CRLF כמו שנשלח. הפיצול נשאר ב-``\n`` וה-CR
+    // שלפניו יורד, כדי שמספר השורות — והאינדקסים שהקטעים מחזירים — יהיו אלה של מי שפיצל ב-``\n``: בפתק כל שורה
+    // כזו היא אלמנט. בלי זה ``closingRun`` לא זיהה שורת גדר שבסופה CR כסוגרת, והקטע ``ltr`` נמשך עד סוף הבלוק.
+    // CR בודד באמצע שורה נשאר תוכן, כמו אצל מי שמפצל ב-``\n``.
+    var lines = String(text == null ? '' : text).split('\n').map(function (line) {
+      return line.charCodeAt(line.length - 1) === 13 ? line.slice(0, -1) : line;
+    });
     var n = lines.length;
     var hebrewBefore = [0];
     var lettersBefore = [0];

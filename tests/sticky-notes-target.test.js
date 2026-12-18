@@ -2929,6 +2929,41 @@ check('RTL: גדר פנימית עם טקסט עברי נשארת מימין, ו
   eq(got.ltr.join(' | '), fromRtlCode.join(' | '), 'אותן שורות כמו innerFences');
 });
 
+check('RTL: אותו בלוק ב-LF וב-CRLF — אותן שורות משמאל לימין, והמקור להעתקה ולהיסטים כמו שנשמר', () => {
+  // **CRLF מגיע רק למשטחים לקריאה בלבד.** הפתק בוובאפ מרנדר מ-``textarea.value``, והדפדפן מנרמל שם כל סיום שורה
+  // ל-``\n``; התצוגה בתוך Claude (``note.content``) והתגובות בשרשור (``c.body``) מרנדרות את מה שנשמר, והשרת שומר
+  // CRLF כמו שנשלח. לכן הבדיקה עוברת דרך ``render`` עם ``sourceOffsets``, כמו התצוגה בתוך Claude. עד דצמבר 2026
+  // ``innerFences`` לא זיהתה שורת גדר שבסופה CR כסוגרת, וההסבר העברי שאחרי הדוגמה קיבל ``is-ltr``.
+  const R = sandbox.window.StickyMdRender;
+  const lines = ['````', 'הסבר בעברית על הדוגמה', '```js', 'x()', '```', 'עוד הסבר בעברית אחרי הדוגמה', '````', 'אחרי'];
+  const read = (sep) => {
+    const text = lines.join(sep);
+    const engine = new R.Engine({ readOnly: true, sourceOffsets: true });
+    const copied = [];
+    engine._mdCodeCopyButton = (codeText) => { copied.push(codeText); return new FakeEl('button'); };
+    const view = new FakeEl('div');
+    engine._renderMarkdownView(view, text.split('\n'), { wantMd: true });
+    const rows = view.querySelectorAll('.sticky-md-pre');
+    return {
+      text, rows, copied,
+      ltr: rows.map((r, k) => (r._classes.has('is-ltr') ? k : -1)).filter((k) => k >= 0).join(','),
+      rtl: !!view.querySelector('.sticky-md-code-block') && view.querySelector('.sticky-md-code-block').classList.contains('rtl-code'),
+    };
+  };
+  const lf = read('\n');
+  const crlf = read('\r\n');
+  eq(lf.rtl && crlf.rtl, true, 'בשניהם הבלוק עברי');
+  eq(lf.ltr, '1,2,3', 'ב-LF: שורות הדוגמה בלבד');
+  eq(crlf.ltr, lf.ltr, 'ב-CRLF: אותן שורות');
+  // **המקור לא השתנה:** כל שורה נושאת את ההיסט שלה בטקסט כמו שנשמר, וכפתור ההעתקה מקבל את השורות עם ה-CR שלהן.
+  let at = crlf.text.indexOf('\r\n') + 2;
+  crlf.rows.forEach((row, k) => {
+    eq(Number(row.dataset.charOffset), at, 'ההיסט של שורה ' + k);
+    at += lines[k + 1].length + 2;
+  });
+  eq(crlf.copied[0], lines.slice(1, 6).map((l) => l + '\r').join('\n'), 'ההעתקה — השורות כמו שנשמרו');
+});
+
 check('RTL: גדר טילדות בתוך בלוק עברי — משמאל, כמו בתצוגת המסמך', () => {
   // ``~~~`` אינה פותחת בלוק בפתק (החלטת המשתמש), אבל בתוך בלוק עברי היא גדר פנימית לפי CommonMark, כמו
   // שתצוגת המסמך מכריעה. זה אחד משני השינויים המכוונים בפתקים עם גדרות של שלושה בלבד.
