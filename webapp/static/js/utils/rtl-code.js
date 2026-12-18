@@ -1,7 +1,8 @@
 /**
  * זיהוי ויישור RTL לבלוקי קוד עם תוכן בעברית, ועברית בתוך שורת קוד.
  * משותף ל-live-preview, repo-browser, md_preview ו-safe-highlight
- * (``isolateHebrewTokens``, שרץ בכל הדגשה שעוברת דרכו).
+ * (``isolateHebrewTokens``, שרץ בכל הדגשה שעוברת דרכו), ולמנוע של הפתק
+ * (``sticky-md-render.js``: היחס, שם השפה, ``innerFences`` וקוד בשורה).
  */
 (function () {
   'use strict';
@@ -148,8 +149,9 @@
   // הבלוק, ורק קוד הוא משמאל לימין. כלל לפי האות החזקה הראשונה
   // (``unicode-bidi: plaintext``) נבדק ב-Markdown-Docs ונפסל: ב-
   // ``- `editor.background` → רקע המסמך`` האות הראשונה לועזית, והשורה קפצה
-  // שמאלה באמצע רשימה עברית. זו אותה הכרעה שמתועדת ב-``sticky-notes.css`` ליד
-  // ``.sticky-md-code-block.rtl-code``.
+  // שמאלה באמצע רשימה עברית. זו אותה הכרעה שמתועדת ב-``sticky-md-render.css`` ליד
+  // ``.sticky-md-code-block.rtl-code``. הפתק שואל את ``innerFences`` לכל בלוק עברי
+  // ומסמן את השורות בטווח (``_appendCodeBlock``), כי שם אין ``pre`` לעטוף בו.
   //
   // **ומה נחשב קוד — אותה שאלה כמו על בלוק רגיל.** גדר פנימית היא קוד אלא אם
   // היא עונה על שני התנאים ש-``applyRtlIfHebrew`` שואלת על בלוק: שם השפה שלה
