@@ -261,6 +261,8 @@ def test_escape_and_the_backdrop_close_and_x_deletes(admin_live_server, chromium
 
         el = open_note(page, first)
         action(el, "×").click()
+        # × שואל בחלון משלו (``_openDeleteConfirm``), ולא ב-``confirm`` של הדפדפן.
+        page.locator(".sticky-confirm-delete").click()
         card(page, first).wait_for(state="detached", timeout=10000)
         assert db.sticky_notes.find_one({"_id": ObjectId(first)}) is None
         assert page.locator("#archiveCount").inner_text() == "1"

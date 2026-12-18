@@ -703,6 +703,12 @@
    * (``entry.movingBoard`` נכבה), הבקשה לרשימת הלוחות תבוטל, ומאזין המקשים שלו יוסר.
    */
   let cancelOpenBoardPicker = null;
+  /**
+   * חלון אישור המחיקה הפתוח (``_openDeleteConfirm``), או ``null`` — ``{el, busy, close}``. אחד בעמוד, גם כשיש בו כמה
+   * מנהלים: חלון חדש סוגר את הקודם דרך ``close``, כדי שמאזין המקשים שלו יוסר. מחיקה שכבר יצאה ממנו ממשיכה לבד, והתשובה
+   * שלה מגיעה למשתמש גם בלי החלון — ראו ``confirmDelete`` שם.
+   */
+  let openDeleteConfirm = null;
   /** רשימת הלוחות של המשתמש — ``webapp/note_boards_api.list_user_boards``. */
   const BOARDS_LIST_URL = '/api/note-boards';
 
@@ -2354,12 +2360,9 @@
         this._queueSave(el, { is_minimized: nowMin });
         this._flushFor(el);
       });
-      deleteBtn.addEventListener('click', async () => {
-        if (!confirm('למחוק את הפתק?')) return;
-        const id = el.dataset.noteId;
-        // בפתק שנפתח מעל עמוד × מוחק — כמו בכל פתק — והעמוד מוריד את הכרטיס. רק אחרי שהשרת אישר.
-        if (await this._deleteNoteEl(el) && this.overlayMode) this._overlayNoteGone(id);
-      });
+      // × שואל קודם בחלון משלו (``_openDeleteConfirm``), ובפתק שנפתח מעל עמוד מוחק כמו בכל פתק — והעמוד מוריד את
+      // הכרטיס רק אחרי שהשרת אישר (``_deleteNoteEl`` ← ``_noteLeftSurface``).
+      deleteBtn.addEventListener('click', () => this._openDeleteConfirm(el, deleteBtn));
       moreBtn.addEventListener('click', (ev) => {
         // בלי ``try``: שתי הקריאות אינן זורקות (DOM Standard), כמו בכפתור החיפוש.
         ev.stopPropagation(); ev.preventDefault();
@@ -3332,10 +3335,20 @@
      *
      * **אין כאן את הגולל הפנימי של דפדפן הריפו**, בשונה מ-``_visibleTopLeft``: שם השאלה היא
      * איפה המשתמש רואה את התוכן, וכאן — מה חותך את הפתק. הפתקים אינם צאצאים של הגולל.
+     *
+     * החיתוך עצמו — ``_clipBoxOf``, שגם ההתפוררות של פתק שנמחק נחתכת בו (``_crumbleNote``) — מאזור תצוגה אחר.
      */
     _noteMenuBounds(el){
       const vp = this._viewportBox();
-      const box = { left: 0, top: 0, right: vp.width, bottom: vp.height };
+      return this._clipBoxOf(el, { left: 0, top: 0, right: vp.width, bottom: vp.height });
+    }
+
+    /**
+     * ``box`` — מלבן בקואורדינטות החלון — חתוך בכל אב שבאמת חותך את הפתק, לפי הכלל של CSS שב-``_noteMenuBounds``.
+     * המלבן ההתחלתי הוא של מי שקורא: התפריט מתחיל מ-``_viewportBox``, וההתפוררות מאזור התצוגה של הפריסה, שמולו
+     * ``position: fixed`` נמדד. ``box`` משתנה במקום, ומוחזר.
+     */
+    _clipBoxOf(el, box){
       if (el.style.position === 'fixed') return box;
       for (let node = el.offsetParent; node && node !== document.body && node !== document.documentElement;
            node = node.parentElement) {
@@ -3855,7 +3868,8 @@
           const answer = await write(() => this._postReminder(id, { at, tz }));
           if (answer !== undefined) afterSet(answer);
         });
-        // **"בטל" — אחרי אישור** (הכרעת המשתמש), באותו ``confirm`` של מחיקת פתק (×). אחרי ביטול המועד יורד מהחלון, החלון
+        // **"בטל" — אחרי אישור** (הכרעת המשתמש), ב-``confirm`` של הדפדפן. מחיקת פתק (×) עברה לחלון משלה
+        // (``_openDeleteConfirm``), והביטול כאן נשאר כמו שהוא (הכרעת המשתמש, דצמבר 2026). אחרי ביטול המועד יורד מהחלון, החלון
         // נשאר פתוח, והמיקוד עובר לכפתור הקיצור הראשון — **אחרי** שהכפתורים נדלקו שוב (כפתור כבוי אינו מקבל מיקוד), כי
         // "בטל" עצמו כבר מוסתר.
         const cancelBtn = modal.querySelector('.sr-cancel');
@@ -7505,7 +7519,9 @@
        * הודעה למשתמש על בקשה שנכשלה — בעברית, בלי פרטים טכניים (H5). קודי השרת הם
        * של ``note_threads.py`` (דרך ``_THREAD_ERROR_STATUS``), ו-``max`` מגיע מהתשובה.
        * ``action`` — ``'edit'`` או ``'delete'`` כשהבקשה היא עריכה או מחיקה של תגובה: שם ההודעה
-       * הכללית מדברת על הפעולה הזו, ולא על שליחה או טעינה.
+       * הכללית מדברת על הפעולה הזו, ולא על שליחה או טעינה. **גם מחיקה של פתק שלם** (``_deleteNoteEl``) עוברת
+       * כאן עם ``'delete'``: הראוט שלה אינו עונה בקודים של השרשורים, ולכן היא מקבלת את ההודעות של 401, 429,
+       * חוסר רשת וכשל כללי — אותן הודעות, ולא עותק שני שלהן.
        */
       _threadErrorMessage(res, sending, action){
         const data = (res && res.data) || {};
@@ -11598,31 +11614,299 @@
     }
 
     /**
-     * מוחק פתק בשרת, ו**רק אם השרת אישר** — מוריד אותו מהמסך. מחזיר אם הפתק נמחק.
+     * × — החלון "למחוק את הפתק?", במקום ``confirm`` של הדפדפן (הכרעת המשתמש, דצמבר 2026). ``fromBtn`` הוא ה-× שנלחץ:
+     * החלון צומח ממנו, והמיקוד חוזר אליו בביטול.
      *
-     * **עד היום הפתק ירד מהמסך בכל מקרה.** התשובה לא נקראה כלל: כשל רשת, 500 או כשל
-     * מסד הורידו את הפתק כאילו נמחק, והוא חזר בטעינה הבאה — אישור שקרי על פעולה שלא
-     * קרתה (``CRITICAL-PATTERNS`` K11). עכשיו מה שקובע הוא ``ok`` בתשובה; ו-404 נחשב
-     * הצלחה, כי הפתק כבר אינו קיים (נמחק ממכשיר אחר), והמסך מתיישר עם המציאות. כשל
-     * משאיר את הפתק ומודיע למשתמש.
+     * **המשטח של הערכה** — אותו משטח של חלון התזכורות בבועה (``.notif-popover`` ב-``base.html``, ו-``.sticky-confirm-card``
+     * ב-``sticky-notes.css`` מסביר למה), ולא משטח קשיח כמו שאר החלונות של הפתק. השורה של הפתק נושאת את הצבע שלו ואת
+     * השם שבמסך — מהשדה, ולא מהרשומה, כי שם שעוד לא נשמר הוא מה שהמשתמש רואה — ואם אין שם, את ההצעה של חלון הארכיון
+     * (``_suggestNoteTitle``), ואם גם היא ריקה, "פתק ללא כותרת", כמו בחלון התזכורות.
+     *
+     * **"מחיקה" מחכה לשרת, והחלון נשאר פתוח בזמן הזה** (הכרעת המשתמש): "מוחק…", ושני הכפתורים כבויים. הצלחה סוגרת אותו
+     * דרך ``_removeNoteLocally``; כשל משאיר אותו פתוח, עם הסיבה בתוכו ו"נסו שוב". ההמתנה תחומה בזמן, כי ``_deleteNoteEl``
+     * עובר ב-``_apiFetch`` — בלי תקרה, בקשה תקועה הייתה משאירה את החלון כבוי עד רענון (``wait-without-own-deadline``).
+     * בזמן שהמחיקה בדרך ביטול אינו אפשרי: Escape ונגיעה ברקע אינם עושים כלום.
+     *
+     * **הכול בצמתים, בלי ``innerHTML``**, כמו חלון השם וחלון הלוח. ``Escape`` נתפס בשלב הלכידה על ``document`` ואינו
+     * מבעבע, כי בארכיון ובעמוד הקבצים ``Escape`` של העמוד סוגר את הפתק הפתוח. אין מלכודת מיקוד, כמו בשאר החלונות כאן.
+     */
+    _openDeleteConfirm(el, fromBtn){
+      const id = el && el.dataset ? String(el.dataset.noteId || '') : '';
+      if (!id) return;
+      // **מחיקה של הפתק הזה כבר בדרך** — החלון שלה נשאר. אין מלכודת מיקוד, ולכן ה-× של אותו פתק נגיש במקלדת מאחורי
+      // הרקע, וחלון חדש היה שולח מחיקה שנייה במקביל לראשונה.
+      if (openDeleteConfirm && openDeleteConfirm.el === el && openDeleteConfirm.busy) return;
+      if (openDeleteConfirm) openDeleteConfirm.close({ returnFocus: false });
+      const entry = this._getEntry(el);
+      const data = (entry && entry.data) || {};
+      const titleField = el.querySelector('.sticky-note-title');
+      const bodyField = el.querySelector('.sticky-note-content');
+      const name = canonicalTitleText(titleField ? titleField.value : '')
+        || this._suggestNoteTitle(bodyField ? bodyField.value : (data.content || ''))
+        || 'פתק ללא כותרת';
+
+      // **הכיוון מוצהר על החלון**, ולא נלקח מהעמוד: במסך מלא הוא נתלה באלמנט שבמסך מלא (``_dialogHost``), שיכול
+      // להיות משמאל לימין — כמו בחלון התזכורת.
+      const modal = createEl('div', 'sticky-confirm-modal', { dir: 'rtl' });
+      const backdrop = createEl('div', 'sticky-confirm-backdrop');
+      const card = createEl('div', 'sticky-confirm-card', {
+        role: 'alertdialog', 'aria-modal': 'true',
+        'aria-labelledby': 'stickyDeleteConfirmTitle', 'aria-describedby': 'stickyDeleteConfirmText',
+      });
+      // ``div`` ולא ``p``: ``dark-mode.css`` צובע כל ``p`` בערכות הכהות ובמיובאות בצבע המשני (``.sticky-confirm-card``).
+      const head = createEl('div', 'sticky-confirm-title');
+      const icon = createEl('span', 'sticky-confirm-icon');
+      icon.appendChild(buildStrokeIcon(TRASH_ICON_SHAPES));
+      const title = createEl('span', 'sticky-confirm-title-text', { id: 'stickyDeleteConfirmTitle' });
+      title.textContent = 'למחוק את הפתק?';
+      head.appendChild(icon); head.appendChild(title);
+      const row = createEl('div', 'sticky-confirm-note');
+      const swatch = createEl('span', 'sticky-confirm-swatch');
+      // הצבע ב-``style`` מהפלטה (``noteColorHex``), כמו בבורר הצבע — כלל CSS לכל גוון היה מקור שני לאותה שאלה.
+      swatch.style.backgroundColor = noteColorHex(data.color);
+      const label = createEl('span', 'sticky-confirm-name', { dir: 'auto' });
+      label.textContent = name;
+      row.appendChild(swatch); row.appendChild(label);
+      const text = createEl('div', 'sticky-confirm-text', { id: 'stickyDeleteConfirmText' });
+      text.textContent = 'הפתק יימחק לגמרי, לא ניתן לשחזר.';
+      const status = createEl('div', 'sticky-confirm-status', { 'aria-live': 'polite' });
+      status.hidden = true;
+      const actions = createEl('div', 'sticky-confirm-actions');
+      // הסדר של חלון התזכורות ושל "למחוק?" בתגובה: "ביטול" ואז "מחיקה", ובעמוד מימין לשמאל — המחיקה בקצה.
+      const cancel = createEl('button', 'btn btn-secondary sticky-confirm-cancel', { type: 'button' });
+      cancel.textContent = 'ביטול';
+      const del = createEl('button', 'btn sticky-confirm-delete', { type: 'button' });
+      del.textContent = 'מחיקה';
+      actions.appendChild(cancel); actions.appendChild(del);
+      card.appendChild(head); card.appendChild(row); card.appendChild(text);
+      card.appendChild(status); card.appendChild(actions);
+      modal.appendChild(backdrop); modal.appendChild(card);
+
+      const dlg = { el, busy: false, close: null };
+      const close = (opts) => {
+        if (openDeleteConfirm !== dlg) return;
+        openDeleteConfirm = null;
+        document.removeEventListener('keydown', onKey, true);
+        modal.remove();
+        if (opts && opts.returnFocus && fromBtn && fromBtn.isConnected) fromBtn.focus({ preventScroll: true });
+      };
+      dlg.close = close;
+      const cancelByUser = () => { if (!dlg.busy) close({ returnFocus: true }); };
+      const onKey = (ev) => {
+        if (ev.key !== 'Escape') return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        cancelByUser();
+      };
+      const confirmDelete = async () => {
+        if (dlg.busy) return;
+        dlg.busy = true;
+        status.hidden = true;
+        status.textContent = '';
+        del.disabled = true;
+        cancel.disabled = true;
+        del.textContent = 'מוחק…';
+        let answer = null;
+        try {
+          answer = await this._deleteNoteEl(el);
+        } finally {
+          dlg.busy = false;
+          // **גם כשמשהו זרק**, הכפתורים נדלקים: חלון שנשאר "מוחק…" לתמיד הוא בדיוק מה שהתקרה של ``_apiFetch`` מונעת.
+          if (!(answer && answer.gone)) {
+            del.disabled = false;
+            cancel.disabled = false;
+            del.textContent = 'נסו שוב';
+          }
+        }
+        if (answer.gone) return;
+        // **הכשל מגיע למשתמש גם כשהחלון כבר לא שלו** — נסגר כי נפתח חלון לפתק אחר. בלי זה המחיקה נכשלת בשקט, והפתק
+        // נשאר במסך בלי שאיש אמר למה (K11).
+        if (openDeleteConfirm !== dlg) { this._notify(answer.message, 'error'); return; }
+        status.textContent = answer.message;
+        status.hidden = false;
+        del.focus({ preventScroll: true });
+      };
+      cancel.addEventListener('click', cancelByUser);
+      backdrop.addEventListener('click', cancelByUser);
+      del.addEventListener('click', confirmDelete);
+      document.addEventListener('keydown', onKey, true);
+      openDeleteConfirm = dlg;
+      this._dialogHost().appendChild(modal);
+      this._growDeleteConfirm(card, backdrop, fromBtn);
+      cancel.focus({ preventScroll: true });
+    }
+
+    /**
+     * החלון צומח מה-× אל מקומו במרכז — ``flip-dialog`` של finesse, דרך ``AnimUtils.morphFromRect`` והתזמונים
+     * ``MOTION.morph``, ``morphContent`` ו-``morphBackdrop``, כמו "קבצים אחרונים" ב-``base.html`` וחלון הסיכום ב-``md-summary.js``.
+     * החלון כבר במקומו לפני שהתנועה מתחילה (הכלל הראשון של ``AnimUtils``), ולכן המיקוד ו-Escape עובדים מהרגע הראשון.
+     * בלי ``AnimUtils``, כשביקשו פחות תנועה, או בלי מלבן ל-× — החלון פשוט מופיע. הסגירה מיידית.
+     */
+    _growDeleteConfirm(card, backdrop, fromBtn){
+      const AU = window.AnimUtils;
+      if (!AU || !AU.MOTION || typeof AU.morphFromRect !== 'function' || typeof AU.play !== 'function') return;
+      if (!fromBtn || typeof AU.canAnimate !== 'function' || !AU.canAnimate(card)) return;
+      const from = fromBtn.getBoundingClientRect();
+      if (!from.width || !from.height) return;
+      const radius = parseFloat(getComputedStyle(fromBtn).borderTopLeftRadius) || 0;
+      AU.morphFromRect(card, from, radius, AU.MOTION.morph);
+      AU.play(Array.from(card.children), [{ opacity: 0 }, { opacity: 1 }], AU.MOTION.morphContent);
+      AU.play([backdrop], [{ opacity: 0 }, { opacity: 1 }], AU.MOTION.morphBackdrop);
+    }
+
+    /**
+     * מוחק פתק בשרת, ו**רק אם השרת אישר** — מוריד אותו מהמשטח. מחזיר ``{gone: true}``, או ``{gone: false, message}``
+     * עם הסיבה בעברית. **הוא אינו מודיע בעצמו** — מי שקרא מציג את ``message``: החלון בתוכו, או בטוסט (``_openDeleteConfirm``).
+     *
+     * **עד נובמבר 2026 הפתק ירד מהמסך בכל מקרה.** התשובה לא נקראה כלל: כשל רשת, 500 או כשל מסד הורידו את הפתק כאילו
+     * נמחק, והוא חזר בטעינה הבאה — אישור שקרי על פעולה שלא קרתה (``CRITICAL-PATTERNS`` K11). מה שקובע הוא ``ok``
+     * בתשובה, דרך ``_apiFetch``: 2xx **וגם** ``{ok: true}``, ועם תקרת זמן.
+     *
+     * **הצלחה — הפתק מתפורר** (``_crumbleNote``) ויורד מיד (``_noteLeftSurface``, שגם מוריד את הכרטיס בפתק שנפתח מעל
+     * עמוד). **404 — הפתק כבר אינו קיים** (נמחק ממכשיר אחר), והמסך מתיישר עם השרת בשקט, בלי התפוררות: כמו פתק שנמחק
+     * ממקום אחר והגיע בדגימה. ההתפוררות היא רק של המחיקה שהמשתמש עשה עכשיו, והשרת אישר.
      */
     async _deleteNoteEl(el){
-      const id = el.dataset.noteId;
-      let gone = false;
-      try {
-        const resp = await fetch(`/api/sticky-notes/note/${encodeURIComponent(id)}`, { method: 'DELETE' });
-        let data = null;
-        try { data = await resp.json(); } catch(_) { data = null; }   // גוף שאינו JSON — ההכרעה לפי הסטטוס
-        gone = (resp.ok && !!data && data.ok === true) || resp.status === 404;
-      } catch(e) {
-        console.warn('delete failed', id, e);
+      const id = String(el.dataset.noteId || '');
+      const res = await this._apiFetch(`/api/sticky-notes/note/${encodeURIComponent(id)}`, { method: 'DELETE' }).result;
+      if (res.ok) {
+        // **ההתפוררות היא קישוט, וההסרה היא המצב:** חריגה בבניית השכבה אינה משאירה במסך פתק שנמחק בשרת.
+        try {
+          this._crumbleNote(el);
+        } catch (err) {
+          console.warn('sticky note: the crumble could not run; the note is removed without it', id, err);
+        }
+        this._noteLeftSurface(el);
+        return { gone: true };
       }
-      if (!gone) {
-        this._notify('המחיקה נכשלה, והפתק נשאר. נסו שוב.', 'error');
-        return false;
+      if (res.status === 404) {
+        this._noteLeftSurface(el);
+        return { gone: true };
       }
-      this._removeNoteLocally(el);
-      return true;
+      if (res.status === 0) console.warn('sticky note: delete failed or timed out', id);
+      return { gone: false, message: this._threadErrorMessage(res, false, 'delete') };
+    }
+
+    /**
+     * **פתק שהמשתמש מחק מתפורר ל-300 חתיכות שנסחפות שמאלה** — "נמחק לתמיד" (``.fx-dust``) ממילון התנועה של המשתמש ב-Ck,
+     * בקוד שהמשתמש מסר בפתק "מחיקת פתק: התפוררות ל-300 חתיכות" (שם גם הוכרע ש-300 מתאים לגדלים של פתקים). המשמעות
+     * במילון: רק למחיקה שאין ממנה חזרה — ולפתקים אין סל מחזור. לכן
+     * ``_deleteNoteEl`` הוא המקום היחיד שקורא לכאן: ארכיון, העברה ללוח, הסרה מעמוד הקבצים וסגירה הם הפיכים, ופתק שנמחק
+     * ממקום אחר יורד בשקט — כולם עוברים ב-``_removeNoteLocally``, ולא כאן.
+     *
+     * **הפתק עצמו אינו מונפש.** הוא יורד מהמנהל ומה-DOM מיד אחרי הקריאה (הכלל הראשון של ``AnimUtils``) — פתק שהיה נשאר
+     * רשום עוד שנייה וחצי היה ממשיך להישמר ולהידגם כשהוא כבר אינו קיים בשרת. מה שמתפורר הוא העתק שלו (``cloneNode``)
+     * ו-300 חתיכות בצבע הנייר, בשכבה משלהן, שיורדת כשכל האנימציות נגמרו. ``fill`` נשאר על הרכיבים הזמניים האלה בלבד, ולכן
+     * הכלל "שום דבר לא נשאר אחרי הסוף" נשמר: השכבה כולה יוצאת מה-DOM.
+     *
+     * **השכבה** (``.sticky-note-crumble``, ה-``z-index`` שלה ב-CSS):
+     *
+     * - **ב-``_dialogHost``, ולא במכל של הפתק.** בארכיון ובעמוד הקבצים המכל מוסתר מיד כשהפתק יורד (``onOverlayNoteGone``),
+     *   ואבק שבתוכו היה נעלם באותו רגע; ובמסך מלא רק האלמנט שבמסך מלא מצויר.
+     * - **``position: fixed``**: החתיכות עפות שמאלה, ובעמוד מימין לשמאל מה שיוצא משמאל מרחיב את הגלילה — עם ``absolute``
+     *   העמוד התרחב ב-43 פיקסלים באמצע האנימציה, ועם ``fixed`` ב-0 (המדידה בפתק "מחיקת פתק: התפוררות ל-300 חתיכות" ב-Ck).
+     * - **חתוכה לאזור שבו הפתק באמת נראה** (``_clipBoxOf``): ``.board-surface`` גולל וחותך את הפתקים, וכך גם התצוגה של
+     *   HTML ודפדפן הריפו; שכבה שאינה נחתכת הייתה מקפיצה את החלק הגלול של הפתק מעל סרגל הלוח.
+     * - **ההעתק אינו פתק**: אין לו ``data-note-id`` ולא ``id``, הוא ``inert`` ו-``aria-hidden``, ו-``_reflowWithinViewport``
+     *   עובר על הרשומות של המנהל ולא על ``.sticky-note`` שבמכל — בתצוגת Markdown המכל הוא ``body``, שבו השכבה יושבת.
+     *
+     * הכמות, הכיוון והזמנים — ``MOTION.noteCrumble`` ב-``utils/animations.js``. בלי ``AnimUtils``, כשביקשו פחות תנועה, או
+     * כשהפתק אינו נראה כלל — אין התפוררות, והפתק פשוט יורד.
+     */
+    _crumbleNote(el){
+      const AU = window.AnimUtils;
+      const t = AU && AU.MOTION ? AU.MOTION.noteCrumble : null;
+      if (!t || typeof AU.canAnimate !== 'function' || !AU.canAnimate(el)) return;
+      const box = el.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      const html = document.documentElement;
+      // ``position: fixed`` נמדד מול אזור התצוגה של הפריסה, בלי פסי הגלילה — ולא מול ``visualViewport``, שקטן ממנו בזום.
+      const view = this._clipBoxOf(el, { left: 0, top: 0, right: html.clientWidth, bottom: html.clientHeight });
+      if (view.right <= view.left || view.bottom <= view.top) return;
+      const w = box.width, h = box.height;
+
+      // כמות קבועה, וחתיכה כמעט ריבועית בכל גודל של פתק.
+      const cols = Math.max(2, Math.round(Math.sqrt(t.pieces * w / h)));
+      const rows = Math.max(1, Math.round(t.pieces / cols));
+
+      // ``left``/``top`` הם הפרש בין מלבנים שנמדדו, ולכן נכונים בכל כיוון של העמוד (H7).
+      const frame = createEl('div', 'sticky-note-crumble', { 'aria-hidden': 'true' });
+      frame.inert = true;
+      frame.style.left = `${view.left}px`;
+      frame.style.top = `${view.top}px`;
+      frame.style.width = `${view.right - view.left}px`;
+      frame.style.height = `${view.bottom - view.top}px`;
+      const layer = document.createElement('div');
+      layer.style.cssText = `position:absolute;left:${box.left - view.left}px;top:${box.top - view.top}px;width:${w}px;height:${h}px`;
+      frame.appendChild(layer);
+
+      // ההעתק נמחק מימין לשמאל, בזמן שהחתיכות יוצאות מאותו קו. ``animation: none`` — אחרת ``noteAppear``, שרצה על כל
+      // ``.sticky-note`` חדש, הייתה "מכניסה" אותו לפני שהוא מתפורר.
+      const ghost = el.cloneNode(true);
+      ghost.removeAttribute('data-note-id');
+      ghost.removeAttribute('id');
+      for (const node of ghost.querySelectorAll('[id]')) node.removeAttribute('id');
+      Object.assign(ghost.style, {
+        position: 'absolute', left: '0', top: '0', width: `${w}px`, height: `${h}px`, margin: '0', animation: 'none',
+      });
+      layer.appendChild(ghost);
+
+      const paper = getComputedStyle(el).backgroundColor;
+      const header = el.querySelector('.sticky-note-header');
+      const headH = header ? header.offsetHeight : 0;
+      const headTone = header ? getComputedStyle(header).backgroundColor : 'transparent';
+      const bits = [];
+      const pw = w / cols, ph = h / rows;
+      for (let r = 0; r < rows; r += 1) {
+        for (let c = 0; c < cols; c += 1) {
+          const bit = document.createElement('i');
+          const inHead = (r + 0.5) * ph < headH;
+          // 0.6 פיקסל חפיפה, כדי שלא ייראו קווים בין חתיכות שעוד לא זזו.
+          bit.style.cssText = `position:absolute;opacity:0;left:${c * pw}px;top:${r * ph}px;width:${pw + 0.6}px;`
+            + `height:${ph + 0.6}px;background:${inHead ? `linear-gradient(${headTone},${headTone}) ${paper}` : paper}`;
+          layer.appendChild(bit);
+          bits.push({ bit, c });
+        }
+      }
+      this._dialogHost().appendChild(frame);
+
+      // העתקה של אלמנט אינה מעתיקה את מצב הגלילה שלו — פתק ארוך שגלול באמצע היה קופץ לראש.
+      const from = el.querySelectorAll('*'), to = ghost.querySelectorAll('*');
+      from.forEach((node, i) => { if (node.scrollTop && to[i]) to[i].scrollTop = node.scrollTop; });
+
+      // הערכים השליליים משאירים את הצל של הפתק עד שהפתק עצמו נעלם — ואת מה שיושב מחוץ למלבן שלו (``.sticky-note-outside``:
+      // בועות השרשורים, תיבת החיפוש) עד שהקו עובר בו. הבועות יושבות 39 פיקסלים מעל הפתק (נמדד בכרומיום ב-18.12.2026),
+      // ומספר קבוע של 30 חתך את הראש שלהן כבר בפריים הראשון. לכן המרחק נמדד, ו-30 ו-40 הם רק הרצפה, בשביל הצל.
+      let reachTop = 30, reachBottom = 40, reachLeft = 30;
+      for (const part of el.querySelectorAll('.sticky-note-outside')) {
+        const r = part.getBoundingClientRect();
+        if (!r.width || !r.height) continue;
+        reachTop = Math.max(reachTop, box.top - r.top);
+        reachBottom = Math.max(reachBottom, r.bottom - box.bottom);
+        reachLeft = Math.max(reachLeft, box.left - r.left);
+      }
+      const clip = (pct) => `inset(-${reachTop}px ${pct}% -${reachBottom}px -${reachLeft}px)`;
+      // **האנימציה שנגמרת אחרונה** — כשהיא נגמרת או מבוטלת, כל השאר כבר נגמרו, והמסגרת יוצאת דרך ``_removeWhenDone``,
+      // כמו הרוחות של החותמת "הוחלט בלעדיך": שני הענפים של ``finished``, ולא רק ההצלחה.
+      let last = { anim: ghost.animate(
+        [{ clipPath: clip(0) }, { clipPath: clip(0), offset: t.appear }, { clipPath: clip(100) }],
+        { duration: t.wipe, fill: 'forwards' },
+      ), end: t.wipe };
+      const [xFar, xNear] = t.driftX, [yUp, yDown] = t.driftY;
+      bits.forEach(({ bit, c }) => {
+        const x = xNear + Math.random() * (xFar - xNear);
+        const y = yUp + Math.random() * (yDown - yUp);
+        const turn = Math.random() * t.turn;
+        // העמודה הימנית ראשונה: בעמוד מימין לשמאל קדימה זה שמאלה (כללי הדקדוק של המילון).
+        const delay = ((cols - 1 - c) / (cols - 1)) * t.stagger + Math.random() * t.jitter;
+        const anim = bit.animate([
+          { opacity: 0, transform: 'none' },
+          { opacity: 1, transform: 'none', offset: t.appear },
+          { opacity: 0, transform: `translate(${x}px, ${y}px) rotate(${turn}deg) scale(0)` },
+        ], { duration: t.duration, delay, fill: 'both', easing: t.easing });
+        if (delay + t.duration > last.end) last = { anim, end: delay + t.duration };
+      });
+      this._removeWhenDone(frame, last.anim);
     }
 
     /**
@@ -11676,6 +11960,9 @@
       // אינו במסך — נמחק, או עבר מהמשטח — וכל לחיצה בו הייתה נגמרת ב"הפתק כבר לא קיים". כתיבה שבדרך מעדכנת אחר כך רשומה
       // שכבר אינה קיימת, ואינה מודיעה "נשמרה" (``afterSet`` בודק שהחלון שלה עדיין פתוח).
       if (this._openReminder && this._openReminder.el === el) this._openReminder.close({ returnFocus: false });
+      // **ומאותה סיבה חלון אישור המחיקה שלו** (``openDeleteConfirm``): גם כשהמחיקה שלו הצליחה — כך הוא נסגר — וגם כשהפתק
+      // ירד בדרך אחרת בזמן שהחלון פתוח (נמחק או הועבר ממכשיר אחר), ואז "מחיקה" בו הייתה שולחת בקשה על פתק שאינו במסך.
+      if (openDeleteConfirm && openDeleteConfirm.el === el) openDeleteConfirm.close({ returnFocus: false });
       try { el.remove(); } catch(_) {}
       this.notes.delete(id);
       // **מה שנשאר בתור לפתק יוצא איתו.** המסלולים שמורידים פתק שהמשתמש עדיין עובד עליו עוצרים קודם
@@ -11706,8 +11993,12 @@
     // המיקום נמדד מול מסגרת ייחוס אחרת מאזור התצוגה. הצמצום שלהם חי
     // בענפים שלהם ב-``_applyPositionMode``, שאליהם ``_reapplyPinnedLayout``
     // מגיע בשינוי גבולות.
+    //
+    // **בלי ``target`` — הפתקים שהמנהל רשם, ולא כל ``.sticky-note`` שבמכל.** ההעתק שמתפורר אחרי מחיקה (``_crumbleNote``)
+    // נושא את המחלקה, ויושב ב-``_dialogHost`` — ``body``, שבתצוגת Markdown הוא גם המכל. גלילה בזמן ההתפוררות הייתה
+    // כותבת לו מיקום וגודל של פתק.
     _reflowWithinViewport(target){
-      const items = target ? [target] : Array.from(this.container.querySelectorAll('.sticky-note'));
+      const items = target ? [target] : Array.from(this.notes.values(), (entry) => entry.el);
       items.forEach(el => {
         if (!el || !(el instanceof HTMLElement)) return;
         if (el.classList.contains('is-pinned')) {

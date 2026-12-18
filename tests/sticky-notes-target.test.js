@@ -6404,31 +6404,278 @@ check('הרקע של פתק פתוח: מחלקה אחת — במנהל, ב-CSS �
      'הרקע בעמוד הקבצים');
 });
 
+/** חלון אישור המחיקה הפתוח (``_openDeleteConfirm``), והחלקים שלו — דרך המחלקות, כמו שהמשתמש רואה אותו. */
+function deleteDialog(sb) {
+  const modal = sb.document.body.querySelector('.sticky-confirm-modal');
+  if (!modal) return null;
+  const q = (sel) => modal.querySelector(sel);
+  return {
+    modal, card: q('.sticky-confirm-card'), backdrop: q('.sticky-confirm-backdrop'), title: q('.sticky-confirm-title-text'),
+    name: q('.sticky-confirm-name'), swatch: q('.sticky-confirm-swatch'), text: q('.sticky-confirm-text'),
+    status: q('.sticky-confirm-status'), cancel: q('.sticky-confirm-cancel'), del: q('.sticky-confirm-delete'),
+    buttons: q('.sticky-confirm-actions').children.map((b) => b.textContent),
+  };
+}
+const deleteRequests = (requests) => requests.filter((r) => r.method === 'DELETE');
+/** קובץ מהריפו, כטקסט. */
+const repoFile = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8');
+/** × ואז "מחיקה" בחלון — מה שהמשתמש עושה. מחזיר את החלון, לבדיקות שממשיכות ממנו. */
+async function deleteThroughDialog(env, el) {
+  actionBtn(el, '×')._listeners.click(clickEv());
+  const dlg = deleteDialog(env.sb);
+  await dlg.del._listeners.click(clickEv());
+  return dlg;
+}
+
 check('ארכיון: × מוחק, והעמוד מוריד את הכרטיס רק אחרי שהשרת אישר', async () => {
   const env = archiveSandbox((req) => (req.method === 'DELETE' ? [200, { ok: true }] : [200, { ok: true }]));
   const { m, el, deleted } = await openArchive(env, { id: 'ar3' });
-  await actionBtn(el, '×')._listeners.click(clickEv());
+  await deleteThroughDialog(env, el);
   eq(deleted.join(), 'ar3', 'העמוד קיבל את המזהה');
   eq(m.notes.has('ar3'), false, 'הפתק ירד');
+  eq(deleteDialog(env.sb), null, 'והחלון נסגר');
 });
 
-check('מחיקה שנכשלה בשרת: הפתק נשאר, אומרים למשתמש, והעמוד לא מוריד כרטיס', async () => {
-  // נופל על הצורה הקודמת של ``_deleteNoteEl``: הפתק ירד מהמסך גם כשהשרת ענה 500.
+check('מחיקה שנכשלה בשרת: הפתק נשאר, החלון נשאר פתוח עם הסיבה ו"נסו שוב", והעמוד לא מוריד כרטיס', async () => {
+  // נופל על הצורה הקודמת של ``_deleteNoteEl``: הפתק ירד מהמסך גם כשהשרת ענה 500. והכשל מוצג **בחלון** (הכרעת
+  // המשתמש) — ולא בטוסט, כמו עד דצמבר 2026, כשהאישור היה ``confirm`` שנעלם ברגע הלחיצה.
   const env = archiveSandbox((req) => (req.method === 'DELETE' ? [500, { ok: false }] : [200, { ok: true }]));
   const { m, el, deleted } = await openArchive(env, { id: 'ar4' });
-  await actionBtn(el, '×')._listeners.click(clickEv());
+  const dlg = await deleteThroughDialog(env, el);
   eq(m.notes.has('ar4'), true, 'הפתק נשאר');
   eq(deleted.length, 0, 'העמוד לא קיבל הודעת מחיקה');
-  eq(env.toasts.length, 1, 'הודעה אחת');
-  eq(env.toasts[0].type, 'error', 'הודעת שגיאה');
+  eq(deleteDialog(env.sb) !== null, true, 'החלון נשאר פתוח');
+  eq(dlg.status.hidden, false, 'שורת הסיבה גלויה');
+  eq(dlg.status.textContent, 'המחיקה נכשלה — נסו שוב.', 'הסיבה');
+  eq([dlg.del.textContent, dlg.del.disabled, dlg.cancel.disabled].join('|'), 'נסו שוב|false|false', 'הכפתורים נדלקו');
+  eq(env.toasts.length, 0, 'בלי טוסט — הסיבה בחלון');
 });
 
-check('מחיקה של פתק שכבר אינו קיים (404): המסך מתיישר עם השרת', async () => {
+check('מחיקה של פתק שכבר אינו קיים (404): המסך מתיישר עם השרת, בלי התפוררות', async () => {
   const env = archiveSandbox((req) => (req.method === 'DELETE' ? [404, { ok: false }] : [200, { ok: true }]));
   const { m, el, deleted } = await openArchive(env, { id: 'ar5' });
-  await actionBtn(el, '×')._listeners.click(clickEv());
+  const crumbled = [];
+  m._crumbleNote = (node) => crumbled.push(node);
+  await deleteThroughDialog(env, el);
   eq(m.notes.has('ar5'), false, 'הפתק ירד');
   eq(deleted.join(), 'ar5', 'והכרטיס יורד');
+  eq(crumbled.length, 0, 'פתק שנמחק ממקום אחר יורד בשקט');
+});
+
+check('מחיקה: × פותח חלון של הפתק — לא confirm של הדפדפן, ושום בקשה עוד לא יצאה', async () => {
+  // נופל על הצורה הקודמת: ``confirm('למחוק את הפתק?')`` ואחריו מחיקה.
+  const env = archiveSandbox();
+  const asked = [];
+  env.sb.confirm = (q) => { asked.push(q); return true; };
+  const { el } = await openArchive(env, { id: 'ar7', title: 'קניות לסוף השבוע', color: 'green_light' });
+  actionBtn(el, '×')._listeners.click(clickEv());
+  eq(asked.length, 0, 'confirm לא נקרא');
+  eq(deleteRequests(env.requests).length, 0, 'עוד לא נשלחה מחיקה');
+  const dlg = deleteDialog(env.sb);
+  eq(dlg !== null, true, 'החלון פתוח');
+  eq(dlg.card.getAttribute('role'), 'alertdialog', 'role');
+  eq(dlg.card.getAttribute('aria-modal'), 'true', 'aria-modal');
+  eq(dlg.modal.getAttribute('dir'), 'rtl', 'הכיוון מוצהר על החלון');
+  eq(dlg.title.textContent, 'למחוק את הפתק?', 'הכותרת');
+  eq(dlg.text.textContent, 'הפתק יימחק לגמרי, לא ניתן לשחזר.', 'הטקסט, בניסוח של המשתמש');
+  eq(dlg.name.textContent, 'קניות לסוף השבוע', 'השם של הפתק');
+  eq(dlg.name.getAttribute('dir'), 'auto', 'השם בכיוון של עצמו');
+  eq(dlg.swatch.style.backgroundColor, '#dbffe3', 'הריבוע בצבע הפתק');
+  eq(dlg.buttons.join('|'), 'ביטול|מחיקה', 'הסדר: ביטול ואז מחיקה');
+  eq(dlg.status.hidden, true, 'אין סיבה לפני ניסיון');
+  eq(FakeEl.focused, dlg.cancel, 'המיקוד על "ביטול" — הבחירה הבטוחה');
+});
+
+check('מחיקה: בלי שם — השם שבשדה, ואז ההצעה מהתוכן, ואז "פתק ללא כותרת"', async () => {
+  const env = archiveSandbox();
+  const { m, el } = await openArchive(env, { id: 'ar8', title: '', content: '# רעיון לפיצ\'ר\nגוף' });
+  actionBtn(el, '×')._listeners.click(clickEv());
+  eq(deleteDialog(env.sb).name.textContent, 'רעיון לפיצ\'ר', 'ההצעה של חלון הארכיון — הכותרת הראשונה');
+  deleteDialog(env.sb).cancel._listeners.click(clickEv());
+  el.querySelector('.sticky-note-title').value = 'שם   שעוד לא נשמר';
+  actionBtn(el, '×')._listeners.click(clickEv());
+  eq(deleteDialog(env.sb).name.textContent, 'שם שעוד לא נשמר', 'מה שבמסך, ולא מה שברשומה');
+  deleteDialog(env.sb).cancel._listeners.click(clickEv());
+  el.querySelector('.sticky-note-title').value = '';
+  el.querySelector('.sticky-note-content').value = '   ';
+  actionBtn(el, '×')._listeners.click(clickEv());
+  eq(deleteDialog(env.sb).name.textContent, 'פתק ללא כותרת', 'כמו בחלון התזכורות');
+  eq(m.notes.has('ar8'), true, 'הפתק במקומו');
+});
+
+check('מחיקה: "ביטול", Escape ונגיעה ברקע סוגרים בלי לשלוח, ו-Escape לא מגיע לעמוד', async () => {
+  const env = archiveSandbox();
+  const { m, el } = await openArchive(env, { id: 'ar9' });
+  actionBtn(el, '×')._listeners.click(clickEv());
+  deleteDialog(env.sb).cancel._listeners.click(clickEv());
+  eq(deleteDialog(env.sb), null, '"ביטול" סגר');
+  actionBtn(el, '×')._listeners.click(clickEv());
+  deleteDialog(env.sb).backdrop._listeners.click(clickEv());
+  eq(deleteDialog(env.sb), null, 'הרקע סגר');
+  actionBtn(el, '×')._listeners.click(clickEv());
+  eq(env.docKeys.size, 1, 'מאזין מקשים אחד, בשלב הלכידה');
+  const stopped = [];
+  for (const fn of env.docKeys) {
+    fn({ key: 'Escape', preventDefault() { stopped.push('preventDefault'); }, stopPropagation() { stopped.push('stopPropagation'); } });
+  }
+  eq(deleteDialog(env.sb), null, 'Escape סגר');
+  eq(stopped.includes('stopPropagation'), true, 'ולא הגיע לעמוד — שם Escape סוגר את הפתק הפתוח');
+  eq(env.docKeys.size, 0, 'המאזין הוסר');
+  eq(deleteRequests(env.requests).length, 0, 'שום מחיקה לא נשלחה');
+  eq(m.notes.has('ar9'), true, 'הפתק במקומו');
+});
+
+check('מחיקה: בזמן שהשרת מוחק — "מוחק…", הכפתורים כבויים, והחלון אינו נסגר ב-Escape או ברקע', async () => {
+  let answer = null;
+  const env = archiveSandbox();
+  env.sb.fetch = (url, init) => {
+    env.requests.push({ url: String(url), method: (init && init.method) || 'GET' });
+    return new Promise((resolve) => { answer = resolve; });
+  };
+  const { m, el } = await openArchive(env, { id: 'ar10' });
+  actionBtn(el, '×')._listeners.click(clickEv());
+  const dlg = deleteDialog(env.sb);
+  const pending = dlg.del._listeners.click(clickEv());
+  await tick();
+  eq([dlg.del.textContent, dlg.del.disabled, dlg.cancel.disabled].join('|'), 'מוחק…|true|true', 'מצב ההמתנה');
+  dlg.backdrop._listeners.click(clickEv());
+  for (const fn of env.docKeys) fn({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+  eq(deleteDialog(env.sb) !== null, true, 'החלון נשאר');
+  dlg.del._listeners.click(clickEv());
+  actionBtn(el, '×')._listeners.click(clickEv());
+  eq(deleteRequests(env.requests).length, 1, 'לחיצה נוספת — ו-× של אותו פתק — אינן שולחות מחיקה שנייה');
+  eq(deleteDialog(env.sb).modal, dlg.modal, 'עדיין אותו חלון');
+  answer({ ok: true, status: 200, json: async () => ({ ok: true }) });
+  await pending;
+  eq(m.notes.has('ar10'), false, 'אחרי האישור הפתק ירד');
+  eq(deleteDialog(env.sb), null, 'והחלון נסגר');
+});
+
+check('מחיקה: "נסו שוב" אחרי כשל שולח שוב, ואחרי הצלחה החלון נסגר', async () => {
+  let fail = true;
+  const env = archiveSandbox((req) => (req.method === 'DELETE' ? (fail ? [500, { ok: false }] : [200, { ok: true }]) : [200, { ok: true }]));
+  const { m, el, deleted } = await openArchive(env, { id: 'ar11' });
+  const dlg = await deleteThroughDialog(env, el);
+  eq(FakeEl.focused, dlg.del, 'המיקוד על "נסו שוב"');
+  fail = false;
+  await dlg.del._listeners.click(clickEv());
+  eq(deleteRequests(env.requests).length, 2, 'שתי בקשות');
+  eq(m.notes.has('ar11'), false, 'הפתק ירד');
+  eq(deleted.join(), 'ar11', 'והכרטיס');
+  eq(deleteDialog(env.sb), null, 'החלון נסגר');
+});
+
+check('מחיקה: בלי רשת — הסיבה אומרת שהמחיקה לא הגיעה לשרת', async () => {
+  const env = archiveSandbox();
+  env.sb.fetch = async () => { throw new TypeError('Failed to fetch'); };
+  const { m, el } = await openArchive(env, { id: 'ar12' });
+  const dlg = await deleteThroughDialog(env, el);
+  eq(dlg.status.textContent, 'המחיקה לא הגיעה לשרת — נסו שוב.', 'הסיבה');
+  eq(m.notes.has('ar12'), true, 'הפתק נשאר');
+});
+
+check('מחיקה: פתק שיורד בדרך אחרת בזמן שהחלון פתוח — החלון שלו נסגר', async () => {
+  // למשל נמחק ממכשיר אחר והגיע בדגימה. בלי זה "מחיקה" בחלון הייתה שולחת בקשה על פתק שאינו במסך.
+  const env = archiveSandbox();
+  const { m, el } = await openArchive(env, { id: 'ar13' });
+  actionBtn(el, '×')._listeners.click(clickEv());
+  eq(deleteDialog(env.sb) !== null, true, 'בקרה: החלון פתוח לפני שהפתק יורד');
+  m._removeNoteLocally(el);
+  eq(deleteDialog(env.sb), null, 'החלון נסגר');
+  eq(env.docKeys.size, 0, 'ומאזין המקשים שלו הוסר');
+});
+
+check('מחיקה: הצלחה מתפוררת — רק אחרי שהשרת אישר, ולפני שהפתק יורד', async () => {
+  const env = archiveSandbox((req) => (req.method === 'DELETE' ? [500, { ok: false }] : [200, { ok: true }]));
+  const { m, el } = await openArchive(env, { id: 'ar14' });
+  const crumbled = [];
+  m._crumbleNote = (node) => crumbled.push([node, m.notes.has('ar14')]);
+  await deleteThroughDialog(env, el);
+  eq(crumbled.length, 0, 'כשל — בלי התפוררות');
+  const ok = archiveSandbox();
+  const opened = await openArchive(ok, { id: 'ar15' });
+  const seen = [];
+  opened.m._crumbleNote = (node) => seen.push([node === opened.el, opened.m.notes.has('ar15')]);
+  await deleteThroughDialog(ok, opened.el);
+  eq(JSON.stringify(seen), '[[true,true]]', 'פעם אחת, על הפתק, כשהוא עוד רשום');
+});
+
+check('מחיקה: התפוררות שזורקת אינה משאירה במסך פתק שנמחק בשרת', async () => {
+  const env = archiveSandbox();
+  const { m, el, deleted } = await openArchive(env, { id: 'ar16' });
+  m._crumbleNote = () => { throw new Error('בנייה של השכבה נכשלה'); };
+  await deleteThroughDialog(env, el);
+  eq(m.notes.has('ar16'), false, 'הפתק ירד');
+  eq(deleted.join(), 'ar16', 'והכרטיס');
+});
+
+check('מחיקה: חלון לפתק אחר סוגר את הקודם, וכשל של המחיקה שיצאה ממנו מגיע בטוסט', async () => {
+  let answer = null;
+  const env = archiveSandbox();
+  env.sb.fetch = (url, init) => {
+    env.requests.push({ url: String(url), method: (init && init.method) || 'GET' });
+    return new Promise((resolve) => { answer = resolve; });
+  };
+  const a = await openArchive(env, { id: 'ar17' });
+  // פתק של מנהל שני באותו עמוד: החלון הפתוח אחד בעמוד, ולא אחד למנהל. אין מלכודת מיקוד, וה-× שלו נגיש במקלדת.
+  const b = await openArchive(env, { id: 'ar18' });
+  actionBtn(a.el, '×')._listeners.click(clickEv());
+  const pending = deleteDialog(env.sb).del._listeners.click(clickEv());
+  await tick();
+  actionBtn(b.el, '×')._listeners.click(clickEv());
+  eq(env.sb.document.body.querySelectorAll('.sticky-confirm-modal').length, 1, 'חלון אחד בעמוד');
+  answer({ ok: false, status: 500, json: async () => ({ ok: false }) });
+  await pending;
+  eq(env.toasts.length, 1, 'טוסט אחד');
+  eq(env.toasts[0].type, 'error', 'שגיאה');
+  eq(env.toasts[0].message, 'המחיקה נכשלה — נסו שוב.', 'עם הסיבה');
+  eq(a.m.notes.has('ar17'), true, 'הפתק הראשון נשאר');
+});
+
+check('מחיקה: _deleteNoteEl עובר ב-_apiFetch — עם תקרת זמן', () => {
+  // בלי תקרה, בקשה תקועה הייתה משאירה את החלון "מוחק…" עד רענון (wait-without-own-deadline).
+  const src = repoFile('webapp', 'static', 'js', 'sticky-notes.js');
+  const body = src.slice(src.indexOf('async _deleteNoteEl(el){'), src.indexOf('_crumbleNote(el){'));
+  eq(/this\._apiFetch\(/.test(body), true, 'דרך _apiFetch');
+  eq(/[^_.a-zA-Z]fetch\(/.test(body), false, 'ולא fetch ישיר');
+});
+
+check('התפוררות: השכבה מעל הרקע של הפתק הפתוח ומתחת לטוסט — מה-CSS של שלושתם', () => {
+  // בארכיון ובעמוד הקבצים ``.note-overlay`` מוסתר ברגע שהפתק יורד, ואבק מתחתיו לא היה נראה; וטוסט שנפתח באותו רגע
+  // נכתב מעל האבק. הערכים נקראים מהקבצים, ולכן שינוי באחד מהם בלי השני מפיל את הבדיקה.
+  const zOfRule = (css, selector) => {
+    const at = css.indexOf(`${selector} {`) >= 0 ? css.indexOf(`${selector} {`) : css.indexOf(`${selector}{`);
+    if (at < 0) throw new Error(`אין כלל ל-${selector}`);
+    const m = /z-index:\s*(\d+)/.exec(css.slice(at, css.indexOf('}', at)));
+    return m ? Number(m[1]) : NaN;
+  };
+  const crumble = zOfRule(repoFile('webapp', 'static', 'css', 'sticky-notes.css'), '.sticky-note-crumble');
+  const overlay = zOfRule(repoFile('webapp', 'static', 'css', 'note-cards.css'), '.note-overlay');
+  const toast = zOfRule(repoFile('webapp', 'static', 'css', 'toast.css'), '.ck-toast-container');
+  eq(overlay < crumble && crumble < toast, true, `${overlay} < ${crumble} < ${toast}`);
+});
+
+check('reflow בלי יעד: הפתקים שהמנהל רשם — לא כל .sticky-note שבמכל', async () => {
+  // ההעתק שמתפורר אחרי מחיקה נושא את המחלקה ויושב ב-body, שבתצוגת Markdown הוא המכל. נופל על הצורה הקודמת, שעברה על
+  // ``container.querySelectorAll('.sticky-note')``.
+  const env = archiveSandbox();
+  const { m, el } = await openArchive(env, { id: 'ar19' });
+  const stray = new FakeEl('div');
+  stray.className = 'sticky-note';
+  env.sb.document.body.appendChild(stray);
+  const seen = [];
+  const real = m._fitAndClampToViewport;
+  m._fitAndClampToViewport = (node) => { seen.push(node); };
+  const realHTMLElement = env.sb.HTMLElement;
+  env.sb.HTMLElement = FakeEl;
+  try {
+    m._reflowWithinViewport();
+  } finally {
+    m._fitAndClampToViewport = real;
+    env.sb.HTMLElement = realHTMLElement;
+  }
+  eq(seen.includes(stray), false, 'הזר לא נגע');
+  eq(seen.includes(el), true, 'הפתק של המנהל כן');
 });
 
 check('ארכיון: המיקום אינו נשמר, והגודל כן', async () => {
@@ -9883,7 +10130,7 @@ check('מחיקת פתק: טיוטת הסגירה שלו יוצאת מהאחסו
     n.ta.value = 'בסיס + טקסט שלא נשמר';
     mgr._persistDraftsThatWontSurviveClose();
     eq(draftsOf(storage).length, 1, 'נכתבה טיוטה בהסתרה');
-    eq(await mgr._deleteNoteEl(n.el), true, 'השרת אישר את המחיקה');
+    eq((await mgr._deleteNoteEl(n.el)).gone, true, 'השרת אישר את המחיקה');
     eq(draftsOf(storage).length, 0, 'הטיוטה יצאה עם הפתק');
   } finally { cleanupMgr(mgr); }
 });

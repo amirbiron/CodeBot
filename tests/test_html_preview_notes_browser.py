@@ -527,10 +527,12 @@ DIALOG_REACHABLE = """(sel) => { const m = document.querySelector(sel); if (!m) 
     ("color", None, ".sticky-color-modal"),
     ("reminder", "reminder", ".sticky-reminder-modal"),
     ("archive-name", "archive", ".sticky-archive-modal"),
+    ("delete", "×", ".sticky-confirm-modal"),
 ])
 def test_the_note_dialogs_are_reachable_in_fullscreen(site, dialog, menu_item, selector):
     """המשטח עובר למסך מלא עם הפתקים, והדפדפן מצייר רק אותו. דיאלוג שנתלה ב-``body`` נוצר מתחתיו: בריצת בקרה על הקוד
-    שלפני ``_dialogHost`` הנגיעה במקום הדיאלוג פגעה במסגרת (``previewFrame``), בשלושתם."""
+    שלפני ``_dialogHost`` הנגיעה במקום הדיאלוג פגעה במסגרת (``previewFrame``), בשלושת הראשונים. ``×`` — חלון אישור
+    המחיקה (``_openDeleteConfirm``), שנתלה באותו מקום."""
     _b, _wa, db = site
     ctx, page, errors = _open(site, _file(db, note={"anchor_id": "__pinned__", "position_x": 40, "position_y": 40}))
     try:
@@ -540,11 +542,36 @@ def test_the_note_dialogs_are_reachable_in_fullscreen(site, dialog, menu_item, s
              "המשטח במסך מלא")
         if menu_item is None:
             page.click(".sticky-note .sticky-note-color")
+        elif menu_item == "×":
+            page.locator(".sticky-note .sticky-note-actions > button", has_text="×").click()
         else:
             page.click(".sticky-note .sticky-note-more")
             page.click(f'.sticky-note .sticky-note-menu-item[data-menu-item="{menu_item}"]')
         poll(page, f"() => !!document.querySelector({selector!r})", f"הדיאלוג ({dialog}) נפתח")
         assert page.evaluate(DIALOG_REACHABLE, selector) == "נגיש"
+        assert errors == []
+    finally:
+        ctx.close()
+
+
+def test_a_note_deleted_in_fullscreen_crumbles_where_it_is_seen(site):
+    """פתק שנמחק במסך מלא מתפורר בתוך האלמנט שבמסך מלא (``_dialogHost``), ולא ב-``body``, שהדפדפן אינו מצייר אז. והפתק
+    באמת נמחק מהמסד, והשכבה יורדת בסוף."""
+    _b, _wa, db = site
+    oid = _file(db, note={"anchor_id": "__pinned__", "position_x": 40, "position_y": 40})
+    ctx, page, errors = _open(site, oid)
+    try:
+        _note_settled(page, ".sticky-note.is-pinned")
+        page.click("#btnFullscreen")
+        poll(page, "() => document.fullscreenElement && document.fullscreenElement.id === 'htmlPreviewSurface'",
+             "המשטח במסך מלא")
+        page.locator(".sticky-note .sticky-note-actions > button", has_text="×").click()
+        page.click(".sticky-confirm-delete")
+        poll(page, "() => !!document.querySelector('.sticky-note-crumble')", "ההתפוררות התחילה")
+        assert page.evaluate("""() => document.querySelector('.sticky-note-crumble').parentElement
+            === document.fullscreenElement""") is True
+        poll(page, "() => !document.querySelector('.sticky-note-crumble, .sticky-note')", "ושום דבר לא נשאר")
+        assert db["sticky_notes"].count_documents({"file_id": str(oid)}) == 0
         assert errors == []
     finally:
         ctx.close()

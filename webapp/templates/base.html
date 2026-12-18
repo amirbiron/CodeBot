@@ -1361,21 +1361,27 @@
            בערכה מיובאת ``--card-bg`` הוא ``editorWidget.background`` של VS Code — הצבע של החלונות הצפים שם.
            Classic דורסת את הטוקנים על החלונית (למטה), ולניגודיות גבוהה כלל משלה ב-``high-contrast.css``. עד דצמבר
            2026 החלונית הייתה לבנה, וכהה רק תחת ``prefers-color-scheme: dark`` — כלומר לפי מצב הלילה של המכשיר
-           ולא לפי הערכה, מה ש-docs/webapp/theming_and_css.rst אוסר. */
+           ולא לפי הערכה, מה ש-docs/webapp/theming_and_css.rst אוסר.
+           **חלון אישור המחיקה של פתק (``.sticky-confirm-card``, ``_openDeleteConfirm`` ב-``sticky-notes.js``) חולק את
+           המשטח הזה** — בבורר מקובץ ולא בעותק, וגם בדריסה של Classic ובכלל של ``high-contrast.css``: שני עותקים של אותו
+           משטח היו נסחפים בשינוי הבא. מה שאינו משטח — המיקום, הרוחב והפריסה — נשאר אצל כל אחד מהם. */
+        .sticky-confirm-card,
         .notif-popover {
-            position: absolute;
-            top: 18px;
-            left: 12px; /* RTL: שמאל של הכפתור */
             background-color: var(--bg-primary, #ffffff);
             background-image: linear-gradient(var(--card-bg, transparent), var(--card-bg, transparent));
             color: var(--text-primary, #1f2933);
             border: 1px solid var(--card-border, var(--glass-border, rgba(15, 23, 42, 0.12)));
             border-radius: 14px;
             box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
-            padding: 10px 12px;
-            z-index: 1300;
             font-size: 0.95rem;
             line-height: 1.35;
+        }
+        .notif-popover {
+            position: absolute;
+            top: 18px;
+            left: 12px; /* RTL: שמאל של הכפתור */
+            padding: 10px 12px;
+            z-index: 1300;
             min-width: 180px;
             max-width: 260px;
             display: none;
@@ -1400,7 +1406,9 @@
 
         /* Classic: לבן על הסגול שלה יוצא בניגודיות 3.6 בלבד, ולכן החלונית בהירה — אותו שמנת של חלון בחירת הערכה
            (``.theme-picker__dialog`` למטה). הטוקנים נדרסים על החלונית עצמה, כמו שם, ולא צבעים על כל רכיב: הכפתורים
-           שבתוכה קוראים אותם בעצמם. הכפתור הראשי ב-``--primary-dark``, כי לבן על ``--primary`` הוא 3.7 בלבד. */
+           שבתוכה קוראים אותם בעצמם. הכפתור הראשי ב-``--primary-dark``, כי לבן על ``--primary`` הוא 3.7 בלבד. חלון
+           אישור המחיקה של פתק מקבל אותה דריסה, כי הוא אותו משטח (למעלה). */
+        :root[data-theme="classic"] .sticky-confirm-card,
         :root[data-theme="classic"] .notif-popover {
             --bg-primary: #faf4ed;
             --card-bg: rgba(250, 244, 237, 0.98);

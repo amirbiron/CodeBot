@@ -559,13 +559,15 @@
    דיו. הבוררים מקובצים ולא משוכפלים: שני עותקים של אותו כרטיס היו נסחפים בשינוי הבא. */
 .sticky-color-modal,
 .sticky-archive-modal,
-.sticky-board-picker-modal{
+.sticky-board-picker-modal,
+.sticky-confirm-modal{
   position: fixed; inset: 0; z-index: 99999;
   display: flex; align-items: center; justify-content: center;
 }
 .sticky-color-backdrop,
 .sticky-archive-backdrop,
-.sticky-board-picker-backdrop{
+.sticky-board-picker-backdrop,
+.sticky-confirm-backdrop{
   position: absolute; inset: 0;
   background: rgba(0,0,0,.5);
   backdrop-filter: blur(2px);
@@ -690,6 +692,109 @@
   font: inherit;
   cursor: pointer;
 }
+
+/* ===== חלון אישור המחיקה (×) — ``_openDeleteConfirm`` =====
+ *
+ * **משטח של הערכה, ולא משטח קשיח כמו שאר החלונות כאן** (הכרעת המשתמש, דצמבר 2026): בורר הצבע מציג את צבעי
+ * הנייר עצמם ולכן חייב להיות קשיח, וחלון שאלה אינו מציג דבר כזה. המשטח עצמו — הרקע, הטקסט, המסגרת, הפינות והצל —
+ * הוא של ``.notif-popover`` (חלון התזכורות של הבועה), בבורר מקובץ ב-``base.html``, יחד עם הדריסה של Classic
+ * והכלל של ``high-contrast.css``. כאן רק הפריסה, והיא אותה פריסה של חלון התזכורות: כותרת עם אייקון בעיגול, הפתק
+ * כשורה עם ריבוע בצבע שלו, קווים דקים ב-``color-mix`` של ``currentColor``, וכפתורים בגובה 44.
+ *
+ * **בלי ``<p>`` בתוך החלון:** ``dark-mode.css`` צובע כל ``p`` בערכות הכהות ובמיובאות ב-``--text-secondary``, ובערכה
+ * מיובאת זה הצבע המשני של VS Code. ב-Everforest Dark הכותרת יצאה כך 3.33:1, ואחרי המעבר ל-``div`` 6.4:1 (נמדד
+ * בכרומיום ב-18.12.2026, ב-``test_the_delete_dialog_takes_the_theme_colours``).
+ *
+ * **הצבע של המחיקה הוא האדום של הערכה** (``--sticky-confirm-danger``): ``--error`` בערכה מיובאת — ``parse_vscode_theme``
+ * ממפה אליו את צבע השגיאות של העורך — ו-``--danger`` בערכה מובנית, שאין לה ``--error``. בסדר הזה, כי ``--danger``
+ * אינו ברשימה הלבנה, ובערכה מיובאת הוא נשאר הערך של ``:root``. **הכפתור צבוע בגוון של 25% ממנו, והטקסט בצבע
+ * הטקסט של הערכה**, ולא אדום מלא: האדום של ערכות VS Code הוא בינוני, ואדום מלא עם טקסט לבן או בצבע הרקע ירד מתחת
+ * ל-4.5:1 בכל ארבע הערכות המיובאות שנמדדו. הניגודיות בכל ערכה — הבדיקה שבשם למעלה. */
+.sticky-confirm-card{
+  position: relative;
+  box-sizing: border-box;
+  inline-size: min(360px, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  --sticky-confirm-danger: var(--error, var(--danger));
+}
+.sticky-confirm-title{
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-block-end: 10px;
+  border-block-end: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.sticky-confirm-icon{
+  flex: none;
+  inline-size: 30px;
+  block-size: 30px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--sticky-confirm-danger) 28%, transparent);
+}
+.sticky-confirm-icon svg{ inline-size: 16px; block-size: 16px; }
+.sticky-confirm-note{
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 44px;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+/* צבע הפתק, כמו בשורה של חלון התזכורות. הטבעת בצבע הטקסט: פתק צהוב בהיר על חלון בהיר היה נבלע בלעדיה. */
+.sticky-confirm-swatch{
+  flex: none;
+  inline-size: 12px;
+  block-size: 12px;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent);
+}
+.sticky-confirm-name{
+  min-inline-size: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.sticky-confirm-status{ font-size: .9rem; font-weight: 600; }
+.sticky-confirm-actions{
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  justify-content: flex-end;
+  padding-block-start: 10px;
+  border-block-start: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+}
+/* (0,2,0) מול ``.btn`` של ``base.html``, ששם הריפוד והגודל לכפתור גדול. שטח לחיצה של 44 — בטאבלט האצבע היא העכבר. */
+.sticky-confirm-actions .btn{ min-block-size: 44px; padding: 0 16px; font-size: .9rem; }
+.sticky-confirm-actions .btn:disabled{ opacity: .6; cursor: default; }
+.sticky-confirm-actions .sticky-confirm-delete{
+  background: color-mix(in srgb, var(--sticky-confirm-danger) 25%, transparent);
+  color: inherit;
+  border: 1px solid var(--sticky-confirm-danger);
+}
+
+/* ===== ההתפוררות של פתק שנמחק — ``_crumbleNote`` =====
+ *
+ * המסגרת שבה העתק הפתק והחתיכות מצוירים, באזור שבו הפתק היה נראה (המיקום והגודל נכתבים מה-JS). ``fixed`` — אחרת
+ * חתיכה שעפה שמאלה הייתה מרחיבה את הגלילה; ``overflow: hidden`` — היא נחתכת כמו שהפתק נחתך, ולא קופצת מעל סרגל
+ * הלוח. **``z-index`` של 1200: מעל ``.note-overlay``** (``note-cards.css``), שבארכיון ובעמוד הקבצים מוסתר ברגע
+ * שהפתק יורד, **ומתחת לטוסט** (``toast.css``), שעליו נכתבת הודעה על פעולה. ``tests/sticky-notes-target.test.js``
+ * קורא את שלושת הערכים מה-CSS ומשווה. */
+.sticky-note-crumble{
+  position: fixed;
+  z-index: 1200;
+  overflow: hidden;
+  pointer-events: none;
+}
+
 .sticky-color-header{
   display: flex; align-items: center; justify-content: space-between;
   margin-block-end: 12px;
