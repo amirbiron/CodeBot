@@ -414,7 +414,8 @@ class BotConfig(BaseSettings):
         default=True,
         description=(
             "Enable the in-process SearchIndex (word/function/language/tag maps). "
-            "When disabled, TEXT and FUNCTION searches fall back to MongoDB $text."
+            "When disabled, TEXT and FUNCTION searches answer that they are unavailable "
+            "(SearchUnavailableError in search_engine.py); no other search runs in their place."
         ),
     )
 

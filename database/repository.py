@@ -1633,14 +1633,22 @@ class Repository:
         *,
         skip: int = 0,
         projection: Optional[Dict[str, int]] = None,
+        raise_on_error: bool = False,
     ) -> List[Dict]:
         """הגרסה האחרונה של כל קובץ של המשתמש, דרך קאש קצר — ``_fetch_user_files`` בלי הקאש.
 
         לתצוגה בלבד, כמו ``get_latest_version``. מסלול שמוחק או כותב לפי הרשימה קורא
         ל-``_fetch_user_files``: קובץ שנוצר בוובאפ אחרי שהרשימה נכנסה לקאש אינו בה עד
         שהקאש פג, וכתיבה לפיה מדלגת עליו בלי שום סימן.
+
+        ``raise_on_error`` עובר כמו שהוא ל-``_fetch_user_files``. עם ``True`` כשל זורק, ולכן
+        גם לא נכנס לקאש: ``cached`` שומר רק ערך שחזר. הוא חלק מהמפתח של הקאש, כך שרשימה
+        שנשמרה בלעדיו לא מוגשת למי שביקש אותו. החיפוש בוובאפ קורא כך (``_iter_user_file_pages``
+        ב-``search_engine.py``), כדי שמסד שנכשל ייגמר בהודעת שגיאה ולא ב"לא נמצאו תוצאות".
         """
-        return self._fetch_user_files(user_id, limit, skip=skip, projection=projection)
+        return self._fetch_user_files(
+            user_id, limit, skip=skip, projection=projection, raise_on_error=raise_on_error
+        )
 
     @traced("db.get_user_files")
     @_instrument_db("db.get_user_files")
@@ -1780,8 +1788,8 @@ class Repository:
         היחיד הוא מסלול החיפוש, ושם נפילה-לאחור על כשל הייתה חוזרת לשליפה
         קובץ-קובץ — כלומר מחזירה את 191 השניות ומחזיקה worker תפוס שלוש
         דקות. כשל מהיר ומדווח עדיף; ``AdvancedSearchEngine.search`` כבר
-        עוטפת, פולטת ``search_error``, ובוובאפ ``_safe_search`` נופל משם
-        ל-``$text`` של מונגו.
+        עוטפת, ובוובאפ, שקורא לה עם ``raise_on_error=True``, הכשל נגמר
+        בהודעת שגיאה למשתמש.
 
         :returns: מיפוי ``{file_name: doc}``. שם שאין לו גרסה פעילה פשוט
             נעדר מהמיפוי, בדיוק כמו ``None`` מ-``get_latest_version``.

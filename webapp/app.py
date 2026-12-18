@@ -774,6 +774,9 @@ def _cfg_or_env(attr: str, default: Any = None, *, env_name: str | None = None) 
     return value
 
 # Search engine & types
+# מחוץ ל-``try``: מודול בלי תלויות, כדי ש-``api_search_global`` יכיר את השגיאה גם כשהמנוע לא נטען.
+from search_errors import SearchUnavailableError
+
 try:
     from search_engine import (
         search_engine,
@@ -783,6 +786,9 @@ try:
         semantic_search,
     )
 except Exception:
+    # בלי המנוע, החיפוש הגלובלי עונה שהוא לא זמין (``api_search_global``), ולא מחליף אותו בחיפוש
+    # אחר. השורה הזו היא המקום היחיד שאומר למה.
+    logging.getLogger(__name__).exception("search engine failed to import; global search is unavailable")
     search_engine = None
     class _Missing:
         pass
@@ -10991,308 +10997,6 @@ def _cache_set(uid: int, key: str, value: dict):
     stop=stop_after_attempt(3) if stop_after_attempt else None,
     wait=wait_exponential(multiplier=1, min=1, max=8) if wait_exponential else None,
 )
-def _safe_search(user_id: int, query: str, **kwargs):
-    """Wrapper לביצוע חיפוש באופן עמיד לתקלות.
-
-    אם מנוע החיפוש המלא אינו זמין (למשל ייבוא נכשל בגלל ENV חסרים),
-    נשתמש ב-Fallback פשוט שמבצע חיפוש substring ב-DB ישירות.
-    """
-    # ניסיון להשתמש במנוע המלא אם זמין
-    engine_results = None
-    if search_engine:
-        try:
-            engine_results = search_engine.search(user_id, query, **kwargs)
-            # אם המנוע החזיר תוצאות – נחזיר אותן. אם החזיר ריק, ננסה נפילה לאחור ל-DB.
-            if isinstance(engine_results, list) and len(engine_results) > 0:
-                return engine_results
-        except Exception:
-            # ניפול ל-fallback הבסיסי במקרה של תקלה
-            engine_results = None
-
-    # Fallback: חיפוש בסיסי ב-MongoDB על תוכן הקבצים (code)
-    try:
-        db = get_db()
-    except Exception:
-        return []
-
-    # הגבלת תוצאות כוללת (כמו באסטרטגיית total_limit)
-    try:
-        total_limit = int(kwargs.get('limit') or 50)
-    except Exception:
-        total_limit = 50
-
-    # החלטה האם לבצע Regex גולמי או חיפוש מחרוזת רגיל (ברירת מחדל: רגיל)
-    st = kwargs.get('search_type')
-    try:
-        is_regex = (getattr(st, 'name', '') == 'REGEX') or (str(st).lower() == 'regex')
-    except Exception:
-        is_regex = False
-
-    # בניית ביטוי חיפוש:
-    # - אם המשתמש ביקש REGEX: נשמור על $regex (ללא $text)
-    # - אחרת: נעדיף $text (מהיר יותר וידידותי לאינדקסים) + נשתמש ב-regexFind רק לצורך snippet/highlight
-    pattern = query if is_regex else re.escape(query)
-
-    match_stage: Dict[str, Any] = {
-        'user_id': user_id,
-        'is_active': True,
-    }
-    if is_regex:
-        match_stage['code'] = {
-            '$regex': pattern,
-            '$options': 'i',  # חיפוש לא רגיש לאותיות גדולות/קטנות
-        }
-    else:
-        match_stage['$text'] = {'$search': query}
-
-    # ניסיון להחיל מסננים בסיסיים אם הועברו
-    filters = kwargs.get('filters')
-    try:
-        if filters:
-            langs = list(getattr(filters, 'languages', []) or [])
-            if langs:
-                match_stage['programming_language'] = {'$in': langs}
-            tags = list(getattr(filters, 'tags', []) or [])
-            if tags:
-                match_stage['tags'] = {'$in': tags}
-    except Exception:
-        pass
-
-    # חשוב: בחיפוש רוצים להחזיר snippet קצר ולא למשוך את כל `code` לפייתון.
-    # נחלץ match ראשון + snippet ב-DB (best-effort). אם פונקציות אגרגציה חסרות,
-    # ניפול ל-fallback הישן (כבד יותר) כדי לשמור פונקציונליות.
-    pipeline = [
-        {'$match': match_stage},
-        {'$sort': {'file_name': 1, 'version': -1}},
-        {'$group': {'_id': '$file_name', 'latest': {'$first': '$$ROOT'}}},
-        {'$replaceRoot': {'newRoot': '$latest'}},
-        # חישוב match ראשון + snippet סביבו (בערך 200 תווים סביב נקודת התאמה)
-        {'$addFields': {
-            '_m': {'$regexFind': {'input': '$code', 'regex': pattern, 'options': 'i'}},
-        }},
-        {'$addFields': {
-            # $strLenCP ולא $strLenBytes: כל המדידות כאן הן על טקסט.
-            # $regexFind מחזיר את idx כאינדקס **תווים** (code point index,
-            # מפורש בתיעוד של מונגו), ולכן כל מה שנגזר ממנו חייב להישאר
-            # במרחב התווים. ערבוב היחידות הוא #3353.
-            '_has_code_match': {'$gt': [{'$strLenCP': {'$ifNull': ['$_m.match', '']}}, 0]},
-            '_match_idx': {'$ifNull': ['$_m.idx', 0]},
-            # _match_len נכנס ל-highlight_ranges יחד עם _match_idx שהוא תווים.
-            # הצרכן הוא highlightSnippet ב-webapp/static/js/global_search.js,
-            # שחותך ב-text.slice() — יחידות UTF-16. בעברית זה שקול ל-code
-            # points כי כל האותיות בטווח ה-BMP; ⚠️ אמוג'י בקוד ישבור את
-            # השקילות הזו (תו אחד = שתי יחידות UTF-16).
-            '_match_len': {'$strLenCP': {'$ifNull': ['$_m.match', '']}},
-        }},
-        {'$addFields': {
-            # אם אין התאמה בקוד (למשל התאמה הייתה בשם קובץ/תיאור/תגיות דרך $text),
-            # נציג Preview בסיסי מתחילת הקוד כדי לא ליצור highlight שבור/מטעה.
-            '_snippet_start': {
-                '$cond': {
-                    'if': '$_has_code_match',
-                    'then': {'$max': [0, {'$subtract': ['$_match_idx', 50]}]},
-                    'else': 0,
-                }
-            },
-        }},
-        {'$addFields': {
-            # $substrCP ולא $substrBytes: _snippet_start הוא אינדקס תווים.
-            # $substrBytes קיבל אותו כאילו היה בייטים, ובעברית הגבול נחת
-            # באמצע אות — מונגו זרקה והפילה את כל האגרגציה (#3353).
-            'snippet_preview': {'$substrCP': ['$code', '$_snippet_start', 200]},
-            # מטא-דאטה קל (למסמכים חדשים נשמר כבר; למסמכים ישנים מחשבים בריצה)
-            # ⚠️ file_size נשאר בבייטים במכוון — זה גודל אחסון, לא אורך טקסט.
-            'file_size': {'$ifNull': ['$file_size', {'$strLenBytes': '$code'}]},
-            'lines_count': {'$ifNull': ['$lines_count', {'$size': {'$split': ['$code', '\n']}}]},
-            # highlight range יחיד (יחסי ל-snippet) עבור התאמה הראשונה, רק אם באמת נמצאה התאמה בקוד
-            'highlight_ranges': {
-                '$cond': {
-                    'if': '$_has_code_match',
-                    'then': [[
-                        {'$max': [0, {'$subtract': ['$_match_idx', '$_snippet_start']}]},
-                        {'$max': [0, {'$add': [{'$subtract': ['$_match_idx', '$_snippet_start']}, '$_match_len']}]},
-                    ]],
-                    'else': [],
-                }
-            },
-        }},
-        {'$project': {
-            # אל תחזיר code מלא בחיפוש fallback
-            'code': 0,
-            # שדות עזר פנימיים
-            '_m': 0,
-            '_has_code_match': 0,
-            '_match_idx': 0,
-            '_match_len': 0,
-            '_snippet_start': 0,
-        }},
-        {'$sort': {'updated_at': -1}},
-        {'$limit': total_limit},
-    ]
-
-    try:
-        docs = list(db.code_snippets.aggregate(pipeline, allowDiskUse=True))
-        from types import SimpleNamespace
-        results: list = []
-        for doc in docs:
-            if not isinstance(doc, dict):
-                continue
-            # score גס ב-fallback: אין לנו חישוב מושלם בלי לקרוא את כל התוכן
-            score = 1.0
-            try:
-                score = float(doc.get('relevance_score') or 1.0)
-            except Exception:
-                score = 1.0
-            results.append(SimpleNamespace(
-                file_name=str(doc.get('file_name') or ''),
-                programming_language=str(doc.get('programming_language') or ''),
-                tags=list(doc.get('tags') or []),
-                created_at=doc.get('created_at') or datetime.now(timezone.utc),
-                updated_at=doc.get('updated_at') or datetime.now(timezone.utc),
-                version=int(doc.get('version') or 1),
-                relevance_score=float(score),
-                matches=[],
-                snippet_preview=str(doc.get('snippet_preview') or ''),
-                highlight_ranges=list(doc.get('highlight_ranges') or []),
-                file_size=int(doc.get('file_size') or 0),
-                lines_count=int(doc.get('lines_count') or 0),
-            ))
-        return results
-    except Exception:
-        # ⚠️ **הכשל הזה נרשם, ולא נבלע.**
-        #
-        # ⚠️ ואל תבלבלו בין שני הפולבאקים: ל-**פונקציה הזו** מגיעים גם כשאין
-        # שגיאה בכלל — ``_safe_search`` נופל לכאן כשמנוע החיפוש החזיר **אפס
-        # תוצאות**, וזה מסלול תקין. ה-``except`` כאן הוא משהו אחר לגמרי:
-        # שאילתת ה-``$text`` עצמה נזרקה. אין כאן שום פולבאק על תוצאות ריקות.
-        #
-        # עד כאן ה-``except`` היה שקט לחלוטין, ולכן כשהמסלול המהיר נכשל
-        # המערכת עברה בשקט לשאילתה **אחרת** — ``$regex`` על ``code``, סריקה
-        # מלאה בלי אינדקס — ואיש לא ידע. בפרודקשן זו הייתה השאילתה האיטית
-        # ביותר שנרשמה (3,730ms), והיא רצה רק מפני שהמסלול המהיר נפל.
-        #
-        # ההערה שהייתה כאן ניחשה "למשל אין אינדקס טקסט", והניחוש הזה **נבדק
-        # ונפסל**: ``search_text_idx`` קיים, ואותה שאילתת ``$text`` בדיוק רצה
-        # מול הקלאסטר ומחזירה תוצאות. הסיבה האמיתית הייתה בלתי נראית, וזה מה
-        # שהשורה הבאה מתקנת.
-        #
-        # ⚠️ ההודעה **אינה** מצהירה מה יקרה הלאה. מסלול ה-``$regex`` שמתחתיה
-        # מותנה ב-``not is_regex``, ולכן בחיפוש REGEX שנכשל הודעה כזו הייתה
-        # אומרת שני דברים שלא קרו. שורת לוג ששקרית באותה מידה שהיא מועילה
-        # היא בדיוק מה שהחלפנו כאן.
-        logger.warning(
-            "search fallback: primary aggregation pipeline failed",
-            exc_info=True,
-            extra={"event": "search_primary_pipeline_failed", "is_regex": is_regex},
-        )
-        try:
-            if (not is_regex) and isinstance(match_stage, dict) and ('$text' in match_stage):
-                match_stage2 = dict(match_stage)
-                match_stage2.pop('$text', None)
-                match_stage2['code'] = {'$regex': pattern, '$options': 'i'}
-                pipeline2 = list(pipeline)
-                pipeline2[0] = {'$match': match_stage2}
-                docs2 = list(db.code_snippets.aggregate(pipeline2, allowDiskUse=True))
-                from types import SimpleNamespace
-                results2: list = []
-                for doc in docs2:
-                    if not isinstance(doc, dict):
-                        continue
-                    score = 1.0
-                    try:
-                        score = float(doc.get('relevance_score') or 1.0)
-                    except Exception:
-                        score = 1.0
-                    results2.append(SimpleNamespace(
-                        file_name=str(doc.get('file_name') or ''),
-                        programming_language=str(doc.get('programming_language') or ''),
-                        tags=list(doc.get('tags') or []),
-                        created_at=doc.get('created_at') or datetime.now(timezone.utc),
-                        updated_at=doc.get('updated_at') or datetime.now(timezone.utc),
-                        version=int(doc.get('version') or 1),
-                        relevance_score=float(score),
-                        matches=[],
-                        snippet_preview=str(doc.get('snippet_preview') or ''),
-                        highlight_ranges=list(doc.get('highlight_ranges') or []),
-                        file_size=int(doc.get('file_size') or 0),
-                        lines_count=int(doc.get('lines_count') or 0),
-                    ))
-                return results2
-            # ⚠️ הגענו לכאן בלי חריגה, כלומר תנאי ה-``if`` היה שקר: או שזה
-            # חיפוש REGEX (ואז אין ``$text`` להחליף), או שהפייפליין לא נבנה
-            # כצפוי. בלי השורה הזו זו הייתה ירידה **שקטה** לפולבאק השלישי —
-            # בדיוק סוג הנפילה שהשינוי הזה בא לחסל, רק במסלול אחר.
-            logger.warning(
-                "search fallback: $regex path not applicable, going to the legacy pipeline",
-                extra={"event": "search_regex_path_skipped", "is_regex": is_regex},
-            )
-        except Exception:
-            # אותו נימוק בדיוק: כשל כאן מוביל לפולבאק **שלישי**, ובלי שורה
-            # אחת בלוג אין שום דרך לדעת שירדנו עוד מדרגה.
-            logger.warning(
-                "search fallback: $regex pipeline failed, falling back to the legacy pipeline",
-                exc_info=True,
-                extra={"event": "search_regex_pipeline_failed"},
-            )
-
-        # fallback אחרון: שמירה על פונקציונליות גם אם Mongo לא תומך ב-$regexFind וכו'.
-        try:
-            old_pipeline = [
-                {'$match': match_stage},
-                {'$sort': {'file_name': 1, 'version': -1}},
-                {'$group': {'_id': '$file_name', 'latest': {'$first': '$$ROOT'}}},
-                {'$replaceRoot': {'newRoot': '$latest'}},
-                {'$sort': {'updated_at': -1}},
-                {'$limit': total_limit},
-            ]
-            docs = list(db.code_snippets.aggregate(old_pipeline, allowDiskUse=True))
-        except Exception:
-            # **זה המסלול שמחזיר "לא נמצאו תוצאות" על כשל.** בלי לוג, חיפוש
-            # שנשבר נראה בדיוק כמו חיפוש שלא מצא כלום — וזה ההבדל היחיד
-            # שחשוב למשתמש.
-            logger.warning(
-                "search fallback: legacy pipeline failed too, returning no results",
-                exc_info=True,
-                extra={"event": "search_legacy_pipeline_failed"},
-            )
-            return []
-        from types import SimpleNamespace
-        results: list = []
-        # קומפילציה להדגשה ליטרלית בלבד (לא מחזירים את כל הקוד ללקוח)
-        try:
-            comp = re.compile(re.escape(query), re.IGNORECASE | re.MULTILINE)
-        except Exception:
-            comp = None
-        for doc in docs:
-            if not isinstance(doc, dict):
-                continue
-            code_text = str(doc.get('code') or '')
-            snippet = ''
-            highlight_ranges = []
-            if comp is not None:
-                m = comp.search(code_text)
-                if m:
-                    start = max(0, m.start() - 50)
-                    end = min(len(code_text), m.end() + 50)
-                    snippet = code_text[start:end]
-                    highlight_ranges = [(m.start() - start, m.end() - start)]
-            results.append(SimpleNamespace(
-                file_name=str(doc.get('file_name') or ''),
-                programming_language=str(doc.get('programming_language') or ''),
-                tags=list(doc.get('tags') or []),
-                created_at=doc.get('created_at') or datetime.now(timezone.utc),
-                updated_at=doc.get('updated_at') or datetime.now(timezone.utc),
-                version=int(doc.get('version') or 1),
-                relevance_score=1.0,
-                matches=[],
-                snippet_preview=snippet,
-                highlight_ranges=highlight_ranges,
-                file_size=int(doc.get('file_size') or 0),
-                lines_count=int(doc.get('lines_count') or 0),
-            ))
-        return results
-
-
 @app.route("/api/search/semantic", methods=["POST"])
 @login_required
 @_search_limiter_decorator("30 per minute")
@@ -11379,6 +11083,12 @@ async def api_semantic_search():
         return jsonify({"error": "Search failed"}), 500
 
 
+#: הגרסה של מה שתשובת ``/api/search/global`` אומרת, כחלק ממפתח הקאש שלה. מעלים אותה בכל שינוי במה שחיפוש
+#: מחזיר על אותה בקשה, כדי שתשובה שנשמרה לפני השינוי לא תוגש אחריו — עד שהיא פגה (``search_results`` ב-
+#: ``DynamicTTL.BASE_TTL``). 2 — דצמבר 2026: בלי הגיבוי במונגו, ו"טקסט" לפי מילה שלמה.
+_SEARCH_RESPONSE_CACHE_VERSION = 2
+
+
 @app.route('/api/search/global', methods=['POST'])
 @login_required
 @_search_limiter_decorator("30 per minute")
@@ -11425,23 +11135,35 @@ def api_search_global():
             return jsonify({'error': 'השאילתה ארוכה מדי (מקסימום 500 תווים)'}), 400
 
         search_type_str = (payload.get('search_type') or 'content').strip().lower()
-        enums_ok = bool(search_engine) and hasattr(SearchType, 'CONTENT') and hasattr(SortOrder, 'RELEVANCE')
-        if enums_ok:
+        # בלי המנוע אין חיפוש. עד דצמבר 2026 ענה כאן ``$text`` של מונגו במקומו — חיפוש אחר, שמפרק
+        # את השאילתה למילים — בלי שהמשתמש ידע. למה המנוע לא נטען: הלוג של הייבוא בראש הקובץ.
+        if not search_engine:
             try:
-                st_map = {
-                    'content': SearchType.CONTENT,
-                    'regex': SearchType.REGEX,
-                    'fuzzy': SearchType.FUZZY,
-                    'function': SearchType.FUNCTION,
-                    'text': SearchType.TEXT,
-                }
-                search_type = st_map.get(search_type_str, SearchType.CONTENT)
+                search_counter.labels(search_type=search_type_str, status='unavailable').inc()
             except Exception:
-                # Fallback בטוח במידה ויש Enum אך קרתה שגיאה במיפוי
-                search_type = getattr(SearchType, 'CONTENT', None)
-        else:
-            # כאשר מנוע החיפוש/Enums לא זמינים — אל ניגע ב-Enums כדי שלא ייזרק AttributeError
-            search_type = None
+                pass
+            return jsonify({'error': 'החיפוש לא זמין כרגע בשרת.'}), 503
+        st_map = {
+            'content': SearchType.CONTENT,
+            'regex': SearchType.REGEX,
+            'fuzzy': SearchType.FUZZY,
+            'function': SearchType.FUNCTION,
+            'text': SearchType.TEXT,
+        }
+        search_type = st_map.get(search_type_str, SearchType.CONTENT)
+
+        def _type_unavailable():
+            # למשל "טקסט" כשהאינדקס בזיכרון כבוי (``SEARCH_MEMORY_INDEX_ENABLED``). זו הגדרה של השרת,
+            # ולא כשל, ולכן אין כאן ``search_error``.
+            try:
+                search_counter.labels(search_type=search_type_str, status='unavailable').inc()
+            except Exception:
+                pass
+            return jsonify({'error': 'סוג החיפוש הזה לא זמין בשרת הזה.'}), 503
+
+        # לפני הקאש: תשובה שנשמרה כשהסוג היה זמין לא מוגשת אחרי שהוא כבר לא זמין.
+        if search_engine.unavailable_reason(search_type) is not None:
+            return _type_unavailable()
 
         # Filters
         filter_data = payload.get('filters') or {}
@@ -11494,22 +11216,16 @@ def api_search_global():
 
         # Sorting
         sort_str = (payload.get('sort') or 'relevance').strip().lower()
-        if enums_ok:
-            try:
-                so_map = {
-                    'relevance': SortOrder.RELEVANCE,
-                    'date_desc': SortOrder.DATE_DESC,
-                    'date_asc': SortOrder.DATE_ASC,
-                    'name_asc': SortOrder.NAME_ASC,
-                    'name_desc': SortOrder.NAME_DESC,
-                    'size_desc': SortOrder.SIZE_DESC,
-                    'size_asc': SortOrder.SIZE_ASC,
-                }
-                sort_order = so_map.get(sort_str, SortOrder.RELEVANCE)
-            except Exception:
-                sort_order = getattr(SortOrder, 'RELEVANCE', None)
-        else:
-            sort_order = None
+        so_map = {
+            'relevance': SortOrder.RELEVANCE,
+            'date_desc': SortOrder.DATE_DESC,
+            'date_asc': SortOrder.DATE_ASC,
+            'name_asc': SortOrder.NAME_ASC,
+            'name_desc': SortOrder.NAME_DESC,
+            'size_desc': SortOrder.SIZE_DESC,
+            'size_asc': SortOrder.SIZE_ASC,
+        }
+        sort_order = so_map.get(sort_str, SortOrder.RELEVANCE)
 
         # Pagination
         try:
@@ -11531,7 +11247,7 @@ def api_search_global():
         cache_key = None
         if should_cache:
             try:
-                cache_payload = json.dumps({'q': query, 't': search_type_str, 'f': filter_data, 's': sort_str, 'p': page, 'l': limit}, sort_keys=True, ensure_ascii=False).encode('utf-8')
+                cache_payload = json.dumps({'v': _SEARCH_RESPONSE_CACHE_VERSION, 'q': query, 't': search_type_str, 'f': filter_data, 's': sort_str, 'p': page, 'l': limit}, sort_keys=True, ensure_ascii=False).encode('utf-8')
                 key_hash = hashlib.sha256(cache_payload).hexdigest()[:24]
                 cache_key = f"api:search:{user_id}:{key_hash}"
                 cached = cache.get(cache_key)
@@ -11556,15 +11272,24 @@ def api_search_global():
 
         # Execute search
         total_limit = min(1000, limit * page)
-        # אל ניגש ל-Enums כשאינם זמינים — במצב כזה _safe_search יחזיר [] ממילא
-        results = _safe_search(
-            user_id=user_id,
-            query=query,
-            search_type=(search_type if enums_ok else None),
-            filters=filters,
-            sort_order=(sort_order if enums_ok else None),
-            limit=total_limit,
-        )
+        # רשימה ריקה כאן היא "לא נמצאו תוצאות", ותו לא: כשל במנוע זורק (``raise_on_error``) ונגמר
+        # בהודעת שגיאה ב-``except`` שבסוף. עד דצמבר 2026 רשימה ריקה — מכל סיבה — עברה לחיפוש
+        # ``$text`` של מונגו, שמפרק את השאילתה למילים, וכך "תוכן" שלא מצא את המחרוזת הציג קבצים עם
+        # חלק מהמילים בלי לומר את זה.
+        try:
+            results = search_engine.search(
+                user_id,
+                query,
+                search_type=search_type,
+                filters=filters,
+                sort_order=sort_order,
+                limit=total_limit,
+                raise_on_error=True,
+            )
+        except SearchUnavailableError:
+            # ``unavailable_reason`` כבר נבדק לפני הקאש, וזה אותו כלל (``search`` שואל אותו). נשאר כאן
+            # כי זה החוזה של ``search``, ולא כי צפוי להגיע לכאן.
+            return _type_unavailable()
 
         # לוג אינפורמטיבי על החיפוש שבוצע (ללא הדלפת תוכן השאילתה)
         try:
@@ -11579,7 +11304,6 @@ def api_search_global():
                 page=int(page),
                 limit=int(limit),
                 total_limit=int(total_limit),
-                used_engine=bool(enums_ok),
             )
         except Exception:
             pass
@@ -11649,6 +11373,14 @@ def api_search_global():
             'per_page': limit,
             'search_time': round(time.time() - start_time, 3),
             'cached': False,
+            # "תוכן" לא מצא את המחרוזת, ו"טקסט" על אותה שאילתה יחפש משהו אחר — כל מילה בנפרד.
+            # הדפדפן מציע אז לחפש כך (``displayResults`` ב-``global_search.js``). רק כשהסוג שנשלח
+            # הוא באמת "תוכן": גם "חיפוש חכם" מגיע לכאן כ"תוכן", כשהבקשה שלו נכשלת בדפדפן.
+            'words_search_suggested': bool(
+                search_type_str == 'content'
+                and not results
+                and search_engine.words_search_differs(query)
+            ),
             'results': [
                 {
                     'file_id': (lambda fn: (lambda doc: (str(doc.get('_id')) if isinstance(doc, dict) and doc.get('_id') else hashlib.sha256(f"{user_id}:{fn}".encode('utf-8')).hexdigest()))(

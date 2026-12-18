@@ -24,7 +24,10 @@ def test_search_events_and_perf(monkeypatch):
 
     # Patch DB layer used by search engine
     class _DB:
-        def get_user_files(self, user_id, limit=10000):
+        # החתימה של ``DatabaseManager.get_user_files``: המנוע קורא בעמודים, ובכשל — זורק.
+        def get_user_files(self, user_id, limit=50, *, skip=0, projection=None, raise_on_error=False):
+            if skip:
+                return []
             return [
                 {
                     "file_name": "a.py",

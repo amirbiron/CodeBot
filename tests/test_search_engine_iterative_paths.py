@@ -22,7 +22,7 @@ def test_regex_search_iterative_pages(monkeypatch):
         {"file_name": "f6.py", "code": "no match"},
     ]
     class _DB:
-        def get_user_files(self, user_id, limit=200, skip=0, projection=None):
+        def get_user_files(self, user_id, limit=200, skip=0, projection=None, raise_on_error=False):
             return docs[skip: skip + 2]
     monkeypatch.setattr(se, 'db', _DB(), raising=False)
     monkeypatch.setattr(se, 'track_performance', lambda *a, **k: _Perf(), raising=False)
@@ -42,7 +42,7 @@ def test_content_search_iterative_pages(monkeypatch):
         {"file_name": "f4.py", "code": "abc"},
     ]
     class _DB:
-        def get_user_files(self, user_id, limit=200, skip=0, projection=None):
+        def get_user_files(self, user_id, limit=200, skip=0, projection=None, raise_on_error=False):
             return docs[skip: skip + 2]
     monkeypatch.setattr(se, 'db', _DB(), raising=False)
     monkeypatch.setattr(se, 'track_performance', lambda *a, **k: _Perf(), raising=False)

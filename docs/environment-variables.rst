@@ -1212,7 +1212,7 @@
      - ``true``
      - WebApp
    * - ``SEARCH_MEMORY_INDEX_ENABLED``
-     - הפעלת אינדקס החיפוש בזיכרון התהליך (``SearchIndex``). ``false`` מכבה את בנייתו, וחיפושי ``text`` ו-``function`` נופלים ל-``$text`` של מונגו במקום להישען עליו
+     - הפעלת אינדקס החיפוש בזיכרון התהליך (``SearchIndex``). ``false`` מכבה את בנייתו, וחיפושי ``text`` ו-``function`` עונים שהם לא זמינים בשרת (``SearchUnavailableError``, :ref:`global-search-fallback`), ולא מוחלפים בחיפוש אחר
      - לא
      - ``true``
      - ``false``

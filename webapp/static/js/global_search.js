@@ -28,6 +28,8 @@
   // התשובה שמגיעה אחרונה הייתה נכתבת, גם כשהיא של החיפוש הישן.
   let searchSeq = 0;
   let searchButtonHtml = null;
+  // ההצעה "חפש כל מילה בנפרד" שעל המסך (``wordsSearchOffer``), או ``null``. שינוי בשדה החיפוש מוריד אותה.
+  let wordsSearchOfferBox = null;
   // הסעיפים של החיפוש האחרון בתיעוד. "העתק כמארקדאון" מפנה לכאן לפי מספר הכרטיס.
   let docsResults = [];
   // מה ש"חלץ" שולח ומה שהוא מציג, מהחיפוש בתיעוד שמוצג עכשיו: השאלה, המזהים של הסעיפים, והאם האינדקס שלם.
@@ -94,6 +96,8 @@
       if (e.key === 'Enter') performGlobalSearch();
     });
     input.addEventListener('input', function(e){
+      // ההצעה "חפש כל מילה בנפרד" מתארת את השאילתה שחיפשו, לא את זו שבשדה עכשיו.
+      dropWordsSearchOffer();
       const q = (e.target.value || '').trim();
       try { if (clearBtn) clearBtn.style.display = q.length ? 'inline-flex' : 'none'; } catch(_) {}
       if (suggestionsTimeout) clearTimeout(suggestionsTimeout);
@@ -152,6 +156,7 @@
     if (clearBtn) {
       clearBtn.addEventListener('click', function(){
         try { input.value = ''; } catch(_) {}
+        dropWordsSearchOffer();
         try { input.focus(); } catch(_) {}
         try { hideSuggestions(); } catch(_) {}
         try { clearBtn.style.display = 'none'; } catch(_) {}
@@ -337,7 +342,7 @@
       const data = await res.json();
       if (seq !== searchSeq) return;
       if (res.ok && data && data.success){
-        displayResults(data);
+        displayResults(data, { languagesFiltered: Boolean(payload.filters) });
       } else {
         alert(data.error || 'אירעה שגיאה בחיפוש');
       }
@@ -942,7 +947,9 @@
     return Array.from(sel.selectedOptions || []).map(o => o.value);
   }
 
-  function displayResults(data){
+  // ``context.languagesFiltered`` — האם החיפוש הזה נשלח עם סינון שפה (``payload.filters``).
+  function displayResults(data, context){
+    context = context || {};
     const container = $('searchResultsContainer');
     const info = $('searchInfo');
     const results = $('searchResults');
@@ -952,8 +959,14 @@
     info.innerHTML = '<div class="alert alert-info">נמצאו <strong>' + (data.total_results||0) + '</strong> תוצאות עבור "' + escapeHtml(data.query||'') + '" (מציג ' + (data.results?.length||0) + ')</div>';
     renderCommandShortcuts(data.query || currentSearchQuery || '');
 
+    // ``innerHTML`` שלמטה מחליף את מה שהיה כאן, וההצעה של החיפוש הקודם יורדת איתו.
+    wordsSearchOfferBox = null;
     if (!data.results || data.results.length === 0){
       results.innerHTML = '<p class="text-muted">לא נמצאו תוצאות</p>';
+      if (data.words_search_suggested) {
+        wordsSearchOfferBox = wordsSearchOffer(data.query || '', Boolean(context.languagesFiltered));
+        results.appendChild(wordsSearchOfferBox);
+      }
     } else {
       const cardsHtml = data.results.map(renderCard).join('');
       results.innerHTML = '<div class="results-container"><div class="global-search-results stagger-feed" role="list">' + cardsHtml + '</div></div>';
@@ -969,6 +982,47 @@
     renderPagination(pagination, data);
     container.style.display = 'block';
     container.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  // "תוכן" לא מצא את המחרוזת המדויקת, ו"טקסט" יחפש כל מילה בנפרד. השרת אומר מתי זה יחפש משהו אחר
+  // (``words_search_suggested`` בתשובה, לפי ``words_search_differs`` ב-``search_engine.py``), ולכן אין כאן
+  // פירוק משלו של השאילתה למילים. הכפתור מריץ כ"טקסט", מהעמוד הראשון, את ``query`` — השאילתה שההצעה
+  // נבנתה עליה — ולכן ההצעה יורדת ברגע שהשדה משתנה (``dropWordsSearchOffer``). עם סינון שפה, "לא נמצאה"
+  // נכון רק לשפות שנבחרו, וכך ההודעה אומרת; "טקסט" ירוץ עם אותו סינון.
+  function wordsSearchOffer(query, languagesFiltered){
+    const box = document.createElement('div');
+    const text = document.createElement('p');
+    text.className = 'text-muted';
+    text.textContent = (languagesFiltered
+      ? 'המחרוזת המדויקת לא נמצאה בשפות שנבחרו.'
+      : 'המחרוזת המדויקת לא נמצאה.') + ' אפשר לחפש כל מילה בנפרד.';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-secondary btn-sm';
+    btn.textContent = 'חפש כל מילה בנפרד';
+    btn.addEventListener('click', function(){
+      const input = $('globalSearchInput');
+      // ביטוח למה שמשנה את השדה בלי ``input`` — כמו כפתור הניקוי: החיפוש קורא מהשדה, וכאן הוא חייב להיות
+      // השאילתה שההצעה מתארת.
+      if (!input || (input.value || '').trim() !== query) {
+        dropWordsSearchOffer();
+        return;
+      }
+      // לחיצה אחת, חיפוש אחד: הכפתור נשאר על המסך עד שהתשובה מחליפה את התוצאות.
+      btn.disabled = true;
+      const select = $('searchType');
+      if (select) select.value = 'text';
+      // שינוי ``value`` בקוד אינו שולח ``change``, ולכן הסינון מוחזר כאן במפורש — כמו ב-``clearSearch``.
+      syncFiltersWithSearchType();
+      performGlobalSearch(1);
+    });
+    box.append(text, btn);
+    return box;
+  }
+
+  function dropWordsSearchOffer(){
+    if (wordsSearchOfferBox) wordsSearchOfferBox.remove();
+    wordsSearchOfferBox = null;
   }
 
   function renderCard(r) {
