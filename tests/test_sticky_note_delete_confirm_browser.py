@@ -735,6 +735,41 @@ def test_focus_stays_in_the_dialog_and_the_page_behind_is_inert(browser, modal):
         np.close()
 
 
+#: המיקוד בזמן ההמתנה — על הכרטיס, והאם הטבעת שלו מצוירת.
+CARD_RING_JS = """() => { const c = document.querySelector('.sticky-confirm-card'); const cs = getComputedStyle(c);
+  return { onCard: document.activeElement === c, visible: c.matches(':focus-visible'), ring: cs.outlineStyle }; }"""
+NO_RING = {"css/sticky-notes.css": [(
+    ".sticky-confirm-icon svg{", ".sticky-confirm-card:focus{ outline: none; }\n.sticky-confirm-icon svg{")]}
+
+
+@pytest.mark.parametrize("ring", [True, False], ids=["the-code", "control-outline-none"])
+def test_while_waiting_the_focus_on_the_card_is_visible_to_keyboard_users_only(browser, ring):
+    """בזמן ההמתנה שני הכפתורים כבויים, והמיקוד עובר לכרטיס. מי שהגיע ל"מחיקה" ב-Tab ולחץ Enter רואה עליו טבעת
+    (``:focus-visible`` של הדפדפן); מי שלחץ בעכבר — לא. ריצת הבקרה מחזירה את ``outline: none`` שהיה על הכרטיס, ואז גם
+    מי שבמקלדת אינו רואה איפה המיקוד."""
+    np = DeletePage(browser, [NOTE], mutations={} if ring else NO_RING)
+    try:
+        np.page.evaluate("window.__deleteMode = 'hold'")
+        np.press_delete("n1")
+        np.page.keyboard.press("Tab")
+        assert np.page.evaluate("document.activeElement.textContent") == "מחיקה"
+        np.page.keyboard.press("Enter")
+        keys = np.page.evaluate(CARD_RING_JS)
+        assert keys["onCard"] is True and keys["visible"] is True, keys
+        assert (keys["ring"] != "none") is ring, keys
+    finally:
+        np.close()
+    np = DeletePage(browser, [NOTE], mutations={} if ring else NO_RING)
+    try:
+        np.page.evaluate("window.__deleteMode = 'hold'")
+        np.press_delete("n1")
+        np.page.click(".sticky-confirm-delete")
+        mouse = np.page.evaluate(CARD_RING_JS)
+        assert mouse == {"onCard": True, "visible": False, "ring": "none"}, mouse
+    finally:
+        np.close()
+
+
 def test_escape_closes_the_idle_dialog_and_gives_the_focus_back_to_the_x(browser):
     np = DeletePage(browser, [NOTE])
     try:

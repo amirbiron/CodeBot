@@ -746,7 +746,6 @@ dialog.sticky-confirm-modal{
 /* ``display: flex`` בכלל המקובץ גובר על ``display: none`` שה-UA נותן ל-``<dialog>`` סגור. */
 dialog.sticky-confirm-modal:not([open]){ display: none; }
 dialog.sticky-confirm-modal::backdrop{ background: transparent; }
-.sticky-confirm-card:focus{ outline: none; }
 .sticky-confirm-icon{ background: color-mix(in srgb, var(--sticky-confirm-danger) 28%, transparent); }
 .sticky-confirm-icon svg{ inline-size: 16px; block-size: 16px; }
 .sticky-confirm-note{

@@ -6661,6 +6661,81 @@ check('מחיקה: פירוק המנהל סוגר את החלון שלו, ואי
   eq(env.toasts.map((t) => t.message).join(), 'המחיקה נכשלה — נסו שוב.', 'והכשל שלה מגיע בטוסט');
 });
 
+/** מחיקה שממתינה לתשובה: ``answer`` עונה לה. ``touched`` — מה שהמנהל עשה במסך אחרי התשובה (התפוררות, הסרה). */
+async function heldDelete(id) {
+  let answer = null;
+  const env = archiveSandbox();
+  env.sb.fetch = (url, init) => {
+    env.requests.push({ url: String(url), method: (init && init.method) || 'GET' });
+    return new Promise((resolve) => { answer = resolve; });
+  };
+  const opened = await openArchive(env, { id });
+  const { m, el } = opened;
+  actionBtn(el, '×')._listeners.click(clickEv());
+  const pending = deleteDialog(env.sb).del._listeners.click(clickEv());
+  await tick();
+  const touched = [];
+  m._crumbleNote = () => touched.push('crumble');
+  const left = m._noteLeftSurface.bind(m);
+  m._noteLeftSurface = (...a) => { touched.push('left'); return left(...a); };
+  const ok = () => answer({ ok: true, status: 200, json: async () => ({ ok: true }) });
+  return Object.assign(opened, { env, pending, touched, ok });
+}
+
+check('מחיקה: תשובה שמגיעה אחרי פירוק המנהל אינה נוגעת במסך — לא התפוררות, לא הסרה ולא טוסט', async () => {
+  // כמו כל המשך של ``await`` במנהל (``_refreshReminder``, השרשורים). בדפדפן הריפו פירוק הוא החלפת קובץ: ההתפוררות
+  // הייתה רצה מעל הקובץ הבא, וההסרה הייתה כותבת במנהל מת.
+  const t = await heldDelete('ar30');
+  const gone = t.m.destroy();
+  t.ok();
+  await t.pending;
+  await gone;
+  eq(t.touched.join(), '', 'המנהל שפורק אינו נוגע במסך');
+  eq(t.deleted.length, 0, 'וגם לא בכרטיס של העמוד');
+  eq(t.env.toasts.length, 0, 'והצלחה אינה מגיעה בטוסט');
+});
+
+check('מחיקה: פתק שירד בדרך אחרת בזמן שהמחיקה בדרך — התשובה אינה מתפוררת ואינה מורידה אותו שוב', async () => {
+  // נמחק או עבר ממכשיר אחר, והדגימה הורידה אותו (``_removeNoteLocally``). הרשומה שהבקשה יצאה ממנה כבר אינה.
+  const t = await heldDelete('ar31');
+  t.m._removeNoteLocally(t.el);
+  eq(deleteDialog(t.env.sb), null, 'בקרה: החלון נסגר כשהפתק ירד');
+  t.ok();
+  await t.pending;
+  eq(t.touched.join(), '', 'אין התפוררות של פתק שכבר אינו במסך, ואין הסרה שנייה');
+  eq(t.env.toasts.length, 0, 'ואין טוסט');
+});
+
+check('מחיקה: הצלחה סוגרת את החלון בעצמה — גם כשהפתק לא ירד דרך _removeNoteLocally', async () => {
+  // ``_removeNoteLocally`` סוגר אותו כשהפתק יורד; ההצלחה אינה תלויה בזה, והחלון לא נשאר "מוחק…" עם כפתורים כבויים.
+  const env = archiveSandbox();
+  const { m, el } = await openArchive(env, { id: 'ar32' });
+  m._noteLeftSurface = () => {};
+  await deleteThroughDialog(env, el);
+  eq(deleteDialog(env.sb), null, 'החלון נסגר');
+  eq(env.docKeys.size, 0, 'ומאזין המקשים שלו הוסר');
+});
+
+check('מחיקה: פתק שחלון המחיקה שלו פתוח, או שהמחיקה שלו בדרך, אינו נבנה מחדש כשהרשימה מהשרת מגיעה', async () => {
+  // הפתק הוצג מהקאש, ו-× נלחץ לפני שהרשימה הגיעה — כמו חלון התזכורת. בנייה מחדש הייתה סוגרת את החלון מתחת לאצבע,
+  // ובאמצע מחיקה — מחליפה את הרשומה, עם הנעילה. הבקרה: בלי חלון ובלי מחיקה, אותו פתק כן נבנה מחדש.
+  for (const state of ['none', 'window', 'deleting']) {
+    const t = await reminderNote();
+    t.sb.document.body = new FakeEl('body');
+    const before = t.el;
+    if (state === 'window') {
+      actionBtn(before, '×')._listeners.click(clickEv());
+      eq(deleteDialog(t.sb) !== null, true, 'בקרה: החלון נפתח לפני שהרשימה הגיעה');
+    }
+    if (state === 'deleting') t.m.notes.get(REMINDER_NOTE).deleting = new Promise(() => {});
+    t.answerWith(() => jsonResponse({ ok: true, notes: [{ id: REMINDER_NOTE, content: '', position: { x: 0, y: 0 } }] }));
+    await t.m.loadNotes();
+    const after = t.m.notes.get(REMINDER_NOTE).el;
+    eq(after === before, state !== 'none', state === 'none' ? 'בקרה: בלי חלון ובלי מחיקה הפתק נבנה מחדש' : `${state} — אותו אלמנט`);
+    if (state === 'window') eq(deleteDialog(t.sb) !== null, true, 'והחלון נשאר פתוח');
+  }
+});
+
 check('מחיקה: <dialog> אמיתי — showModal, cancel וסגירה של הדפדפן עוברים באותו מסלול', async () => {
   const env = archiveSandbox();
   const calls = [];
