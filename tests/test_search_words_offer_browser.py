@@ -44,8 +44,9 @@ FOUND = {"success": True, "query": "user get", "total_results": 1, "page": 1, "p
 
 
 @contextlib.contextmanager
-def _page(executable, answers):
-    """העמוד, הקבצים הסטטיים מהדיסק, ו-``answers`` — תשובה לכל בקשת חיפוש, לפי הסדר. ``sent`` — מה שנשלח."""
+def _page(executable, answers, html=PAGE):
+    """העמוד, הקבצים הסטטיים מהדיסק, ו-``answers`` — תשובה לכל בקשת חיפוש, לפי הסדר (האחרונה חוזרת על עצמה).
+    ``sent`` — מה שנשלח."""
     sent: list[dict] = []
     errors: list[str] = []
     with sync_playwright() as pw:
@@ -61,11 +62,11 @@ def _page(executable, answers):
             def serve(route):
                 path = urlsplit(route.request.url).path
                 if path == "/search":
-                    route.fulfill(status=200, content_type="text/html; charset=utf-8", body=PAGE)
+                    route.fulfill(status=200, content_type="text/html; charset=utf-8", body=html)
                 elif path == "/api/search/global":
                     sent.append(json.loads(route.request.post_data or "{}"))
                     route.fulfill(status=200, content_type="application/json",
-                                  body=json.dumps(answers[len(sent) - 1]))
+                                  body=json.dumps(answers[min(len(sent), len(answers)) - 1]))
                 elif path.startswith("/static/"):
                     target = (STATIC_DIR / path[len("/static/"):]).resolve()
                     if target.is_file() and STATIC_DIR.resolve() in target.parents:
@@ -107,4 +108,62 @@ def test_no_offer_when_the_server_does_not_suggest_it(chromium_executable):
         page.locator("#searchResults p").first.wait_for(state="attached")
         assert page.locator("#searchResults button").count() == 0
         assert page.inner_text("#searchResults") == "לא נמצאו תוצאות"
+        assert not errors, errors
+
+
+#: אותו עמוד, עם שפה שנבחרה בסינון — ``getSelectedLanguages`` קורא את ``#filterLanguages``.
+FILTERED_PAGE = PAGE.replace(
+    '<div id="searchSuggestions" hidden></div>',
+    '<select id="filterLanguages" multiple><option value="python" selected>python</option></select>'
+    '<div id="searchSuggestions" hidden></div>',
+)
+
+OFFER = dict(EMPTY, words_search_suggested=True)
+
+
+def _show_offer(page):
+    page.evaluate("() => window.performGlobalSearch()")
+    page.locator("#searchResults button").wait_for(state="visible")
+
+
+def test_editing_the_query_takes_the_offer_away(chromium_executable):
+    """ההצעה מתארת את השאילתה שחיפשו. הקלדה בשדה מורידה אותה, לפני שאפשר ללחוץ עליה."""
+    with _page(chromium_executable, [OFFER]) as (page, sent, errors):
+        _show_offer(page)
+        page.type("#globalSearchInput", "x")
+        assert page.locator("#searchResults button").count() == 0
+        assert len(sent) == 1, sent
+        assert not errors, errors
+
+
+def test_a_query_changed_without_typing_is_not_searched_by_the_offer(chromium_executable):
+    """שינוי של השדה בלי ``input`` (כמו כפתור הניקוי): הלחיצה לא שולחת חיפוש, וההצעה יורדת."""
+    with _page(chromium_executable, [OFFER, FOUND]) as (page, sent, errors):
+        _show_offer(page)
+        page.evaluate("() => { document.getElementById('globalSearchInput').value = 'other words'; }")
+        page.click("#searchResults button")
+        page.wait_for_timeout(300)
+        assert len(sent) == 1, sent
+        assert page.locator("#searchResults button").count() == 0
+        assert not errors, errors
+
+
+def test_a_second_click_does_not_send_a_second_search(chromium_executable):
+    """אחרי לחיצה הכפתור ננעל עד שהתשובה מחליפה את התוצאות."""
+    with _page(chromium_executable, [OFFER, FOUND]) as (page, sent, errors):
+        _show_offer(page)
+        page.evaluate("() => { const b = document.querySelector('#searchResults button'); b.click(); b.click(); }")
+        page.locator(".search-result-card").first.wait_for(state="attached")
+        assert [b["search_type"] for b in sent] == ["content", "text"], sent
+        assert not errors, errors
+
+
+def test_with_a_language_filter_the_offer_says_so(chromium_executable):
+    """עם סינון שפה, "לא נמצאה" נכון רק לשפות שנבחרו. החיפוש לפי מילים נשלח עם אותו סינון."""
+    with _page(chromium_executable, [OFFER, FOUND], html=FILTERED_PAGE) as (page, sent, errors):
+        _show_offer(page)
+        assert "המחרוזת המדויקת לא נמצאה בשפות שנבחרו." in page.inner_text("#searchResults")
+        page.click("#searchResults button")
+        page.locator(".search-result-card").first.wait_for(state="attached")
+        assert [b.get("filters") for b in sent] == [{"languages": ["python"]}] * 2, sent
         assert not errors, errors

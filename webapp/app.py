@@ -774,13 +774,15 @@ def _cfg_or_env(attr: str, default: Any = None, *, env_name: str | None = None) 
     return value
 
 # Search engine & types
+# מחוץ ל-``try``: מודול בלי תלויות, כדי ש-``api_search_global`` יכיר את השגיאה גם כשהמנוע לא נטען.
+from search_errors import SearchUnavailableError
+
 try:
     from search_engine import (
         search_engine,
         SearchType,
         SearchFilter,
         SortOrder,
-        SearchUnavailableError,
         semantic_search,
     )
 except Exception:
@@ -794,9 +796,6 @@ except Exception:
     SearchFilter = _Missing
     SortOrder = _Missing
     semantic_search = None
-
-    class SearchUnavailableError(Exception):  # type: ignore[no-redef]
-        reason = "engine_unavailable"
 
 # Structured logging (optional and safe-noop fallbacks)
 try:
@@ -11084,6 +11083,12 @@ async def api_semantic_search():
         return jsonify({"error": "Search failed"}), 500
 
 
+#: הגרסה של מה שתשובת ``/api/search/global`` אומרת, כחלק ממפתח הקאש שלה. מעלים אותה בכל שינוי במה שחיפוש
+#: מחזיר על אותה בקשה, כדי שתשובה שנשמרה לפני השינוי לא תוגש אחריו — עד שהיא פגה (``search_results`` ב-
+#: ``DynamicTTL.BASE_TTL``). 2 — דצמבר 2026: בלי הגיבוי במונגו, ו"טקסט" לפי מילה שלמה.
+_SEARCH_RESPONSE_CACHE_VERSION = 2
+
+
 @app.route('/api/search/global', methods=['POST'])
 @login_required
 @_search_limiter_decorator("30 per minute")
@@ -11146,6 +11151,19 @@ def api_search_global():
             'text': SearchType.TEXT,
         }
         search_type = st_map.get(search_type_str, SearchType.CONTENT)
+
+        def _type_unavailable():
+            # למשל "טקסט" כשהאינדקס בזיכרון כבוי (``SEARCH_MEMORY_INDEX_ENABLED``). זו הגדרה של השרת,
+            # ולא כשל, ולכן אין כאן ``search_error``.
+            try:
+                search_counter.labels(search_type=search_type_str, status='unavailable').inc()
+            except Exception:
+                pass
+            return jsonify({'error': 'סוג החיפוש הזה לא זמין בשרת הזה.'}), 503
+
+        # לפני הקאש: תשובה שנשמרה כשהסוג היה זמין לא מוגשת אחרי שהוא כבר לא זמין.
+        if search_engine.unavailable_reason(search_type) is not None:
+            return _type_unavailable()
 
         # Filters
         filter_data = payload.get('filters') or {}
@@ -11229,7 +11247,7 @@ def api_search_global():
         cache_key = None
         if should_cache:
             try:
-                cache_payload = json.dumps({'q': query, 't': search_type_str, 'f': filter_data, 's': sort_str, 'p': page, 'l': limit}, sort_keys=True, ensure_ascii=False).encode('utf-8')
+                cache_payload = json.dumps({'v': _SEARCH_RESPONSE_CACHE_VERSION, 'q': query, 't': search_type_str, 'f': filter_data, 's': sort_str, 'p': page, 'l': limit}, sort_keys=True, ensure_ascii=False).encode('utf-8')
                 key_hash = hashlib.sha256(cache_payload).hexdigest()[:24]
                 cache_key = f"api:search:{user_id}:{key_hash}"
                 cached = cache.get(cache_key)
@@ -11269,13 +11287,9 @@ def api_search_global():
                 raise_on_error=True,
             )
         except SearchUnavailableError:
-            # למשל "טקסט" כשהאינדקס בזיכרון כבוי (``SEARCH_MEMORY_INDEX_ENABLED``). זו הגדרה של השרת,
-            # ולא כשל, ולכן אין כאן ``search_error``.
-            try:
-                search_counter.labels(search_type=search_type_str, status='unavailable').inc()
-            except Exception:
-                pass
-            return jsonify({'error': 'סוג החיפוש הזה לא זמין בשרת הזה.'}), 503
+            # ``unavailable_reason`` כבר נבדק לפני הקאש, וזה אותו כלל (``search`` שואל אותו). נשאר כאן
+            # כי זה החוזה של ``search``, ולא כי צפוי להגיע לכאן.
+            return _type_unavailable()
 
         # לוג אינפורמטיבי על החיפוש שבוצע (ללא הדלפת תוכן השאילתה)
         try:

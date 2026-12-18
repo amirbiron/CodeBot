@@ -10,7 +10,7 @@ import re
 import hashlib
 from itertools import islice
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple, cast
@@ -31,6 +31,9 @@ from config import config
 from database import db
 from database.repository import HEAVY_FIELDS_EXCLUDE_PROJECTION
 from file_versions import SEMANTIC_LATEST_VERSION_SORT_BY
+# השגיאה והסיבה יושבות במודול בלי תלויות, כדי שהוובאפ יתפוס אותן גם כשהמודול הזה לא נטען
+# (``search_errors.py``). מיוצאות מכאן הלאה: ``search_engine.SearchUnavailableError`` היא אותה מחלקה.
+from search_errors import MEMORY_INDEX_DISABLED, SearchUnavailableError
 from services.embedding_service import get_embedding_service
 from services.semantic_embedding_settings import get_embedding_settings_cached
 
@@ -680,23 +683,6 @@ def _memory_index_eager_build() -> bool:
     return bool(getattr(config, "SEARCH_MEMORY_INDEX_EAGER_BUILD", False))
 
 
-#: הסיבה של ``SearchUnavailableError`` כשהאינדקס בזיכרון כבוי (``SEARCH_MEMORY_INDEX_ENABLED``),
-#: והסוג שנבחר — ``TEXT`` או ``FUNCTION`` — קורא ממנו.
-MEMORY_INDEX_DISABLED = "memory_index_disabled"
-
-
-class SearchUnavailableError(Exception):
-    """סוג החיפוש שנבחר לא זמין בשרת הזה — מצב שידוע מראש, ולא כשל.
-
-    ``search`` זורק אותה תמיד, גם בלי ``raise_on_error``: אין חיפוש אחר שעונה במקומו,
-    ורשימה ריקה הייתה נראית כמו "לא נמצאו תוצאות". ``reason`` אומר למה.
-    """
-
-    def __init__(self, reason: str):
-        super().__init__(reason)
-        self.reason = reason
-
-
 #: מילה בטקסט: רצף של אותיות, ספרות וקו תחתון. זה הפירוק של השאילתה ושל הקוד באינדקס.
 _WORD_RE = re.compile(r"\b\w+\b")
 
@@ -735,6 +721,14 @@ def _hebrew_prefix_variants(word: str) -> List[str]:
         rest = rest[1:]
         variants.append(rest)
     return variants
+
+
+def _reads_memory_index(search_type: "SearchType") -> bool:
+    """האם הסוג קורא מהאינדקס בזיכרון: ``TEXT``, ``FUNCTION``, וסוג לא מוכר, שהולך ל-``TEXT``.
+
+    ``CONTENT``, ``REGEX`` ו-``FUZZY`` סורקים את הקבצים בעצמם.
+    """
+    return search_type not in (SearchType.CONTENT, SearchType.REGEX, SearchType.FUZZY)
 
 
 def _token_search_terms(token: str) -> Set[str]:
@@ -813,19 +807,72 @@ def _iter_user_file_pages(user_id: int, projection: Dict[str, int]) -> Iterator[
         yield files
 
 
+@dataclass(frozen=True)
+class IndexMaps:
+    """כל המפות של האינדקס, ומתי נבנו — עותק אחד, שמתפרסם בהצבה אחת (``SearchIndex.maps``).
+
+    כל מפה היא מילה, שם פונקציה, שפה או תגית ← קבוצת הקבצים (``"<user_id>:<file_name>"``).
+    """
+
+    #: מילה כמו שהיא בקוד, באותיות קטנות. ממנה ההשלמה מציעה מילים, והחיפוש יודע מה הוא התאמה מדויקת.
+    word_index: Dict[str, Set[str]]
+    #: מונח חיפוש: המילה, החלקים של שם בקוד, ובעברית גם בלי אותיות השימוש (``_token_search_terms``).
+    term_index: Dict[str, Set[str]]
+    function_index: Dict[str, Set[str]]
+    language_index: Dict[str, Set[str]]
+    tag_index: Dict[str, Set[str]]
+    last_update: datetime
+
+    @classmethod
+    def empty(cls) -> "IndexMaps":
+        return cls(defaultdict(set), defaultdict(set), defaultdict(set), defaultdict(set), defaultdict(set),
+                   datetime.min.replace(tzinfo=timezone.utc))
+
+
 class SearchIndex:
-    """אינדקס חיפוש לביצועים טובים יותר"""
-    
+    """אינדקס חיפוש בזיכרון התהליך, למשתמש אחד.
+
+    **המפות מתפרסמות כעותק אחד** (``IndexMaps``), בהצבה אחת ל-``self._maps``. עד דצמבר 2026 כל מפה הוצבה
+    לבד, ובין שתי הצבות קורא ראה מפה חדשה לצד מפה ישנה. מי שקורא יותר ממפה אחת לוקח את ``maps`` פעם
+    אחת (``_text_search``); הגישה למפה בודדת (``word_index`` וכו') נשארת לשאר הקוראים.
+    """
+
     def __init__(self):
-        self.word_index: Dict[str, Set[str]] = defaultdict(set)  # מילה כמו שהיא -> קבצים
-        # מונח חיפוש -> קבצים: המילה, החלקים של שם בקוד, ובעברית גם בלי אותיות השימוש
-        # (``_token_search_terms``). נפרד מ-``word_index``, שההשלמה מציעה ממנו מילים.
-        self.term_index: Dict[str, Set[str]] = defaultdict(set)
-        self.function_index: Dict[str, Set[str]] = defaultdict(set)  # פונקציה -> קבצים
-        self.language_index: Dict[str, Set[str]] = defaultdict(set)  # שפה -> קבצים
-        self.tag_index: Dict[str, Set[str]] = defaultdict(set)  # תגית -> קבצים
-        self.last_update = datetime.min.replace(tzinfo=timezone.utc)
-        
+        self._maps = IndexMaps.empty()
+
+    @property
+    def maps(self) -> IndexMaps:
+        return self._maps
+
+    @property
+    def word_index(self) -> Dict[str, Set[str]]:
+        return self._maps.word_index
+
+    @property
+    def term_index(self) -> Dict[str, Set[str]]:
+        return self._maps.term_index
+
+    @property
+    def function_index(self) -> Dict[str, Set[str]]:
+        return self._maps.function_index
+
+    @property
+    def language_index(self) -> Dict[str, Set[str]]:
+        return self._maps.language_index
+
+    @property
+    def tag_index(self) -> Dict[str, Set[str]]:
+        return self._maps.tag_index
+
+    @property
+    def last_update(self) -> datetime:
+        return self._maps.last_update
+
+    @last_update.setter
+    def last_update(self, value: datetime) -> None:
+        # גם זה עותק חדש בהצבה אחת, ולא שינוי של העותק שקוראים כבר מחזיקים.
+        self._maps = replace(self._maps, last_update=value)
+
     @traced("search.index.rebuild")
     def rebuild_index(self, user_id: int):
         """בניית האינדקס מחדש"""
@@ -903,28 +950,30 @@ class SearchIndex:
                         # ``tags`` פגום במסמך ישן (לא רשימה) לא עוצר את האינדוקס של שאר הקובץ
                         pass
 
-        # הערכים קודם, ``last_update`` — מה שאומר "האינדקס מוכן" — אחרון.
-        self.word_index = word_index
-        self.term_index = term_index
-        self.function_index = function_index
-        self.language_index = language_index
-        self.tag_index = tag_index
-        self.last_update = datetime.now(timezone.utc)
-        logger.info(f"אינדקס נבנה: {len(self.word_index)} מילים, {len(self.function_index)} פונקציות")
+        # הצבה אחת: מי שקורא את ``maps`` מקבל את הישן כולו או את החדש כולו, ו-``last_update`` איתו.
+        self._maps = IndexMaps(
+            word_index=word_index,
+            term_index=term_index,
+            function_index=function_index,
+            language_index=language_index,
+            tag_index=tag_index,
+            last_update=datetime.now(timezone.utc),
+        )
+        logger.info(f"אינדקס נבנה: {len(word_index)} מילים, {len(function_index)} פונקציות")
         try:
             emit_event(
                 "search_index_rebuild_done",
                 severity="info",
                 user_id=int(user_id),
-                words=int(len(self.word_index)),
-                functions=int(len(self.function_index)),
+                words=int(len(word_index)),
+                functions=int(len(function_index)),
             )
         except Exception:
             pass
         try:
             set_current_span_attributes({
-                "words_indexed": int(len(self.word_index)),
-                "functions_indexed": int(len(self.function_index)),
+                "words_indexed": int(len(word_index)),
+                "functions_indexed": int(len(function_index)),
             })
         except Exception:
             pass
@@ -1039,11 +1088,10 @@ class AdvancedSearchEngine:
                     pass
                 return []
             
-            # ``TEXT`` ו-``FUNCTION`` (וסוג לא מוכר, שהולך ל-``TEXT``) קוראים מהאינדקס בזיכרון.
-            # כשהוא כבוי אין להם מה לחפש בו, ואין חיפוש אחר שעונה בשמם.
-            reads_index = search_type not in (SearchType.CONTENT, SearchType.REGEX, SearchType.FUZZY)
-            if reads_index and not _memory_index_enabled():
-                raise SearchUnavailableError(MEMORY_INDEX_DISABLED)
+            reason = self.unavailable_reason(search_type)
+            if reason is not None:
+                raise SearchUnavailableError(reason)
+            reads_index = _reads_memory_index(search_type)
 
             # חימום מקדים של האינדקס, גם עבור סוגים שאינם קוראים ממנו.
             # כבוי כברירת מחדל; מודלק רק כדי להשאיר אותו חם עבור
@@ -1141,6 +1189,16 @@ class AdvancedSearchEngine:
                 words.append(word)
         return words
 
+    def unavailable_reason(self, search_type: SearchType) -> Optional[str]:
+        """למה הסוג הזה לא זמין בשרת הזה, או ``None`` כשהוא זמין — הכלל של ``search``, במקום אחד.
+
+        ``search`` זורק ``SearchUnavailableError`` עם הסיבה הזו. ``api_search_global`` שואל לפני הקאש
+        של התשובות, כדי שתשובה שנשמרה כשהסוג היה זמין לא תוגש אחרי שהוא כבר לא זמין.
+        """
+        if _reads_memory_index(search_type) and not _memory_index_enabled():
+            return MEMORY_INDEX_DISABLED
+        return None
+
     def words_search_differs(self, query: str) -> bool:
         """האם "טקסט" על אותה שאילתה יחפש משהו אחר מ"תוכן" — כדי להציע אותו כשתוכן לא מצא.
 
@@ -1148,7 +1206,7 @@ class AdvancedSearchEngine:
         אותיות שימוש) מכיל אותה כמחרוזת, ו"תוכן" כבר לא מצא אותה. וגם לא כשהאינדקס כבוי, כי אז
         "טקסט" לא זמין.
         """
-        if not _memory_index_enabled():
+        if self.unavailable_reason(SearchType.TEXT) is not None:
             return False
         words = self.text_query_words(query)
         return bool(words) and words != [query.strip().lower()]
@@ -1164,13 +1222,15 @@ class AdvancedSearchEngine:
         if not query_words:
             return []
 
+        # עותק אחד לכל החיפוש: ``term_index`` ו-``word_index`` מאותה בנייה (``IndexMaps``).
+        maps = index.maps
         file_scores: Dict[str, float] = defaultdict(float)
         for word in query_words:
             # ``get`` ולא ``[]``: האינדקס הוא ``defaultdict``, ו-``[]`` על מילה שאינה בו היה מוסיף אותה.
-            matching_files = index.term_index.get(word)
+            matching_files = maps.term_index.get(word)
             if not matching_files:
                 continue
-            exact_files = index.word_index.get(word, ())
+            exact_files = maps.word_index.get(word, ())
             for file_key in matching_files:
                 file_scores[file_key] += 2.0 if file_key in exact_files else 1.0
 

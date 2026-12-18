@@ -3236,6 +3236,15 @@ class DatabaseManager:
         projection: Optional[Dict[str, int]] = None,
         raise_on_error: bool = False,
     ) -> List[Dict]:
+        """הגרסה האחרונה של כל קובץ — ``Repository.get_user_files``, דרך הקאש הקצר שלו.
+
+        עם ``raise_on_error=True``, במצב NoOp נזרק ``ConnectionFailure`` (``_require_real_database``) לפני
+        הקריאה וגם לפני הקאש: ``NoOpCollection`` "מצליחה" ומחזירה ריק, ובלי זה מסד שנפל היה נראה
+        כמו משתמש בלי קבצים — ונשמר כך בקאש. החיפוש בוובאפ קורא כך (``_iter_user_file_pages``). בלי
+        הדגל ההתנהגות לא השתנתה.
+        """
+        if raise_on_error:
+            self._require_real_database("get_user_files")
         return self._get_repo().get_user_files(
             user_id, limit, skip=skip, projection=projection, raise_on_error=raise_on_error
         )

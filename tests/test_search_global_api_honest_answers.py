@@ -150,3 +150,45 @@ def test_without_the_engine_the_search_says_it_is_unavailable(api, monkeypatch):
     assert response.status_code == 503, response.get_data(as_text=True)
     assert response.get_json()["error"] == "החיפוש לא זמין כרגע בשרת."
     assert api.web_db.code_snippets.aggregated == []
+
+
+# --------------------------------------------------------------------------- הקאש של התשובות
+
+
+class _FakeCache:
+    """קאש תשובות שזוכר אילו מפתחות נקראו, ומגיש ``served`` לכל מפתח — כמו תשובה שנשמרה קודם."""
+
+    is_enabled = True
+
+    def __init__(self, served=None):
+        self.served = served
+        self.read_keys = []
+
+    def get(self, key):
+        self.read_keys.append(key)
+        return self.served
+
+    def set_dynamic(self, *a, **k):
+        return True
+
+
+def test_the_cache_key_carries_the_answer_version(api, monkeypatch):
+    """שינוי במה שחיפוש עונה מעלה את ``_SEARCH_RESPONSE_CACHE_VERSION``, וזה מחליף את המפתח: תשובה שנשמרה
+    לפני הפריסה — למשל עם תוצאות הגיבוי — לא מוגשת אחריה."""
+    fake = _FakeCache()
+    monkeypatch.setattr(api.wa, "cache", fake, raising=True)
+    api("get user")
+    monkeypatch.setattr(api.wa, "_SEARCH_RESPONSE_CACHE_VERSION", api.wa._SEARCH_RESPONSE_CACHE_VERSION + 1, raising=True)
+    api("get user")
+    assert len(fake.read_keys) == 2 and fake.read_keys[0] != fake.read_keys[1], fake.read_keys
+
+
+def test_a_cached_answer_is_not_served_for_a_type_that_is_now_unavailable(api, monkeypatch):
+    """"טקסט" נשמר בקאש כשהאינדקס היה דלוק. אחרי שכובה — 503, ולא התשובה מהקאש."""
+    cached = {"success": True, "query": "get", "total_results": 1, "results": [{"file_name": "a.py"}]}
+    fake = _FakeCache(served=cached)
+    monkeypatch.setattr(api.wa, "cache", fake, raising=True)
+    monkeypatch.setattr(se.config, "SEARCH_MEMORY_INDEX_ENABLED", False, raising=False)
+    response = api("get", "text")
+    assert response.status_code == 503, response.get_data(as_text=True)
+    assert fake.read_keys == [], "הקאש נקרא לפני שנבדק שהסוג זמין"
