@@ -3234,8 +3234,11 @@ class DatabaseManager:
         *,
         skip: int = 0,
         projection: Optional[Dict[str, int]] = None,
+        raise_on_error: bool = False,
     ) -> List[Dict]:
-        return self._get_repo().get_user_files(user_id, limit, skip=skip, projection=projection)
+        return self._get_repo().get_user_files(
+            user_id, limit, skip=skip, projection=projection, raise_on_error=raise_on_error
+        )
 
     def get_user_files_fresh(
         self,

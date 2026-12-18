@@ -44,7 +44,7 @@ class _StubDB:
             "version": 1,
         }
 
-    def get_user_files(self, user_id, limit=200, *, skip=0, projection=None):
+    def get_user_files(self, user_id, limit=200, *, skip=0, projection=None, raise_on_error=False):
         # עמוד ראשון בלבד; אחריו רשימה ריקה כדי לעצור את לולאת העימוד
         return [dict(self.doc)] if skip == 0 else []
 
@@ -109,15 +109,20 @@ def test_an_unknown_search_type_falls_back_to_text_and_builds_the_index(
 def test_the_env_switch_turns_the_memory_index_off(
     search_type, rebuild_spy, stub_db, monkeypatch
 ):
-    """``SEARCH_MEMORY_INDEX_ENABLED=false`` מכבה גם את הענפים שכן צורכים אותו."""
+    """``SEARCH_MEMORY_INDEX_ENABLED=false`` מכבה גם את הענפים שכן צורכים אותו — והם אומרים שהם לא זמינים.
+
+    לא רשימה ריקה: היא הייתה נראית כמו "לא נמצאו תוצאות". עד דצמבר 2026 זה מה שחזר, וב-WebApp
+    ``_safe_search`` עבר ממנה ל-``$text`` של מונגו — חיפוש אחר, בשם של הסוג שנבחר.
+    """
     monkeypatch.setattr(se.config, "SEARCH_MEMORY_INDEX_ENABLED", False, raising=False)
     engine = se.AdvancedSearchEngine()
 
-    results = engine.search(user_id=1, query="needle", search_type=search_type)
+    # בלי ``raise_on_error``: "לא זמין" אינו כשל, וזורק גם במצב שבו כשל נגמר ברשימה ריקה.
+    with pytest.raises(se.SearchUnavailableError) as raised:
+        engine.search(user_id=1, query="needle", search_type=search_type)
 
+    assert raised.value.reason == se.MEMORY_INDEX_DISABLED
     assert rebuild_spy == []
-    # אינדקס ריק ⇒ אין מועמדים; ב-WebApp ``_safe_search`` נופל מכאן ל-$text
-    assert results == []
     # אינדקס שלא נבנה גם לא נשמר, כדי שלא ידלוף כאינדקס "טרי" להשלמות
     assert engine.indexes == {}
 

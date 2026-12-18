@@ -36,7 +36,7 @@ def test_rebuild_index_paginates_over_all_files(monkeypatch, total_docs, page_si
     docs = _make_docs(total_docs)
 
     class _DB:
-        def get_user_files(self, user_id, limit=50, skip=0, projection=None):
+        def get_user_files(self, user_id, limit=50, skip=0, projection=None, raise_on_error=False):
             # התנהגות כמו עימוד אמיתי
             return docs[skip: skip + limit]
 

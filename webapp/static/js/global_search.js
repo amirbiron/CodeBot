@@ -954,6 +954,7 @@
 
     if (!data.results || data.results.length === 0){
       results.innerHTML = '<p class="text-muted">לא נמצאו תוצאות</p>';
+      if (data.words_search_suggested) results.appendChild(wordsSearchOffer());
     } else {
       const cardsHtml = data.results.map(renderCard).join('');
       results.innerHTML = '<div class="results-container"><div class="global-search-results stagger-feed" role="list">' + cardsHtml + '</div></div>';
@@ -969,6 +970,29 @@
     renderPagination(pagination, data);
     container.style.display = 'block';
     container.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  // "תוכן" לא מצא את המחרוזת המדויקת, ו"טקסט" יחפש כל מילה בנפרד. השרת אומר מתי זה יחפש משהו אחר
+  // (``words_search_suggested`` בתשובה, לפי ``words_search_differs`` ב-``search_engine.py``), ולכן אין כאן
+  // פירוק משלו של השאילתה למילים. הכפתור מריץ את אותה שאילתה כ"טקסט", מהעמוד הראשון.
+  function wordsSearchOffer(){
+    const box = document.createElement('div');
+    const text = document.createElement('p');
+    text.className = 'text-muted';
+    text.textContent = 'המחרוזת המדויקת לא נמצאה. אפשר לחפש כל מילה בנפרד.';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-secondary btn-sm';
+    btn.textContent = 'חפש כל מילה בנפרד';
+    btn.addEventListener('click', function(){
+      const select = $('searchType');
+      if (select) select.value = 'text';
+      // שינוי ``value`` בקוד אינו שולח ``change``, ולכן הסינון מוחזר כאן במפורש — כמו ב-``clearSearch``.
+      syncFiltersWithSearchType();
+      performGlobalSearch(1);
+    });
+    box.append(text, btn);
+    return box;
   }
 
   function renderCard(r) {

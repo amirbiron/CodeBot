@@ -67,7 +67,7 @@
            DB-->>IDX: כל הקבצים
            IDX->>IDX: בניית word_index, function_index, etc.
          end
-         SE->>IDX: חיפוש ב-word_index
+         SE->>IDX: חיפוש ב-term_index
        else Function Search
          SE->>IDX: בדיקת עדכניות אינדקס (ובנייה אם צריך)
          SE->>IDX: חיפוש ב-function_index
@@ -104,20 +104,9 @@
 
 .. note::
 
-   **מה היחס לאינדקס ה-TEXT של מונגו?** ‏``search_text_idx`` על ``code_snippets``
-   (ראו :doc:`/database/indexing`) עושה את אותה עבודה עבור ``word_index``, ואף
-   בצורה טובה יותר: הוא על הדיסק, משותף לכל התהליכים, ומתעדכן בכל כתיבה במקום
-   להשתהות עד ה-rebuild הבא. מה שיש כאן ואין שם: ``function_index``, שנבנה
-   מהרצת ``code_processor.extract_functions`` ומונגו אינו יודע לייצר, וההתאמה
-   החלקית (prefix/substring) של ``_text_search``, ש-``$text`` אינו תומך בה.
+   **מה היחס לאינדקס ה-TEXT של מונגו?** ``search_text_idx`` על ``code_snippets`` (ראו :doc:`/database/indexing`) מחפש מילים, כמו ``word_index``, והוא על הדיסק, משותף לכל התהליכים ומתעדכן בכל כתיבה. אבל הוא לא מחליף את האינדקס הזה: אין בו ``function_index``, שנבנה מהרצת ``code_processor.extract_functions`` ומונגו אינו יודע לייצר, ואין בו את מונחי החיפוש של "טקסט" — החלקים של שם בקוד, ומילה עברית בלי אותיות השימוש שבראשה (``term_index``). לכן "טקסט" ו"פונקציות" לא עוברים אליו.
 
-   ``SEARCH_MEMORY_INDEX_ENABLED=false`` מכבה את האינדקס בזיכרון לגמרי. במצב
-   כזה ``TEXT`` ו-``FUNCTION`` מחזירים רשימה ריקה, וב-WebApp ``_safe_search``
-   נופל מהם לחיפוש ``$text`` ישירות במונגו — כלומר שני הסוגים ממשיכים להחזיר
-   תוצאות, בלי שתי היכולות שלמעלה. ⚠️ אבל לא בכל מילה: הצינור של ``_safe_search``
-   ממיין את כל הגרסאות המתאימות עם הקוד, ובמילה נפוצה הוא נופל על שגיאה 292
-   ועובר ל-``$regex`` על ``code``. מה זה אומר על כיבוי האינדקס:
-   :ref:`global-search-index`.
+   ``SEARCH_MEMORY_INDEX_ENABLED=false`` מכבה את האינדקס בזיכרון לגמרי. במצב כזה ``TEXT`` ו-``FUNCTION`` זורקים ``SearchUnavailableError``, וב-WebApp המשתמש מקבל "סוג החיפוש הזה לא זמין בשרת הזה" (:ref:`global-search-fallback`). עד דצמבר 2026 הם החזירו רשימה ריקה, וב-WebApp ``_safe_search`` עבר מהם לחיפוש ``$text`` — חיפוש אחר, בשם של הסוג שנבחר.
 
 .. note::
 
@@ -148,46 +137,13 @@
         - ``true``
         - אינדקס בכל חיפוש; ההשלמה מקבלת אותו חם
 
-מבנה האינדקס:
+מבנה האינדקס — ``SearchIndex.__init__`` כמו שהוא בקוד:
 
-.. code-block:: python
+.. literalinclude:: ../../search_engine.py
+   :language: python
+   :pyobject: SearchIndex.__init__
 
-   class SearchIndex:
-       def __init__(self):
-           self.word_index: Dict[str, Set[str]] = defaultdict(set)  # מילה -> קבצים
-           self.function_index: Dict[str, Set[str]] = defaultdict(set)  # פונקציה -> קבצים
-           self.language_index: Dict[str, Set[str]] = defaultdict(set)  # שפה -> קבצים
-           self.tag_index: Dict[str, Set[str]] = defaultdict(set)  # תגית -> קבצים
-           self.last_update = datetime.min.replace(tzinfo=timezone.utc)
-
-**בניית אינדקס:**
-
-.. code-block:: python
-
-   def rebuild_index(self, user_id: int):
-       # ניקוי אינדקס קיים
-       self.word_index.clear()
-       self.function_index.clear()
-       # ...
-       
-       # שליפת כל הקבצים
-       files = await db.get_all_files(user_id)
-       
-       for file in files:
-           # אינדקס מילים
-           words = extract_words(file.code)
-           for word in words:
-               self.word_index[word].add(file.file_id)
-           
-           # אינדקס פונקציות
-           functions = extract_functions(file.code, file.programming_language)
-           for func in functions:
-               self.function_index[func].add(file.file_id)
-           
-           # אינדקס שפות ותגיות
-           self.language_index[file.programming_language].add(file.file_id)
-           for tag in file.tags:
-               self.tag_index[tag].add(file.file_id)
+**בניית אינדקס** (``rebuild_index``): הבנייה עוברת על הקבצים של המשתמש בעמודים (``_iter_user_file_pages``), ומכל קובץ ממלאת את ``word_index`` במילים כמו שהן ואת ``term_index`` במונחים ש"טקסט" מחפש לפיהם (``_token_search_terms``, ראו :ref:`global-search-text`), ואת המפות של הפונקציות, השפות והתגיות. היא בונה את כולן במבנים מקומיים, ומפרסמת אותן — ורק אחריהן את ``last_update`` — כשהיא מסתיימת. כשל במסד זורק הלאה: האינדקס הקודם נשאר שלם, עם ה-``last_update`` הישן, והחיפוש הבא מנסה לבנות שוב. עד דצמבר 2026 הבנייה ניקתה את המבנים החיים ומילאה אותם במקום, וקריאת הקבצים החזירה רשימה ריקה כשהמסד נכשל. חיפוש שקרא בזמן הבנייה ראה אינדקס חלקי, ובנייה שנכשלה סומנה כטרייה, ריקה, ל-30 דקות.
 
 פילטרים
 --------
@@ -309,7 +265,7 @@ Edge Cases
 **אינדקס לא קיים:**
 - נבנה אוטומטית בענפים שצורכים אותו (``TEXT``/``FUNCTION``) לפני החיפוש
 - יכול לקחת זמן לקבצים רבים
-- ``SEARCH_MEMORY_INDEX_ENABLED=false`` ⇒ אינו נבנה כלל, והחיפוש נופל ל-``$text``
+- ``SEARCH_MEMORY_INDEX_ENABLED=false`` ⇒ אינו נבנה כלל, ו-``TEXT``/``FUNCTION`` זורקים ``SearchUnavailableError`` (ב-WebApp: "סוג החיפוש הזה לא זמין בשרת הזה")
 
 **Regex לא תקין:**
 - נדחה עם הודעת שגיאה

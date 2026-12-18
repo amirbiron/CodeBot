@@ -56,7 +56,7 @@ class _LegacyDB:
         self.batch_calls: list[list[str]] = []
         self.projections: list = []
 
-    def get_user_files(self, user_id, limit=200, *, skip=0, projection=None):
+    def get_user_files(self, user_id, limit=200, *, skip=0, projection=None, raise_on_error=False):
         if skip:
             return []
         return [dict(d) for d in self.docs.values()]

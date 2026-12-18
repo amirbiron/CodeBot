@@ -13,7 +13,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from typing import Any, Dict, List, Optional, Set, Tuple, cast
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple, cast
 
 try:
     # rapidfuzz מספק API דומה אך מהיר וללא קומפילציה
@@ -605,9 +605,13 @@ def _create_context_preview(
     code_chunk: str,
     query: str,
     context_lines: int = 10,
+    line_score: Optional[Callable[[str], int]] = None,
 ) -> str:
     """
     Build a preview with context around query terms.
+
+    ``line_score`` — כמה מהשאילתה נמצא בשורה. בלעדיו: כמה ממילות השאילתה מופיעות בה
+    כמחרוזת, גם בתוך מילה אחרת. ``_text_search`` מעביר את הכלל שלו (``_text_line_score``).
     """
     if not code_chunk:
         return ""
@@ -617,8 +621,11 @@ def _create_context_preview(
     best_line_idx = 0
     best_match_count = 0
     for idx, line in enumerate(lines):
-        line_lower = line.lower()
-        match_count = sum(1 for term in query_terms if term in line_lower)
+        if line_score is not None:
+            match_count = line_score(line)
+        else:
+            line_lower = line.lower()
+            match_count = sum(1 for term in query_terms if term in line_lower)
         if match_count > best_match_count:
             best_match_count = match_count
             best_line_idx = idx
@@ -673,11 +680,147 @@ def _memory_index_eager_build() -> bool:
     return bool(getattr(config, "SEARCH_MEMORY_INDEX_EAGER_BUILD", False))
 
 
+#: הסיבה של ``SearchUnavailableError`` כשהאינדקס בזיכרון כבוי (``SEARCH_MEMORY_INDEX_ENABLED``),
+#: והסוג שנבחר — ``TEXT`` או ``FUNCTION`` — קורא ממנו.
+MEMORY_INDEX_DISABLED = "memory_index_disabled"
+
+
+class SearchUnavailableError(Exception):
+    """סוג החיפוש שנבחר לא זמין בשרת הזה — מצב שידוע מראש, ולא כשל.
+
+    ``search`` זורק אותה תמיד, גם בלי ``raise_on_error``: אין חיפוש אחר שעונה במקומו,
+    ורשימה ריקה הייתה נראית כמו "לא נמצאו תוצאות". ``reason`` אומר למה.
+    """
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+#: מילה בטקסט: רצף של אותיות, ספרות וקו תחתון. זה הפירוק של השאילתה ושל הקוד באינדקס.
+_WORD_RE = re.compile(r"\b\w+\b")
+
+#: מונח קצר מזה לא נכנס לאינדקס ולא לשאילתה.
+_MIN_TERM_LENGTH = 2
+
+#: הגבולות בין החלקים של שם בקוד: קו תחתון, אות קטנה או ספרה ← אות גדולה (``getUser``),
+#: סוף של ראשי תיבות (``XMLParser`` ← ``XML`` + ``Parser``), וספרה ← אות (``v2token``).
+#: אותם גבולות כמו ב-``_SECRET_QUERY_PARAM_RE`` ב-``telegram_api.py``, ועוד אחד: ראשי תיבות.
+#: רגיש לאותיות גדולות וקטנות בכוונה, ולכן רץ על המילה לפני ההקטנה.
+_IDENTIFIER_PART_BOUNDARY = re.compile(
+    r"_+"
+    r"|(?<=[a-z0-9])(?=[A-Z])"
+    r"|(?<=[A-Z])(?=[A-Z][a-z])"
+    r"|(?<=[0-9])(?=[A-Za-z])"
+)
+
+#: אותיות השימוש שנצמדות לראש מילה בעברית: ו, ה, ב, כ, ל, מ, ש.
+_HEBREW_PREFIX_LETTERS = frozenset("ובהכלמש")
+
+#: כמה אותיות שימוש לכל היותר יורדות מראש מילה: ``ושבקובץ`` ← ``קובץ``.
+_HEBREW_PREFIX_MAX = 3
+
+
+def _hebrew_prefix_variants(word: str) -> List[str]:
+    """המילה בלי אותיות השימוש שבראשה, אחת אחרי השנייה: ``שבקובץ`` ← ``בקובץ``, ``קובץ``.
+
+    לא נבדק שהאות היא באמת אות שימוש ולא חלק מהמילה. לכן ``מים`` נותן גם ``ים``, וחיפוש
+    ``ים`` ימצא גם ``מים``. זה המחיר הידוע, והוא קטן מהחלופה: התאמה בתוך כל מילה.
+    """
+    variants: List[str] = []
+    rest = word
+    for _ in range(_HEBREW_PREFIX_MAX):
+        if rest[:1] not in _HEBREW_PREFIX_LETTERS or len(rest) - 1 < _MIN_TERM_LENGTH:
+            break
+        rest = rest[1:]
+        variants.append(rest)
+    return variants
+
+
+def _token_search_terms(token: str) -> Set[str]:
+    """המונחים שמילה אחת מהטקסט נמצאת לפיהם בחיפוש "טקסט".
+
+    המילה עצמה, החלקים של שם בקוד (``getUserId`` ← ``get``, ``user``, ``id``), ובעברית גם
+    בלי אותיות השימוש (``שבקובץ`` ← ``קובץ``). הכול באותיות קטנות. זה כל מה שהחיפוש מכיר:
+    אין התאמה לחלק אחר של מילה, ולכן ``port`` לא מוצא את ``report``.
+    """
+    words = [token]
+    # ``!= [token]`` ולא ``len > 1``: גם ``__init__`` מתפרק, לחלק אחד — ``init``.
+    parts = [part for part in _IDENTIFIER_PART_BOUNDARY.split(token) if part]
+    if parts != [token]:
+        words.extend(parts)
+    terms: Set[str] = set()
+    for word in words:
+        lowered = word.lower()
+        if len(lowered) >= _MIN_TERM_LENGTH:
+            terms.add(lowered)
+        terms.update(_hebrew_prefix_variants(lowered))
+    return terms
+
+
+def _search_terms(text: str) -> Set[str]:
+    """כל המונחים של טקסט, לפי ``_token_search_terms`` על כל מילה בו."""
+    terms: Set[str] = set()
+    for token in set(_WORD_RE.findall(text)):
+        terms.update(_token_search_terms(token))
+    return terms
+
+
+def _text_line_score(query_words: List[str]) -> Callable[[str], int]:
+    """כמה ממילות השאילתה נמצאות בשורה, לפי אותו כלל של החיפוש — לבחירת הקטע שמוצג.
+
+    בלי זה הקטע היה נבחר לפי הופעה בתוך מילה, וחיפוש ``port`` היה מציג שורה עם ``report``.
+    כל מונח של שורה הוא גם חלק מהשורה באותיות קטנות, ולכן שורה שאין בה אף מילה כמחרוזת
+    לא מתפרקת בכלל.
+    """
+
+    def score(line: str) -> int:
+        lowered = line.lower()
+        candidates = [word for word in query_words if word in lowered]
+        if not candidates:
+            return 0
+        terms = _search_terms(line)
+        return sum(1 for word in candidates if word in terms)
+
+    return score
+
+
+#: מה ש"תוכן", Regex ו"מטושטש" קוראים מכל קובץ כשהם סורקים את הקבצים.
+_FILE_SCAN_PROJECTION: Dict[str, int] = {
+    "file_name": 1, "code": 1, "tags": 1, "programming_language": 1, "updated_at": 1,
+}
+
+
+def _iter_user_file_pages(user_id: int, projection: Dict[str, int]) -> Iterator[List[Dict]]:
+    """הקבצים של המשתמש בעמודים של ``SEARCH_PAGE_SIZE``, לכל סוג שסורק את הקבצים עצמם.
+
+    **כשל במסד זורק**, ולא נגמר ברשימה ריקה (``raise_on_error=True``): בלי זה סריקה
+    שנכשלה נראתה כמו משתמש בלי קבצים, והחיפוש ענה "לא נמצאו תוצאות" על מסד שנפל.
+    """
+    page_size = int(getattr(config, "SEARCH_PAGE_SIZE", 200))
+    offset = 0
+    while True:
+        files = db.get_user_files(
+            user_id,
+            limit=page_size,
+            skip=offset,
+            projection=projection,
+            raise_on_error=True,
+        )
+        if not files:
+            return
+        offset += len(files)
+        yield files
+
+
 class SearchIndex:
     """אינדקס חיפוש לביצועים טובים יותר"""
     
     def __init__(self):
-        self.word_index: Dict[str, Set[str]] = defaultdict(set)  # מילה -> קבצים
+        self.word_index: Dict[str, Set[str]] = defaultdict(set)  # מילה כמו שהיא -> קבצים
+        # מונח חיפוש -> קבצים: המילה, החלקים של שם בקוד, ובעברית גם בלי אותיות השימוש
+        # (``_token_search_terms``). נפרד מ-``word_index``, שההשלמה מציעה ממנו מילים.
+        self.term_index: Dict[str, Set[str]] = defaultdict(set)
         self.function_index: Dict[str, Set[str]] = defaultdict(set)  # פונקציה -> קבצים
         self.language_index: Dict[str, Set[str]] = defaultdict(set)  # שפה -> קבצים
         self.tag_index: Dict[str, Set[str]] = defaultdict(set)  # תגית -> קבצים
@@ -699,52 +842,20 @@ class SearchIndex:
         
         logger.info(f"בונה אינדקס חיפוש עבור משתמש {user_id}")
         
-        # ניקוי אינדקס קיים
-        self.word_index.clear()
-        self.function_index.clear()
-        self.language_index.clear()
-        self.tag_index.clear()
-        
-        # קבלת כל הקבצים
+        # **בונים במבנים מקומיים, ומפרסמים רק בסוף** (K15). עד דצמבר 2026 הבנייה ניקתה את
+        # המבנים החיים ומילאה אותם במקום. חיפוש או השלמה שקראו בזמן הבנייה ראו אינדקס חלקי, ובנייה
+        # שנכשלה השאירה אותו חלקי. עכשיו בנייה שנכשלת זורקת, והאינדקס הקודם נשאר כמו שהוא — שלם, עם
+        # ``last_update`` הישן, ולכן החיפוש הבא מנסה לבנות שוב.
+        word_index: Dict[str, Set[str]] = defaultdict(set)
+        term_index: Dict[str, Set[str]] = defaultdict(set)
+        function_index: Dict[str, Set[str]] = defaultdict(set)
+        language_index: Dict[str, Set[str]] = defaultdict(set)
+        tag_index: Dict[str, Set[str]] = defaultdict(set)
+
         with track_performance("search_index_rebuild", labels={"repo": ""}):
-            # עימוד בטוח: שליפה במנות קונפיגורביליות (ברירת מחדל 200)
-            PAGE_SIZE = int(getattr(config, "SEARCH_PAGE_SIZE", 200))
-            offset = 0
-            while True:
-                try:
-                    # אינדוקס דורש את התוכן עצמו, לכן מבקשים code במפורש (include projection)
-                    files = db.get_user_files(
-                        user_id,
-                        limit=PAGE_SIZE,
-                        skip=offset,
-                        projection={"file_name": 1, "programming_language": 1, "tags": 1, "code": 1},
-                    )
-                except TypeError:
-                    # תאימות ל-stubs שלא תומכים ב-skip — קח רק עמוד ראשון ללא דילוג
-                    try:
-                        files = db.get_user_files(
-                            user_id,
-                            PAGE_SIZE,
-                            projection={"file_name": 1, "programming_language": 1, "tags": 1, "code": 1},
-                        )
-                    except TypeError:
-                        # תאימות כפולה:
-                        # 1) יש stubs שלא תומכים ב-projection
-                        # 2) יש מימושים ישנים שלא תומכים ב-skip אבל כן תומכים ב-projection
-                        try:
-                            files = db.get_user_files(
-                                user_id,
-                                PAGE_SIZE,
-                                projection={"file_name": 1, "programming_language": 1, "tags": 1, "code": 1},
-                            )
-                        except TypeError:
-                            files = db.get_user_files(user_id, PAGE_SIZE)
-                    # אם כבר עשינו ניסיון ראשון והגענו לכאן, עצור
-                    if offset > 0:
-                        files = []
-                if not files:
-                    break
-                offset += len(files)
+            # אינדוקס דורש את התוכן עצמו, לכן מבקשים code במפורש
+            projection = {"file_name": 1, "programming_language": 1, "tags": 1, "code": 1}
+            for files in _iter_user_file_pages(user_id, projection):
                 for file_data in files:
                     # גישה בטוחה לשדות שעלולים להיות חסרים במסמכים ישנים/חלקיים
                     file_name_value = str(file_data.get('file_name') or '').strip()
@@ -755,13 +866,15 @@ class SearchIndex:
                     file_key = f"{user_id}:{file_name_value}"
 
                     code_text: str = str(file_data.get('code') or '')
-                    content_lower = code_text.lower()
 
-                    # אינדקס מילים
-                    words = re.findall(r'\b\w+\b', content_lower)
-                    for word in set(words):
-                        if len(word) >= 2:
-                            self.word_index[word].add(file_key)
+                    # המילים כמו שהן — להשלמה, לסטטיסטיקה ולניקוד של התאמה מדויקת — והמונחים
+                    # שהחיפוש "טקסט" מוצא לפיהם (``_token_search_terms``).
+                    for token in set(_WORD_RE.findall(code_text)):
+                        lowered = token.lower()
+                        if len(lowered) >= _MIN_TERM_LENGTH:
+                            word_index[lowered].add(file_key)
+                        for term in _token_search_terms(token):
+                            term_index[term].add(file_key)
 
                     # אינדקס פונקציות (best-effort)
                     try:
@@ -770,7 +883,7 @@ class SearchIndex:
                         for func in functions:
                             func_name = str(func.get('name') or '').lower()
                             if func_name:
-                                self.function_index[func_name].add(file_key)
+                                function_index[func_name].add(file_key)
                     except Exception:
                         # אל נעצור אינדוקס בגלל שגיאה בזיהוי פונקציות
                         pass
@@ -778,17 +891,24 @@ class SearchIndex:
                     # אינדקס שפות
                     language_value = str(file_data.get('programming_language') or '').strip()
                     if language_value:
-                        self.language_index[language_value].add(file_key)
+                        language_index[language_value].add(file_key)
 
                     # אינדקס תגיות
                     try:
                         for tag in list(file_data.get('tags') or []):
                             tag_value = str(tag or '').lower().strip()
                             if tag_value:
-                                self.tag_index[tag_value].add(file_key)
+                                tag_index[tag_value].add(file_key)
                     except Exception:
+                        # ``tags`` פגום במסמך ישן (לא רשימה) לא עוצר את האינדוקס של שאר הקובץ
                         pass
-        
+
+        # הערכים קודם, ``last_update`` — מה שאומר "האינדקס מוכן" — אחרון.
+        self.word_index = word_index
+        self.term_index = term_index
+        self.function_index = function_index
+        self.language_index = language_index
+        self.tag_index = tag_index
         self.last_update = datetime.now(timezone.utc)
         logger.info(f"אינדקס נבנה: {len(self.word_index)} מילים, {len(self.function_index)} פונקציות")
         try:
@@ -850,11 +970,10 @@ class AdvancedSearchEngine:
         """קבלת אינדקס למשתמש (בונה אותו אם אינו קיים או התיישן).
 
         כאשר ``SEARCH_MEMORY_INDEX_ENABLED`` כבוי מוחזר אינדקס ריק **בלי** בנייה
-        ובלי לשמור אותו ב-``self.indexes``: החיפושים שנשענים עליו (TEXT ו-FUNCTION)
-        יחזירו רשימה ריקה, וה-caller ב-WebApp (``_safe_search``) נופל משם לחיפוש
-        ``$text`` ישירות ב-MongoDB. מה שנעלם עם הכיבוי הוא ``function_index``,
-        שמונגו אינו יודע לייצר, וההתאמה החלקית (prefix/substring) של ``_text_search``,
-        ש-``$text`` אינו תומך בה.
+        ובלי לשמור אותו ב-``self.indexes``. החיפושים שנשענים עליו (TEXT ו-FUNCTION) לא
+        מגיעים לכאן אז: ``search`` זורק ``SearchUnavailableError`` לפניהם.
+
+        בנייה שנכשלה זורקת הלאה, והאינדקס נשאר כמו שהיה (``rebuild_index``).
         """
 
         if not _memory_index_enabled():
@@ -878,8 +997,14 @@ class AdvancedSearchEngine:
     @traced("search_engine.search")
     def search(self, user_id: int, query: str, search_type: SearchType = SearchType.TEXT,
                filters: Optional[SearchFilter] = None, sort_order: SortOrder = SortOrder.RELEVANCE,
-               limit: int = 50) -> List[SearchResult]:
-        """חיפוש מתקדם"""
+               limit: int = 50, *, raise_on_error: bool = False) -> List[SearchResult]:
+        """חיפוש מתקדם.
+
+        **ערוץ הכשל.** רשימה ריקה אומרת "לא נמצאו תוצאות" — אבל רק עם ``raise_on_error=True``:
+        אז כשל זורק הלאה, והקורא מבדיל בין השניים. בלעדיו (ברירת המחדל) כשל נרשם בלוג, נשלח
+        ``search_error``, ומוחזרת רשימה ריקה. ``SearchUnavailableError`` זורקת בשני המקרים: סוג
+        שלא זמין בשרת אינו כשל ואינו "לא נמצא".
+        """
         
         try:
             user_hash = _hash_identifier(user_id)
@@ -914,11 +1039,26 @@ class AdvancedSearchEngine:
                     pass
                 return []
             
+            # ``TEXT`` ו-``FUNCTION`` (וסוג לא מוכר, שהולך ל-``TEXT``) קוראים מהאינדקס בזיכרון.
+            # כשהוא כבוי אין להם מה לחפש בו, ואין חיפוש אחר שעונה בשמם.
+            reads_index = search_type not in (SearchType.CONTENT, SearchType.REGEX, SearchType.FUZZY)
+            if reads_index and not _memory_index_enabled():
+                raise SearchUnavailableError(MEMORY_INDEX_DISABLED)
+
             # חימום מקדים של האינדקס, גם עבור סוגים שאינם קוראים ממנו.
             # כבוי כברירת מחדל; מודלק רק כדי להשאיר אותו חם עבור
             # suggest_completions (ראו _memory_index_eager_build).
-            if _memory_index_eager_build():
-                self._get_index_for_search(user_id)
+            if _memory_index_eager_build() and not reads_index:
+                try:
+                    self._get_index_for_search(user_id)
+                except Exception:
+                    # החימום הוא בשביל ההשלמה, והחיפוש הזה לא קורא מהאינדקס. בנייה שנכשלה לא
+                    # מפילה אותו, והאינדקס הקודם נשאר (``rebuild_index`` מפרסם רק בסוף).
+                    logger.warning(
+                        "search index warm-up failed",
+                        exc_info=True,
+                        extra={"event": "search_index_warmup_failed"},
+                    )
 
             # ביצוע החיפוש לפי סוג.
             #
@@ -970,53 +1110,74 @@ class AdvancedSearchEngine:
             except Exception:
                 pass
             return results
-            
+
+        except SearchUnavailableError:
+            raise
         except Exception as e:
-            logger.error(f"שגיאה בחיפוש: {e}")
             try:
                 set_current_span_attributes({"status": "error", "error_signature": type(e).__name__})
             except Exception:
                 pass
+            if raise_on_error:
+                # הקורא מדווח: ב-WebApp, ``api_search_global`` שולח ``search_error`` ול-Sentry.
+                raise
+            logger.error(f"שגיאה בחיפוש: {e}")
             try:
                 emit_event("search_error", severity="error", error=str(e))
             except Exception:
                 pass
             return []
     
+    def text_query_words(self, query: str) -> List[str]:
+        """המילים ש"טקסט" מחפש: באותיות קטנות, בלי מילות עצירה ובלי מילה של תו אחד, כל מילה פעם אחת.
+
+        השאילתה לא מתפרקת לחלקים של שם בקוד: ``getUserId`` מחפש את השם השלם. החלקים היו
+        מוסיפים ``get``, ובחיפוש שמספיקה בו מילה אחת הוא היה מוצא כמעט כל קובץ.
+        """
+        words: List[str] = []
+        for token in _WORD_RE.findall(query):
+            word = token.lower()
+            if len(word) >= _MIN_TERM_LENGTH and word not in self.stop_words and word not in words:
+                words.append(word)
+        return words
+
+    def words_search_differs(self, query: str) -> bool:
+        """האם "טקסט" על אותה שאילתה יחפש משהו אחר מ"תוכן" — כדי להציע אותו כשתוכן לא מצא.
+
+        לא כשהשאילתה היא מילה אחת בדיוק: כל מה ש"טקסט" מוצא לפיה (המילה, חלק של שם, מילה עם
+        אותיות שימוש) מכיל אותה כמחרוזת, ו"תוכן" כבר לא מצא אותה. וגם לא כשהאינדקס כבוי, כי אז
+        "טקסט" לא זמין.
+        """
+        if not _memory_index_enabled():
+            return False
+        words = self.text_query_words(query)
+        return bool(words) and words != [query.strip().lower()]
+
     def _text_search(self, query: str, index: SearchIndex, user_id: int) -> List[SearchResult]:
-        """חיפוש טקסט רגיל"""
-        
-        # ניתוח השאילתה
-        query_words = [word.lower() for word in re.findall(r'\b\w+\b', query)
-                      if word.lower() not in self.stop_words and len(word) >= 2]
-        
+        """חיפוש "טקסט": כל מילה בשאילתה בנפרד, כמילה שלמה.
+
+        מילה שלמה לפי ``_token_search_terms``: גם חלק של שם בקוד, וגם מילה עברית בלי אותיות
+        השימוש שבראשה — ולא חלק אחר של מילה. מספיק שמילה אחת תופיע; כל מילה מוסיפה לניקוד של
+        הקובץ 2.0 כשהיא מופיעה בו כמו שהיא, ו-1.0 כשהיא רק חלק של שם או בלי אותיות שימוש.
+        """
+        query_words = self.text_query_words(query)
         if not query_words:
             return []
-        
-        # מציאת קבצים מתאימים
+
         file_scores: Dict[str, float] = defaultdict(float)
-        
         for word in query_words:
-            # עותק, לא הקבוצה השמורה: ``get`` מחזיר את הקבוצה עצמה כשהמילה קיימת,
-            # וה-``update`` שלמטה היה מזליג את התאמות ה-prefix לתוך האינדקס לצמיתות —
-            # ומאותו רגע הן נספרות כהתאמות מדויקות ומקבלות 2.0 במקום 1.0.
-            matching_files = set(index.word_index.get(word, ()))
-            
-            # חיפוש חלקי (prefix matching)
-            for indexed_word, files in index.word_index.items():
-                if indexed_word.startswith(word) or word in indexed_word:
-                    matching_files.update(files)
-            
-            # הוספת ניקוד
+            # ``get`` ולא ``[]``: האינדקס הוא ``defaultdict``, ו-``[]`` על מילה שאינה בו היה מוסיף אותה.
+            matching_files = index.term_index.get(word)
+            if not matching_files:
+                continue
+            exact_files = index.word_index.get(word, ())
             for file_key in matching_files:
-                if word in index.word_index and file_key in index.word_index[word]:
-                    file_scores[file_key] += 2.0  # התאמה מדויקת
-                else:
-                    file_scores[file_key] += 1.0  # התאמה חלקית
-        
-        # יצירת תוצאות
-        return self._results_from_scores(file_scores, query, user_id)
-    
+                file_scores[file_key] += 2.0 if file_key in exact_files else 1.0
+
+        return self._results_from_scores(
+            file_scores, query, user_id, line_score=_text_line_score(query_words)
+        )
+
     def _regex_search(self, pattern: str, user_id: int) -> List[SearchResult]:
         """חיפוש עם ביטויים רגולריים"""
         
@@ -1026,33 +1187,8 @@ class AdvancedSearchEngine:
             logger.error(f"דפוס regex לא תקין: {e}")
             return []
         
-        # הקרנה קלה לתוכן ושדות נחוצים בלבד
-        PAGE_SIZE = int(getattr(config, "SEARCH_PAGE_SIZE", 200))
-        offset = 0
         results = []
-        while True:
-            try:
-                files = db.get_user_files(
-                    user_id,
-                    limit=PAGE_SIZE,
-                    skip=offset,
-                    projection={"file_name": 1, "code": 1, "tags": 1, "programming_language": 1, "updated_at": 1},
-                )
-            except TypeError:
-                # נסה לשמר code גם בנתיב תאימות (מימוש ישן בלי skip אבל עם projection)
-                try:
-                    files = db.get_user_files(
-                        user_id,
-                        PAGE_SIZE,
-                        projection={"file_name": 1, "code": 1, "tags": 1, "programming_language": 1, "updated_at": 1},
-                    )
-                except TypeError:
-                    files = db.get_user_files(user_id, PAGE_SIZE)
-                if offset > 0:
-                    files = []
-            if not files:
-                break
-            offset += len(files)
+        for files in _iter_user_file_pages(user_id, _FILE_SCAN_PROJECTION):
             for file_data in files:
                 content = str(file_data.get('code') or '')
                 matches = list(compiled_pattern.finditer(content))
@@ -1078,32 +1214,9 @@ class AdvancedSearchEngine:
     
     def _fuzzy_search(self, query: str, user_id: int) -> List[SearchResult]:
         """חיפוש מטושטש (fuzzy) — סורק את ה-DB ואינו נשען על האינדקס בזיכרון."""
-        
-        PAGE_SIZE = int(getattr(config, "SEARCH_PAGE_SIZE", 200))
-        offset = 0
+
         results = []
-        while True:
-            try:
-                files = db.get_user_files(
-                    user_id,
-                    limit=PAGE_SIZE,
-                    skip=offset,
-                    projection={"file_name": 1, "code": 1, "tags": 1, "programming_language": 1, "updated_at": 1},
-                )
-            except TypeError:
-                try:
-                    files = db.get_user_files(
-                        user_id,
-                        PAGE_SIZE,
-                        projection={"file_name": 1, "code": 1, "tags": 1, "programming_language": 1, "updated_at": 1},
-                    )
-                except TypeError:
-                    files = db.get_user_files(user_id, PAGE_SIZE)
-                if offset > 0:
-                    files = []
-            if not files:
-                break
-            offset += len(files)
+        for files in _iter_user_file_pages(user_id, _FILE_SCAN_PROJECTION):
             for file_data in files:
                 # חיפוש מטושטש בשם הקובץ
                 name_value = str(file_data.get('file_name') or '')
@@ -1148,34 +1261,11 @@ class AdvancedSearchEngine:
         return self._results_from_scores(file_scores, query, user_id)
     
     def _content_search(self, query: str, user_id: int) -> List[SearchResult]:
-        """חיפוש מלא בתוכן"""
-        
-        PAGE_SIZE = int(getattr(config, "SEARCH_PAGE_SIZE", 200))
-        offset = 0
+        """חיפוש "תוכן": השאילתה כמחרוזת רצופה, כמו שהוקלדה, בתוך הקוד — בלי הבדל בין אותיות גדולות לקטנות."""
+
         results = []
         query_lower = query.lower()
-        while True:
-            try:
-                files = db.get_user_files(
-                    user_id,
-                    limit=PAGE_SIZE,
-                    skip=offset,
-                    projection={"file_name": 1, "code": 1, "tags": 1, "programming_language": 1, "updated_at": 1},
-                )
-            except TypeError:
-                try:
-                    files = db.get_user_files(
-                        user_id,
-                        PAGE_SIZE,
-                        projection={"file_name": 1, "code": 1, "tags": 1, "programming_language": 1, "updated_at": 1},
-                    )
-                except TypeError:
-                    files = db.get_user_files(user_id, PAGE_SIZE)
-                if offset > 0:
-                    files = []
-            if not files:
-                break
-            offset += len(files)
+        for files in _iter_user_file_pages(user_id, _FILE_SCAN_PROJECTION):
             for file_data in files:
                 content_value = str(file_data.get('code') or '')
                 content_lower = content_value.lower()
@@ -1288,7 +1378,8 @@ class AdvancedSearchEngine:
             return results
     
     def _results_from_scores(self, file_scores: Dict[str, float], query: str,
-                             user_id: int) -> List[SearchResult]:
+                             user_id: int,
+                             line_score: Optional[Callable[[str], int]] = None) -> List[SearchResult]:
         """הופך ניקוד לכל קובץ לרשימת תוצאות, בשליפה מקובצת אחת למנה.
 
         ``_text_search`` ו-``_function_search`` החזיקו את הבלוק הזה פעמיים,
@@ -1299,8 +1390,10 @@ class AdvancedSearchEngine:
         בדיקה ישנות בריפו חושפות ``get_latest_version`` בלבד, וזה מצב סטטי
         וידוע. חריגה אינה: נפילה-לאחור עליה הייתה הופכת כל תקלת מונגו
         חולפת לשליפה סדרתית של כל הקורפוס — כלומר מחזירה את הבאג ומחזיקה
-        worker תפוס דקות. ``search`` העוטפת כבר רושמת, פולטת ``search_error``
-        ומחזירה רשימה ריקה, ובוובאפ ``_safe_search`` נופל משם ל-``$text``.
+        worker תפוס דקות. החריגה עולה ל-``search`` העוטפת, ובוובאפ, שקורא לה עם
+        ``raise_on_error=True``, היא נגמרת בהודעת שגיאה למשתמש.
+
+        ``line_score`` בוחר את השורה שהקטע המוצג נבנה סביבה (``_create_context_preview``).
         """
         wanted = [
             file_key.split(':', 1)[1]
@@ -1330,10 +1423,11 @@ class AdvancedSearchEngine:
                 continue
             file_data = docs.get(file_name)
             if file_data:
-                results.append(self._create_search_result(file_data, query, score))
+                results.append(self._create_search_result(file_data, query, score, line_score=line_score))
         return results
 
-    def _create_search_result(self, file_data: Dict, query: str, score: float) -> SearchResult:
+    def _create_search_result(self, file_data: Dict, query: str, score: float,
+                              line_score: Optional[Callable[[str], int]] = None) -> SearchResult:
         """יצירת אובייקט תוצאת חיפוש"""
         
         # נרמול בטוח של שדות בעייתיים
@@ -1364,7 +1458,9 @@ class AdvancedSearchEngine:
 
         # יצירת preview עם הקשר מסביב לquery terms
         code_content = str(file_data.get('code') or '')
-        snippet_preview = _create_context_preview(code_content, query, context_lines=10)
+        snippet_preview = _create_context_preview(
+            code_content, query, context_lines=10, line_score=line_score
+        )
 
         return SearchResult(
             file_name=str(file_data.get('file_name') or ''),
