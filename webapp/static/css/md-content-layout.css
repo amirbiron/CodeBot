@@ -101,6 +101,21 @@
   box-shadow: none;
 }
 #md-content .hljs { overflow-x: auto; display: block; }
+
+/* פס הגלילה של בלוק קוד ושל טבלה רחבה — רק בזמן גלילה. ``data-md-scrolling`` על האלמנט שגולל עכשיו, ו-
+   ``data-md-scrollbars`` על המכל אחרי שהמאזינים נרשמו — שתיהן מ-``webapp/static/js/md-scrollbars.js``, וההסבר שם. בלי
+   התווית של המכל (הקובץ לא נטען, או HTML שיצא בייצוא) הפס גלוי כמו קודם.
+   **מי גולל:** בבלוק קוד זה ה-``code`` שבתוך ה-``pre`` (``.hljs`` שלמעלה) ולא ה-``pre``, ובבלוק עברי גם קטע הקוד
+   הפנימי (``.rtl-code-ltr`` ב-``markdown-enhanced.css``) — ולכן ``pre *``. בטבלה — הטבלה עצמה.
+   **הגודל לא משתנה, רק הצבע:** פס ברוחב 0 כשאין גלילה היה מזיז את מה שמתחת בפיקסל בכל תחילה וסוף של גלילה.
+   **ובערכת ניגודיות גבוהה הפס נשאר גלוי** — ``high-contrast.css`` צובע את הידית והמסילה עם ``!important``, וזה גובר
+   כאן; החלטת המשתמש, דצמבר 2026. ולא ``scrollbar-color: transparent``: ערך שאינו ``auto`` מכבה את
+   ``::-webkit-scrollbar`` באלמנט, והפס היה עובר לפס הרגיל של הדפדפן (``docs/webapp/theming_and_css.rst``). */
+#md-content[data-md-scrollbars="while-scrolling"] :is(pre, pre *, table):not([data-md-scrolling])::-webkit-scrollbar-thumb,
+#md-content[data-md-scrollbars="while-scrolling"] :is(pre, pre *, table):not([data-md-scrolling])::-webkit-scrollbar-track,
+#md-content[data-md-scrollbars="while-scrolling"] :is(pre, pre *, table):not([data-md-scrolling])::-webkit-scrollbar-corner {
+  background: transparent;
+}
 #md-content .md-code-header {
   display: flex;
   align-items: center;

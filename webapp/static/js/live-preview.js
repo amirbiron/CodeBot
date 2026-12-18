@@ -667,6 +667,13 @@
 
       this.toggleBtn.addEventListener('click', () => this.toggle());
       this.previewCanvas.addEventListener('change', (event) => this.handleTaskToggle(event));
+      // פס הגלילה של בלוק קוד ושל טבלה רחבה נראה רק בזמן גלילה, כמו בתצוגת המסמך (``md-scrollbars.js``). פעם אחת, על
+      // ה-canvas: הוא נשאר כשהתוכן מוחלף בכל רינדור, והמאזין שעליו תופס גם את מה שנבנה אחר כך.
+      if (window.MdScrollbars) {
+        window.MdScrollbars.showWhileScrolling(this.previewCanvas);
+      } else {
+        console.warn('live-preview: md-scrollbars.js לא נטען — פסי הגלילה של בלוקי הקוד והטבלאות גלויים כל הזמן');
+      }
       // הדבקה שהחליפה את כל המסמך (EditorManager.getFullPasteExtension): העורך חוזר להתחלה, וגם התצוגה. הרינדור
       // הבא מחליף את התוכן ואינו נוגע בגלילה, ולכן התצוגה נשארת בראש המסמך החדש.
       this.textarea.addEventListener('editor:document-replaced', () => {
