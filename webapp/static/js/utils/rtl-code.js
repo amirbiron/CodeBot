@@ -1,7 +1,8 @@
 /**
  * זיהוי ויישור RTL לבלוקי קוד עם תוכן בעברית, ועברית בתוך שורת קוד.
  * משותף ל-live-preview, repo-browser, md_preview ו-safe-highlight
- * (``isolateHebrewTokens``, שרץ בכל הדגשה שעוברת דרכו).
+ * (``isolateHebrewTokens``, שרץ בכל הדגשה שעוברת דרכו), ולמנוע של הפתק
+ * (``sticky-md-render.js``: היחס, שם השפה, ``innerFences`` וקוד בשורה).
  */
 (function () {
   'use strict';
@@ -148,8 +149,9 @@
   // הבלוק, ורק קוד הוא משמאל לימין. כלל לפי האות החזקה הראשונה
   // (``unicode-bidi: plaintext``) נבדק ב-Markdown-Docs ונפסל: ב-
   // ``- `editor.background` → רקע המסמך`` האות הראשונה לועזית, והשורה קפצה
-  // שמאלה באמצע רשימה עברית. זו אותה הכרעה שמתועדת ב-``sticky-notes.css`` ליד
-  // ``.sticky-md-code-block.rtl-code``.
+  // שמאלה באמצע רשימה עברית. זו אותה הכרעה שמתועדת ב-``sticky-md-render.css`` ליד
+  // ``.sticky-md-code-block.rtl-code``. הפתק שואל את ``innerFences`` לכל בלוק עברי
+  // ומסמן את השורות בטווח (``_appendCodeBlock``), כי שם אין ``pre`` לעטוף בו.
   //
   // **ומה נחשב קוד — אותה שאלה כמו על בלוק רגיל.** גדר פנימית היא קוד אלא אם
   // היא עונה על שני התנאים ש-``applyRtlIfHebrew`` שואלת על בלוק: שם השפה שלה
@@ -263,7 +265,15 @@
    * אותה סוגרת גם את זו שמתחתיה, והחיצונית מנצחת.
    */
   function innerFences(text) {
-    var lines = String(text == null ? '' : text).split('\n');
+    // **שורה בלי סיום השורה שלה.** ב-CommonMark 0.31.2 (סעיף 2.1) שורה אינה כוללת את סיום השורה, וסיום שורה הוא
+    // גם CR ואחריו LF. markdown-it@14.1.0 מנרמל לפני כל פרסור (``lib/rules_core/normalize.mjs``), ולכן מתצוגת המסמך
+    // הטקסט מגיע בלי CR; הפתק מעביר את המקור כמו שנשמר, והשרת שומר CRLF כמו שנשלח. הפיצול נשאר ב-``\n`` וה-CR
+    // שלפניו יורד, כדי שמספר השורות — והאינדקסים שהקטעים מחזירים — יהיו אלה של מי שפיצל ב-``\n``: בפתק כל שורה
+    // כזו היא אלמנט. בלי זה ``closingRun`` לא זיהה שורת גדר שבסופה CR כסוגרת, והקטע ``ltr`` נמשך עד סוף הבלוק.
+    // CR בודד באמצע שורה נשאר תוכן, כמו אצל מי שמפצל ב-``\n``.
+    var lines = String(text == null ? '' : text).split('\n').map(function (line) {
+      return line.charCodeAt(line.length - 1) === 13 ? line.slice(0, -1) : line;
+    });
     var n = lines.length;
     var hebrewBefore = [0];
     var lettersBefore = [0];

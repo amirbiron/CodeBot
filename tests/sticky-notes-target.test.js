@@ -2665,6 +2665,352 @@ check('RTL: ל-CSS יש כלל שמהפך, והוא גובר בלי important', 
   eq(/text-align/.test(rule[1]), false, 'ובלי text-align שאינו עושה דבר');
 });
 
+// ---------- גדר ארוכה: בלוק שעוטף בלוקים קצרים ממנו ----------
+//
+// שורת גדר היא שלושה גרשיים או יותר בתחילת השורה, בלי גרש בהמשך השורה (``MD_FENCE_RE``), והיא סוגרת
+// בלוק פתוח רק כשהרצף שלה ארוך לפחות כמו הרצף שפתח אותו (``_appendCodeBlock``). כך בלוק של ארבעה
+// גרשיים עוטף דוגמת Markdown עם בלוקים של שלושה, כמו בתצוגת המסמך. עד דצמבר 2026 נבדק רק שהשורה
+// מתחילה בשלושה גרשיים: הגדר הפנימית הראשונה סגרה את הבלוק החיצוני, הגרש הרביעי נדבק לשם השפה,
+// ושורה שמתחילה בקוד בשורה ("``` aa ```") פתחה בלוק שבלע את המשך הפתק.
+
+// PRNG קבוע (mulberry32), כדי שכישלון ישוחזר בדיוק באותו מסמך — כמו ב-``tests/rtl-code-inner-fences.test.js``.
+function fenceRng(seed){
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const fencePick = (random, list) => list[Math.floor(random() * list.length)];
+
+/**
+ * בלוקי הקוד שהמנוע בונה מ-``text``: ``{start, lang, text}`` לכל בלוק, בסדר המסמך — שורת הפתיחה (מההיסט
+ * של הכותרת), תווית השפה, והתוכן כפי שכפתור ההעתקה מקבל אותו (``_mdCodeCopyButton``). **דרך
+ * ``_renderMarkdownView`` עצמו**, ולא דרך ``_appendCodeBlock`` בלולאה של הטסט: הלולאה של המנוע היא שמחליטה
+ * איפה בלוק נפתח, ועותק שלה כאן היה מאשר את עצמו.
+ */
+function noteFenceBlocks(text){
+  const R = sandbox.window.StickyMdRender;
+  const engine = new R.Engine({ readOnly: true, sourceOffsets: true });
+  const copied = [];
+  engine._mdCodeCopyButton = (codeText) => { copied.push(codeText); return new FakeEl('button'); };
+  const view = new FakeEl('div');
+  const lines = text.split('\n');
+  engine._renderMarkdownView(view, lines, { wantMd: true });
+  const lineAt = new Map();
+  for (let k = 0, at = 0; k < lines.length; at += lines[k].length + 1, k += 1) lineAt.set(at, k);
+  return view.querySelectorAll('.sticky-md-code-block').map((box, k) => ({
+    start: lineAt.get(Number(box.querySelector('.sticky-md-code-head').dataset.charOffset)),
+    lang: box.querySelector('.sticky-md-code-lang').textContent,
+    text: copied[k],
+  }));
+}
+
+/**
+ * אותם בלוקים כפי שתצוגת המסמך מפרסרת אותם (``mdDoc``, ה-markdown-it של ``md_preview.html``): ``map[0]``,
+ * המילה הראשונה של ``info``, ו-``content``. בבלוק שנסגר markdown-it מסיים את התוכן ב-``\n``, ובבלוק שלא נסגר
+ * עד סוף המסמך — לא (נמדד על markdown-it@14.1.0); אצל הפתק אין ירידת שורה בסוף, ולכן היא יורדת כאן.
+ */
+function docFenceBlocks(text){
+  return mdDoc.parse(text, {}).filter((t) => t.type === 'fence').map((t) => ({
+    start: t.map[0],
+    lang: t.info.trim().split(/\s+/)[0] || '',
+    text: t.content.endsWith('\n') ? t.content.slice(0, -1) : t.content,
+  }));
+}
+
+check('גדר: ארבעה גרשיים עוטפים דוגמה עם בלוק של שלושה — בלוק אחד, ושם השפה בלי הגרש הרביעי', () => {
+  const content = ['לפני', '````md', '# כותרת בדוגמה', '```js', 'x = 1', '```', '````', 'אחרי'].join('\n');
+  const { view } = renderMd(mdMgr, content);
+  const boxes = view.querySelectorAll('.sticky-md-code-block');
+  eq(boxes.length, 1, 'בלוק אחד');
+  eq(boxes[0].querySelector('.sticky-md-code-lang').textContent, 'md', 'שם השפה');
+  eq(boxes[0].querySelectorAll('.sticky-md-pre').map((r) => r.textContent).join(' | '),
+    '# כותרת בדוגמה | ```js | x = 1 | ```', 'הגדרות הפנימיות הן שורות תוכן, כמו שנכתבו');
+  eq(!!view.querySelector('.sticky-md-h1'), false, 'הכותרת שבדוגמה אינה כותרת');
+  const last = view.children[view.children.length - 1];
+  eq(last.textContent, 'אחרי', 'השורה שאחרי הבלוק');
+  eq(last._classes.has('sticky-md-pre'), false, 'והיא מחוץ לבלוק');
+});
+
+check('גדר: שורה שמתחילה בקוד בשורה של שלושה גרשיים אינה גדר', () => {
+  // דוגמה 145 של CommonMark: גרש בהמשך השורה — אין גדר. השורה היא קוד בשורה, והפתק ממשיך אחריה.
+  const { view } = renderMd(mdMgr, '``` aa ``` ואחריו טקסט\n# כותרת');
+  eq(!!view.querySelector('.sticky-md-code-block'), false, 'אין בלוק קוד');
+  eq(view.querySelector('.sticky-md-code').textContent, 'aa', 'קוד בשורה');
+  eq(!!view.querySelector('.sticky-md-h1'), true, 'והכותרת שאחריה היא כותרת');
+  // ובתוך בלוק פתוח היא אינה סוגרת — היא שורת תוכן.
+  const inside = renderMd(mdMgr, '```\nx\n``` aa ```\ny\n```').view;
+  eq(inside.querySelectorAll('.sticky-md-code-block').length, 1, 'בלוק אחד');
+  eq(inside.querySelectorAll('.sticky-md-pre').map((r) => r.textContent).join(' | '), 'x | ``` aa ``` | y',
+    'שורת הקוד בשורה נשארה בתוך הבלוק');
+});
+
+check('גדר: שלושה בתוך שלושה — הסטייה המכוונת מ-markdown-it', () => {
+  // **גדר באורך מספיק סוגרת גם כשיש אחריה שם שפה** (החלטת המשתמש, 18.12.2026). ב-markdown-it השורה "```python"
+  // באמצע בלוק של שלושה אינה סוגרת (דוגמה 147), ולכן הגדר האחרונה בדוגמה נשארת שם פתוחה ובולעת את כל המשך
+  // הפתק — כותרת וצ'קבוקס. כאן הבלוק נסגר בה, כמו לפני שהאורך נספר, והנזק נשאר בדוגמה.
+  // הבדיקה הזו קיימת כדי שאיש לא "יתקן" את זה: היא עוברת גם על הקוד שלפני השינוי, ובכוונה.
+  const content = ['```', 'דוגמה:', '```python', 'print(1)', '```', '```', '# כותרת אחרי', '- [ ] משימה'].join('\n');
+  eq(JSON.stringify(noteFenceBlocks(content).map((b) => [b.start, b.text])),
+    JSON.stringify([[0, 'דוגמה:'], [4, '']]), 'הפתק: שני בלוקים, והשני ריק');
+  const doc = docFenceBlocks(content);
+  eq(doc.length, 2, 'בקרה: גם markdown-it רואה שני בלוקים');
+  eq(doc[1].text.includes('# כותרת אחרי'), true, 'בקרה: אבל אצלו השני בולע את הכותרת');
+  const { view } = renderMd(mdMgr, content);
+  eq(!!view.querySelector('.sticky-md-h1'), true, 'הכותרת שאחרי הדוגמה היא כותרת');
+  eq(view.querySelectorAll('.sticky-task-box').length, 1, 'והצ\'קבוקס לחיץ');
+});
+
+check('גדר: ארבעה גרשיים ומעלה — אותם בלוקים כמו בתצוגת המסמך, על 4,000 מסמכים אקראיים', () => {
+  // **בלוק ארוך שבתוכו בלוקים קצרים ממנו וסגורים, ושורות של קוד בשורה לפניו, בתוכו ואחריו.** לכל מסמך
+  // משווים את הבלוקים של הפתק לאלה של markdown-it: שורת הפתיחה, שם השפה והתוכן — ומהתוכן נגזר גם איפה
+  // הבלוק נגמר. ``SENTINEL`` בסוף מבחין בין "נסגר בשורה האחרונה" ל"לא נסגר".
+  //
+  // מה **אינו** כאן, כי שם הפתק שונה בכוונה: בלוק פנימי באורך החיצוני ועם שם שפה (שלושה בתוך שלושה, הבדיקה
+  // שלמעלה), גדר מוזחת ארבעה רווחים ומעלה, גדר של טילדות כגדר חיצונית, ושורות של רשימה או ציטוט מחוץ לבלוק —
+  // לפתק אין מכולות של markdown-it (``docs/dev/sticky_notes_extending_markdown.rst``).
+  const TOP = ['טקסט בעברית', 'plain text', '', '`x`', '``` aa ```', '```` b ````', 'a ``` b', '`` ` ``'];
+  const INNER = ['שורה בעברית', 'code()', '', '`x`', '``` aa ```', '- [ ] בדוגמה', '# כותרת בדוגמה', '  indented',
+    '~~~', '::: note', '| a | b |', '|---|---|'];
+  const INFOS = ['', 'js', 'md', ' python', 'text x'];
+  const random = fenceRng(20261218);
+  const lines = (n, from) => Array.from({ length: Math.floor(random() * (n + 1)) }, () => fencePick(random, from));
+  const innerBlock = (outer) => {
+    const run = '`'.repeat(3 + Math.floor(random() * (outer - 3)));
+    return [run + fencePick(random, INFOS), ...lines(3, INNER), ' '.repeat(Math.floor(random() * 4)) + run];
+  };
+  let withInner = 0, unclosed = 0;
+  for (let n = 0; n < 4000; n += 1){
+    const outer = 4 + Math.floor(random() * 3);
+    const body = [];
+    for (let k = Math.floor(random() * 4); k > 0; k -= 1){
+      if (random() < 0.5){ body.push(...innerBlock(outer)); withInner += 1; } else body.push(...lines(2, INNER));
+    }
+    const doc = [...lines(3, TOP), '`'.repeat(outer) + fencePick(random, INFOS), ...body];
+    if (random() < 0.15) unclosed += 1;
+    else doc.push(' '.repeat(Math.floor(random() * 4)) + '`'.repeat(outer + Math.floor(random() * 3)) + fencePick(random, ['', '  ', '\t']));
+    doc.push(...lines(2, TOP));
+    if (random() < 0.4) doc.push('```' + fencePick(random, INFOS), ...lines(2, INNER), '```');
+    doc.push(...lines(2, TOP), 'SENTINEL');
+    const text = doc.join('\n');
+    eq(JSON.stringify(noteFenceBlocks(text)), JSON.stringify(docFenceBlocks(text)), 'מסמך: ' + JSON.stringify(text));
+  }
+  // אם המחולל הפסיק לייצר בלוקים פנימיים או בלוקים שלא נסגרו, ההשוואה הייתה עוברת בלי לבדוק אותם.
+  eq(withInner > 2000, true, `בלוקים פנימיים: ${withInner}`);
+  eq(unclosed > 300, true, `בלוקים שלא נסגרו: ${unclosed}`);
+});
+
+check('גדר: בפתק עם גדרות של שלושה בלבד כל שורת גדר פותחת או סוגרת — כמו לפני שהאורך נספר', () => {
+  // **מה שלא השתנה, על 4,000 פתקים אקראיים.** לפני דצמבר 2026 כל שורה שמתחילה בשלושה גרשיים פתחה בלוק או
+  // סגרה אותו, בלי קשר לשם השפה. בפתק שכל הגדרות בו של שלושה, וכל אחת בלי גרש בהמשך השורה, הכלל החדש נותן
+  // בדיוק את זה — והבדיקה מחשבת את הצפוי מהכלל הישן עצמו (``OLD_FENCE_RE``), ולא מהכלל החדש. השינוי המכוון
+  // היחיד בפתקים כאלה הוא שורה שמתחילה בקוד בשורה של שלושה גרשיים, והיא אינה כאן — הבדיקה שלה למעלה.
+  const OLD_FENCE_RE = /^[ \t]*```/;
+  const VOCAB = ['```', '```python', '```js x', '  ```', '\t```md', 'טקסט', '', '`x`', '- [ ] משימה', '# כותרת', '``', 'a ``` b'];
+  const random = fenceRng(20261219);
+  let blocks = 0;
+  for (let n = 0; n < 4000; n += 1){
+    const lines = Array.from({ length: 1 + Math.floor(random() * 10) }, () => fencePick(random, VOCAB));
+    const expected = [];
+    for (let k = 0, open = null; k <= lines.length; k += 1){
+      const isFence = k < lines.length && OLD_FENCE_RE.test(lines[k]);
+      if (open === null){
+        if (isFence) open = { start: k, lang: lines[k].replace(OLD_FENCE_RE, '').trim().split(/\s+/)[0] || '', body: [] };
+      } else if (isFence || k === lines.length){
+        expected.push({ start: open.start, lang: open.lang, text: open.body.join('\n') });
+        open = null;
+      } else open.body.push(lines[k]);
+    }
+    blocks += expected.length;
+    eq(JSON.stringify(noteFenceBlocks(lines.join('\n'))), JSON.stringify(expected), 'פתק: ' + JSON.stringify(lines));
+  }
+  eq(blocks > 3000, true, `בלוקים: ${blocks}`);
+});
+
+check('גדר: MD_FENCE_RE מסכים עם RtlCode.fenceOpening על גדר גרשיים', () => {
+  // **שני עותקים של אותה שאלה, ולכן הצלבה.** המנוע מזהה גדר בעצמו, כדי שבלוקי קוד יזוהו גם בלי
+  // ``window.RtlCode`` (רק היישור לימין נופל אז), ו-``fenceOpening`` היא התשובה של תצוגת המסמך, שנבדקת מול
+  // markdown-it ב-``tests/rtl-code-inner-fences.test.js``. כאן — אותה תשובה על כל שורה: האם זו גדר, אורך
+  // הרצף, ושם השפה בתווית. ההבדל המכוון היחיד: גדר של טילדות אינה גדר בפתק.
+  const R = sandbox.window.RtlCode;
+  const { MD_FENCE_RE } = sandbox.window.StickyMdRender;
+  const lines = [];
+  for (const indent of ['', ' ', '   ', '    ', '\t', ' \t ']){
+    for (const marker of ['`', '~']){
+      for (let len = 0; len <= 6; len += 1){
+        for (const rest of ['', 'js', ' js', 'js title="a b"', ' a`', '`', ' ```', 'x y', '  ', '\t', ' עברית', ' ~~~', '``']){
+          lines.push(indent + marker.repeat(len) + rest);
+        }
+      }
+    }
+  }
+  let fences = 0;
+  for (const line of lines){
+    const ours = MD_FENCE_RE.exec(line);
+    const theirs = R.fenceOpening(line);
+    const backtick = !!theirs && theirs.marker === '`';
+    eq(!!ours, backtick, 'גדר? ' + JSON.stringify(line));
+    if (!ours) continue;
+    fences += 1;
+    eq(ours[1].length, theirs.length, 'אורך הרצף: ' + JSON.stringify(line));
+    const lang = renderMd(mdMgr, line + '\nx').view.querySelector('.sticky-md-code-lang');
+    eq(lang && lang.textContent, theirs.lang, 'שם השפה: ' + JSON.stringify(line));
+  }
+  eq(fences > 100, true, `שורות גדר שנבדקו: ${fences}`);
+});
+
+check('גדר: היסטים ואינדקס של צ\'קבוקס אחרי בלוק של ארבעה שיש בו משימות', () => {
+  // **החוזה מול השרת, על בלוק ארוך.** ``sticky_notes_tasks`` סופר כל שורת ``- [ ]``, גם בתוך גדר, ולכן
+  // ``tasksConsumed`` חייב לכסות את כל הבלוק — כולל מה שאחרי הגדר הפנימית הסוגרת. וכל שורת מקור היא אלמנט
+  // עם ההיסט שלה, וגם שורות הגדר הפנימיות, שהן עכשיו שורות תוכן.
+  const content = ['- [ ] לפני', '````md', '- [ ] בדוגמה', '```', '- [x] בתוך בלוק פנימי', '```', '- [ ] עוד בדוגמה', '````',
+    '- [ ] אחרי', 'אחרון'].join('\n');
+  const { el, ta, view } = renderMd(mdMgr, content);
+  const boxes = view.querySelectorAll('.sticky-task-box');
+  eq(boxes.map((b) => b.dataset.taskIndex).join(','), '0,4', 'שתי תיבות, והשנייה היא 4 — שלוש נספרו בבלוק');
+  const rows = view.querySelectorAll('.sticky-md-pre');
+  eq(rows.map((r) => Number(r.dataset.charOffset)).join(','),
+    ['- [ ] בדוגמה', '```\n- [x]', '- [x] בתוך', '```\n- [ ] עוד', '- [ ] עוד'].map((s) => content.indexOf(s)).join(','),
+    'כל שורת תוכן נושאת את ההיסט שלה, גם הגדרות הפנימיות');
+  const last = view.children[view.children.length - 1];
+  eq(Number(last.dataset.charOffset), content.indexOf('אחרון'), 'וההיסט אחרי הבלוק');
+  mdMgr._enterEditFromView(el, { target: last });
+  eq(ta.selectionStart, content.indexOf('אחרון'), 'והלחיצה נוחתת שם');
+});
+
+check('גדר: כפתור ההעתקה מחזיר את התוכן עם הגדרות הפנימיות, ובלי החיצוניות', async () => {
+  const captured = [];
+  const real = mdMgr._copyText;
+  mdMgr._copyText = async (t) => { captured.push(t); return true; };
+  try {
+    const { view } = renderMd(mdMgr, '````md\nהסבר\n\n```js\nx()\n```\n````\nאחרי');
+    await view.querySelector('.sticky-md-code-copy')._listeners.click({ stopPropagation(){} });
+  } finally {
+    mdMgr._copyText = real;
+  }
+  eq(captured.length, 1, 'נשלחה העתקה אחת');
+  eq(captured[0], 'הסבר\n\n```js\nx()\n```', 'הדוגמה כמו שנכתבה');
+});
+
+/** השורות של בלוק הקוד היחיד בפתק שמקבלות ``is-ltr``, כטקסט שלהן — והאם הבלוק עצמו קיבל ``rtl-code``. */
+function innerLtrRows(content){
+  const box = renderMd(mdMgr, content).view.querySelector('.sticky-md-code-block');
+  eq(!!box, true, 'נבנה בלוק קוד עבור: ' + JSON.stringify(content));
+  return {
+    rtl: box.classList.contains('rtl-code'),
+    ltr: box.querySelectorAll('.sticky-md-pre').filter((r) => r._classes.has('is-ltr')).map((r) => r.textContent),
+  };
+}
+
+check('RTL: דוגמת קוד בבלוק עברי — הגדרות והקוד שביניהן משמאל, והעברית מימין', () => {
+  // ההכרעה היא ``RtlCode.innerFences``, אותה של תצוגת המסמך: מהגדר הפנימית ועד הגדר הסוגרת שלה, כולל שתיהן.
+  const got = innerLtrRows(['````', 'הסבר בעברית על הדוגמה שלמטה', '```python', 'def f():', '    return 1', '```',
+    'עוד הסבר בעברית אחרי הדוגמה', '````'].join('\n'));
+  eq(got.rtl, true, 'הבלוק עברי');
+  eq(got.ltr.join(' | '), '```python | def f(): |     return 1 | ```', 'שורות הדוגמה, ורק הן');
+});
+
+check('RTL: גדר פנימית עם טקסט עברי נשארת מימין, ובתוכה דוגמת קוד שוב משמאל', () => {
+  // גדר פנימית בלי שם שפה שהתוכן שלה עברי היא טקסט — אותו כלל של בלוק רגיל — ולכן היא ושורות הגדר שלה
+  // בכיוון הבלוק. בתוכה השאלה נשאלת שוב.
+  const content = ['`````', 'הסבר', '````', 'טקסט עברי ארוך בתוך גדר פנימית בלי שם שפה', '```js', 'x()', '```',
+    'עוד טקסט עברי', '````', 'סוף', '`````'].join('\n');
+  const got = innerLtrRows(content);
+  eq(got.rtl, true, 'הבלוק עברי');
+  eq(got.ltr.join(' | '), '```js | x() | ```', 'רק דוגמת הקוד שבתוך הטקסט');
+  // והתשובה היא של ``innerFences`` עצמה, על אותו טקסט — לא כלל שני.
+  const body = content.split('\n').slice(1, -1);
+  const fromRtlCode = sandbox.window.RtlCode.innerFences(body.join('\n'))
+    .filter((p) => p.ltr).flatMap((p) => body.slice(p.from, p.to));
+  eq(got.ltr.join(' | '), fromRtlCode.join(' | '), 'אותן שורות כמו innerFences');
+});
+
+check('RTL: אותו בלוק ב-LF וב-CRLF — אותן שורות משמאל לימין, והמקור להעתקה ולהיסטים כמו שנשמר', () => {
+  // **CRLF מגיע רק למשטחים לקריאה בלבד.** הפתק בוובאפ מרנדר מ-``textarea.value``, והדפדפן מנרמל שם כל סיום שורה
+  // ל-``\n``; התצוגה בתוך Claude (``note.content``) והתגובות בשרשור (``c.body``) מרנדרות את מה שנשמר, והשרת שומר
+  // CRLF כמו שנשלח. לכן הבדיקה עוברת דרך ``render`` עם ``sourceOffsets``, כמו התצוגה בתוך Claude. עד דצמבר 2026
+  // ``innerFences`` לא זיהתה שורת גדר שבסופה CR כסוגרת, וההסבר העברי שאחרי הדוגמה קיבל ``is-ltr``.
+  const R = sandbox.window.StickyMdRender;
+  const lines = ['````', 'הסבר בעברית על הדוגמה', '```js', 'x()', '```', 'עוד הסבר בעברית אחרי הדוגמה', '````', 'אחרי'];
+  const read = (sep) => {
+    const text = lines.join(sep);
+    const engine = new R.Engine({ readOnly: true, sourceOffsets: true });
+    const copied = [];
+    engine._mdCodeCopyButton = (codeText) => { copied.push(codeText); return new FakeEl('button'); };
+    const view = new FakeEl('div');
+    engine._renderMarkdownView(view, text.split('\n'), { wantMd: true });
+    const rows = view.querySelectorAll('.sticky-md-pre');
+    return {
+      text, rows, copied,
+      ltr: rows.map((r, k) => (r._classes.has('is-ltr') ? k : -1)).filter((k) => k >= 0).join(','),
+      rtl: !!view.querySelector('.sticky-md-code-block') && view.querySelector('.sticky-md-code-block').classList.contains('rtl-code'),
+    };
+  };
+  const lf = read('\n');
+  const crlf = read('\r\n');
+  eq(lf.rtl && crlf.rtl, true, 'בשניהם הבלוק עברי');
+  eq(lf.ltr, '1,2,3', 'ב-LF: שורות הדוגמה בלבד');
+  eq(crlf.ltr, lf.ltr, 'ב-CRLF: אותן שורות');
+  // **המקור לא השתנה:** כל שורה נושאת את ההיסט שלה בטקסט כמו שנשמר, וכפתור ההעתקה מקבל את השורות עם ה-CR שלהן.
+  let at = crlf.text.indexOf('\r\n') + 2;
+  crlf.rows.forEach((row, k) => {
+    eq(Number(row.dataset.charOffset), at, 'ההיסט של שורה ' + k);
+    at += lines[k + 1].length + 2;
+  });
+  eq(crlf.copied[0], lines.slice(1, 6).map((l) => l + '\r').join('\n'), 'ההעתקה — השורות כמו שנשמרו');
+});
+
+check('RTL: גדר טילדות בתוך בלוק עברי — משמאל, כמו בתצוגת המסמך', () => {
+  // ``~~~`` אינה פותחת בלוק בפתק (החלטת המשתמש), אבל בתוך בלוק עברי היא גדר פנימית לפי CommonMark, כמו
+  // שתצוגת המסמך מכריעה. זה אחד משני השינויים המכוונים בפתקים עם גדרות של שלושה בלבד.
+  const got = innerLtrRows(['```', 'הסבר בעברית', '~~~', 'code()', '~~~', 'עוד הסבר', '```'].join('\n'));
+  eq(got.rtl, true, 'הבלוק עברי');
+  eq(got.ltr.join(' | '), '~~~ | code() | ~~~', 'שורות הטילדות והקוד');
+});
+
+check('RTL: בלוק שאינו עברי, או עם שם שפה — אף שורה אינה מסומנת', () => {
+  const latin = innerLtrRows('````\nsome text\n```js\nx()\n```\n````');
+  eq(latin.rtl, false, 'בלוק לועזי אינו מתהפך');
+  eq(latin.ltr.length, 0, 'ואין בו is-ltr — הוא כולו משמאל ממילא');
+  const declared = innerLtrRows('````python\n' + HEB + '\n```js\nx()\n```\n````');
+  eq(declared.rtl, false, 'שם שפה חוסם');
+  eq(declared.ltr.length, 0, 'ואין is-ltr');
+});
+
+check('RTL: בלי window.RtlCode — בלוק של ארבעה עדיין מזוהה כולו, רק בלי יישור', () => {
+  // **זיהוי הגדר נשאר במנוע**, ולכן היעדר ``RtlCode`` מוריד רק את היישור. חריגה כאן הייתה נבלעת ב-``try/catch``
+  // של ``_syncTaskView`` ומשאירה את הפתק בלי Markdown, בלי שגיאה.
+  const saved = sandbox.window.RtlCode;
+  try {
+    delete sandbox.window.RtlCode;
+    const { view } = renderMd(mdMgr, '````\n' + HEB + '\n```js\nx()\n```\n````\nאחרי');
+    const boxes = view.querySelectorAll('.sticky-md-code-block');
+    eq(boxes.length, 1, 'בלוק אחד');
+    eq(boxes[0].querySelectorAll('.sticky-md-pre').length, 4, 'ארבע שורות תוכן');
+    eq(boxes[0].classList.contains('rtl-code'), false, 'בלי היפוך');
+    eq(view.querySelectorAll('.sticky-md-pre').some((r) => r._classes.has('is-ltr')), false, 'ובלי is-ltr');
+    eq(view.hidden, false, 'והתצוגה נחשפה — הרינדור הגיע לסופו');
+  } finally {
+    sandbox.window.RtlCode = saved;
+  }
+});
+
+check('RTL: ל-CSS יש כלל שמחזיר דוגמת קוד משמאל, בלי text-align ובלי important', () => {
+  const decls = fs.readFileSync(
+    path.join(__dirname, '..', 'webapp', 'static', 'css', 'sticky-md-render.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = /\.sticky-md-code-block\.rtl-code\s+\.sticky-md-pre\.is-ltr\s*\{([^}]*)\}/.exec(decls);
+  eq(!!rule, true, 'קיים כלל לשורה המסומנת');
+  eq(/direction\s*:\s*ltr/.test(rule[1]), true, 'והוא מחזיר את הכיוון');
+  // (0,4,0) מול (0,3,0) של הכלל שמהפך, ולכן אין צורך ב-important; ו-``text-align`` נשאר ``start`` ועוקב
+  // אחרי ``direction``, כמו בכלל שמהפך.
+  eq(/!important/.test(rule[1]), false, 'בלי important');
+  eq(/text-align/.test(rule[1]), false, 'ובלי text-align');
+});
+
 // ---------- בלוקי אלרט (``::: note``) ----------
 //
 // התחביר אינו שלנו: הוא של ``markdown-it-container@4.0.0``, שמרנדר את אותם
@@ -9627,6 +9973,8 @@ const ENGINE_CORPUS = [
   '| a | b |\n|---|:-:|\n| `x` | **ב** |', '```python\nprint("שלום")\n\nx = 1\n```', '```\nשורה עברית\n```',
   '::: note\nתוכן **מודגש**\n- [ ] בתוך\n:::', '::: details פרטים\n- א\n:::\nאחרי', '> ציטוט\n---\n[קישור](https://example.com)',
   '`code` ו-*נטוי* ו-~~מחוק~~ ו-==מסומן==', '<script>alert(1)</script> [רע](javascript:alert(1))',
+  // בלוק של ארבעה גרשיים עם דוגמת קוד פנימית, בעברית — שורות ``is-ltr`` בכל משטח, לא רק בפתק.
+  '````md\nהסבר בעברית על הדוגמה\n```js\nx()\n```\n````',
 ];
 
 check('מנוע: render לקריאה בלבד בונה את אותו מבנה כמו הפתק, בלי היסטים, בלי סידור משימות ובלי כפתור העתקה', () => {

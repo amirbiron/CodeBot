@@ -421,6 +421,44 @@ check('בתוך בלוק פנימי שהוא טקסט — אותם קטעים כ
   ok(textBlocks > 3000, `רק ${textBlocks} בלוקים חיצוניים היו טקסט`);
 });
 
+// ---------- סיום שורה של CRLF ----------
+//
+// ב-CommonMark 0.31.2 (סעיף 2.1, "Characters and lines") שורה אינה כוללת את סיום השורה שלה, וסיום שורה הוא LF,
+// CR בודד, או CR ואחריו LF. markdown-it@14.1.0 מנרמל את שלושתם ל-``\n`` לפני כל פרסור
+// (``lib/rules_core/normalize.mjs``), ולכן בתצוגת המסמך הטקסט מגיע לכאן בלי CR. הפתק, לעומת זאת, מעביר את המקור
+// כמו שנשמר — והשרת שומר CRLF כמו שנשלח — ולכן ``innerFences`` מקבלת טקסט שמפוצל ב-``\n`` ושבסוף כל שורה שלו CR.
+// עד דצמבר 2026 ה-CR נשאר חלק מהשורה: גדר סוגרת לא זוהתה (``closingRun`` מקבל אחרי הרצף רק רווחים וטאבים), והקטע
+// ``ltr`` נמשך עד סוף הבלוק — גם על ההסבר העברי שאחריו.
+
+check('CRLF: סיום שורה של CRLF אינו חלק מהשורה — אותה חלוקה כמו ב-LF', () => {
+  const lines = ['הסבר בעברית על הדוגמה', '```js', 'x()', '```', 'עוד הסבר בעברית אחרי הדוגמה'];
+  eq(R.innerFences(lines.join('\r\n')), R.innerFences(lines.join('\n')), 'הדוגמה מהפתק');
+  eq(parts(lines), [['rtl', 0, 1], ['ltr', 1, 4], ['rtl', 4, 5]], 'והחלוקה עצמה — הדוגמה נסגרת בגדר שלה');
+  // CR בסוף הטקסט, בלי LF אחריו, הוא גם סיום שורה.
+  eq(R.innerFences('```js\r\nx\r\n```\r'), R.innerFences('```js\nx\n```'), 'CR בסוף הטקסט');
+});
+
+check('CRLF: אותה חלוקה כמו ב-LF על 40,000 מסמכים אקראיים', () => {
+  // אותם שני מחוללים של ההשוואות למעלה — גדרות בלי עברית, ובלוק חיצוני עם עברית וגדרות בתוכו — עם CRLF במקום LF.
+  const random = rng(20261218);
+  let closedInner = 0;
+  for (let n = 0; n < 40000; n++) {
+    const doc = [];
+    if (n % 2) {
+      for (let k = 0, count = 1 + Math.floor(random() * 7); k < count; k++) doc.push(pick(random, LINES));
+    } else {
+      doc.push('מבוא', '````' + pick(random, ['', 'md', 'text']));
+      for (let k = 0, count = 1 + Math.floor(random() * 8); k < count; k++) doc.push(pick(random, NESTED_LINES));
+      doc.push('````', 'סוף');
+    }
+    const lf = R.innerFences(doc.join('\n'));
+    eq(R.innerFences(doc.join('\r\n')), lf, JSON.stringify(doc));
+    if (lf.some((p) => p.ltr && p.to < doc.length)) closedInner += 1;
+  }
+  // אם המחולל הפסיק לייצר קטעים שנסגרים לפני סוף המסמך, ההשוואה הייתה עוברת בלי לבדוק את הסגירה.
+  ok(closedInner > 10000, `רק ${closedInner} מסמכים עם קטע שנסגר`);
+});
+
 // ---------- לינאריות ----------
 //
 // **זמן מול זמן, ולא תקרה בשניות** — אותה צורה כמו

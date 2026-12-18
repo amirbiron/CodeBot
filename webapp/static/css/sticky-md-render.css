@@ -283,8 +283,6 @@
 .sticky-task-line.is-depth-4 { padding-inline-start: calc(4 * var(--sticky-li-indent)); }
 .sticky-task-line.is-depth-5 { padding-inline-start: calc(5 * var(--sticky-li-indent)); }
 
-/* בלוק קוד — כל שורה מונו, ורצף שורות מקבל רקע משותף.
-   הגדר עצמה (``\`\`\``) נשארת גלויה, כי כל שורת מקור היא שורת תצוגה. */
 /* בלוק קוד — עוטפת אחת, כותרת עם שם השפה וכפתור העתקה, וגוף.
 
    **שורות הגדר עצמן אינן מוצגות**, ולכן גם אין יותר ``.is-fence``:
@@ -348,6 +346,15 @@
 
    בלי ``!important``: ‏(0,3,0) מול (0,1,0), ולכן ההכרעה אינה תלויה בסדר. */
 .sticky-md-code-block.rtl-code .sticky-md-pre { direction: rtl; }
+/* דוגמת קוד בתוך בלוק עברי — מהגדר הפנימית ועד הגדר הסוגרת שלה, כולל שתיהן — חוזרת
+   משמאל לימין, כמו ``.rtl-code-ltr`` בתצוגת המסמך. את ``is-ltr`` מחיל ``_appendCodeBlock``
+   לפי ``RtlCode.innerFences``, ורק בבלוק שקיבל ``rtl-code``.
+
+   **בלי ``text-align``, מאותה סיבה כמו בכלל שמעליו:** אין כאן הצהרת ``text-align``, ולכן
+   הערך נשאר ``start`` ועוקב אחרי ``direction``. ובלי ``overflow-x`` של תצוגת המסמך: שם שורה
+   ארוכה בקטע גולשת לצד שה-``pre`` אינו גולל אליו, וכאן כל שורה נשברת (``pre-wrap`` למעלה).
+   (0,4,0) מול (0,3,0) של הכלל שמעליו, ולכן בלי ``!important``. */
+.sticky-md-code-block.rtl-code .sticky-md-pre.is-ltr { direction: ltr; }
 /* מרווח בקצוות הגוף, כדי שהשורה הראשונה והאחרונה לא יידבקו לכותרת
    ולקצה. ``padding`` על העוטפת היה מרחיק גם את הכותרת מהקצה שלה. */
 .sticky-md-code-body { padding-block: .2em; }
