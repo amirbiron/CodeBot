@@ -1526,6 +1526,7 @@
 <script src="{{ url_for('static', filename='js/md-source-lines-plugin.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/utils/rtl-code.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/md-code-blocks.js') }}?v={{ static_version }}"></script>
+<script src="{{ url_for('static', filename='js/md-scrollbars.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/utils/text-highlight.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/utils/search-submit.js') }}?v={{ static_version }}"></script>
 {% if file_ask_shown and not is_public %}
@@ -1968,6 +1969,13 @@ try { if (typeof window !== 'undefined') { window.attachColorSwatches = attachCo
     // ומוחלים אחריו כאלמנטי יעד — ה-renderer רץ עם html:false ולכן התגית עצמה לא שורדת.
     // ראו webapp/static/js/md-anchors.js.
     const container = document.getElementById('md-content');
+    // פס הגלילה של בלוק קוד ושל טבלה רחבה נראה רק בזמן גלילה — webapp/static/js/md-scrollbars.js, המשותף לתצוגה
+    // החיה. לפני הרינדור: המאזין יושב על המכל, ולכן הוא תופס גם את החלקים שנטענים אחר כך.
+    if (window.MdScrollbars) {
+      window.MdScrollbars.showWhileScrolling(container);
+    } else {
+      console.warn('md_preview: md-scrollbars.js לא נטען — פסי הגלילה של בלוקי הקוד והטבלאות גלויים כל הזמן');
+    }
     // מסמך ארוך נטען בחלקים ("טען עוד", בווירטואליזציה שלמטה). כשנשאר חלק שעוד לא בעמוד, זו הפונקציה שמכניסה אותו —
     // "שאל את המסמך" קורא לה לפני שהוא מסמן, כי מקום יכול להיות בחלק הזה.
     let loadRestOfDocument = null;

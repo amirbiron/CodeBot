@@ -16,6 +16,9 @@
   קובץ ש-``md_preview.html`` טוען. ``live-preview.js`` קורא לו מ-``enhance`` עם
   ``documentCodeBlocks: true``, ובלעדיו מתריע בקונסול.
 
+  ``md-scrollbars.js`` מסתיר את פס הגלילה של בלוק קוד ושל טבלה רחבה כשאין גלילה, כמו בתצוגת המסמך שטוענת אותו גם
+  היא. ``LivePreviewController.init`` מחבר אותו פעם אחת ל-canvas, ובלעדיו מתריע בקונסול והפס גלוי כל הזמן.
+
   ``md-source-lines-plugin.js`` מסמן כל בלוק בתצוגה בשורות המקור שלו (גם הוא משותף עם ``md_preview.html``),
   ו-``live-preview-scroll-sync.js`` מסנכרן לפיהן את הגלילה בין העורך לתצוגה. בלי הראשון לחיצה על צ'קבוקס לא
   משנה את העורך ואין גלילה מסונכרנת; בלי השני אין גלילה מסונכרנת. בשני המקרים ``live-preview.js`` מתריע בקונסול.
@@ -33,5 +36,6 @@
 <script src="{{ url_for('static', filename='js/md-heading-level-plugin.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/md-source-lines-plugin.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/md-code-blocks.js') }}?v={{ static_version }}" defer></script>
+<script src="{{ url_for('static', filename='js/md-scrollbars.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/live-preview-scroll-sync.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/live-preview.js') }}?v={{ static_version }}" defer></script>
