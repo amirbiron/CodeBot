@@ -577,6 +577,36 @@ def test_a_note_deleted_in_fullscreen_crumbles_where_it_is_seen(site):
         ctx.close()
 
 
+def test_a_colour_picked_in_fullscreen_is_thrown_where_it_is_seen(site):
+    """צבע שנבחר ב-🎨 במסך מלא נזרק ונמשך בתוך האלמנט שבמסך מלא (``_dialogHost``), ולא ב-``body``, שהדפדפן אינו מצייר
+    אז: השכבה של הזריקה שם, והקנבס בתוך הפתק. בסוף לא נשאר כלום, והצבע נשמר במסד — כמזהה מהפלטה, כמו שהבורר כותב."""
+    _b, _wa, db = site
+    oid = _file(db, note={"anchor_id": "__pinned__", "position_x": 40, "position_y": 40})
+    ctx, page, errors = _open(site, oid)
+    try:
+        _note_settled(page, ".sticky-note.is-pinned")
+        page.click("#btnFullscreen")
+        poll(page, "() => document.fullscreenElement && document.fullscreenElement.id === 'htmlPreviewSurface'",
+             "המשטח במסך מלא")
+        page.click(".sticky-note .sticky-note-color")
+        poll(page, "() => !!document.querySelector('.sticky-color-modal')", "הבורר נפתח")
+        page.click('.sticky-color-modal .sticky-color-swatch[data-color-id="pink_light"]')
+        assert page.evaluate("""() => { const layer = document.querySelector('.sticky-note-throw');
+            return !!layer && layer.parentElement === document.fullscreenElement
+              && !!document.querySelector('.sticky-note > .sticky-note-paint'); }""") is True
+        poll(page, "() => !document.querySelector('.sticky-note-throw, .sticky-note-paint')", "ושום דבר לא נשאר")
+        saved = None
+        for _ in range(50):
+            saved = db["sticky_notes"].find_one({"file_id": str(oid)}).get("color")
+            if saved == "pink_light":
+                break
+            page.wait_for_timeout(100)
+        assert saved == "pink_light", saved
+        assert errors == []
+    finally:
+        ctx.close()
+
+
 def test_the_link_of_a_note_on_an_html_file_opens_it_in_the_browser_view(site):
     """``/note/<id>`` — הקישור של התראות, הפעמון ו"פתקים אחרונים" — נוחת על התצוגה הזו, והפתק נמצא בה."""
     _b, _wa, db = site
