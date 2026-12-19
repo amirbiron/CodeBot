@@ -788,8 +788,11 @@ dialog.sticky-confirm-modal::backdrop{ background: transparent; }
  *
  * **הנייר בצבע הישן, עד שהמכחול עובר** (``.sticky-note-paint``). הפתק כבר בצבע החדש מהרגע של הלחיצה (הכלל הראשון של
  * ``AnimUtils``), והקנבס מכסה אותו בצבע הישן ונצבע מחדש פיקסל אחרי פיקסל. ``z-index: -1`` בתוך הפתק, שיוצר הקשר ערימה
- * משלו (``position`` ו-``z-index`` על ``.sticky-note``): הקנבס מצויר מעל הרקע של הפתק ומתחת לכל התוכן, בלי לגעת באף
- * ילד אחר. הוא ממוקם ``absolute``, ולכן אינו משתתף בפריסת ה-flex של הפתק. **הרדיוס הוא הפנימי של הפתק** — ``--note-radius``
+ * משלו (``position`` ו-``z-index`` על ``.sticky-note`` — "The box also establishes a new stacking context", CSS 2.1 §9.9.1,
+ * https://www.w3.org/TR/CSS2/visuren.html#z-index): הקנבס מצויר מעל הרקע של הפתק ומתחת לכל התוכן, בלי לגעת באף ילד
+ * אחר — בסדר הציור של הקשר ערימה, הרקע והגבול קודמים ל-"positioned descendants with negative z-indices", והתוכן בא
+ * אחריהם (CSS 2.1, נספח E.2, שלבים 2–4, https://www.w3.org/TR/CSS2/zindex.html#painting-order). והוא ממוקם ``absolute``,
+ * ולכן "does not participate in flex layout" של הפתק (Flexbox 1, §4.1, https://www.w3.org/TR/css-flexbox-1/#abspos-items). **הרדיוס הוא הפנימי של הפתק** — ``--note-radius``
  * פחות הגבול, כמו שאר הילדים שחותכים את עצמם בפתק שאינו חותך (``.is-unclipped``, למעלה): הקנבס יושב בתוך הגבול, ושם
  * הקשת של הפינה קטנה בפיקסל. */
 .sticky-note-paint{
@@ -804,8 +807,9 @@ dialog.sticky-confirm-modal::backdrop{ background: transparent; }
 .sticky-note-throw{ position: fixed; inset: 0; z-index: 99999; overflow: hidden; pointer-events: none; }
 /* **הטיפה והצל שלה ממוקמים בצד פיזי, ובכוונה** (H7, ה-false positive של מערכת צירים משלה). המסלול הוא ``translate`` בפיקסלים
  * של החלון — ``clientX`` ו-``getBoundingClientRect``, שנמדדים תמיד משמאל — ולכן נקודת המוצא היא הפינה השמאלית העליונה של
- * השכבה, בכל כיוון של העמוד. ``inset-inline-start`` היה מתחיל בעמוד מימין לשמאל מהקצה הימני, וכל הזריקה הייתה זזה ברוחב
- * המסך. ה-``margin`` וה-``transform-origin`` מציבים על הנקודה את "הראש" של הטיפה (``x`` 67 ב-``viewBox``), שממנו היא
+ * השכבה, בכל כיוון של העמוד. ``inset-inline-start`` — "The mapping depends on the element's writing-mode, direction, and
+ * text-orientation" (CSS Logical 1, §4.3, https://www.w3.org/TR/css-logical-1/#position-properties) — היה מתחיל בעמוד מימין
+ * לשמאל מהקצה הימני, וכל הזריקה הייתה זזה ברוחב המסך (נמדד: ``test_the_drop_lands_on_the_landing_point_in_both_layouts``). ה-``margin`` וה-``transform-origin`` מציבים על הנקודה את "הראש" של הטיפה (``x`` 67 ב-``viewBox``), שממנו היא
  * מסתובבת לכיוון המעוף, והזנב נגרר אחריו. */
 .sticky-note-throw-dab{
   position: absolute; left: 0; top: 0; width: 78px; height: 22px;

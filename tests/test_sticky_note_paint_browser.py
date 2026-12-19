@@ -287,6 +287,42 @@ def test_something_removed_mid_flight_leaves_nothing_behind(browser, gone):  # n
         np.close()
 
 
+#: ``animate`` של ה-``path`` זורק — חריגה **אחרי** שהשכבה כבר נוספה לעמוד והקנבס כבר מכסה את הפתק.
+BREAK_THE_DROP_JS = "() => { SVGPathElement.prototype.animate = () => { throw new Error('boom'); }; }"
+#: ריצת הבקרה: ה-``catch`` של ``_throwPaint`` אינו מוריד את השכבה.
+KEEP_THE_LAYER = {"js/sticky-notes.js": [(
+    "      } catch (err) {\n        layer.remove();\n        throw err;\n      }",
+    "      } catch (err) {\n        throw err;\n      }")]}
+
+
+@pytest.mark.parametrize("variant", ["the-code", "control-layer-stays"])
+def test_an_exception_inside_the_throw_leaves_the_new_colour_and_nothing_else(browser, variant):  # noqa: F811
+    """חריגה באמצע הזריקה: הצבע כבר נשמר, ולכן מה שנשאר על המסך הוא הצבע החדש — בלי הקנבס בצבע הישן, ובלי ההעתק
+    העמום של החלון. החריגה נרשמת (``console.warn``) ואינה עולה לעמוד. ריצת הבקרה משאירה את השכבה, וההעתק נשאר
+    על המסך."""
+    np = DeletePage(browser, [NOTE], theme="classic", mutations=KEEP_THE_LAYER if variant != "the-code" else {})
+    warnings = []
+    np.page.on("console", lambda m: warnings.append(m.text) if m.type == "warning" else None)
+    try:
+        np.page.evaluate(BREAK_THE_DROP_JS)
+        _pick(np, NEW)
+        np.page.wait_for_timeout(300)
+        left = np.page.evaluate("() => [...document.querySelectorAll('.sticky-note-paint, .sticky-note-throw')]"
+                                ".map((n) => n.className.baseVal === undefined ? n.className : n.className.baseVal)")
+        assert any("the paint could not run" in w for w in warnings), warnings
+        style = np.page.evaluate(
+            "() => document.querySelector('.sticky-note[data-note-id=\"n1\"]').style.backgroundColor")
+        assert style == "rgb({}, {}, {})".format(*_rgb(NEW))
+        if variant == "the-code":
+            assert left == [], left
+            assert _pixel(np.page, *np.page.evaluate(BODY_POINT_JS, "n1")) == _rgb(NEW)
+        else:
+            assert left == ["sticky-note-throw"], ("בקרה: בלי הסרה ב-catch השכבה נשארת", left)
+        assert not np.errors, np.errors
+    finally:
+        np.close()
+
+
 # --- איפה הצבע נוחת ----------------------------------------------------------------------------------------------
 
 #: מסגרת גוללת וחותכת מעל המשטח, כמו ``.board-surface`` בלוח, שמסתירה את החלק התחתון של הפתק — הצד שבו האצבע נמצאת
