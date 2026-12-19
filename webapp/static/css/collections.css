@@ -762,7 +762,6 @@
 .collection-modal__field{display:flex;flex-direction:column;gap:.4rem}
 .collection-modal__field label{font-weight:600;font-size:.95rem}
 .collection-modal__field input{border:1px solid var(--collections-modal-input-border);border-radius:8px;padding:.5rem .6rem;font-size:.95rem;background:var(--collections-modal-input-bg);color:var(--collections-modal-text)}
-.desc-modal__text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow-y:auto;line-height:1.5;font-size:.95rem}
 .icon-grid{display:flex;flex-wrap:wrap;gap:.5rem}
 .icon-option{width:44px;height:44px;border:1px solid var(--collections-modal-input-border);border-radius:10px;background:var(--collections-modal-input-bg);display:flex;align-items:center;justify-content:center;font-size:1.25rem;cursor:pointer;transition:background .2s,border-color .2s,transform .2s}
 .icon-option.active{border-color:var(--collections-accent);background:var(--collections-accent-bg);transform:scale(1.05)}
@@ -771,6 +770,97 @@
 .collection-modal__actions{display:flex;justify-content:flex-end;gap:.5rem}
 .collection-modal__actions .btn{min-height:38px}
 @media(max-width:480px){.collection-modal__panel{padding:1rem;width:calc(100% - 1.25rem)}}
+
+/* ===== חלון התיאור — ``openDescriptionModal`` ב-``collections.js`` =====
+ * **המשטח שלו הוא של הערכה**: הכרטיס, הכותרת עם העיגול, השורה של שם הקובץ, הקווים והכפתורים — בבוררים מקובצים עם
+ * חלון התזכורות של הבועה ב-``base.html`` (וגם בדריסה של Classic וב-``high-contrast.css``). כאן רק מה שקיים בחלון הזה.
+ * עד דצמבר 2026 הוא היה ``.collection-modal``, שהרקע שלו לבן קבוע בערכה מיובאת בזמן ש-``dark-mode.css`` צובע את
+ * הכותרת והפסקה בצבעי הערכה, ולכן בערכה מיובאת כהה הטקסט כמעט לא נראה.
+ *
+ * **שתי שכבות.** ``dialog.desc-dialog`` נפתח ב-``showModal()`` ומחזיק את הכרטיס — מה שקוראים ולוחצים עליו. השכבה
+ * ``.desc-morph`` שקופה ללחיצות ושייכת לעמוד ולא לחלון: הרקע המעומעם, והצורה שהחלון צומח ממנה וחוזר אליה (גוף
+ * ושתי טיפות, תחת פילטר "goo"). היא נשארת אחרי שהחלון נסגר, עד שהצורה חוזרת לתוך ℹ️ — כך החלון נסגר מיד (העמוד
+ * לא אינרטי, והמיקוד חוזר ל-ℹ️), ולחיצה על ℹ️ באמצע הסגירה הופכת את הכיוון מהמקום שבו הצורה נמצאת.
+ * המיקום והגודל של הכרטיס, של הגוף ושל הטיפות נכתבים ב-``style`` מתוך מלבנים שנמדדו, ולכן ``left``/``top`` פיזיים
+ * (H7). */
+/* ``z-index`` — רק בדפדפן בלי ``showModal``: שם ה-``<dialog>`` נפתח ב-``open`` ואינו בשכבה העליונה, ובלעדיו
+   ``.desc-morph`` (למטה) הייתה מצוירת מעליו. בשכבה העליונה ``z-index`` אינו חל. */
+dialog.desc-dialog{
+  position: fixed;
+  inset: 0;
+  z-index: 12001;
+  inline-size: auto;
+  block-size: auto;
+  max-inline-size: none;
+  max-block-size: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
+}
+dialog.desc-dialog:not([open]){ display: none; }
+dialog.desc-dialog::backdrop{ background: transparent; }
+/* הכרטיס חותך את התוכן בזמן שהוא קטן, ואינו מותח אותו: התוכן (``.desc-dialog-body``) תמיד בגודל הסופי שלו. */
+.desc-dialog-card{
+  position: absolute;
+  box-sizing: border-box;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+}
+/* הרוחב — רק כאן; תקרת הגובה, והגובה המינימלי של הטקסט — רק ב-JS (``fitDescCard``). ``left: 50%`` ו-``translateX(-50%)``
+   ממרכזים בכל כיוון של העמוד. **``overflow-y: auto``**: במסך נמוך מאוד גם הכותרת, השורה והכפתור לא נכנסים בתקרה, ואז
+   כל החלון נגלל — בלעדיו "סגור" נחתך בתחתית הכרטיס. */
+.desc-dialog-body{
+  position: absolute;
+  overflow-y: auto;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  transform-origin: 50% 20px;
+  box-sizing: border-box;
+  inline-size: min(420px, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+.desc-dialog-icon svg{ inline-size: 16px; block-size: 16px; }
+.desc-dialog-file{
+  flex: none;
+  gap: 10px;
+  min-block-size: 44px;
+  box-sizing: border-box;
+  padding: 8px 12px;
+}
+.desc-dialog-file svg{ flex: none; inline-size: 16px; block-size: 16px; opacity: .7; }
+.desc-dialog-name{ min-inline-size: 0; font-weight: 600; overflow-wrap: anywhere; }
+/* ``div`` ולא ``p``: ``dark-mode.css`` צובע כל ``p`` בערכה כהה ובמיובאת ב-``--text-secondary``. */
+.desc-dialog-text{
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  padding-inline: 4px;
+}
+/* ℹ️ בכרטיס: הסימן נעלם כשהחלון יוצא ממנו, וחוזר כשהצורה נמסה לתוכו. ``inline-block`` כדי ש-``transform`` יחול. */
+.desc-info__glyph{ display: inline-block; }
+.desc-morph{ position: fixed; inset: 0; z-index: 12000; pointer-events: none; } /* מתחת ל-``dialog.desc-dialog`` */
+/* בלי ``backdrop-filter``: טשטוש של המסך כולו מחושב מחדש בכל פריים שבו השקיפות של הרקע משתנה, ונמדד ככבד מכל השאר
+   בתנועה הזו — יותר מהפילטר של הטיפות (נמדד ב-19.12.2026 בכרומיום, בהדמיה של iPad Pro 12.9; המספרים בתיאור ה-PR). */
+.desc-morph-backdrop{ position: absolute; inset: 0; background: rgba(0, 0, 0, .5); }
+/* **נקודה בפינת המסך, ולא שכבה על כל המסך**: הגוף והטיפות ממוקמים מאותו ראשית, אז הקואורדינטות זהות, אבל הפילטר של
+   הצורה (הצל, ו-"goo" בסגירה) מחושב רק על השטח שהם מציירים. על שכבה בגודל המסך הצל חושב על כל המסך בכל פריים,
+   ובטאבלט המדומה הפתיחה ירדה בגללו מתחת ל-30 פריימים לשנייה (נמדד ב-19.12.2026; המספרים בתיאור ה-PR). */
+.desc-morph-shape{ position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.desc-morph-body,
+.desc-morph-drop{ position: absolute; left: 0; top: 0; }
+.desc-morph-drop{ border-radius: 50%; }
+.desc-morph-defs{ position: absolute; inline-size: 0; block-size: 0; }
 
 .shared-collection-page{max-width:760px;margin:0 auto;padding:0 .75rem;width:100%}
 .shared-collection-card{background:var(--collections-card-bg);color:var(--collections-modal-text);border-radius:20px;border:1px solid var(--collections-card-border);box-shadow:0 18px 36px var(--collections-card-shadow);padding:1.5rem;display:flex;flex-direction:column;gap:1.25rem}
