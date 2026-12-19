@@ -575,16 +575,21 @@ def test_without_the_clip_the_crumble_leaks_out_of_the_surface(browser):
         np.close()
 
 
-#: הגלילה הגדולה ביותר בהעתק, בציר שנבדק (``Math.abs`` — ``scrollLeft`` של אלמנט מימין לשמאל שלילי).
-SCROLLED_JS = """(axis) => {
-  const ghost = document.querySelector('.sticky-note-crumble .sticky-note');
-  return [...ghost.querySelectorAll('*')].reduce((m, n) => Math.max(m, Math.abs(n[axis])), 0);
-}"""
+#: גולל כל אלמנט בפתק שיש בו מה לגלול בציר שנבדק, **מסמן אותו** (``data-scrolled``, ש-``cloneNode`` מעתיק) ומחזיר את
+#: ההיסט שלו כמו שהדפדפן קרא אותו אחרי הגלילה — עם הסימן: ``scrollLeft`` של אלמנט מימין לשמאל שלילי.
 SCROLL_IT_JS = """([axis, size, client]) => { const n = document.querySelector('.sticky-note[data-note-id="n1"]');
-  let moved = 0;
-  for (const el of n.querySelectorAll('*')) if (el[size] > el[client] + 40) {
-    el[axis] = (axis === 'scrollLeft' && getComputedStyle(el).direction === 'rtl') ? -200 : 200; moved += 1; }
-  return moved; }"""
+  const seen = {};
+  [...n.querySelectorAll('*')].forEach((el, i) => {
+    if (el[size] <= el[client] + 40) return;
+    el[axis] = (axis === 'scrollLeft' && getComputedStyle(el).direction === 'rtl') ? -200 : 200;
+    el.dataset.scrolled = String(i);
+    seen[i] = el[axis];
+  });
+  return seen; }"""
+#: ההיסט של כל אחד מהאלמנטים המסומנים — בהעתק שמתפורר.
+SCROLLED_JS = """(axis) => { const ghost = document.querySelector('.sticky-note-crumble .sticky-note'); const seen = {};
+  for (const el of ghost.querySelectorAll('[data-scrolled]')) seen[el.dataset.scrolled] = el[axis];
+  return seen; }"""
 #: פתק ארוך (גלילה לגובה, בשדה), וטבלה רחבה (גלילה לרוחב, ב-``.sticky-md-table-wrap``; בלוק קוד בפתק שובר שורות). הצ'קבוקס
 #: מעביר את הפתק לתצוגה, שבה הטבלה מרונדרת.
 WIDE_TABLE = ("| " + " | ".join(f"עמודה {i}" for i in range(16)) + " |\n|" + "---|" * 16 + "\n| "
@@ -602,17 +607,23 @@ SCROLL_COPY = (
 @pytest.mark.parametrize("axis", ["scrollTop", "scrollLeft"])
 @pytest.mark.parametrize("copy_scroll", [True, False], ids=["the-code", "control-without-the-copy"])
 def test_a_scrolled_note_crumbles_from_where_it_was_scrolled(browser, copy_scroll, axis):
-    """``cloneNode`` אינו מעתיק גלילה — לא לגובה ולא לרוחב. בלי ההעתקה (ריצת הבקרה) ההעתק של פתק ארוך שגלול באמצע קופץ
-    לראש, ובלוק קוד שגלול לרוחב קופץ להתחלה."""
+    """``cloneNode`` אינו מעתיק גלילה — לא לגובה ולא לרוחב. **כל אלמנט שנגלל, ובהעתק אותו אלמנט באותו היסט**, עם הסימן
+    שלו: לא "יש בהעתק משהו גלול", שהיה עובר גם אם הגלילה הגיעה לאלמנט אחר. בלי ההעתקה (ריצת הבקרה) ההעתק של פתק ארוך
+    שגלול באמצע קופץ לראש, וטבלה שגלולה לרוחב קופצת להתחלה."""
     mutations = {} if copy_scroll else {"js/sticky-notes.js": [(SCROLL_COPY, "")]}
     size, client = ("scrollHeight", "clientHeight") if axis == "scrollTop" else ("scrollWidth", "clientWidth")
     np = DeletePage(browser, [SCROLL_NOTES[axis]], mutations=mutations)
     try:
-        assert np.page.evaluate(SCROLL_IT_JS, [axis, size, client]) > 0, f"בקרה: יש בפתק מה לגלול ב-{axis}"
+        scrolled = np.page.evaluate(SCROLL_IT_JS, [axis, size, client])
+        assert scrolled and all(abs(v) >= 150 for v in scrolled.values()), f"בקרה: בפתק נגלל משהו ב-{axis} ({scrolled})"
         np.press_delete("n1")
         np.page.click(".sticky-confirm-delete")
-        moved = np.page.evaluate(SCROLLED_JS, axis)
-        assert (moved >= 150) is copy_scroll, moved
+        copied = np.page.evaluate(SCROLLED_JS, axis)
+        assert copied.keys() == scrolled.keys(), (scrolled, copied)
+        if copy_scroll:
+            assert copied == scrolled, (scrolled, copied)
+        else:
+            assert all(v == 0 for v in copied.values()), (scrolled, copied)
     finally:
         np.close()
 

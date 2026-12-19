@@ -9634,6 +9634,8 @@
           this._syncStamp(el);
         }
         if (pending && !Object.keys(pending).length) this._pending.delete(String(el.dataset.noteId));
+        // שם אחר, או תוכן אחר בפתק בלי שם (ההצעה נגזרת ממנו) — גם בחלון המחיקה, אם הוא פתוח על הפתק הזה.
+        if ((fields.content && textarea) || (fields.title && titleInput)) this._syncDeleteConfirm(el);
       }
 
       /** צבע שהשתנה בשרת — שדה שאינו עריכה, ולכן מוחל תמיד, אלא אם בחירת צבע מקומית עוד בתור. */
@@ -9644,6 +9646,7 @@
         if (noteColorHex(entry.data && entry.data.color) === noteColorHex(color)) return false;
         if (entry.data) entry.data.color = color;
         entry.el.style.backgroundColor = noteColorHex(color);
+        this._syncDeleteConfirm(entry.el);
         return true;
       }
 
@@ -11651,18 +11654,14 @@
      */
     _openDeleteConfirm(el, fromBtn){
       const id = el && el.dataset ? String(el.dataset.noteId || '') : '';
-      if (!id) return;
+      // **מנהל שהתחיל להתפרק אינו פותח חלון.** ``destroy`` סוגר את החלון שלו בשורה הראשונה, ואז ממתין לריקון התור — ובזמן
+      // הזה הפתקים עוד במסך, ו-× שלהם עוד מגיב. חלון שנפתח אז לא היה נסגר עוד, והעמוד היה נשאר אינרטי מאחוריו עד רענון.
+      if (!id || this._destroyed) return;
       const entry = this._getEntry(el);
       // **מחיקה של הפתק הזה כבר בדרך** (``entry.deleting``, ``_deleteNoteEl``) — אין חלון שני. הנעילה של הפתק ולא של החלון:
       // חלון שנסגר בזמן שהמחיקה שלו בדרך (פירוק המנהל, פתק אחר) לא היה משאיר נעילה, ו-``×`` של אותו פתק היה שולח מחיקה שנייה.
       if (entry && entry.deleting) return;
       if (openDeleteConfirm) openDeleteConfirm.close({ returnFocus: false });
-      const data = (entry && entry.data) || {};
-      const titleField = el.querySelector('.sticky-note-title');
-      const bodyField = el.querySelector('.sticky-note-content');
-      const name = canonicalTitleText(titleField ? titleField.value : '')
-        || this._suggestNoteTitle(bodyField ? bodyField.value : (data.content || ''))
-        || 'פתק ללא כותרת';
 
       // **הכיוון מוצהר על החלון**, ולא נלקח מהעמוד: במסך מלא הוא נתלה באלמנט שבמסך מלא (``_dialogHost``), שיכול
       // להיות משמאל לימין — כמו בחלון התזכורת.
@@ -11685,11 +11684,15 @@
       head.appendChild(icon); head.appendChild(title);
       const row = createEl('div', 'sticky-confirm-note');
       const swatch = createEl('span', 'sticky-confirm-swatch');
-      // הצבע ב-``style`` מהפלטה (``noteColorHex``), כמו בבורר הצבע — כלל CSS לכל גוון היה מקור שני לאותה שאלה.
-      swatch.style.backgroundColor = noteColorHex(data.color);
       const label = createEl('span', 'sticky-confirm-name', { dir: 'auto' });
-      label.textContent = name;
       row.appendChild(swatch); row.appendChild(label);
+      // השם והצבע — מהפתק כמו שהוא עכשיו, ושוב כשהשרת משנה אותם בזמן שהחלון פתוח (``_syncDeleteConfirm``).
+      const showNote = () => {
+        const shown = this._deleteConfirmNote(el);
+        label.textContent = shown.name;
+        swatch.style.backgroundColor = shown.hex;
+      };
+      showNote();
       const text = createEl('div', 'sticky-confirm-text', { id: 'stickyDeleteConfirmText' });
       text.textContent = 'הפתק יימחק לגמרי, לא ניתן לשחזר.';
       const status = createEl('div', 'sticky-confirm-status', { 'aria-live': 'polite' });
@@ -11705,7 +11708,7 @@
       card.appendChild(status); card.appendChild(actions);
       modal.appendChild(backdrop); modal.appendChild(card);
 
-      const dlg = { el, mgr: this, busy: false, close: null };
+      const dlg = { el, mgr: this, busy: false, close: null, refresh: showNote };
       const close = (opts) => {
         if (openDeleteConfirm !== dlg) return;
         openDeleteConfirm = null;
@@ -11724,7 +11727,9 @@
         cancelByUser();
       };
       const confirmDelete = async () => {
-        if (dlg.busy) return;
+        // מנהל שפורק אינו שולח מחיקה חדשה — ``destroy`` סוגר את החלון לפני כל לחיצה כזו, וזו ההגנה אם לא. מחיקה שכבר יצאה
+        // אינה מבוטלת.
+        if (dlg.busy || this._destroyed) return;
         dlg.busy = true;
         status.hidden = true;
         status.textContent = '';
@@ -11794,6 +11799,31 @@
       AU.morphFromRect(card, from, radius, AU.MOTION.morph);
       AU.play(Array.from(card.children), [{ opacity: 0 }, { opacity: 1 }], AU.MOTION.morphContent);
       AU.play([backdrop], [{ opacity: 0 }, { opacity: 1 }], AU.MOTION.morphBackdrop);
+    }
+
+    /**
+     * השם והצבע של הפתק בחלון "למחוק את הפתק?". השם הוא מה שבשדה, ולא מה שברשומה — שם שעוד לא נשמר הוא מה שהמשתמש
+     * רואה — ואם אין שם, ההצעה של חלון הארכיון (``_suggestNoteTitle``), ואם גם היא ריקה, "פתק ללא כותרת", כמו בחלון
+     * התזכורות. הצבע ב-``style`` מהפלטה (``noteColorHex``), כמו בבורר הצבע — כלל CSS לכל גוון היה מקור שני לאותה שאלה.
+     */
+    _deleteConfirmNote(el){
+      const entry = this._getEntry(el);
+      const data = (entry && entry.data) || {};
+      const titleField = el.querySelector('.sticky-note-title');
+      const bodyField = el.querySelector('.sticky-note-content');
+      const name = canonicalTitleText(titleField ? titleField.value : '')
+        || this._suggestNoteTitle(bodyField ? bodyField.value : (data.content || ''))
+        || 'פתק ללא כותרת';
+      return { name, hex: noteColorHex(data.color) };
+    }
+
+    /**
+     * **השרת שינה את השם, את התוכן או את הצבע של פתק שחלון המחיקה שלו פתוח** — מהפיוס בטעינה (``loadNotes`` אינו בונה
+     * מחדש פתק כזה), מהדגימה, או מ"עדכן". החלון מציג את הפתק כמו שהוא עכשיו, ולא כמו שהיה כשנפתח: זה מה שהמשתמש מאשר
+     * למחוק. אותו חלון, ואותו מיקוד — רק הטקסט והצבע בשורה מתחלפים.
+     */
+    _syncDeleteConfirm(el){
+      if (openDeleteConfirm && openDeleteConfirm.mgr === this && openDeleteConfirm.el === el) openDeleteConfirm.refresh();
     }
 
     /**

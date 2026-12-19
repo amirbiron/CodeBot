@@ -6641,19 +6641,30 @@ check('מחיקה: חריגה בזרימה — מצב משלה ולוג מלא, 
 });
 
 check('מחיקה: פירוק המנהל סוגר את החלון שלו, ואינו מבטל מחיקה שכבר יצאה', async () => {
+  // ``AbortController`` של Node, ו-``fetch`` שנדחה כשהאות מתבטל — כמו בדפדפן. בלעדיהם ``_apiFetch`` יוצא בלי אות, וביטול
+  // של הבקשה בפירוק לא היה נראה כאן בכלל: הסגירה של החלון והביטול של הבקשה נראו אותו דבר.
   let answer = null;
+  let signal = null;
   const env = archiveSandbox();
+  env.sb.AbortController = AbortController;
   env.sb.fetch = (url, init) => {
     env.requests.push({ url: String(url), method: (init && init.method) || 'GET' });
-    return new Promise((resolve) => { answer = resolve; });
+    return new Promise((resolve, reject) => {
+      answer = resolve;
+      if (init && init.method === 'DELETE') signal = init.signal || null;
+      if (init && init.signal) init.signal.addEventListener('abort', () => reject(new Error('AbortError')));
+    });
   };
   const { m, el } = await openArchive(env, { id: 'ar24' });
   actionBtn(el, '×')._listeners.click(clickEv());
   const pending = deleteDialog(env.sb).del._listeners.click(clickEv());
   await tick();
+  eq(!!signal, true, 'בקרה: המחיקה יצאה עם אות ביטול');
   const gone = m.destroy();
   eq(deleteDialog(env.sb), null, 'החלון נסגר מיד, לפני ריקון התור');
   eq(env.docKeys.size, 0, 'ומאזין המקשים שלו הוסר');
+  await tick();
+  eq(signal.aborted, false, 'והבקשה לא בוטלה');
   answer({ ok: false, status: 500, json: async () => ({ ok: false }) });
   await pending;
   await gone;
@@ -6734,6 +6745,36 @@ check('מחיקה: פתק שחלון המחיקה שלו פתוח, או שהמח
     eq(after === before, state !== 'none', state === 'none' ? 'בקרה: בלי חלון ובלי מחיקה הפתק נבנה מחדש' : `${state} — אותו אלמנט`);
     if (state === 'window') eq(deleteDialog(t.sb) !== null, true, 'והחלון נשאר פתוח');
   }
+});
+
+check('מחיקה: מנהל שהתחיל להתפרק אינו פותח חלון — גם כש-× עוד במסך', async () => {
+  // ``destroy`` סוגר את החלון שלו ואז ממתין לריקון התור; בזמן הזה הפתקים עוד במסך. חלון שהיה נפתח אז לא היה נסגר.
+  const env = archiveSandbox();
+  const { m, el } = await openArchive(env, { id: 'ar33' });
+  const gone = m.destroy();
+  actionBtn(el, '×')._listeners.click(clickEv());
+  eq(deleteDialog(env.sb), null, 'אין חלון');
+  await gone;
+  eq(deleteDialog(env.sb), null, 'וגם אחרי הפירוק');
+  eq(env.docKeys.size, 0, 'ואין מאזין מקשים שנשאר');
+  eq(deleteRequests(env.requests).length, 0, 'ושום מחיקה לא יצאה');
+});
+
+check('מחיקה: שם וצבע שהשרת שינה בזמן שהחלון פתוח מתעדכנים בחלון — אותו חלון', async () => {
+  // הפתק הוצג מהקאש בלי שם ובצהוב, ו-× נלחץ לפני שהרשימה הגיעה. הפיוס (``loadNotes`` אינו בונה אותו מחדש) מחיל שם
+  // וצבע חדשים, והחלון מציג את מה שהמשתמש מוחק עכשיו.
+  const t = await reminderNote();
+  t.sb.document.body = new FakeEl('body');
+  actionBtn(t.el, '×')._listeners.click(clickEv());
+  const before = deleteDialog(t.sb);
+  eq(before.name.textContent, 'פתק ללא כותרת', 'בקרה: לפני הרשימה — בלי שם');
+  t.answerWith(() => jsonResponse({ ok: true, notes: [
+    { id: REMINDER_NOTE, content: '', title: 'רשימת קניות', color: 'green_light', position: { x: 0, y: 0 } }] }));
+  await t.m.loadNotes();
+  const after = deleteDialog(t.sb);
+  eq(after.modal === before.modal, true, 'אותו חלון');
+  eq(after.name.textContent, 'רשימת קניות', 'השם החדש');
+  eq(after.swatch.style.backgroundColor, '#dbffe3', 'והצבע החדש');
 });
 
 check('מחיקה: <dialog> אמיתי — showModal, cancel וסגירה של הדפדפן עוברים באותו מסלול', async () => {
