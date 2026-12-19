@@ -221,6 +221,83 @@
     return normalizeColorHex(stored) || NOTE_COLORS[DEFAULT_NOTE_COLOR_ID].hex;
   }
 
+  // ``[r, g, b]`` מ-``#rrggbb``, או ``null`` לכל צורה אחרת — ובפרט ``#rrggbbaa`` שנשאר אחרי
+  // ``normalizeColorHex`` לצבע ``legacy`` שאינו אטום. הצרכן — המכחול של בחירת צבע
+  // (``_preparePaintThrow``), שמצייר קנבס אטום, ולכן צבע שקוף פירושו בלי מכחול.
+  function hexToRgb(hex){
+    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(hex || ''));
+    return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : null;
+  }
+
+  // **גבשושיות חלקות ואקראיות** — המכחול של "נצבע מחדש" (``.fx-paint``) במילון התנועה של המשתמש. רשת
+  // של 64×64 ערכים אקראיים, ובין נקודות הרשת מעבר חלק (``smoothstep``). תא ארוך בכיוון אחד וצר בשני
+  // הוא מה שעושה פסים — השערות של המכחול. ``+ 4096`` מרחיק מהאפס, כדי ש-``| 0`` יחתוך תמיד כלפי מטה.
+  function smoothBumps(cellX, cellY){
+    const N = 64;
+    const grid = Float32Array.from({ length: N * N }, () => Math.random() * 2 - 1);
+    return (x, y) => {
+      const gx = x / cellX + 4096, gy = y / cellY + 4096;
+      const col = gx | 0, row = gy | 0;
+      let u = gx - col, v = gy - row;
+      u *= u * (3 - 2 * u);
+      v *= v * (3 - 2 * v);
+      const c0 = col & (N - 1), c1 = (col + 1) & (N - 1), r0 = (row & (N - 1)) * N, r1 = ((row + 1) & (N - 1)) * N;
+      return (grid[r0 + c0] * (1 - u) + grid[r0 + c1] * u) * (1 - v) + (grid[r1 + c0] * (1 - u) + grid[r1 + c1] * u) * v;
+    };
+  }
+
+  // **כמה המכחול צריך לעבור עד כל נקודה בפתק** — מ-``(x, y)``, בכיוון ``(dirX, dirY)``, והוא נפתח לצדדים
+  // (המרחק לרוחב שוקל פחות, ``0.42²``). השערות רצות לאורך המשיכה: שלוש שכבות של גבשושיות, מהדקה לרחבה,
+  // שגדלות עם המרחק — בנקודת הנחיתה הקצה עגול ונקי. **יד אינה נעה ישר למעלה או למטה:** כיוון כמעט אנכי
+  // נוטה מעט הצידה, ובלי כיוון בכלל — שמאלה ולמעלה, כי בעמוד מימין לשמאל קדימה זה שמאלה (כללי הדקדוק של
+  // המילון). מהמילון, בשינוי אחד: שם הכיוון תמיד אל מרכז הפתק, וכאן הוא ממשיך את הזריקה (``_throwPaint``).
+  function brushStroke(x, y, dirX, dirY){
+    let dx = dirX, dy = dirY;
+    if (Math.hypot(dx, dy) < 12) { dx = -2; dy = -1; }
+    if (Math.abs(dx) < Math.abs(dy) * 0.55) dx = (dx > 1 ? 0.55 : -0.55) * Math.abs(dy);
+    const len = Math.hypot(dx, dy);
+    dx /= len;
+    dy /= len;
+    const hair = smoothBumps(220, 1.7), tuft = smoothBumps(260, 9), hand = smoothBumps(400, 60);
+    // רץ על כל פיקסל של הקנבס, ולכן ``Math.sqrt`` ולא ``Math.hypot``, שאיטי ממנו בהרבה (ההערה במילון).
+    return (px, py) => {
+      const along = (px - x) * dx + (py - y) * dy, across = ((py - y) * dx - (px - x) * dy);
+      const far = Math.sqrt(along * along + across * across * 0.1764);
+      return far + (9 * hair(along, across) + 9 * tuft(along, across) + 8 * hand(along, across)) * Math.min(1, far / 45);
+    };
+  }
+
+  // **הפריימים של הטיפה שעפה מ-``from`` ל-``to``** (``_throwPaint``): קשת ריבועית שאמצעה עולה ב-``lift``,
+  // ומשך שגדל עם המרחק — שניהם לפי ``MOTION.notePaint``. ``flick`` — הטיפה עצמה: מסתובבת לכיוון המעוף,
+  // נמתחת לפי המהירות (הזנב), גדלה מעט בשיא הקשת, ובתחילת המעוף גדולה מעט יותר ומתכווצת לגודלה. ``tint`` —
+  // הצבע שלה: אותו צבע "מוכפל בעצמו" (``thick``), כמו הצבע העבה של המכחול — מתעבה בתחילת המעוף ונשאר
+  // עבה עד הנחיתה. ``ground`` — הצל מתחת לטיפה: מתרחק ממנה, מתכווץ ונחלש בשיא הקשת. ``u = p ** 1.2`` — מעט
+  // איטי בהתחלה ומהיר לקראת הסוף.
+  function throwFrames(from, to, rgb, t){
+    const dx = to.x - from.x, dy = to.y - from.y, way = Math.hypot(dx, dy);
+    const duration = clamp(t.flight.base + way * t.flight.perPx, t.flight.min, t.flight.max);
+    const lift = clamp(way * t.lift.perPx, t.lift.min, t.lift.max);
+    const mid = { x: from.x + dx * 0.45, y: (from.y + to.y) / 2 - lift };
+    const STEPS = 20, flick = [], ground = [], tint = [];
+    for (let i = 0; i <= STEPS; i += 1) {
+      const p = i / STEPS;
+      const u = p ** 1.2;
+      const px = (1 - u) ** 2 * from.x + 2 * u * (1 - u) * mid.x + u * u * to.x;
+      const py = (1 - u) ** 2 * from.y + 2 * u * (1 - u) * mid.y + u * u * to.y;
+      const vx = (1 - u) * (mid.x - from.x) + u * (to.x - mid.x), vy = (1 - u) * (mid.y - from.y) + u * (to.y - mid.y);
+      const high = Math.sin(Math.PI * u);
+      const tail = 0.28 + Math.min(0.72, Math.hypot(vx, vy) / 190) * Math.sin(Math.PI * Math.min(1, p * 1.06)) ** 0.7;
+      const size = 0.95 + 0.3 * high + 0.5 * Math.max(0, 1 - p * 4) ** 2;
+      const thick = 1.6 + 2.4 * Math.min(1, p * 2.5);
+      flick.push({
+        transform: `translate(${px}px, ${py}px) rotate(${Math.atan2(vy, vx)}rad) scale(${size * tail}, ${size})`,
+      });
+      tint.push({ fill: `rgb(${rgb.map((c) => Math.round(255 * (c / 255) ** thick)).join()})` });
+      ground.push({ transform: `translate(${px}px, ${py + 4 + 26 * high}px) scale(${1 - 0.25 * high})`, opacity: 0.42 - 0.2 * high });
+    }
+    return { duration, flick, ground, tint };
+  }
+
   // האייקון של הכפתור הצף: שני פתקים צהובים עם תג "+" טורקיז.
   //
   // **למה ``createElementNS`` ולא ``innerHTML``.** ``docs/webapp/language-icons.rst``
@@ -3117,8 +3194,14 @@
             // מול חיבור איטי, על פעולה שמבחינת המשתמש כבר הסתיימה. זה
             // אותו חוזה בדיוק שיש למתג המיזעור ולשאר הפעולות הבדידות
             // בכותרת.
+            //
+            // **הצבע עף מהמשבצת אל הפתק ונמשך עליו במכחול** — אבל רק אחרי שהמצב כבר השתנה: ההכנה מודדת
+            // את מה שנעלם ברגע הבא (הצבע הישן, המשבצת, החלון), הצבע והשמירה יוצאים כמו תמיד, והתנועה רצה
+            // כשכבה מעל (``_preparePaintThrow``). בחירה בצבע שכבר יש לפתק אינה מניעה כלום.
+            const paint = colorId === currentId ? null : this._preparePaintThrow(el, modal, swatch, ev, spec.hex);
             this._applyNoteColor(el, colorId);
             close();
+            if (paint) paint();
           });
           grid.appendChild(swatch);
         });
@@ -3155,6 +3238,223 @@
       // ``_flushFor`` בלי ``await``, כמו במתג המיזעור: הכתיבה יוצאת מיד
       // ואינה ממתינה ל-``debounce``, אבל גם אינה עוצרת את הממשק.
       try { this._flushFor(el); } catch(_) {}
+    }
+
+    /**
+     * **הכנה לזריקה של צבע שנבחר ב-🎨:** הצבע יוצא מהמשבצת שנלחצה, עף בקשת קצרה אל הפתק, נוחת, ומשם נמשך במכחול עד
+     * הקצוות. המכחול הוא "נצבע מחדש" (``.fx-paint``) ממילון התנועה של המשתמש ב-Ck, והזריקה נוספה לפניו בפתק "צבע של פתק:
+     * נזרק מהחלון ונמשך במכחול" — שם המשתמש ראה הדגמה ואישר את המראה, את המסלול ואת הזמנים (``MOTION.notePaint``). החלון
+     * נפתח באמצע המסך והפתק במקום אחר, והתנועה מראה שהצבע שנבחר בחלון הוא זה שהגיע לפתק. המשמעות במילון: צבע שהמשתמש בחר
+     * ברגע זה — ולכן רק הבורר קורא לכאן. צבע שהגיע ממכשיר אחר או מ-MCP (``_applyRemoteColor``) מתחלף בשקט.
+     *
+     * מחזיר פונקציה שמריצה את התנועה, ונקראת **אחרי** ``_applyNoteColor`` ו-``close`` — או ``null``, כשאין תנועה: בלי
+     * ``AnimUtils``, כשביקשו פחות תנועה (``canAnimate``), בלי רשומה לפתק, כשהצבע הישן אינו אטום (צבע ``legacy`` עם שקיפות —
+     * קנבס אטום מעליו היה מראה צבע שלא היה שם), או כשהצבע לא השתנה.
+     *
+     * **הכול נמדד כאן, לפני ששום דבר משתנה**, כי כל אחד מהם נעלם ברגע הבא:
+     *
+     * - **שני הצבעים מהפלטה, ולא מהמסך.** הישן — מהרשומה (``noteColorHex``, אותה פונקציה שצובעת את הפתק בכל מסלול), שמשתנה
+     *   ב-``_applyNoteColor``; החדש — מהמשבצת. ``getComputedStyle`` אינו המקור, כי ``dark-mode.css`` שם ``transition`` של
+     *   ``background-color`` על כל אלמנט בערכות הכהות (:doc:`/webapp/theming_and_css`, "מלכודת ספציפיות ב-transition"), ולאורך
+     *   ה-``transition`` הוא מחזיר צבע ביניים. **תקלות שקטות שנמדדו כך:** החדש שנקרא מהמסך רגע אחרי ההחלפה יצא הישן,
+     *   והתנועה לא רצה בכלל; והישן שנקרא מהמסך בבחירה שנייה מהירה יצא ביניים, והקנבס התחיל מגוון שלא היה על הפתק.
+     * - **מאיפה הצבע יוצא:** מקום האצבע. לחיצת מקלדת (``detail`` 0) אין לה מקום, ולכן — מרכז המשבצת. המשבצת נמדדת כאן כי
+     *   אחרי ``close`` היא כבר אינה בעמוד.
+     * - **העתק של החלון,** שמתעמעם בשכבה של הזריקה. החלון האמיתי יורד מיד, כמו תמיד, ולכן ``.sticky-color-modal`` בעמוד
+     *   פירושו שהחלון פתוח (``tests/sticky-notes-target.test.js`` דורש שהוא אינו שם אחרי הבחירה). ההעתק מקבל מחלקה משלו,
+     *   ``.sticky-note-throw-window``, שנמצאת בבורר המקובץ של המעטפת ב-``sticky-notes.css``.
+     *
+     * **חריגה כאן אינה עוצרת את הבחירה.** ההכנה רצה לפני ``_applyNoteColor``, ולכן חריגה שהייתה עולה מהמאזין הייתה משאירה
+     * את הפתק בצבע הישן — והתנועה היא קישוט, והצבע הוא המצב (אותו נימוק כמו ``_crumbleNote`` ב-``_sendNoteDelete``). לכן כל
+     * חריגה נרשמת ומחזירה ``null``: בלי תנועה, ולא מצב של סיכון מסוים. ואם התנועה עצמה זורקת, הקנבס יורד — אחרת הוא היה
+     * מסתיר את הצבע החדש, שכבר נשמר.
+     */
+    _preparePaintThrow(el, modal, swatch, ev, hex){
+      const AU = window.AnimUtils;
+      const t = AU && AU.MOTION ? AU.MOTION.notePaint : null;
+      if (!t || typeof AU.canAnimate !== 'function' || !AU.canAnimate(el)) return null;
+      try {
+        const entry = this._getEntry(el);
+        if (!entry || !entry.data) return null;
+        const before = hexToRgb(noteColorHex(entry.data.color));
+        const after = hexToRgb(hex);
+        if (!before || !after || before.join() === after.join()) return null;
+        const s = swatch.getBoundingClientRect();
+        const finger = ev && ev.detail ? { x: ev.clientX, y: ev.clientY } : { x: s.left + s.width / 2, y: s.top + s.height / 2 };
+        const ghost = modal.cloneNode(true);
+        ghost.className = 'sticky-note-throw-window';
+        return () => {
+          try {
+            this._throwPaint(el, t, before, after, finger, ghost);
+          } catch (err) {
+            console.warn('sticky note: the paint could not run; the colour is already set', err);
+            this._removePaintCover(el);
+          }
+        };
+      } catch (err) {
+        console.warn('sticky note: the paint could not be prepared', err);
+        return null;
+      }
+    }
+
+    /**
+     * **הזריקה:** ההעתק של החלון מתעמעם, טיפה בצבע החדש עפה בקשת מהאצבע אל הפתק — עם צל על "הרצפה" שמתרחק ממנה בשיא הקשת —
+     * ובנחיתה המכחול מתחיל (``_coverForPaint``) והטיפה נבלעת. הפתק נמדד כאן, אחרי ``close``: ``close`` מחזיר את המיקוד
+     * ל-🎨, וזה יכול לגלול את העמוד.
+     *
+     * - **נוחתים רק במקום שרואים.** האזור הגלוי של הפתק (``_fixedLayerClip``, כמו בהתפוררות — ``.board-surface`` גולל וחותך),
+     *   והנקודה הקרובה לאצבע שרחוקה ``inset`` לפחות מהקצה שלו. באזור צר משני פעמים ``inset`` — באמצע, ולכן פתק ממוזער מקבל
+     *   את הצבע באמצע הגובה שלו. פתק שאינו נראה כלל — בלי תנועה.
+     * - **המכחול ממשיך את הזריקה.** צבע שנפל כמעט ישר למטה (הנחיתה קרובה לאצבע) הולך לצד הרחב, אל מרכז הפתק.
+     * - **השכבה** (``.sticky-note-throw``) ב-``_dialogHost``, כמו ההתפוררות: במסך מלא של תצוגת ה-HTML הדפדפן מצייר רק את
+     *   האלמנט שבמסך מלא. ``inert`` ו-``aria-hidden``, כי ההעתק של החלון מלא כפתורים.
+     * - **הצבע של הטיפה מונפש ב-``fill`` של ה-``path`` עצמו.** כשהוא ירש ``currentColor`` מה-``svg``, בערכה כהה הטיפה עפה
+     *   שחורה.
+     * - **הקנבס והשכבה יורדים בכל מסלול.** מעוף שבוטל מתחיל את המכחול בכל זאת (שני הענפים של ``finished``). חריגה אחרי
+     *   שהשכבה נוספה מורידה אותה וזורקת הלאה, אל ``_preparePaintThrow``, שמוריד את הקנבס — בלי זה העתק עמום של החלון היה
+     *   נשאר על המסך. וחריגה בבליעה, אחרי הנחיתה, נרשמת ומורידה את השכבה, אחרי שהמכחול כבר התחיל.
+     */
+    _throwPaint(el, t, before, after, finger, ghost){
+      const box = el.getBoundingClientRect();
+      const view = this._fixedLayerClip(el);
+      const see = { left: Math.max(view.left, box.left), top: Math.max(view.top, box.top),
+                    right: Math.min(view.right, box.right), bottom: Math.min(view.bottom, box.bottom) };
+      if (see.right <= see.left || see.bottom <= see.top) return;
+      // **מצמצמים את השוליים לפני שמצמידים** (H7): באזור צר משני פעמים ``inset`` הטווח היה מתהפך.
+      const land = (v, lo, hi) => {
+        const inset = Math.min(t.inset, (hi - lo) / 2);
+        return clamp(v, lo + inset, hi - inset);
+      };
+      const to = { x: land(finger.x, see.left, see.right), y: land(finger.y, see.top, see.bottom) };
+      // הנקודה בתוך הקנבס: מקצה הריפוד של הפתק, שממנו ``inset: 0`` מתחיל. לקנבס מערכת צירים משלו, משמאל, בכל כיוון של העמוד.
+      const x = to.x - box.left - el.clientLeft, y = to.y - box.top - el.clientTop;
+
+      let dx = to.x - finger.x, dy = to.y - finger.y;
+      if (Math.hypot(dx, dy) <= 40) { dx = el.clientWidth / 2 - x; dy = el.clientHeight / 2 - y; }
+      const start = this._coverForPaint(el, t, before, after, x, y, dx, dy);
+      const frames = throwFrames(finger, to, after, t);
+
+      const layer = createEl('div', 'sticky-note-throw', { 'aria-hidden': 'true' });
+      layer.inert = true;
+      layer.appendChild(ghost);
+      const shade = createEl('span', 'sticky-note-throw-shade');
+      const dab = document.createElementNS(SVG_NS, 'svg');
+      dab.setAttribute('class', 'sticky-note-throw-dab');
+      dab.setAttribute('viewBox', '0 0 78 22');
+      const shape = document.createElementNS(SVG_NS, 'path');
+      // ראש עגול מימין (``x`` 62–78) וזנב שמתחדד שמאלה. ``transform-origin`` ב-CSS יושב על הראש.
+      shape.setAttribute('d', 'M0 11.6C18 9.8 40 1.2 62 .4 72 0 78 4.8 78 11S72 21.8 63 21.6C50 21.2 45 16.6 33 15.8 20 15 10 13.2 0 11.6Z');
+      dab.appendChild(shape);
+      layer.appendChild(shade);
+      layer.appendChild(dab);
+      this._dialogHost().appendChild(layer);
+
+      try {
+        this._removeWhenDone(ghost, ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: t.windowFade, fill: 'forwards' }));
+        // ``fill`` רק על מה שבשכבה, שיוצאת כולה בסוף — הכלל השני של ``AnimUtils`` נשמר, כמו בהתפוררות.
+        const timing = { duration: frames.duration, fill: 'both' };
+        shade.animate(frames.ground, timing);
+        shape.animate(frames.tint, timing);
+        dab.animate(frames.flick, timing).finished.then(() => {
+          // המכחול קודם, ולכן הקנבס יורד גם כשהבליעה נכשלת. הבליעה רצה כאן, אחרי ש-``try`` שלמטה כבר הסתיים: חריגה בה
+          // הייתה דחייה שאיש אינו מטפל בה, והטיפה הייתה נשארת על המסך בנקודת הנחיתה (``fill: 'both'``).
+          start();
+          shade.remove();
+          try {
+            this._removeWhenDone(layer, dab.animate([{ opacity: 1 }, { opacity: 0 }],
+              { duration: t.absorb, fill: 'forwards', easing: 'ease-in' }));
+          } catch (err) {
+            console.warn('sticky note: the drop could not fade into the note; the layer is removed', err);
+            layer.remove();
+          }
+        }, () => { start(); layer.remove(); });
+      } catch (err) {
+        layer.remove();
+        throw err;
+      }
+    }
+
+    /**
+     * **הנייר בצבע הישן, ומכחול שעובר עליו** — המכחול של "נצבע מחדש" (``.fx-paint``) במילון התנועה, בשינוי אחד: שם הפתק
+     * מתחלף רק בסוף, וכאן הוא כבר בצבע החדש מההתחלה (הכלל הראשון של ``AnimUtils``). לכן הקנבס (``.sticky-note-paint``, מתחת
+     * לתוכן — ההסבר ב-CSS) נולד **בצבע הישן**, מיד, והמכחול צובע אותו בחדש; בסוף הקנבס יורד, ומתחתיו הצבע האמיתי, זהה לפיקסל
+     * האחרון שצויר. מוחזרת פונקציה שמתחילה את המכחול — בנחיתה.
+     *
+     * - **מתי המכחול מגיע לכל פיקסל** (``arrival``) — המרחק מנקודת הנחיתה לאורך הכיוון ולרוחבו (``brushStroke``), מנורמל
+     *   כך שהפיקסל הרחוק ביותר מגיע ב-``travel`` מהמשך. השאר — הזמן שבו הוא "מתייבש".
+     * - **איך פיקסל נראה, לפי הזמן מאז שהמכחול עבר בו** (``look``, טבלה של 256 צעדים, שנבנית פעם אחת): קצה רך שעובר מהישן
+     *   לחדש, ואחריו צבע עבה שמתדלדל אל הצבע שנבחר — "יותר צבע" הוא אותו צבע מוכפל בעצמו. בגיל ``1 - travel`` הצבע כבר הוא
+     *   הצבע שנבחר בדיוק, ולכן כשהקנבס יורד שום דבר לא קופץ.
+     * - **פתק גדול מצויר קטן יותר ונמתח**, כך שהעבודה בכל פריים נשארת קבועה (הקנה מהמילון). נמדד בפתק: פתק של 600×600 לא
+     *   הרחיב את הגלילה, ועם מעבד מואט פי 4 הפריים הארוך ביותר היה כ-70 אלפיות שנייה (הפתק ב-Ck, 19.12.2026).
+     * - **קנבס אחד לכל פתק.** בחירה שנייה באמצע התנועה מורידה את הקודם, והמכחול שלו נעצר בפריים הבא (``isConnected``).
+     *   וכך גם צבע שהגיע ממכשיר אחר באמצע התנועה (``_applyRemoteColor``): הוא המצב עכשיו, והקנבס היה מסתיר אותו.
+     *   ההמתנה היחידה היא לפריימים של הדפדפן, והסוף נגזר מהשעון (``now - t0``) ולא ממספר הפריימים: "requestAnimationFrame()
+     *   calls are paused in most browsers when running in background tabs" (MDN, ``Window.requestAnimationFrame``), והקנבס
+     *   נשאר בלשונית כזו עד שהיא חוזרת — ואז מכחול שכבר היה אמור להסתיים יורד בפריים הראשון. לשונית מוסתרת לא נבדקה כאן.
+     */
+    _coverForPaint(el, t, before, after, x, y, dx, dy){
+      this._removePaintCover(el);
+      const full = { w: el.clientWidth, h: el.clientHeight };
+      const scale = Math.min(1.5, Math.sqrt(100000 / (full.w * full.h)));
+      const canvas = createEl('canvas', 'sticky-note-paint', { 'aria-hidden': 'true' });
+      const w = canvas.width = Math.ceil(full.w * scale);
+      const h = canvas.height = Math.ceil(full.h * scale);
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.fillStyle = `rgb(${before.join()})`;
+      ctx.fillRect(0, 0, w, h);
+      el.appendChild(canvas);
+
+      const distance = brushStroke(x, y, dx, dy);
+      const arrival = new Float32Array(w * h);
+      let last = 1;
+      for (let j = 0, i = 0; j < h; j += 1) {
+        for (let k = 0; k < w; k += 1, i += 1) {
+          arrival[i] = Math.max(0, distance(k / scale, j / scale));
+          if (arrival[i] > last) last = arrival[i];
+        }
+      }
+      for (let i = 0; i < arrival.length; i += 1) arrival[i] = t.travel * arrival[i] / last;
+
+      const AGES = 256;
+      const look = new Uint32Array(AGES);
+      const bytes = new Uint8ClampedArray(look.buffer);
+      for (let a = 0; a < AGES; a += 1) {
+        const age = a / (AGES - 1);
+        const thick = 1 + 3 * Math.max(0, 1 - age / (1 - t.travel)) ** 2.4;
+        const edge = Math.min(1, age / 0.03);
+        for (let c = 0; c < 3; c += 1) {
+          bytes[a * 4 + c] = before[c] * (1 - edge) + 255 * (after[c] / 255) ** thick * edge;
+        }
+        bytes[a * 4 + 3] = 255;
+      }
+      // הפיקסלים נכתבים כמילים של 32 סיביות, דרך אותו ``buffer`` שבו ``look`` נבנה בתים־בתים — ולכן הסדר של הבתים זהה
+      // בשני הצדדים, בלי הנחה על סדר הבתים של המעבד.
+      const image = ctx.getImageData(0, 0, w, h);
+      const pixels = new Uint32Array(image.data.buffer);
+      let t0;
+      const draw = (now) => {
+        if (!canvas.isConnected) return;
+        if (t0 === undefined) t0 = now;
+        const p = Math.min(1, (now - t0) / t.stroke);
+        if (p === 1) { canvas.remove(); return; }
+        for (let i = 0; i < pixels.length; i += 1) {
+          const age = p - arrival[i];
+          if (age > 0) pixels[i] = look[(age * (AGES - 1)) | 0];
+        }
+        ctx.putImageData(image, 0, 0);
+        requestAnimationFrame(draw);
+      };
+      return () => requestAnimationFrame(draw);
+    }
+
+    /**
+     * מוריד את הקנבס של המכחול מהפתק (``_coverForPaint``), והמכחול שלו נעצר בפריים הבא (``isConnected``). מי שצריך
+     * את זה: קנבס חדש במקום הקודם, חריגה בזריקה, וצבע שהגיע ממקום אחר באמצע התנועה (``_applyRemoteColor``) —
+     * בכל אחד מהם קנבס שנשאר היה מראה צבע שאינו הצבע של הפתק.
+     */
+    _removePaintCover(el){
+      el.querySelectorAll(':scope > .sticky-note-paint').forEach((c) => c.remove());
     }
 
     // ---------------------------------------------------------------- תפריט ⋮
@@ -3351,8 +3651,8 @@
 
     /**
      * ``box`` — מלבן בקואורדינטות החלון — חתוך בכל אב שבאמת חותך את הפתק, לפי הכלל של CSS שב-``_noteMenuBounds``.
-     * המלבן ההתחלתי הוא של מי שקורא: התפריט מתחיל מ-``_viewportBox``, וההתפוררות מאזור התצוגה של הפריסה, שמולו
-     * ``position: fixed`` נמדד. ``box`` משתנה במקום, ומוחזר.
+     * המלבן ההתחלתי הוא של מי שקורא: התפריט מתחיל מ-``_viewportBox``, והשכבות ``fixed`` שמציירות מעל הפתק — מאזור
+     * התצוגה של הפריסה (``_fixedLayerClip``). ``box`` משתנה במקום, ומוחזר.
      */
     _clipBoxOf(el, box){
       if (el.style.position === 'fixed') return box;
@@ -3369,6 +3669,17 @@
         box.bottom = Math.min(box.bottom, top + node.clientHeight);
       }
       return box;
+    }
+
+    /**
+     * **איפה שכבה ``position: fixed`` שמציירת מעל הפתק נראית** — אזור התצוגה של הפריסה, בלי פסי הגלילה, שמולו ``fixed``
+     * נמדד (ולא ``visualViewport``, שקטן ממנו בזום), חתוך בכל אב שחותך את הפתק (``_clipBoxOf``). שתי שכבות כאלה: ההתפוררות
+     * של פתק שנמחק (``_crumbleNote``) והזריקה של צבע שנבחר (``_throwPaint``). מקום אחד, כי זו שאלה אחת: שכבה שהייתה נחתכת
+     * אחרת מהשנייה הייתה מקפיצה חלק אחר של הפתק מעל סרגל הלוח.
+     */
+    _fixedLayerClip(el){
+      const html = document.documentElement;
+      return this._clipBoxOf(el, { left: 0, top: 0, right: html.clientWidth, bottom: html.clientHeight });
     }
 
     /**
@@ -9646,6 +9957,10 @@
         if (noteColorHex(entry.data && entry.data.color) === noteColorHex(color)) return false;
         if (entry.data) entry.data.color = color;
         entry.el.style.backgroundColor = noteColorHex(color);
+        // **צבע שהגיע באמצע זריקת צבע** (``_throwPaint``) — אחרי שהבחירה המקומית כבר נשמרה ויצאה מ-``_pending``. הקנבס
+        // של המכחול מכסה את הנייר בצבע שלפני הבחירה וצובע אותו בצבע שנבחר, ולכן היה מסתיר את הצבע הזה עד סוף התנועה,
+        // ואז קופץ אליו. הוא יורד מיד, והצבע שהגיע נראה כמו בלי התנועה.
+        this._removePaintCover(entry.el);
         this._syncDeleteConfirm(entry.el);
         return true;
       }
@@ -11914,9 +12229,7 @@
       if (!t || typeof AU.canAnimate !== 'function' || !AU.canAnimate(el)) return;
       const box = el.getBoundingClientRect();
       if (!box.width || !box.height) return;
-      const html = document.documentElement;
-      // ``position: fixed`` נמדד מול אזור התצוגה של הפריסה, בלי פסי הגלילה — ולא מול ``visualViewport``, שקטן ממנו בזום.
-      const view = this._clipBoxOf(el, { left: 0, top: 0, right: html.clientWidth, bottom: html.clientHeight });
+      const view = this._fixedLayerClip(el);
       if (view.right <= view.left || view.bottom <= view.top) return;
       const w = box.width, h = box.height;
 

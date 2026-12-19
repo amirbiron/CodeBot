@@ -269,6 +269,27 @@ def test_escape_and_the_backdrop_close_and_x_deletes(admin_live_server, chromium
         assert page.evaluate("document.activeElement.dataset.noteId") == second, "המיקוד עבר לשכן"
 
 
+def test_a_colour_picked_on_the_open_note_is_thrown_above_it(admin_live_server, chromium_executable, db):
+    """🎨 בפתק שנפתח מעל הארכיון: הטיפה שעפה אל הפתק מצוירת מעליו ומעל הרקע המעומעם — השכבה של הזריקה מעל
+    ``.note-overlay`` (``drop_is_on_top`` ב-``tests/test_sticky_note_paint_browser.py``). והצבע נשמר."""
+    from test_sticky_note_paint_browser import drop_is_on_top
+
+    first = archived(db, "לצביעה")
+    with opened(admin_live_server, chromium_executable, "/boards/archive") as page:
+        card(page, first).wait_for(state="visible", timeout=20000)
+        el = open_note(page, first)
+        el.locator(".sticky-note-color").click()
+        page.locator('.sticky-color-modal .sticky-color-swatch[data-color-id="pink_light"]').click()
+        seen = drop_is_on_top(page)
+        assert seen["ok"], seen
+        for _ in range(50):
+            if db.sticky_notes.find_one({"_id": ObjectId(first)}).get("color") == "pink_light":
+                break
+            page.wait_for_timeout(100)
+        assert db.sticky_notes.find_one({"_id": ObjectId(first)}).get("color") == "pink_light"
+        assert page.js_errors == []
+
+
 def test_a_tap_on_the_backdrop_while_editing_only_leaves_editing(admin_live_server, chromium_executable, db):
     """אותה שכבה משותפת של עמוד הקבצים (``_onOverlayBackdropClick`` ב-``sticky-notes.js``): בעריכה הנגיעה
     הראשונה ברקע יוצאת לתצוגה, נשמרת, והפתק נשאר פתוח; השנייה סוגרת. עד התיקון כל נגיעה סגרה."""

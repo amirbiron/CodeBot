@@ -556,8 +556,11 @@
  * צבע בפלטה, ולכן צבע שנוסף נבדק בלי מדידה ידנית.
  */
 /* **חלון השם שלפני ההעברה לארכיון חולק את המעטפת** — אותו משטח קשיח, אותו רקע ואותה
-   דיו. הבוררים מקובצים ולא משוכפלים: שני עותקים של אותו כרטיס היו נסחפים בשינוי הבא. */
+   דיו. הבוררים מקובצים ולא משוכפלים: שני עותקים של אותו כרטיס היו נסחפים בשינוי הבא.
+   ``.sticky-note-throw-window`` — ההעתק של בורר הצבע שמתעמעם אחרי בחירה (``_preparePaintThrow``), במחלקה
+   משלו כדי ש-``.sticky-color-modal`` בעמוד יהיה תמיד החלון הפתוח. */
 .sticky-color-modal,
+.sticky-note-throw-window,
 .sticky-archive-modal,
 .sticky-board-picker-modal,
 .sticky-confirm-modal{
@@ -779,6 +782,42 @@ dialog.sticky-confirm-modal::backdrop{ background: transparent; }
   z-index: 1200;
   overflow: hidden;
   pointer-events: none;
+}
+
+/* ===== צבע שנבחר ב-🎨: נזרק מהחלון ונמשך במכחול — ``_throwPaint`` ו-``_coverForPaint`` =====
+ *
+ * **הנייר בצבע הישן, עד שהמכחול עובר** (``.sticky-note-paint``). הפתק כבר בצבע החדש מהרגע של הלחיצה (הכלל הראשון של
+ * ``AnimUtils``), והקנבס מכסה אותו בצבע הישן ונצבע מחדש פיקסל אחרי פיקסל. ``z-index: -1`` בתוך הפתק, שיוצר הקשר ערימה
+ * משלו (``position`` ו-``z-index`` על ``.sticky-note`` — "The box also establishes a new stacking context", CSS 2.1 §9.9.1,
+ * https://www.w3.org/TR/CSS2/visuren.html#z-index): הקנבס מצויר מעל הרקע של הפתק ומתחת לכל התוכן, בלי לגעת באף ילד
+ * אחר — בסדר הציור של הקשר ערימה, הרקע והגבול קודמים ל-"positioned descendants with negative z-indices", והתוכן בא
+ * אחריהם (CSS 2.1, נספח E.2, שלבים 2–4, https://www.w3.org/TR/CSS2/zindex.html#painting-order). והוא ממוקם ``absolute``,
+ * ולכן "does not participate in flex layout" של הפתק (Flexbox 1, §4.1, https://www.w3.org/TR/css-flexbox-1/#abspos-items). **הרדיוס הוא הפנימי של הפתק** — ``--note-radius``
+ * פחות הגבול, כמו שאר הילדים שחותכים את עצמם בפתק שאינו חותך (``.is-unclipped``, למעלה): הקנבס יושב בתוך הגבול, ושם
+ * הקשת של הפינה קטנה בפיקסל. */
+.sticky-note-paint{
+  position: absolute; inset: 0; z-index: -1;
+  inline-size: 100%; block-size: 100%;
+  border-radius: calc(var(--note-radius) - 1px);
+  pointer-events: none;
+}
+/* **השכבה שבה ההעתק של החלון מתעמעם והצבע עף** — על כל המסך, ב-``_dialogHost`` כמו ההתפוררות. ``z-index`` כמו של החלון
+ * (``.sticky-color-modal``), כי היא מחזיקה העתק שלו. ``fixed`` ו-``overflow: hidden`` — טיפה שעפה ליד הקצה אינה מרחיבה
+ * את הגלילה. */
+.sticky-note-throw{ position: fixed; inset: 0; z-index: 99999; overflow: hidden; pointer-events: none; }
+/* **הטיפה והצל שלה ממוקמים בצד פיזי, ובכוונה** (H7, ה-false positive של מערכת צירים משלה). המסלול הוא ``translate`` בפיקסלים
+ * של החלון — ``clientX`` ו-``getBoundingClientRect``, שנמדדים תמיד משמאל — ולכן נקודת המוצא היא הפינה השמאלית העליונה של
+ * השכבה, בכל כיוון של העמוד. ``inset-inline-start`` — "The mapping depends on the element's writing-mode, direction, and
+ * text-orientation" (CSS Logical 1, §4.3, https://www.w3.org/TR/css-logical-1/#position-properties) — היה מתחיל בעמוד מימין
+ * לשמאל מהקצה הימני, וכל הזריקה הייתה זזה ברוחב המסך (נמדד: ``test_the_drop_lands_on_the_landing_point_in_both_layouts``). ה-``margin`` וה-``transform-origin`` מציבים על הנקודה את "הראש" של הטיפה (``x`` 67 ב-``viewBox``), שממנו היא
+ * מסתובבת לכיוון המעוף, והזנב נגרר אחריו. */
+.sticky-note-throw-dab{
+  position: absolute; left: 0; top: 0; width: 78px; height: 22px;
+  margin: -11px 0 0 -67px; transform-origin: 67px 11px; overflow: visible;
+}
+.sticky-note-throw-shade{
+  position: absolute; left: 0; top: 0; width: 30px; height: 18px; margin: -9px -15px;
+  border-radius: 50%; background: #000; filter: blur(5px);
 }
 
 .sticky-color-header{

@@ -562,8 +562,8 @@ def test_without_the_clip_the_crumble_leaks_out_of_the_surface(browser):
     """ריצת בקרה: השכבה ממלאת את כל המסך במקום את האזור שהמשטח מראה."""
     n = note("n1", "שורה\n" * 10, w=300, h=240, x=60, y=40)
     np = DeletePage(browser, [n], surface_style=TALL_SURFACE, wrap_style=CLIP_FRAME, mutations={"js/sticky-notes.js": [(
-        "const view = this._clipBoxOf(el, { left: 0, top: 0, right: html.clientWidth, bottom: html.clientHeight });",
-        "const view = { left: 0, top: 0, right: html.clientWidth, bottom: html.clientHeight };")]})
+        "return this._clipBoxOf(el, { left: 0, top: 0, right: html.clientWidth, bottom: html.clientHeight });",
+        "return { left: 0, top: 0, right: html.clientWidth, bottom: html.clientHeight };")]})
     try:
         np.page.evaluate(SCROLL_THE_FRAME)
         clip = np.page.evaluate(CLIP_JS)

@@ -195,6 +195,23 @@ def test_unpin_and_archive_from_the_opened_note_take_the_card_down(db, admin_liv
         assert page.js_errors == []
 
 
+def test_a_colour_picked_on_the_opened_note_is_thrown_above_it(db, admin_live_server, chromium_executable):
+    """🎨 בפתק שנפתח מעל עמוד הקבצים: הטיפה שעפה אל הפתק מצוירת מעליו ומעל הרקע המעומעם — השכבה של הזריקה מעל
+    ``.note-overlay`` (``drop_is_on_top`` ב-``tests/test_sticky_note_paint_browser.py``)."""
+    from test_sticky_note_paint_browser import drop_is_on_top
+
+    board = insert_board(db, USER)
+    a = board_note(db, board, "לצביעה", pinned_minutes=0)
+    with opened(admin_live_server, chromium_executable, "/files") as page:
+        wait_cards(page, 1)
+        el = open_card(page, a)
+        el.locator(".sticky-note-color").click()
+        page.locator('.sticky-color-modal .sticky-color-swatch[data-color-id="pink_light"]').click()
+        seen = drop_is_on_top(page)
+        assert seen["ok"], seen
+        assert page.js_errors == []
+
+
 def stored(page, db, note_id: str, check, what: str) -> None:
     """מחכה שהמסמך במסד יקיים את ``check`` — השמירה יוצאת אחרי ה-``blur``, ברקע — ונכשל עם ``what``."""
     for _ in range(100):

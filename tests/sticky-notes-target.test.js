@@ -4956,6 +4956,40 @@ check('בחירת צבע מעדכנת את הרשומה מיד — פתיחה ח
   eq(active[0].getAttribute('data-color-id'), 'blue_light', 'והוא הצבע שנבחר');
 });
 
+check('זריקת הצבע: רק בחירה בבורר מניעה אותה, ורק כשהצבע משתנה', () => {
+  // "נצבע מחדש" (``.fx-paint``) במילון התנועה של המשתמש הוא צבע שהמשתמש בחר ברגע זה — "רק בתגובה ללחיצה: לא בטעינת
+  // העמוד, ולא כשהצבע השתנה ממכשיר אחר". לכן המאזין של המשבצת הוא המקום היחיד שקורא להכנה (``_preparePaintThrow``),
+  // וצבע מרחוק (``_applyRemoteColor``) מתחלף בשקט. החלק הראשון דרך הממשק: בחירה בצבע שכבר יש לפתק אינה מכינה כלום,
+  // ובחירה בצבע אחר מכינה פעם אחת, עם המשבצת שנלחצה וה-``hex`` שלה. החלק השני סורק את המקור: נופל על קריאה נוספת.
+  const sb = makeDomSandbox();
+  const m = new sb.window.StickyNotesManager('abc123');
+  m._queueSave = () => {};
+  m._flushFor = async () => {};
+  const prepared = [];
+  m._preparePaintThrow = (el, modal, swatch, ev, hex) => {
+    prepared.push({ id: swatch.getAttribute('data-color-id'), hex });
+    return null;
+  };
+  const el = sb.document.createElement('div');
+  el.dataset.noteId = 'n1';
+  m.notes.set('n1', { el, data: { color: 'green_light' } });
+  const pick = (id) => {
+    m._openColorModal(el);
+    sb.document.body.querySelectorAll('.sticky-color-swatch').find(s => s.getAttribute('data-color-id') === id).__fire('click');
+  };
+  pick('green_light');
+  eq(prepared.length, 0, 'הצבע שכבר יש לפתק — בלי הכנה');
+  pick('pink_light');
+  eq(JSON.stringify(prepared), JSON.stringify([{ id: 'pink_light', hex: '#ffdbdf' }]), 'צבע אחר — הכנה אחת, מהמשבצת שנלחצה');
+
+  const src = fs.readFileSync(MODULE_PATH, 'utf8');
+  eq((src.match(/\._preparePaintThrow\(/g) || []).length, 1, 'קריאה אחת בכל המקור');
+  const call = src.indexOf('this._preparePaintThrow(');
+  const picker = src.indexOf('    _openColorModal(el){');
+  const next = src.indexOf('\n    _applyNoteColor(el, colorId){', picker);
+  eq(picker >= 0 && picker < call && call < next, true, 'והיא בתוך _openColorModal');
+});
+
 check('פתק בצבע legacy פותח בורר בלי שום עיגול מסומן', () => {
   // ``''`` אינו כשל — הוא התשובה הנכונה ל"הצבע הזה אינו בפלטה". עיגול
   // שהיה מסומן כאן היה אומר למשתמש שהפתק בצבע שהוא אינו בו.
