@@ -1361,28 +1361,37 @@
            בערכה מיובאת ``--card-bg`` הוא ``editorWidget.background`` של VS Code — הצבע של החלונות הצפים שם.
            Classic דורסת את הטוקנים על החלונית (למטה), ולניגודיות גבוהה כלל משלה ב-``high-contrast.css``. עד דצמבר
            2026 החלונית הייתה לבנה, וכהה רק תחת ``prefers-color-scheme: dark`` — כלומר לפי מצב הלילה של המכשיר
-           ולא לפי הערכה, מה ש-docs/webapp/theming_and_css.rst אוסר. */
+           ולא לפי הערכה, מה ש-docs/webapp/theming_and_css.rst אוסר.
+           **חלון אישור המחיקה של פתק (``.sticky-confirm-card``, ``_openDeleteConfirm`` ב-``sticky-notes.js``) חולק את
+           המשטח הזה** — בבורר מקובץ ולא בעותק, וגם בדריסה של Classic ובכלל של ``high-contrast.css``: שני עותקים של אותו
+           משטח היו נסחפים בשינוי הבא. מה שאינו משטח — המיקום, הרוחב והפריסה — נשאר אצל כל אחד מהם. */
+        .sticky-confirm-card,
         .notif-popover {
-            position: absolute;
-            top: 18px;
-            left: 12px; /* RTL: שמאל של הכפתור */
             background-color: var(--bg-primary, #ffffff);
             background-image: linear-gradient(var(--card-bg, transparent), var(--card-bg, transparent));
             color: var(--text-primary, #1f2933);
             border: 1px solid var(--card-border, var(--glass-border, rgba(15, 23, 42, 0.12)));
             border-radius: 14px;
             box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
-            padding: 10px 12px;
-            z-index: 1300;
             font-size: 0.95rem;
             line-height: 1.35;
+        }
+        .notif-popover {
+            position: absolute;
+            top: 18px;
+            left: 12px; /* RTL: שמאל של הכפתור */
+            padding: 10px 12px;
+            z-index: 1300;
             min-width: 180px;
             max-width: 260px;
             display: none;
         }
         .notif-popover[data-open="true"] { display: block; }
+        .sticky-confirm-title,
         .notif-popover__title { font-weight: 700; margin-bottom: 6px; }
+        .sticky-confirm-actions,
         .notif-popover__actions { display: flex; gap: .5rem; justify-content: flex-end; margin-top: .5rem; }
+        .sticky-confirm-actions .btn,
         .notif-popover .btn { padding: 0.4rem 0.75rem; font-size: 0.9rem; }
 
         /* כאשר רונדר דרך פורטל (מחוץ ל-navbar) נמנע חיתוך ע"י הורה */
@@ -1400,7 +1409,9 @@
 
         /* Classic: לבן על הסגול שלה יוצא בניגודיות 3.6 בלבד, ולכן החלונית בהירה — אותו שמנת של חלון בחירת הערכה
            (``.theme-picker__dialog`` למטה). הטוקנים נדרסים על החלונית עצמה, כמו שם, ולא צבעים על כל רכיב: הכפתורים
-           שבתוכה קוראים אותם בעצמם. הכפתור הראשי ב-``--primary-dark``, כי לבן על ``--primary`` הוא 3.7 בלבד. */
+           שבתוכה קוראים אותם בעצמם. הכפתור הראשי ב-``--primary-dark``, כי לבן על ``--primary`` הוא 3.7 בלבד. חלון
+           אישור המחיקה של פתק מקבל אותה דריסה, כי הוא אותו משטח (למעלה). */
+        :root[data-theme="classic"] .sticky-confirm-card,
         :root[data-theme="classic"] .notif-popover {
             --bg-primary: #faf4ed;
             --card-bg: rgba(250, 244, 237, 0.98);
@@ -1418,15 +1429,22 @@
            נגללת כש-place() מגביל את הגובה — במסך נמוך, או כשיש הרבה פתקים. הצבעים הם של החלונית, מהערכה (``.notif-popover``
            למעלה); כאן המבנה: כותרת עם פעמון בעיגול, כל פתק כשורה שלמה ללחיצה, ושורת כפתורים, עם קווים דקים ביניהם.
            הקווים ורקע השורה הם ``currentColor`` בעוצמה נמוכה (``color-mix``), ולכן הם עוקבים אחרי הטקסט של כל ערכה —
-           גם מיובאת — בלי טוקן חדש. בניגודיות גבוהה הם לבנים, בלי שקיפות (``high-contrast.css``). */
+           גם מיובאת — בלי טוקן חדש. בניגודיות גבוהה הם לבנים, בלי שקיפות (``high-contrast.css``).
+           **חלון אישור המחיקה של פתק חולק את המבנה** — הכותרת, העיגול, הקווים, השורה של הפתק, הריבוע בצבע שלו וכפתורי
+           ה-44 — בבוררים מקובצים, כמו המשטח (``.sticky-confirm-*``, ``_openDeleteConfirm`` ב-``sticky-notes.js``): שני
+           עותקים של אותה פריסה היו נסחפים. הצבע של העיגול של כל אחד, ומה שקיים רק באחד מהם, נשאר אצלו. */
         .notif-popover--reminders[data-open="true"] { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
+        .sticky-confirm-title,
         .notif-popover--reminders .notif-popover__title {
             flex: none; display: flex; align-items: center; gap: 10px; margin: 0; padding-bottom: 10px;
             border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); overflow-wrap: anywhere;
         }
+        .sticky-confirm-icon,
         .notif-popover--reminders .notif-popover__title-icon {
             flex: none; inline-size: 30px; block-size: 30px; border-radius: 999px;
             display: inline-flex; align-items: center; justify-content: center;
+        }
+        .notif-popover--reminders .notif-popover__title-icon {
             background: color-mix(in srgb, var(--primary, currentColor) 28%, transparent);
         }
         .notif-popover--reminders .notif-popover__body {
@@ -1436,6 +1454,7 @@
             list-style: none; margin: 0; padding: 0; min-height: 0; flex: 1 1 auto; overflow-y: auto;
             display: flex; flex-direction: column; gap: 6px;
         }
+        .sticky-confirm-actions,
         .notif-popover--reminders .notif-popover__actions {
             flex: none; flex-wrap: wrap; margin-top: 10px; padding-top: 10px;
             border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
@@ -1444,10 +1463,13 @@
            רשימה ריקה. */
         .notif-popover--reminders .reminder-list:empty ~ .notif-popover__actions { margin-top: 0; padding-top: 0; border-top: 0; }
         /* שטח לחיצה של 44 פיקסלים לכפתורים, כמו לשורות ול-✕ — בטאבלט האצבע היא העכבר. */
+        .sticky-confirm-actions .btn,
         .notif-popover[data-kind="reminder"] .notif-popover__actions .btn { min-height: 44px; padding: 0 16px; }
+        .sticky-confirm-actions .btn:disabled,
         .notif-popover[data-kind="reminder"] .btn:disabled { opacity: .6; cursor: default; }
         .notif-popover--reminders .reminder-status { margin: .6rem 0 0; font-size: .9rem; font-weight: 600; }
         .notif-popover--reminders .reminder-status:empty { margin: 0; }
+        .sticky-confirm-note,
         .notif-popover--reminders .reminder-item {
             display: flex; align-items: center; margin: 0; border-radius: 10px;
             background: color-mix(in srgb, currentColor 8%, transparent);
@@ -1470,6 +1492,7 @@
         }
         .notif-popover[data-kind="reminder"] .reminder-link__mark svg { opacity: .7; }
         /* צבע הפתק, כמו שהוא בלוח. הטבעת בצבע הטקסט: פתק צהוב בהיר על חלונית בהירה היה נבלע בלעדיה. */
+        .sticky-confirm-swatch,
         .notif-popover[data-kind="reminder"] .reminder-link__swatch {
             inline-size: 12px; block-size: 12px; border-radius: 4px;
             box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent);
