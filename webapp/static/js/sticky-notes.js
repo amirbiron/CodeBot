@@ -3288,7 +3288,7 @@
             this._throwPaint(el, t, before, after, finger, ghost);
           } catch (err) {
             console.warn('sticky note: the paint could not run; the colour is already set', err);
-            el.querySelectorAll(':scope > .sticky-note-paint').forEach((c) => c.remove());
+            this._removePaintCover(el);
           }
         };
       } catch (err) {
@@ -3310,9 +3310,9 @@
      *   האלמנט שבמסך מלא. ``inert`` ו-``aria-hidden``, כי ההעתק של החלון מלא כפתורים.
      * - **הצבע של הטיפה מונפש ב-``fill`` של ה-``path`` עצמו.** כשהוא ירש ``currentColor`` מה-``svg``, בערכה כהה הטיפה עפה
      *   שחורה.
-     * - **הקנבס יורד בכל מסלול.** מעוף שבוטל מתחיל את המכחול בכל זאת (שני הענפים של ``finished``), וחריגה אחרי שהשכבה
-     *   נוספה מורידה אותה וזורקת הלאה, אל ``_preparePaintThrow``, שמוריד את הקנבס. בלי זה העתק עמום של החלון היה נשאר על
-     *   המסך.
+     * - **הקנבס והשכבה יורדים בכל מסלול.** מעוף שבוטל מתחיל את המכחול בכל זאת (שני הענפים של ``finished``). חריגה אחרי
+     *   שהשכבה נוספה מורידה אותה וזורקת הלאה, אל ``_preparePaintThrow``, שמוריד את הקנבס — בלי זה העתק עמום של החלון היה
+     *   נשאר על המסך. וחריגה בבליעה, אחרי הנחיתה, נרשמת ומורידה את השכבה, אחרי שהמכחול כבר התחיל.
      */
     _throwPaint(el, t, before, after, finger, ghost){
       const box = el.getBoundingClientRect();
@@ -3356,10 +3356,17 @@
         shade.animate(frames.ground, timing);
         shape.animate(frames.tint, timing);
         dab.animate(frames.flick, timing).finished.then(() => {
+          // המכחול קודם, ולכן הקנבס יורד גם כשהבליעה נכשלת. הבליעה רצה כאן, אחרי ש-``try`` שלמטה כבר הסתיים: חריגה בה
+          // הייתה דחייה שאיש אינו מטפל בה, והטיפה הייתה נשארת על המסך בנקודת הנחיתה (``fill: 'both'``).
           start();
           shade.remove();
-          this._removeWhenDone(layer, dab.animate([{ opacity: 1 }, { opacity: 0 }],
-            { duration: t.absorb, fill: 'forwards', easing: 'ease-in' }));
+          try {
+            this._removeWhenDone(layer, dab.animate([{ opacity: 1 }, { opacity: 0 }],
+              { duration: t.absorb, fill: 'forwards', easing: 'ease-in' }));
+          } catch (err) {
+            console.warn('sticky note: the drop could not fade into the note; the layer is removed', err);
+            layer.remove();
+          }
         }, () => { start(); layer.remove(); });
       } catch (err) {
         layer.remove();
@@ -3381,12 +3388,13 @@
      * - **פתק גדול מצויר קטן יותר ונמתח**, כך שהעבודה בכל פריים נשארת קבועה (הקנה מהמילון). נמדד בפתק: פתק של 600×600 לא
      *   הרחיב את הגלילה, ועם מעבד מואט פי 4 הפריים הארוך ביותר היה כ-70 אלפיות שנייה (הפתק ב-Ck, 19.12.2026).
      * - **קנבס אחד לכל פתק.** בחירה שנייה באמצע התנועה מורידה את הקודם, והמכחול שלו נעצר בפריים הבא (``isConnected``).
+     *   וכך גם צבע שהגיע ממכשיר אחר באמצע התנועה (``_applyRemoteColor``): הוא המצב עכשיו, והקנבס היה מסתיר אותו.
      *   ההמתנה היחידה היא לפריימים של הדפדפן, והסוף נגזר מהשעון (``now - t0``) ולא ממספר הפריימים: "requestAnimationFrame()
      *   calls are paused in most browsers when running in background tabs" (MDN, ``Window.requestAnimationFrame``), והקנבס
      *   נשאר בלשונית כזו עד שהיא חוזרת — ואז מכחול שכבר היה אמור להסתיים יורד בפריים הראשון. לשונית מוסתרת לא נבדקה כאן.
      */
     _coverForPaint(el, t, before, after, x, y, dx, dy){
-      el.querySelectorAll(':scope > .sticky-note-paint').forEach((c) => c.remove());
+      this._removePaintCover(el);
       const full = { w: el.clientWidth, h: el.clientHeight };
       const scale = Math.min(1.5, Math.sqrt(100000 / (full.w * full.h)));
       const canvas = createEl('canvas', 'sticky-note-paint', { 'aria-hidden': 'true' });
@@ -3438,6 +3446,15 @@
         requestAnimationFrame(draw);
       };
       return () => requestAnimationFrame(draw);
+    }
+
+    /**
+     * מוריד את הקנבס של המכחול מהפתק (``_coverForPaint``), והמכחול שלו נעצר בפריים הבא (``isConnected``). מי שצריך
+     * את זה: קנבס חדש במקום הקודם, חריגה בזריקה, וצבע שהגיע ממקום אחר באמצע התנועה (``_applyRemoteColor``) —
+     * בכל אחד מהם קנבס שנשאר היה מראה צבע שאינו הצבע של הפתק.
+     */
+    _removePaintCover(el){
+      el.querySelectorAll(':scope > .sticky-note-paint').forEach((c) => c.remove());
     }
 
     // ---------------------------------------------------------------- תפריט ⋮
@@ -9940,6 +9957,10 @@
         if (noteColorHex(entry.data && entry.data.color) === noteColorHex(color)) return false;
         if (entry.data) entry.data.color = color;
         entry.el.style.backgroundColor = noteColorHex(color);
+        // **צבע שהגיע באמצע זריקת צבע** (``_throwPaint``) — אחרי שהבחירה המקומית כבר נשמרה ויצאה מ-``_pending``. הקנבס
+        // של המכחול מכסה את הנייר בצבע שלפני הבחירה וצובע אותו בצבע שנבחר, ולכן היה מסתיר את הצבע הזה עד סוף התנועה,
+        // ואז קופץ אליו. הוא יורד מיד, והצבע שהגיע נראה כמו בלי התנועה.
+        this._removePaintCover(entry.el);
         this._syncDeleteConfirm(entry.el);
         return true;
       }

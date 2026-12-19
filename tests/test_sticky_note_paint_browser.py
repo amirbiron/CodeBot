@@ -289,36 +289,122 @@ def test_something_removed_mid_flight_leaves_nothing_behind(browser, gone):  # n
 
 #: ``animate`` של ה-``path`` זורק — חריגה **אחרי** שהשכבה כבר נוספה לעמוד והקנבס כבר מכסה את הפתק.
 BREAK_THE_DROP_JS = "() => { SVGPathElement.prototype.animate = () => { throw new Error('boom'); }; }"
-#: ריצת הבקרה: ה-``catch`` של ``_throwPaint`` אינו מוריד את השכבה.
+#: הקריאה **השנייה** ל-``animate`` של הטיפה (``svg``) זורקת — הבליעה, שרצה אחרי הנחיתה, ב-``finished.then``.
+BREAK_THE_LANDING_JS = """() => { const real = Element.prototype.animate; let calls = 0;
+  SVGSVGElement.prototype.animate = function (...args) {
+    calls += 1; if (calls === 2) throw new Error('boom'); return real.apply(this, args); }; }"""
+#: ריצת הבקרה לחריגה באמצע: ה-``catch`` של ``_throwPaint`` אינו מוריד את השכבה.
 KEEP_THE_LAYER = {"js/sticky-notes.js": [(
     "      } catch (err) {\n        layer.remove();\n        throw err;\n      }",
     "      } catch (err) {\n        throw err;\n      }")]}
+#: ריצת הבקרה לחריגה בנחיתה: הבליעה בלי ``try`` משלה.
+NO_GUARD_ON_LANDING = {"js/sticky-notes.js": [(
+    "          try {\n"
+    "            this._removeWhenDone(layer, dab.animate([{ opacity: 1 }, { opacity: 0 }],\n"
+    "              { duration: t.absorb, fill: 'forwards', easing: 'ease-in' }));\n"
+    "          } catch (err) {\n"
+    "            console.warn('sticky note: the drop could not fade into the note; the layer is removed', err);\n"
+    "            layer.remove();\n"
+    "          }",
+    "          this._removeWhenDone(layer, dab.animate([{ opacity: 1 }, { opacity: 0 }],\n"
+    "            { duration: t.absorb, fill: 'forwards', easing: 'ease-in' }));")]}
+#: איפה החריגה: ההזרקה, האזהרה שהקוד רושם, וריצת הבקרה שמוותרת על הטיפול בה.
+FAILURES = {
+    "in-flight": (BREAK_THE_DROP_JS, "the paint could not run", KEEP_THE_LAYER),
+    "on-landing": (BREAK_THE_LANDING_JS, "the drop could not fade", NO_GUARD_ON_LANDING),
+}
+LEFT_CLASSES_JS = ("() => [...document.querySelectorAll('.sticky-note-paint, .sticky-note-throw')]"
+                   ".map((n) => n.className.baseVal === undefined ? n.className : n.className.baseVal)")
 
 
 @pytest.mark.parametrize("variant", ["the-code", "control-layer-stays"])
-def test_an_exception_inside_the_throw_leaves_the_new_colour_and_nothing_else(browser, variant):  # noqa: F811
-    """חריגה באמצע הזריקה: הצבע כבר נשמר, ולכן מה שנשאר על המסך הוא הצבע החדש — בלי הקנבס בצבע הישן, ובלי ההעתק
-    העמום של החלון. החריגה נרשמת (``console.warn``) ואינה עולה לעמוד. ריצת הבקרה משאירה את השכבה, וההעתק נשאר
-    על המסך."""
-    np = DeletePage(browser, [NOTE], theme="classic", mutations=KEEP_THE_LAYER if variant != "the-code" else {})
+@pytest.mark.parametrize("where", list(FAILURES))
+def test_an_exception_inside_the_throw_leaves_the_new_colour_and_nothing_else(browser, where, variant):  # noqa: F811
+    """חריגה באמצע הזריקה, או בבליעה אחרי הנחיתה: הצבע כבר נשמר, ולכן מה שנשאר על המסך הוא הצבע החדש — בלי הקנבס
+    בצבע הישן, בלי ההעתק העמום של החלון ובלי הטיפה. החריגה נרשמת (``console.warn``) ואינה עולה לעמוד. ריצת הבקרה
+    מוותרת על הטיפול בה, והשכבה נשארת על המסך: באמצע — ההעתק של החלון; בנחיתה — הטיפה, בנקודת הנחיתה."""
+    inject, warning, control = FAILURES[where]
+    np = DeletePage(browser, [NOTE], theme="classic", mutations=control if variant != "the-code" else {})
     warnings = []
     np.page.on("console", lambda m: warnings.append(m.text) if m.type == "warning" else None)
     try:
-        np.page.evaluate(BREAK_THE_DROP_JS)
+        np.page.evaluate(inject)
         _pick(np, NEW)
-        np.page.wait_for_timeout(300)
-        left = np.page.evaluate("() => [...document.querySelectorAll('.sticky-note-paint, .sticky-note-throw')]"
-                                ".map((n) => n.className.baseVal === undefined ? n.className : n.className.baseVal)")
-        assert any("the paint could not run" in w for w in warnings), warnings
         style = np.page.evaluate(
             "() => document.querySelector('.sticky-note[data-note-id=\"n1\"]').style.backgroundColor")
         assert style == "rgb({}, {}, {})".format(*_rgb(NEW))
         if variant == "the-code":
-            assert left == [], left
+            np.page.wait_for_function(SETTLED_JS, timeout=5000)
+            assert np.page.evaluate(LEFT_CLASSES_JS) == []
+            assert any(warning in w for w in warnings), warnings
             assert _pixel(np.page, *np.page.evaluate(BODY_POINT_JS, "n1")) == _rgb(NEW)
+            assert not np.errors, np.errors
         else:
-            assert left == ["sticky-note-throw"], ("בקרה: בלי הסרה ב-catch השכבה נשארת", left)
-        assert not np.errors, np.errors
+            np.page.wait_for_timeout(1500)
+            left = np.page.evaluate(LEFT_CLASSES_JS)
+            assert left == ["sticky-note-throw"], ("בקרה: בלי טיפול בחריגה השכבה נשארת", left)
+    finally:
+        np.close()
+
+
+CANCEL_FLIGHT_JS = "() => document.querySelector('.sticky-note-throw-dab').getAnimations()[0].cancel()"
+#: ריצת הבקרה: מעוף שבוטל מוריד את השכבה ואינו מתחיל את המכחול.
+NO_BRUSH_ON_CANCEL = {"js/sticky-notes.js": [("        }, () => { start(); layer.remove(); });",
+                                              "        }, () => { layer.remove(); });")]}
+
+
+@pytest.mark.parametrize("variant", ["the-code", "control-no-brush-on-cancel"])
+def test_a_cancelled_flight_still_runs_the_brush(browser, variant):  # noqa: F811
+    """מעוף שבוטל (``cancel`` דוחה את ``finished`` — ``_removeWhenDone``) מוריד את השכבה ומתחיל את המכחול בכל זאת, כי
+    הקנבס מכסה את הצבע החדש עד שהמכחול גומר. ריצת הבקרה אינה מתחילה אותו, והקנבס בצבע הישן נשאר על הפתק."""
+    np = DeletePage(browser, [NOTE], theme="classic", mutations=NO_BRUSH_ON_CANCEL if variant != "the-code" else {})
+    try:
+        _pick(np, NEW)
+        np.page.evaluate(CANCEL_FLIGHT_JS)
+        point = np.page.evaluate(BODY_POINT_JS, "n1")
+        if variant == "the-code":
+            np.page.wait_for_function(SETTLED_JS, timeout=5000)
+            assert _pixel(np.page, *point) == _rgb(NEW)
+            assert not np.errors, np.errors
+        else:
+            np.page.wait_for_timeout(1500)
+            assert np.page.evaluate(LEFT_CLASSES_JS) == ["sticky-note-paint"]
+            assert _pixel(np.page, *point) == _rgb(OLD)
+    finally:
+        np.close()
+
+
+#: הבחירה המקומית יצאה מהתור (השמירה חזרה) — מכאן ``_applyRemoteColor`` מחיל צבע שהגיע ממקום אחר.
+SAVED_JS = ("() => { const p = window.__mgr._pending.get('n1');"
+            " return !(p && Object.prototype.hasOwnProperty.call(p, 'color')); }")
+#: ``_applyRemoteColor`` — המקום שכל צבע ממכשיר אחר או מ-MCP עובר בו (הדגימה, הטעינה והפיוס קוראים לו).
+REMOTE_COLOUR_JS = "(c) => window.__mgr._applyRemoteColor(window.__mgr.notes.get('n1'), c)"
+#: ריצת הבקרה: הצבע שהגיע אינו מוריד את הקנבס.
+COVER_STAYS = {"js/sticky-notes.js": [(
+    "        this._removePaintCover(entry.el);\n        this._syncDeleteConfirm(entry.el);",
+    "        this._syncDeleteConfirm(entry.el);")]}
+
+
+@pytest.mark.parametrize("variant", ["the-code", "control-cover-stays"])
+def test_a_colour_from_elsewhere_during_the_paint_shows_at_once(browser, variant):  # noqa: F811
+    """צבע שהגיע ממכשיר אחר באמצע התנועה, אחרי שהבחירה כבר נשמרה: הוא נראה מיד, כמו בלי התנועה — הקנבס בצבע הישן יורד,
+    והמכחול אינו צובע מעליו את הצבע שנבחר. ריצת הבקרה משאירה את הקנבס, והצבע שהגיע מוסתר מתחתיו."""
+    np = DeletePage(browser, [NOTE], theme="classic", mutations=COVER_STAYS if variant != "the-code" else {})
+    try:
+        _pick(np, NEW)
+        np.page.evaluate(HOLD_JS)
+        np.page.wait_for_function(SAVED_JS, timeout=5000)
+        assert np.page.evaluate(REMOTE_COLOUR_JS, "pink_light") is True
+        point = np.page.evaluate(BODY_POINT_JS, "n1")
+        if variant == "the-code":
+            assert np.page.evaluate(LEFT_CLASSES_JS) == ["sticky-note-throw"]
+            assert _pixel(np.page, *point) == _rgb("pink_light")
+            np.page.evaluate(RELEASE_JS)
+            np.page.wait_for_function(SETTLED_JS, timeout=5000)
+            assert _pixel(np.page, *point) == _rgb("pink_light")
+            assert not np.errors, np.errors
+        else:
+            assert _pixel(np.page, *point) == _rgb(OLD), "בקרה: הקנבס מסתיר את הצבע שהגיע"
     finally:
         np.close()
 
