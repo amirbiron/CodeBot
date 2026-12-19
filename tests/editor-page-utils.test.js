@@ -28,9 +28,18 @@ const TEMPLATES_DIR = path.join(REPO_ROOT, 'webapp', 'templates');
 const MODULE_PATH = path.join(JS_DIR, 'utils', 'editor-page-utils.js');
 
 /** הצרכנים — קבצים שקוראים את ``window.EditorPageUtils`` בזמן הטעינה. */
-const CONSUMERS = ['edit-draft.js', 'upload-page.js', 'file-form-manager.js', 'markdown-editor.js', 'markdown-editor-export.js'];
+const CONSUMERS = ['edit-draft.js', 'upload-page.js', 'file-form-manager.js', 'editor-offline-notice.js', 'markdown-editor.js',
+  'markdown-editor-export.js'];
 /** הפונקציות שהיו מועתקות; צרכן שמגדיר אחת מהן מחדש הוא עותק חדש. */
-const SHARED_NAMES = ['sleep', 'waitFor', 'debounce', 'formatTime', 'getEditorContent', 'setEditorContent', 'downloadBlob'];
+const SHARED_NAMES = ['sleep', 'waitFor', 'debounce', 'formatTime', 'getEditorContent', 'setEditorContent', 'formFields',
+  'collectFormState', 'hasFormContent', 'downloadBlob'];
+/**
+ * **הבוררים של שדות הטופס** — עד דצמבר 2026 ``edit-draft.js`` ו-``upload-page.js`` החזיקו כל אחד את הרשימה ואת הקריאה שלה
+ * (``collectState``), והצרכן השלישי (ההודעה "אין חיבור לשרת") היה עותק שלישי. צרכן שמחפש שדה בעצמו הוא עותק חדש.
+ */
+const FIELD_SELECTORS = ['input[name="file_name"]', 'input[name="description"]', 'input[name="tags"]', 'textarea[name="code"]'];
+/** מי שקורא את מצב הטופס (``collectFormState``). ``file-form-manager.js`` מנהל את העורך עצמו, ומאתר את השדות שלו לפי התצורה. */
+const FORM_STATE_CONSUMERS = ['edit-draft.js', 'upload-page.js', 'editor-offline-notice.js'];
 
 class FakeEvent {
   constructor(type, init) { this.type = type; this.bubbles = !!(init && init.bubbles); }
@@ -153,6 +162,54 @@ check('setEditorContent מחליף את כל התוכן ומודיע ב-input', 
   eq(events[0].bubbles, true, 'bubbles');
 });
 
+check('collectFormState קורא את כל השדות, ואת הקוד דרך getEditorContent', () => {
+  const { utils, sandbox } = load();
+  const fields = {
+    fileName: { value: 'a.md' }, description: { value: 'תיאור' }, tags: { value: '#x' }, language: { value: 'markdown' },
+    code: { value: 'from-textarea' }, sourceUrl: { value: 'https://e.x' },
+  };
+  sandbox.window.editorManager = { cmInstance: { state: { doc: { toString: () => 'from-cm' } } }, textarea: fields.code };
+  eq(JSON.stringify(utils.collectFormState(fields)), JSON.stringify({
+    fileName: 'a.md', description: 'תיאור', tags: '#x', language: 'markdown', code: 'from-cm', sourceUrl: 'https://e.x',
+  }));
+  // שדה שאין בעמוד הוא מחרוזת ריקה, ולא חריגה.
+  sandbox.window.editorManager = null;
+  eq(JSON.stringify(utils.collectFormState({ fileName: null, description: null, tags: null, language: null, code: null, sourceUrl: null })),
+    JSON.stringify({ fileName: '', description: '', tags: '', language: '', code: '', sourceUrl: '' }));
+});
+
+check('hasFormContent — כל תוכן נחשב, רווחים לא, והשפה לא', () => {
+  const { utils } = load();
+  const empty = { fileName: '', description: '', tags: '', language: 'python', code: '', sourceUrl: '' };
+  eq(utils.hasFormContent(empty), false, 'רק שפה');
+  eq(utils.hasFormContent({ ...empty, code: '  \n ' }), false, 'רווחים');
+  ['fileName', 'description', 'tags', 'code', 'sourceUrl'].forEach((key) => {
+    eq(utils.hasFormContent({ ...empty, [key]: 'x' }), true, key);
+  });
+});
+
+check('formFields — לפי id, ואחרת לפי name', () => {
+  const byId = { fileNameInput: 'name-by-id', languageSelect: 'lang', codeTextarea: 'code-by-id', sourceUrlInput: 'src' };
+  const bySelector = {
+    'input[name="file_name"]': 'name-by-name', 'input[name="description"]': 'desc', 'input[name="tags"]': 'tags',
+    'textarea[name="code"]': 'code-by-name',
+  };
+  const document = {
+    ids: byId,
+    getElementById(id) { return this.ids[id] || null; },
+    querySelector: (sel) => bySelector[sel] || null,
+  };
+  const { utils } = load({ document });
+  eq(JSON.stringify(utils.formFields()), JSON.stringify({
+    fileName: 'name-by-id', description: 'desc', tags: 'tags', language: 'lang', code: 'code-by-id', sourceUrl: 'src',
+  }));
+  document.ids = {};
+  const fallback = utils.formFields();
+  eq(fallback.fileName, 'name-by-name');
+  eq(fallback.code, 'code-by-name');
+  eq(fallback.language, null);
+});
+
 // ── החיווט ──────────────────────────────────────────────────────────────────
 
 function templates(dir) {
@@ -195,6 +252,12 @@ check('אף צרכן אינו מחזיק עותק משלו של העזרים', (
     SHARED_NAMES.forEach((name) => {
       ok(!new RegExp(`function\\s+${name}\\s*\\(`).test(src), `${consumer} מגדיר עותק של ${name}`);
     });
+    if (FORM_STATE_CONSUMERS.includes(consumer)) {
+      ok(src.includes('collectFormState('), `${consumer} אינו קורא את הטופס דרך collectFormState`);
+      FIELD_SELECTORS.forEach((selector) => {
+        ok(!src.includes(selector), `${consumer} מחפש בעצמו את ${selector} — הבוררים ב-formFields`);
+      });
+    }
   });
 });
 

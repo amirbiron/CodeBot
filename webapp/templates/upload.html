@@ -9,6 +9,8 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/file-editor.css') }}?v={{ static_version }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/code-tools.css') }}?v={{ static_version }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/markdown-toolbar.css') }}?v={{ static_version }}">
+{# ההודעה "אין חיבור לשרת" (``editor-offline-notice.js``). #}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/offline-notice.css') }}?v={{ static_version }}">
 {% endblock %}
 
 {% block content %}
@@ -179,6 +181,9 @@
 <script src="{{ url_for('static', filename='js/markdown-toolbar.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/utils/editor-page-utils.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/file-form-manager.js') }}?v={{ static_version }}" defer></script>
+{# ההודעה "אין חיבור לשרת": הרכיב, ואחריו מה שייחודי לעמוד — הבדיקה מול ``/healthz`` כשיש שינוי שלא נשמר, ושלושת המקומות. #}
+<script src="{{ url_for('static', filename='js/offline-notice.js') }}?v={{ static_version }}" defer></script>
+<script src="{{ url_for('static', filename='js/editor-offline-notice.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/upload-page.js') }}?v={{ static_version }}" defer></script>
 {% include "_live_preview_scripts.html" %}
 {% endblock %}

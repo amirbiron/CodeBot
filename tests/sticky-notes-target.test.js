@@ -11615,6 +11615,214 @@ check('חותמת: הכרטיס בעמוד הקבצים — טבעת בפס הע
   }
 });
 
+// -- ההודעה "אין חיבור לשרת" (``offline-notice.js``) --
+//
+// המנהל מחליט **מתי**: שמירה של תוכן או שם שנכשלה בגלל ניתוק מכניסה את הפתק להודעה, ותשובה של השרת מוציאה אותו. הרכיב עצמו
+// (DOM, מיקום, קצב) נבדק ב-``tests/offline-notice.test.js`` ובדפדפן (``tests/test_offline_notice_browser.py``). כאן הרכיב
+// מוחלף ברשם שזוכר מה נקרא בו, וההכרעה "מה נחשב ניתוק" היא של המודול האמיתי.
+
+const OFFLINE_NOTICE_PATH = path.join(__dirname, '..', 'webapp', 'static', 'js', 'offline-notice.js');
+const OFFLINE_REAL = (() => {
+  const sb = { window: {} };
+  vm.createContext(sb);
+  vm.runInContext(fs.readFileSync(OFFLINE_NOTICE_PATH, 'utf8'), sb);
+  return sb.window.CkOfflineNotice;
+})();
+// **מותקן פעם אחת לכל הסנדבוקס, ולא מוחלף סביב כל בדיקה:** הבדיקות כאן אסינכרוניות ורצות לצד אחרות, והחלפה גלובלית
+// הייתה זולגת ביניהן. כל בדיקה נבדקת דרך הרשם של המנהל שלה בלבד (``mgr._offlineNotice``).
+sandbox.window.CkOfflineNotice = {
+  isDisconnectStatus: OFFLINE_REAL.isDisconnectStatus,
+  cornerLocator: (obstacles) => ({ obstacles }),
+  create(opts) {
+    const calls = [];
+    return {
+      opts, calls,
+      offline() { calls.push('offline'); },
+      reconnected() { calls.push('reconnected'); },
+      dismiss() { calls.push('dismiss'); },
+      destroy() { calls.push('destroy'); },
+    };
+  },
+};
+const offlineMgrs = {
+  file: new StickyNotesManager('offline-file'),
+  board: new StickyNotesManager({ board: 'offline-board' }),
+};
+// הטעינה ברקע של המנהלים החדשים מוחקת פתקים שנרשמו ידנית — ממתינים לה (ראו "מוקש בהארנס" למעלה).
+await new Promise((resolve) => setTimeout(resolve, 0));
+
+/** פתק שהתוכן שבמסך שלו שונה ממה שהשרת מחזיק — כלומר יש בו תוכן שלא נשמר (``_dirtyFields``). */
+function dirtyNote(mgr, id) {
+  const n = registerNote(mgr, id, 'מה שבשרת');
+  n.ta.value = 'מה שהוקלד';
+  return n;
+}
+const netDown = async () => { throw new TypeError('Failed to fetch'); };
+const statusOf = (status) => async () => ({ ok: status >= 200 && status < 300, status, json: async () => ({ ok: status < 300 }) });
+const noticeCalls = (mgr) => (mgr._offlineNotice ? mgr._offlineNotice.calls.slice() : []);
+
+check('אין חיבור לשרת: שמירת תוכן שלא הושלמה מכניסה את הפתק להודעה', async () => {
+  const mgr = new StickyNotesManager('offline-net');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const n = dirtyNote(mgr, 'on-net');
+  await withFetch(netDown, () => mgr._sendUpdate('on-net', { content: 'מה שהוקלד' }, 0));
+  eq(mgr._offlineIds.has('on-net'), true, 'הפתק מחכה בהודעה');
+  eq(JSON.stringify(noticeCalls(mgr)), JSON.stringify(['offline']), 'ההודעה הופעלה');
+  eq(n.el.classList.contains('has-save-error'), true, 'והמסגרת האדומה כמו היום');
+  eq(mgr._offlineNotice.opts.surface, 'note', 'השורות של הפתקים');
+  eq(mgr._offlineNotice.opts.variant, 'narrow', 'על מסמך — הגרסה הצרה');
+});
+
+check('אין חיבור לשרת: 502, 503 ו-504 הם ניתוק; 500, 400 ו-429 — השרת ענה', async () => {
+  for (const [status, expected] of [[502, true], [503, true], [504, true], [500, false], [400, false], [429, false]]) {
+    const id = `on-status-${status}`;
+    dirtyNote(offlineMgrs.board, id);
+    // eslint-disable-next-line no-await-in-loop
+    await withFetch(statusOf(status), () => offlineMgrs.board._sendUpdate(id, { content: 'מה שהוקלד' }, 0));
+    eq(offlineMgrs.board._offlineIds.has(id), expected, `סטטוס ${status}`);
+    offlineMgrs.board._offlineIds.delete(id);
+  }
+  eq(offlineMgrs.board._offlineNotice.opts.variant, 'wide', 'בלוח — הגרסה הרחבה');
+});
+
+check('אין חיבור לשרת: גרירה שנכשלה בניתוק — מסגרת אדומה, בלי הודעה', async () => {
+  const mgr = new StickyNotesManager('offline-drag');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const n = registerNote(mgr, 'on-drag', 'אותו תוכן');
+  await withFetch(netDown, () => mgr._sendUpdate('on-drag', { position: { x: 5, y: 6 } }, 0));
+  eq(n.el.classList.contains('has-save-error'), true, 'המסגרת האדומה');
+  eq(mgr._offlineIds.size, 0, 'אין פתק בהודעה');
+  eq(mgr._offlineNotice, null, 'וההודעה אפילו לא נבנתה');
+});
+
+check('אין חיבור לשרת: "הפתק נשמר" רק אחרי שהשרת אישר את התוכן — שמירת מיקום אינה מספיקה', async () => {
+  const mgr = new StickyNotesManager('offline-back');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  dirtyNote(mgr, 'on-back');
+  await withFetch(netDown, () => mgr._sendUpdate('on-back', { content: 'מה שהוקלד' }, 0));
+  await withFetch(okResponse, () => mgr._sendUpdate('on-back', { position: { x: 1, y: 1 } }, 0));
+  eq(mgr._offlineIds.has('on-back'), true, 'שמירת מיקום שהצליחה משאירה אותו בהודעה');
+  await withFetch(okResponse, () => mgr._sendUpdate('on-back', { content: 'מה שהוקלד' }, 0));
+  eq(mgr._offlineIds.size, 0, 'התוכן נשמר');
+  eq(JSON.stringify(noticeCalls(mgr)), JSON.stringify(['offline', 'reconnected']), 'מחובר שוב · הפתק נשמר');
+});
+
+check('אין חיבור לשרת: הודעה אחת לכמה פתקים — יורדת כשהאחרון נשמר', async () => {
+  const mgr = new StickyNotesManager('offline-two');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  dirtyNote(mgr, 'on-a');
+  dirtyNote(mgr, 'on-b');
+  await withFetch(netDown, () => mgr._sendUpdate('on-a', { content: 'מה שהוקלד' }, 0));
+  await withFetch(netDown, () => mgr._sendUpdate('on-b', { title: 'שם' }, 0));
+  eq(mgr._offlineIds.size, 2);
+  await withFetch(okResponse, () => mgr._sendUpdate('on-a', { content: 'מה שהוקלד' }, 0));
+  eq(noticeCalls(mgr).includes('reconnected'), false, 'פתק אחד עוד מחכה');
+  await withFetch(okResponse, () => mgr._sendUpdate('on-b', { title: 'שם' }, 0));
+  eq(noticeCalls(mgr).filter((c) => c === 'reconnected').length, 1, 'עכשיו');
+});
+
+check('אין חיבור לשרת: השרת חזר אבל ענה בלי לשמור (500) — ההודעה יורדת בלי "הפתק נשמר"', async () => {
+  const mgr = new StickyNotesManager('offline-500');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  dirtyNote(mgr, 'on-500');
+  await withFetch(netDown, () => mgr._sendUpdate('on-500', { content: 'מה שהוקלד' }, 0));
+  await withFetch(statusOf(500), () => mgr._sendUpdate('on-500', { content: 'מה שהוקלד' }, 0));
+  eq(JSON.stringify(noticeCalls(mgr)), JSON.stringify(['offline', 'dismiss']));
+});
+
+check('אין חיבור לשרת: 409 שנגמר ב"יש עדכון חדש" — ההודעה יורדת בלי "הפתק נשמר"', async () => {
+  const mgr = new StickyNotesManager('offline-409');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const n = dirtyNote(mgr, 'on-409');
+  await withFetch(netDown, () => mgr._sendUpdate('on-409', { content: 'מה שהוקלד' }, 0));
+  mgr._showRemoteNotice(n.entry, { id: 'on-409', content: 'מישהו אחר', title: '', updated_at: '2026-12-19T00:00:00Z' });
+  eq(mgr._offlineIds.size, 0);
+  eq(JSON.stringify(noticeCalls(mgr)), JSON.stringify(['offline', 'dismiss']));
+});
+
+check('אין חיבור לשרת: באג בעיבוד התשובה אינו נקרא ניתוק', async () => {
+  const mgr = new StickyNotesManager('offline-bug');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  dirtyNote(mgr, 'on-bug');
+  mgr._onSaveConfirmed = () => { throw new Error('bug in processing'); };
+  await withFetch(okResponse, () => mgr._sendUpdate('on-bug', { content: 'מה שהוקלד' }, 0));
+  eq(mgr._offlineIds.size, 0, 'השרת ענה — זה לא ניתוק');
+  eq(mgr._offlineNotice, null);
+});
+
+check('אין חיבור לשרת: פתק שירד מהמסך יוצא מההודעה, ופירוק מסיר אותה', async () => {
+  const mgr = new StickyNotesManager('offline-gone');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const n = dirtyNote(mgr, 'on-gone');
+  await withFetch(netDown, () => mgr._sendUpdate('on-gone', { content: 'מה שהוקלד' }, 0));
+  mgr._removeNoteLocally(n.el);
+  eq(mgr._offlineIds.size, 0);
+  eq(JSON.stringify(noticeCalls(mgr)), JSON.stringify(['offline', 'dismiss']), 'יורדת בלי "הפתק נשמר"');
+  const notice = mgr._offlineNotice;
+  await mgr.destroy();
+  eq(notice.calls[notice.calls.length - 1], 'destroy', 'הפירוק מסיר את ההודעה');
+  eq(mgr._offlineNotice, null);
+  // שמירה שנגמרת אחרי הפירוק אינה בונה אותה מחדש.
+  mgr.notes.set('late', { el: n.el, data: { id: 'late', content: 'x' } });
+  mgr._onSaveDisconnected('late');
+  eq(mgr._offlineNotice, null, 'לא נבנתה מחדש');
+});
+
+check('אין חיבור לשרת: המסלול המרוכז — 503 לפתק הוא ניתוק, ואישור של התוכן מוציא אותו', async () => {
+  const mgr = new StickyNotesManager('offline-batch');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  dirtyNote(mgr, 'on-batch');
+  const batch = (results) => async () => ({ ok: true, status: 200, json: async () => ({ ok: true, results }) });
+  mgr._pending.set('on-batch', { content: 'מה שהוקלד' });
+  await withFetch(batch([{ id: 'on-batch', ok: false, status: 503 }]), () => mgr._performSaveBatch());
+  eq(mgr._offlineIds.has('on-batch'), true, '503 בתוך התשובה המרוכזת');
+  mgr._pending.set('on-batch', { content: 'מה שהוקלד' });
+  await withFetch(batch([{ id: 'on-batch', ok: true, updated_at: '2026-12-19T00:00:01Z' }]), () => mgr._performSaveBatch());
+  eq(mgr._offlineIds.size, 0);
+  eq(JSON.stringify(noticeCalls(mgr)), JSON.stringify(['offline', 'reconnected']));
+});
+
+check('אין חיבור לשרת: לא בארכיון, לא בדפדפן הריפו ולא בתצוגת ה-HTML', () => {
+  eq(new StickyNotesManager({ archive: true })._offlineNoticeOn, false, 'ארכיון');
+  eq(new StickyNotesManager({ repo: 'CodeBot', path: 'a.md' })._offlineNoticeOn, false, 'דפדפן הריפו');
+  eq(new StickyNotesManager({ file: 'h1', frame: true, container: new FakeEl('div') })._offlineNoticeOn, false, 'תצוגת HTML');
+  eq(new StickyNotesManager({ filesPage: true })._offlineNoticeOn, true, 'מעל עמוד הקבצים');
+  eq(offlineMgrs.file._offlineNoticeOn, true, 'על מסמך');
+  eq(offlineMgrs.board._offlineNoticeOn, true, 'בלוח');
+});
+
+check('אין חיבור לשרת: בלי offline-notice.js בעמוד — אזהרה אחת, ובלי הודעה', async () => {
+  const mgr = new StickyNotesManager('offline-missing');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  dirtyNote(mgr, 'on-missing');
+  const api = sandbox.window.CkOfflineNotice;
+  const warnings = [];
+  const warn = sandbox.console.warn;
+  sandbox.window.CkOfflineNotice = undefined;
+  sandbox.console.warn = (...args) => { warnings.push(args.join(' ')); };
+  try {
+    mgr._onSaveDisconnected('on-missing');
+    mgr._onSaveDisconnected('on-missing');
+  } finally {
+    sandbox.window.CkOfflineNotice = api;
+    sandbox.console.warn = warn;
+  }
+  eq(warnings.filter((w) => w.includes('offline-notice.js')).length, 1, 'אזהרה אחת');
+  eq(mgr._offlineNotice, null);
+});
+
+check('חיווט: הלוח, המסמך ועמוד הקבצים טוענים את ההודעה — הקובץ לפני sticky-notes.js, והעיצוב', () => {
+  const TEMPLATES = path.join(__dirname, '..', 'webapp', 'templates');
+  for (const name of ['note_board.html', 'md_preview.html', 'files.html']) {
+    const src = fs.readFileSync(path.join(TEMPLATES, name), 'utf8');
+    const notice = src.indexOf("filename='js/offline-notice.js'");
+    const module = src.indexOf("filename='js/sticky-notes.js'");
+    eq(notice !== -1, true, `${name} טוען את offline-notice.js`);
+    eq(notice < module, true, `${name} טוען את offline-notice.js לפני sticky-notes.js`);
+    eq(src.includes("filename='css/offline-notice.css'"), true, `${name} טוען את offline-notice.css`);
+  }
+});
+
 (async () => {
   await Promise.all(pending);
   console.log(`\n${passed} עברו, ${failed} נכשלו`);

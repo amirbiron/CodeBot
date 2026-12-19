@@ -1,7 +1,7 @@
 (function () {
   // העזרים המשותפים: webapp/static/js/utils/editor-page-utils.js, שנטען לפני הקובץ הזה.
   const {
-    waitFor, debounce, formatTime, getEditorContent, setEditorContent, storageAvailable,
+    waitFor, debounce, formatTime, setEditorContent, formFields, collectFormState, storageAvailable,
   } = window.EditorPageUtils;
 
   const supportsStorage = storageAvailable();
@@ -44,12 +44,14 @@
       return;
     }
 
-    const fileNameInput = document.getElementById('fileNameInput') || document.querySelector('input[name="file_name"]');
-    const descriptionInput = document.querySelector('input[name="description"]');
-    const tagsInput = document.querySelector('input[name="tags"]');
-    const languageSelect = document.getElementById('languageSelect');
-    const codeTextarea = document.getElementById('codeTextarea') || document.querySelector('textarea[name="code"]');
-    const sourceUrlInput = document.getElementById('sourceUrlInput');
+    // השדות והקריאה שלהם — מ-``EditorPageUtils``, המקור המשותף לטיוטה בשני העמודים ולהודעה "אין חיבור לשרת".
+    const fields = formFields();
+    const fileNameInput = fields.fileName;
+    const descriptionInput = fields.description;
+    const tagsInput = fields.tags;
+    const languageSelect = fields.language;
+    const codeTextarea = fields.code;
+    const sourceUrlInput = fields.sourceUrl;
     const sourceUrlTouched = document.getElementById('sourceUrlTouched');
 
     const fileFormManager = await waitFor(() => window.fileFormManager, { timeoutMs: 2500, intervalMs: 100 });
@@ -118,14 +120,7 @@
     }
 
     function collectState() {
-      return {
-        fileName: (fileNameInput && fileNameInput.value) || '',
-        description: (descriptionInput && descriptionInput.value) || '',
-        tags: (tagsInput && tagsInput.value) || '',
-        language: (languageSelect && languageSelect.value) || '',
-        code: getEditorContent(codeTextarea),
-        sourceUrl: (sourceUrlInput && sourceUrlInput.value) || '',
-      };
+      return collectFormState(fields);
     }
 
     function extractDraftState(draft) {
