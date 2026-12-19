@@ -783,9 +783,12 @@
  * לא אינרטי, והמיקוד חוזר ל-ℹ️), ולחיצה על ℹ️ באמצע הסגירה הופכת את הכיוון מהמקום שבו הצורה נמצאת.
  * המיקום והגודל של הכרטיס, של הגוף ושל הטיפות נכתבים ב-``style`` מתוך מלבנים שנמדדו, ולכן ``left``/``top`` פיזיים
  * (H7). */
+/* ``z-index`` — רק בדפדפן בלי ``showModal``: שם ה-``<dialog>`` נפתח ב-``open`` ואינו בשכבה העליונה, ובלעדיו
+   ``.desc-morph`` (למטה) הייתה מצוירת מעליו. בשכבה העליונה ``z-index`` אינו חל. */
 dialog.desc-dialog{
   position: fixed;
   inset: 0;
+  z-index: 12001;
   inline-size: auto;
   block-size: auto;
   max-inline-size: none;
@@ -807,10 +810,12 @@ dialog.desc-dialog::backdrop{ background: transparent; }
   margin: 0;
   padding: 0;
 }
-/* הרוחב — רק כאן; תקרת הגובה — רק ב-JS, מגובה החלון (``fitDescCard``). ``left: 50%`` ו-``translateX(-50%)`` ממרכזים
-   בכל כיוון של העמוד. */
+/* הרוחב — רק כאן; תקרת הגובה, והגובה המינימלי של הטקסט — רק ב-JS (``fitDescCard``). ``left: 50%`` ו-``translateX(-50%)``
+   ממרכזים בכל כיוון של העמוד. **``overflow-y: auto``**: במסך נמוך מאוד גם הכותרת, השורה והכפתור לא נכנסים בתקרה, ואז
+   כל החלון נגלל — בלעדיו "סגור" נחתך בתחתית הכרטיס. */
 .desc-dialog-body{
   position: absolute;
+  overflow-y: auto;
   top: 0;
   left: 50%;
   transform: translateX(-50%);
@@ -844,7 +849,7 @@ dialog.desc-dialog::backdrop{ background: transparent; }
 }
 /* ℹ️ בכרטיס: הסימן נעלם כשהחלון יוצא ממנו, וחוזר כשהצורה נמסה לתוכו. ``inline-block`` כדי ש-``transform`` יחול. */
 .desc-info__glyph{ display: inline-block; }
-.desc-morph{ position: fixed; inset: 0; z-index: 12000; pointer-events: none; }
+.desc-morph{ position: fixed; inset: 0; z-index: 12000; pointer-events: none; } /* מתחת ל-``dialog.desc-dialog`` */
 /* בלי ``backdrop-filter``: טשטוש של המסך כולו מחושב מחדש בכל פריים שבו השקיפות של הרקע משתנה, ונמדד ככבד מכל השאר
    בתנועה הזו — יותר מהפילטר של הטיפות (נמדד ב-19.12.2026 בכרומיום, בהדמיה של iPad Pro 12.9; המספרים בתיאור ה-PR). */
 .desc-morph-backdrop{ position: absolute; inset: 0; background: rgba(0, 0, 0, .5); }

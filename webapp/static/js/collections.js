@@ -1361,7 +1361,9 @@
    * כשהצורה בגודל ℹ️ (``borderRadius: 60`` של הרכיב: עיגול). ``drops`` — המקום של כל טיפה לרוחב החלון; ``dropSize``,
    * ``dropHeightShare`` ו-``dropInset`` — הגודל שלה (עד חלק מגובה החלון) והמרחק שלה מהתחתית, כמו ``DROPS`` שם.
    * ``dropClosedShare`` — הקוטר של טיפה בגודל ℹ️, ביחס לצלע הקצרה שלו (ברכיב ``scale(.4)`` של 50 על כפתור של 40).
-   * ``edge`` — המרווח מקצות המסך. ``goo*`` — הפילטר של הרכיב, והשוליים של האזור שלו סביב המלבן שהצורה עוברת בו.
+   * ``edge`` — המרווח מקצות המסך. ``textMinLines`` — כמה שורות של התיאור נשארות גלויות גם במסך נמוך מאוד (או כולו, אם
+   * הוא קצר יותר); מה שלא נכנס נגלל (``fitDescCard``). ``goo*`` — הפילטר של הרכיב, והשוליים של האזור שלו סביב המלבן
+   * שהצורה עוברת בו.
    */
   const DESC_SHAPE = Object.freeze({
     closedRadius: 60,
@@ -1371,6 +1373,7 @@
     dropInset: 4,
     dropClosedShare: 0.5,
     edge: 8,
+    textMinLines: 4,
     gooBlur: 7,
     gooMatrix: '1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 20 -8.1',
     gooMargin: 40,
@@ -1460,8 +1463,10 @@
   function openDescriptionModal(btn){
     if (!btn || !btn.isConnected) return;
     const prev = descSession;
-    if (prev && prev.btn === btn && prev.phase === 'closing') {
-      reopenDescription(prev);
+    // היפוך רק כשמותר לזוז עכשיו; מי שביקש פחות תנועה באמצע — הצורה יורדת, והחלון נפתח בלי תנועה.
+    const reverse = prev && prev.btn === btn && prev.phase === 'closing' ? descMotion(btn) : null;
+    if (reverse) {
+      reopenDescription(prev, reverse);
       return;
     }
     if (prev) endDescription(prev);
@@ -1534,18 +1539,25 @@
     body.append(text, actions);
     card.appendChild(body);
     dialog.appendChild(card);
-    closeBtn.addEventListener('click', () => closeDescription(s));
+    // **כל מאזין פועל רק אם ה-``<dialog>`` שלו הוא עדיין החלון של הסשן.** ``close`` נשלח במשימה שאחרי הסגירה, וחלון
+    // שנפתח מחדש לפני כן (ℹ️ באמצע הסגירה) הוא ``<dialog>`` חדש באותו סשן — בלי הבדיקה, ה-``close`` של הישן היה סוגר אותו.
+    const current = () => s.dialog === dialog;
+    closeBtn.addEventListener('click', () => { if (current()) closeDescription(s); });
     // הרקע הוא ה-``<dialog>`` עצמו, שמכסה את המסך ושקוף: הרקע המעומעם שנראה מאחוריו הוא של השכבה.
-    dialog.addEventListener('click', (ev) => { if (ev.target === dialog) closeDescription(s); });
-    dialog.addEventListener('cancel', (ev) => { ev.preventDefault(); closeDescription(s); });
+    dialog.addEventListener('click', (ev) => { if (ev.target === dialog && current()) closeDescription(s); });
+    dialog.addEventListener('cancel', (ev) => { ev.preventDefault(); if (current()) closeDescription(s); });
     // ``close`` מגיע גם כשהדפדפן סגר את החלון בעצמו; כשאנחנו סגרנו אותו, הוא מגיע אחרי שהשלב כבר "closing".
-    dialog.addEventListener('close', () => closeDescription(s));
-    Object.assign(s, { dialog, card, body, closeBtn });
+    dialog.addEventListener('close', () => { if (current()) closeDescription(s); });
+    Object.assign(s, { dialog, card, body, textEl: text, closeBtn });
   }
 
   /**
    * הקופסה הסופית של הכרטיס, במרכז. הרוחב של התוכן נקבע ב-CSS בלבד (``.desc-dialog-body``), ותקרת הגובה כאן בלבד, מגובה
    * החלון — מקור אחד לכל מימד (H7). הכרטיס בגודל התוכן ועוד המסגרת, והטקסט נגלל בתוך התקרה.
+   *
+   * **הטקסט אינו מתכווץ לאפס.** הוא אזור גלילה, ולכן ה-flex היה מקטין אותו עד אפס במסך נמוך, והחלון היה מציג כותרת וכפתור
+   * בלי תיאור. הגובה המינימלי שלו הוא ``textMinLines`` שורות, או התיאור כולו אם הוא קצר יותר — כך תיאור קצר אינו מקבל
+   * רווח ריק. מה שלא נכנס בתקרה, גם הכותרת והכפתור, נגלל בתוך ``.desc-dialog-body``.
    */
   function fitDescCard(s){
     const cs = getComputedStyle(s.card);
@@ -1555,6 +1567,10 @@
     const vh = s.dialog.clientHeight;
     const cap = `${Math.max(0, vh - 2 * DESC_SHAPE.edge - by)}px`;
     if (s.body.style.maxHeight !== cap) s.body.style.maxHeight = cap;
+    // ``scrollHeight`` — גובה התיאור כולו, גם כשהאזור קטן ממנו; ו-``line-height`` המחושב, בפיקסלים.
+    const line = parseFloat(getComputedStyle(s.textEl).lineHeight) || 0;
+    const floor = `${Math.min(DESC_SHAPE.textMinLines * line, s.textEl.scrollHeight)}px`;
+    if (s.textEl.style.minHeight !== floor) s.textEl.style.minHeight = floor;
     const width = s.body.offsetWidth + bx;
     const height = s.body.offsetHeight + by;
     return { left: (vw - width) / 2, top: (vh - height) / 2, width, height, radius: s.cardRadius };
@@ -1573,6 +1589,11 @@
     // הפינות הסופיות — מה-CSS, לפני שה-``style`` דורס אותן.
     s.cardRadius = parseFloat(getComputedStyle(s.card).borderTopLeftRadius) || 0;
     const fit = fitDescCard(s);
+    // בפתיחה מחדש באמצע הסגירה, הגלילה ממשיכה מהמקום שבו ההעתק היה — בלי זה התיאור היה קופץ לראשו. פתיחה רגילה — מלמעלה.
+    if (from && from.scroll) {
+      s.body.scrollTop = from.scroll.body;
+      s.textEl.scrollTop = from.scroll.text;
+    }
     s.onKey = (ev) => {
       if (ev.key !== 'Escape') return;
       ev.preventDefault();
@@ -1694,22 +1715,28 @@
   }
 
   /**
-   * סוגר את ה-``<dialog>`` מיד, ומחזיר את הצורה ל-ℹ️. ההעתק של הכרטיס מתחיל מהקופסה, מהשקיפות ומקנה המידה שלו ברגע
-   * הסגירה — גם באמצע הצמיחה — ודוהה; הגוף, הטיפות והרקע ממשיכים מהמקום שבו הם נמצאים.
+   * סוגר את ה-``<dialog>`` מיד, ומחזיר את הצורה ל-ℹ️. ההעתק של הכרטיס מתחיל מהקופסה, מהשקיפות, מקנה המידה ומהגלילה שלו
+   * ברגע הסגירה — גם באמצע הצמיחה — ודוהה; הגוף, הטיפות והרקע ממשיכים מהמקום שבו הם נמצאים.
+   *
+   * **פחות תנועה נבדק עכשיו, ולא רק בפתיחה** (``descMotion``): מי שביקש פחות תנועה בזמן שהחלון פתוח, מקבל סגירה בלי תנועה.
+   * **ואם ℹ️ זז באמצע הסגירה** — העמוד נגלל, או שגודל המסך השתנה — הצורה יורדת מיד, במקום לנחות במקום שבו ℹ️ כבר לא נמצא.
    */
   function closeDescription(s){
     if (descSession !== s || s.phase !== 'open') return;
     s.phase = 'closing';
     descClearTimers(s);
     descDetach(s);
+    const M = s.motion ? descMotion(s.btn) : null;
     // נקרא לפני הסגירה: ``<dialog>`` סגור אינו מצויר, ואין לו קופסה.
-    const snap = s.motion ? { box: descBoxNow(s.card), opacity: parseFloat(getComputedStyle(s.card).opacity),
-      bodyTransform: getComputedStyle(s.body).transform } : null;
-    const clone = s.motion ? s.card.cloneNode(true) : null;
+    const snap = M ? { box: descBoxNow(s.card), opacity: parseFloat(getComputedStyle(s.card).opacity),
+      bodyTransform: getComputedStyle(s.body).transform, scroll: { body: s.body.scrollTop, text: s.textEl.scrollTop } } : null;
+    const clone = M ? s.card.cloneNode(true) : null;
     descCloseDialog(s);
     // ℹ️ גלוי ומקבל את המיקוד מיד; הסימן שבו חוזר כשהצורה מגיעה אליו. המלבן שלו נקרא **אחרי** המיקוד: ב-
-    // ``:focus-visible`` הוא גדל (``.desc-info``), והצורה צריכה לנחות על מה שמצויר.
-    s.btn.style.transition = 'visibility 0s';
+    // ``:focus-visible`` הוא גדל (``.desc-info``), והצורה צריכה לנחות על מה שמצויר. **``transition: none`` ולא ``0s``:**
+    // בפחות תנועה הכלל של ``animations.css`` הופך כל משך ל-``0.01ms`` (``!important``), ומעבר מ-``hidden`` מתחיל
+    // ב-``hidden`` — ה-``focus`` היה נופל על אלמנט שאינו יכול לקבל מיקוד. ``none`` מבטל את המעבר עצמו.
+    s.btn.style.transition = 'none';
     s.btn.style.visibility = 'visible';
     if (s.btn.isConnected) s.btn.focus({ preventScroll: true });
     const r = s.btn.isConnected ? s.btn.getBoundingClientRect() : null;
@@ -1718,7 +1745,6 @@
       endDescription(s);
       return;
     }
-    const M = s.motion;
     const C = M.descClose;
     const W = M.descWordsOut;
     const D = M.descDropClose;
@@ -1727,14 +1753,17 @@
     clone.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
     clone.inert = true;
     const cloneBody = clone.querySelector('.desc-dialog-body');
+    const cloneText = clone.querySelector('.desc-dialog-text');
     clone.style.transition = 'none';
     descSetBox(clone, snap.box);
     clone.style.opacity = String(snap.opacity);
     cloneBody.style.transition = 'none';
     cloneBody.style.transform = snap.bodyTransform;
     s.stage.appendChild(clone);
-    s.clone = clone;
-    s.cloneBody = cloneBody;
+    // ``cloneNode`` אינו מעתיק גלילה; היא נקבעת אחרי ההוספה, כשלאזורים כבר יש גודל.
+    cloneBody.scrollTop = snap.scroll.body;
+    cloneText.scrollTop = snap.scroll.text;
+    Object.assign(s, { clone, cloneBody, cloneText });
     void clone.getBoundingClientRect();
     const closedBox = { left: r.left, top: r.top, width: r.width, height: r.height, radius: DESC_SHAPE.closedRadius };
     clone.style.transition = `${descTr(DESC_BOX, C.duration, C.easing)}, ${descTr(['opacity'], W.fade, 'ease')}`;
@@ -1771,23 +1800,33 @@
       s.glyph.style.opacity = '1';
       s.glyph.style.transform = 'none';
     }
+    // גלילה בכל מקום בעמוד (``capture``: ``scroll`` של אלמנט אינו מבעבע) או שינוי בגודל המסך מזיזים את ℹ️ מהיעד. הגלילה
+    // נשארת חופשית; רק הצורה יורדת. גלילה בתוך השכבה עצמה — ההעתק, שהגלילה שלו נקבעה למעלה — אינה הזזה של ℹ️.
+    s.onMove = (ev) => {
+      if (ev.target instanceof Node && s.stage.contains(ev.target)) return;
+      endDescription(s);
+    };
+    window.addEventListener('scroll', s.onMove, { capture: true, passive: true });
+    window.addEventListener('resize', s.onMove);
     descLater(s, arrive + G.duration, () => endDescription(s));
   }
 
   /** לחיצה על ℹ️ באמצע הסגירה: החלון נפתח שוב, והכרטיס מתחיל מההעתק — או מהצורה, אם ההעתק כבר דהה וירד. */
-  function reopenDescription(s){
+  function reopenDescription(s, motion){
     descClearTimers(s);
+    descDetach(s);
     s.phase = 'open';
+    s.motion = motion;
     let from;
     if (s.clone && s.clone.isConnected) {
       from = { box: descBoxNow(s.clone), opacity: parseFloat(getComputedStyle(s.clone).opacity),
-        bodyTransform: getComputedStyle(s.cloneBody).transform };
+        bodyTransform: getComputedStyle(s.cloneBody).transform,
+        scroll: { body: s.cloneBody.scrollTop, text: s.cloneText.scrollTop } };
     } else {
-      from = { box: descBoxNow(s.shapeBody), opacity: 0, bodyTransform: null };
+      from = { box: descBoxNow(s.shapeBody), opacity: 0, bodyTransform: null, scroll: null };
     }
     if (s.clone) s.clone.remove();
-    s.clone = null;
-    s.cloneBody = null;
+    Object.assign(s, { clone: null, cloneBody: null, cloneText: null });
     showDescription(s, from);
   }
 
@@ -1801,9 +1840,14 @@
     if (s.onKey) document.removeEventListener('keydown', s.onKey, true);
     if (s.onResize) window.removeEventListener('resize', s.onResize);
     if (s.ro) s.ro.disconnect();
+    if (s.onMove) {
+      window.removeEventListener('scroll', s.onMove, { capture: true });
+      window.removeEventListener('resize', s.onMove);
+    }
     s.onKey = null;
     s.onResize = null;
     s.ro = null;
+    s.onMove = null;
   }
 
   function descLater(s, ms, fn){

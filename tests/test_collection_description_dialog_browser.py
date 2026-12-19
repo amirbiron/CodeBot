@@ -371,7 +371,7 @@ def test_closing_mid_growth_turns_back_from_where_it_is(browser):
 def test_without_reading_the_current_box_the_reversal_jumps(browser):
     """ריצת בקרה: כשההעתק מתחיל מהקופסה הסופית של הכרטיס ולא מזו שמצוירת עכשיו, הוא קופץ."""
     r = _reverse_mid_growth(browser, mutations={"js/collections.js": [
-        ("const snap = s.motion ? { box: descBoxNow(s.card),", "const snap = s.motion ? { box: fitDescCard(s),")]})
+        ("const snap = M ? { box: descBoxNow(s.card),", "const snap = M ? { box: fitDescCard(s),")]})
     assert not _near(r["after"]["clone"], r["before"]["card"]), r
 
 
@@ -403,7 +403,7 @@ def test_reopening_mid_close_turns_back_from_where_it_is(browser):
 def test_without_the_reversal_a_click_mid_close_starts_over_from_the_button(browser):
     """ריצת בקרה: בלי המסלול של היפוך, לחיצה על ℹ️ באמצע הסגירה בונה צורה חדשה מ-ℹ️, והגוף קופץ."""
     r = _reverse_mid_close(browser, mutations={"js/collections.js": [
-        ("if (prev && prev.btn === btn && prev.phase === 'closing') {", "if (false) {")]})
+        ("const reverse = prev && prev.btn === btn && prev.phase === 'closing' ? descMotion(btn) : null;", "const reverse = null;")]})
     assert not _near(r["after"]["body"], r["before"]["body"]), r
 
 
@@ -543,3 +543,244 @@ def test_without_the_height_cap_the_window_runs_off_the_screen(browser):
     f = _fit(browser, mutations={"js/collections.js": [
         ("if (s.body.style.maxHeight !== cap) s.body.style.maxHeight = cap;", "")]})
     assert f["btnBottom"] > f["vh"], f
+
+
+# --- מה שהריוויו של ה-PR העלה ------------------------------------------------------------------------------------
+
+#: מי מצויר מעל הכרטיס: בדיקת פגיעה במרכז הכותרת, אחרי שהשכבה הוחזרה לקבל לחיצות — בדיקת פגיעה הולכת לפי סדר הציור.
+ON_TOP_JS = """() => { const st = document.querySelector('.desc-morph'); st.style.pointerEvents = 'auto';
+  st.querySelectorAll('*').forEach((n) => { n.style.pointerEvents = 'auto'; });
+  const r = document.querySelector('dialog.desc-dialog .desc-dialog-title').getBoundingClientRect();
+  return !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).closest('dialog.desc-dialog'); }"""
+
+
+def _without_show_modal_on_top(browser, **opts):
+    dp = _desc_page(browser, **opts)
+    try:
+        dp.page.evaluate("() => { delete HTMLDialogElement.prototype.showModal; }")
+        dp.open()
+        dp.settle()
+        assert not dp.errors, dp.errors
+        return dp.page.evaluate(ON_TOP_JS)
+    finally:
+        dp.close()
+
+
+def test_without_show_modal_the_window_is_drawn_above_the_stage(browser):
+    """בדפדפן בלי ``showModal`` ה-``<dialog>`` נפתח ב-``open`` ואינו בשכבה העליונה — והוא עדיין מעל ``.desc-morph``."""
+    assert _without_show_modal_on_top(browser)
+
+
+def test_without_the_dialog_z_index_the_stage_covers_the_window(browser):
+    """ריצת בקרה: בלי ה-``z-index`` של ``dialog.desc-dialog``, הצורה והרקע של השכבה מצוירים מעל החלון."""
+    assert not _without_show_modal_on_top(browser, mutations={"css/collections.css": [("  z-index: 12001;\n", "")]})
+
+
+#: במסך נמוך: הגובה של הטקסט מול שורה אחת שלו, והאם "סגור" נכנס בכרטיס אחרי שגוללים את החלון עד הסוף.
+LOW_JS = """() => { const q = (s) => document.querySelector('dialog.desc-dialog ' + s);
+  const body = q('.desc-dialog-body'), text = q('.desc-dialog-text');
+  const line = parseFloat(getComputedStyle(text).lineHeight);
+  const textH = text.getBoundingClientRect().height;
+  body.scrollTop = body.scrollHeight;
+  const c = q('.desc-dialog-card').getBoundingClientRect(), b = q('.desc-dialog-actions .btn').getBoundingClientRect();
+  return { lines: textH / line, closeInside: b.top >= c.top - 0.5 && b.bottom <= c.bottom + 0.5,
+    cardInside: c.top >= 0 && c.bottom <= document.documentElement.clientHeight }; }"""
+
+
+def _low(browser, theme, **opts):
+    dp = _desc_page(browser, theme=theme, viewport=(820, 190), description=LONG, **opts)
+    try:
+        dp.open()
+        dp.settle()
+        return dp.page.evaluate(LOW_JS)
+    finally:
+        dp.close()
+
+
+@pytest.mark.parametrize("theme", ["classic", "dark"])
+def test_on_a_very_low_screen_the_description_and_close_stay_reachable(browser, theme):
+    """בגובה 190 פיקסלים הכותרת, השורה והכפתור לבדם גבוהים מהתקרה. התיאור נשאר גלוי — ארבע שורות לפחות — והחלון כולו
+    נגלל, כך ש"סגור" בתוך הכרטיס, ולא חתוך בתחתיתו."""
+    r = _low(browser, theme)
+    assert r["lines"] >= 3.95 and r["closeInside"] and r["cardInside"], r
+
+
+def test_without_the_text_floor_the_description_shrinks_away(browser):
+    """ריצת בקרה: בלי הגובה המינימלי מ-``fitDescCard``, אזור התיאור מתכווץ לאפס במסך נמוך."""
+    r = _low(browser, "dark", mutations={"js/collections.js": [
+        ("if (s.textEl.style.minHeight !== floor) s.textEl.style.minHeight = floor;", "")]})
+    assert r["lines"] < 1, r
+
+
+#: גובה האזור, ומספר השורות שהתיאור תופס — מהשורות שמצוירות (``Range.getClientRects``), בלי תלות בגובה של האזור:
+#: ``scrollHeight`` כולל גם את הגובה המינימלי עצמו.
+SHORT_JS = """() => { const t = document.querySelector('dialog.desc-dialog .desc-dialog-text');
+  const range = document.createRange(); range.selectNodeContents(t);
+  const tops = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+  const line = parseFloat(getComputedStyle(t).lineHeight);
+  return { box: t.getBoundingClientRect().height, lines: tops.size, content: tops.size * line, line }; }"""
+
+
+def _short(browser, **opts):
+    dp = _desc_page(browser, **opts)
+    try:
+        dp.open()
+        dp.settle()
+        return dp.page.evaluate(SHORT_JS)
+    finally:
+        dp.close()
+
+
+def test_a_short_description_gets_no_empty_lines(browser):
+    """הגובה המינימלי הוא ארבע שורות **או התיאור כולו, אם הוא קצר יותר** — תיאור קצר בגובה שלו, בלי רווח ריק."""
+    r = _short(browser)
+    assert r["lines"] < 4 and abs(r["box"] - r["content"]) <= 1, r
+
+
+def test_with_a_fixed_four_line_floor_a_short_description_gets_empty_lines(browser):
+    """ריצת בקרה: גובה מינימלי של ארבע שורות תמיד — תיאור קצר מקבל רווח ריק."""
+    r = _short(browser, mutations={"js/collections.js": [
+        ("Math.min(DESC_SHAPE.textMinLines * line, s.textEl.scrollHeight)", "DESC_SHAPE.textMinLines * line")]})
+    assert r["box"] > r["content"] + r["line"], r
+
+
+def _reduce_while_open(browser, **opts):
+    dp = _desc_page(browser, **opts)
+    try:
+        dp.open()
+        dp.settle()
+        dp.page.emulate_media(reduced_motion="reduce")
+        dp.page.click("dialog.desc-dialog .desc-dialog-actions .btn")
+        return dp.page.evaluate(STATE_JS)
+    finally:
+        dp.close()
+
+
+def test_asking_for_less_motion_while_open_closes_without_motion(browser):
+    """מי שביקש פחות תנועה בזמן שהחלון פתוח מקבל סגירה בלי תנועה: השכבה יורדת מיד, כמו בפתיחה בלי תנועה."""
+    s = _reduce_while_open(browser)
+    assert s == {"dialog": False, "stage": False, "focus": "desc-info", "modal": False}, s
+
+
+def test_with_the_motion_decided_at_opening_the_close_still_moves(browser):
+    """ריצת בקרה: כשההכרעה נשארת מהפתיחה (``s.motion``), הסגירה עדיין זזה, והשכבה נשארת."""
+    s = _reduce_while_open(browser, mutations={"js/collections.js": [
+        ("const M = s.motion ? descMotion(s.btn) : null;", "const M = s.motion;")]})
+    assert s["stage"], s
+
+
+SCROLL_JS = """async () => {
+  const q = (s) => document.querySelector(s);
+  q('dialog.desc-dialog .desc-dialog-text').scrollTop = 300;
+  const before = q('dialog.desc-dialog .desc-dialog-text').scrollTop;
+  q('dialog.desc-dialog .desc-dialog-actions .btn').click();
+  document.getAnimations().filter((a) => a instanceof CSSTransition).forEach((a) => { a.pause(); a.currentTime = 60; });
+  const clone = q('.desc-morph .desc-dialog-text').scrollTop;
+  q('.collection-card .desc-info').click();
+  const reopened = q('dialog.desc-dialog .desc-dialog-text').scrollTop;
+  return { before, clone, reopened };
+}"""
+
+
+def _scroll_carry(browser, **opts):
+    dp = _desc_page(browser, viewport=(1024, 600), description=LONG, **opts)
+    try:
+        dp.open()
+        dp.settle()
+        r = dp.page.evaluate(SCROLL_JS)
+        assert not dp.errors, dp.errors
+        return r, dp
+    except BaseException:
+        dp.close()
+        raise
+
+
+def test_the_scroll_position_carries_through_close_and_reopen(browser):
+    """תיאור ארוך שגללו בו: ההעתק בסגירה, והחלון שנפתח שוב באמצע הסגירה, מתחילים מאותו מקום — בלי קפיצה לראש התיאור.
+    פתיחה רגילה, אחרי שהסגירה נגמרה, מתחילה מלמעלה."""
+    r, dp = _scroll_carry(browser)
+    try:
+        assert r["before"] > 0 and r["clone"] == r["before"] and r["reopened"] == r["before"], r
+        dp.settle()
+        dp.page.click("dialog.desc-dialog .desc-dialog-actions .btn")
+        dp.page.wait_for_function("() => !document.querySelector('.desc-morph')")
+        dp.open()
+        assert dp.page.evaluate("() => document.querySelector('dialog.desc-dialog .desc-dialog-text').scrollTop") == 0
+    finally:
+        dp.close()
+
+
+def test_without_carrying_the_scroll_the_clone_jumps_to_the_top(browser):
+    """ריצת בקרה: בלי הגלילה של ההעתק, הוא מתחיל בראש התיאור."""
+    r, dp = _scroll_carry(browser, mutations={"js/collections.js": [
+        ("    cloneText.scrollTop = snap.scroll.text;\n", "")]})
+    dp.close()
+    assert r["clone"] == 0, r
+
+
+def _page_scroll_mid_close(browser, **opts):
+    dp = _desc_page(browser, viewport=(1024, 700), **opts)
+    try:
+        dp.page.evaluate("() => { const s = document.createElement('div'); s.style.height = '3000px'; document.body.appendChild(s); }")
+        dp.open()
+        dp.settle()
+        info0 = dp.page.evaluate("() => document.querySelector('.desc-info').getBoundingClientRect().top")
+        dp.page.click("dialog.desc-dialog .desc-dialog-actions .btn")
+        dp.page.mouse.wheel(0, 200)
+        dp.page.wait_for_function("(t) => document.querySelector('.desc-info').getBoundingClientRect().top < t - 100", arg=info0)
+        return dp.page.evaluate("() => !!document.querySelector('.desc-morph')")
+    finally:
+        dp.close()
+
+
+def test_scrolling_the_page_mid_close_drops_the_shape(browser):
+    """העמוד נגלל באמצע הסגירה (הגלילה נשארת חופשית): ℹ️ זז מהיעד, והצורה יורדת מיד — ולא נוחתת במקום שבו הוא היה."""
+    assert not _page_scroll_mid_close(browser)
+
+
+def test_without_watching_the_page_the_shape_lands_where_the_button_was(browser):
+    """ריצת בקרה: בלי ההאזנה לגלילה בזמן הסגירה, השכבה נשארת אחרי שהעמוד נגלל."""
+    assert _page_scroll_mid_close(browser, mutations={"js/collections.js": [
+        ("    window.addEventListener('scroll', s.onMove, { capture: true, passive: true });\n", "")]})
+
+
+RACE_JS = """async () => {
+  const q = (s) => document.querySelector(s);
+  q('dialog.desc-dialog .desc-dialog-actions .btn').click();
+  q('.collection-card .desc-info').click();
+  await new Promise((r) => setTimeout(r, 150));
+  return !!q('dialog.desc-dialog[open]');
+}"""
+
+
+def _reopen_in_the_same_task(browser, **opts):
+    dp = _desc_page(browser, **opts)
+    try:
+        dp.open()
+        dp.settle()
+        return dp.page.evaluate(RACE_JS)
+    finally:
+        dp.close()
+
+
+def test_the_old_close_event_does_not_close_the_reopened_window(browser):
+    """``close`` של ה-``<dialog>`` הקודם נשלח במשימה שאחרי הסגירה. חלון שנפתח מחדש לפני כן — ℹ️ מיד אחרי "סגור" —
+    נשאר פתוח: המאזין פועל רק על ה-``<dialog>`` הנוכחי של הסשן."""
+    assert _reopen_in_the_same_task(browser)
+
+
+def test_without_the_current_dialog_check_the_old_close_event_closes_it(browser):
+    """ריצת בקרה: בלי הבדיקה, ה-``close`` של החלון הקודם סוגר את החלון שנפתח מחדש."""
+    assert not _reopen_in_the_same_task(browser, mutations={"js/collections.js": [
+        ("dialog.addEventListener('close', () => { if (current()) closeDescription(s); });",
+         "dialog.addEventListener('close', () => { closeDescription(s); });")]})
+
+
+def test_with_less_motion_asked_while_open_the_focus_returns_to_the_button(browser):
+    """ריצת בקרה למיקוד: עם ``visibility 0s`` במקום ``transition: none``, הכלל של פחות תנועה ב-``animations.css`` הופך
+    אותו למעבר שמתחיל ב-``hidden``, והמיקוד אינו חוזר ל-ℹ️ — מה ש-``test_asking_for_less_motion_while_open_closes_without_motion``
+    תופס."""
+    s = _reduce_while_open(browser, mutations={"js/collections.js": [
+        ("    s.btn.style.transition = 'none';\n    s.btn.style.visibility = 'visible';",
+         "    s.btn.style.transition = 'visibility 0s';\n    s.btn.style.visibility = 'visible';")]})
+    assert s["focus"] != "desc-info", s
