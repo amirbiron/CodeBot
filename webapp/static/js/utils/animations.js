@@ -157,6 +157,10 @@
   //    על ``[data-theme="dark"] *`` (ועל שאר הערכות הכהות), בספציפיות של מחלקה אחת ואחרי קובצי
   //    הרכיבים — כלומר ``transition`` שנכתב על מחלקה נדרס בשקט בכל הערכות הכהות. אנימציה
   //    של ``Element.animate`` אינה נוגעת בתכונה ``transition`` בכלל.
+  //    **החריג: ``transition`` ב-``style`` של האלמנט.** הכלל של ``dark-mode.css`` אינו ``!important``,
+  //    ולכן ``style`` גובר עליו בכל ערכה. ``transition`` כזה מתחיל מהערך שרואים כשהיעד מתחלף באמצע,
+  //    בלי לקרוא אותו — ולכן משתמשים בו כשההיפוך באמצע התנועה הוא העיקר: חלון התיאור בעמוד האוספים
+  //    (``openDescriptionModal`` ב-``collections.js``, התזמונים ``desc*`` למטה).
   // ---------------------------------------------------------------------------
 
   /**
@@ -242,6 +246,25 @@
       pieces: 300, wipe: 700, appear: 0.05, duration: 800, easing: 'ease-out', stagger: 585, jitter: 120,
       driftX: Object.freeze([-80, -20]), driftY: Object.freeze([-60, 30]), turn: 180,
     }),
+    // **חלון התיאור בעמוד האוספים** (``openDescriptionModal`` ב-``collections.js``): ``MorphTooltip`` בגרסה המשופרת שהמשתמש
+    // מסר בשיחה (19.12.2026) — צורה אחת שצומחת מ-ℹ️ אל מרכז המסך ונמסה לתוכו בחזרה, ובסגירה שתי הפינות התחתונות שלה
+    // נגררות אחריה כטיפות. אלה ``transition`` ב-``style`` (החריג של הכלל השלישי למעלה). ``descOpen`` ו-``descClose`` —
+    // ``OPEN`` ו-``CLOSE`` של הרכיב, לקופסה ולפינות; בפתיחה גם הטיפות נעות ב-``descOpen``, באותו זמן ובאותה עקומה כמו
+    // החלון, אחרת הן נשארות מאחור (הערת המשתמש). ``descDropClose`` — הטיפות בסגירה: המשך הוא ``descClose`` ועוד
+    // ``lateOver`` חלקי המרחק שהטיפה עוברת בפיקסלים, עד ``lateMax`` — איחור קבוע, כמו ברכיב, מנתק טיפה שדרכה ארוכה (הערת
+    // המשתמש, והמספרים שלו). **והעקומה היא של ``descClose``, ולא ``cubic-bezier(.5,0,.3,1)`` של הרכיב:** עם עקומה אחרת
+    // מהגוף, הפער ביניהם גדל עם אורך הדרך, ובחלון שנוחת במרכז הדרך ארוכה — בטאבלט מדומה הטיפות התנתקו עד 129 פיקסלים
+    // מהגוף, ובעקומה של הגוף לא יותר מ-4 (נמדד ב-19.12.2026; ``test_drops_trail_the_body_without_breaking_away``).
+    // ``descWordsIn`` ו-``descWordsOut`` — התוכן (``fade`` לשקיפות, ו-``grow``
+    // או ``shrink`` לקנה המידה, מ-``from`` או עד ``to``); ``descGlyphHide`` — הסימן ב-ℹ️ כשהחלון יוצא ממנו, ו-``hideAfter``
+    // הוא מתי ℹ️ עצמו נעלם; ``descGlyphShow`` — הסימן חוזר, והצורה נמסה לתוכו באותו זמן.
+    descOpen: Object.freeze({ duration: 420, easing: 'cubic-bezier(.2, 1.25, .3, 1)' }),
+    descClose: Object.freeze({ duration: 320, easing: 'cubic-bezier(.4, 0, .2, 1)' }),
+    descDropClose: Object.freeze({ lateOver: 13000, lateMax: 120 }),
+    descWordsIn: Object.freeze({ fade: 200, fadeDelay: 140, grow: 300, growEasing: 'ease-out', growDelay: 80, from: 0.8 }),
+    descWordsOut: Object.freeze({ fade: 120, shrink: 200, shrinkEasing: 'ease-in', to: 0.8 }),
+    descGlyphHide: Object.freeze({ fade: 100, shrink: 120, to: 0.5, hideAfter: 120 }),
+    descGlyphShow: Object.freeze({ duration: 180, easing: 'ease-out' }),
   });
 
   /**

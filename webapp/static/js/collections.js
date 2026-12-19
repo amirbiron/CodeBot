@@ -1354,39 +1354,476 @@
     });
   }
 
-  function openDescriptionModal(text){
-    // מודאל קריאה-בלבד להצגת תיאור הקובץ (דפוס .collection-modal הקיים)
-    if (document.querySelector('.collection-modal[data-modal="file-description"]')) return;
-    const overlay = document.createElement('div');
-    overlay.className = 'collection-modal';
-    overlay.setAttribute('data-modal', 'file-description');
-    overlay.innerHTML = `
-      <div class="collection-modal__backdrop"></div>
-      <div class="collection-modal__panel" role="dialog" aria-modal="true">
-        <h3 class="collection-modal__title">תיאור</h3>
-        <div class="collection-modal__field">
-          <p class="desc-modal__text"></p>
-        </div>
-        <div class="collection-modal__actions">
-          <button type="button" class="btn btn-secondary close">סגור</button>
-        </div>
-      </div>
-    `;
-    document.body.appendChild(overlay);
-    // textContent (לא innerHTML) — בטוח מ-XSS ושומר על התווים כפי שהם
-    const textEl = overlay.querySelector('.desc-modal__text');
-    if (textEl) textEl.textContent = String(text || '');
-    const backdrop = overlay.querySelector('.collection-modal__backdrop');
-    const closeBtn = overlay.querySelector('.close');
-    const cleanup = () => {
-      document.removeEventListener('keydown', onKeydown);
-      try { overlay.remove(); } catch (_e) { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); }
+  // ===== חלון התיאור (ℹ️ בכרטיס אוסף) =====
+
+  /**
+   * הצורה של ``MorphTooltip`` (הרכיב שהמשתמש מסר, 19.12.2026), מותאמת לחלון שנוחת במרכז. ``closedRadius`` — הפינות
+   * כשהצורה בגודל ℹ️ (``borderRadius: 60`` של הרכיב: עיגול). ``drops`` — המקום של כל טיפה לרוחב החלון; ``dropSize``,
+   * ``dropHeightShare`` ו-``dropInset`` — הגודל שלה (עד חלק מגובה החלון) והמרחק שלה מהתחתית, כמו ``DROPS`` שם.
+   * ``dropClosedShare`` — הקוטר של טיפה בגודל ℹ️, ביחס לצלע הקצרה שלו (ברכיב ``scale(.4)`` של 50 על כפתור של 40).
+   * ``edge`` — המרווח מקצות המסך. ``goo*`` — הפילטר של הרכיב, והשוליים של האזור שלו סביב המלבן שהצורה עוברת בו.
+   */
+  const DESC_SHAPE = Object.freeze({
+    closedRadius: 60,
+    drops: Object.freeze([0.14, 0.86]),
+    dropSize: 50,
+    dropHeightShare: 0.6,
+    dropInset: 4,
+    dropClosedShare: 0.5,
+    edge: 8,
+    gooBlur: 7,
+    gooMatrix: '1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 20 -8.1',
+    gooMargin: 40,
+    shadow: 'drop-shadow(0 8px 12px rgb(0 0 0 / .2))',
+  });
+  const DESC_GOO_ID = 'descMorphGoo';
+  const DESC_BOX = Object.freeze(['left', 'top', 'width', 'height', 'border-radius']);
+  const DESC_SVG_NS = 'http://www.w3.org/2000/svg';
+  const DESC_ICONS = Object.freeze({
+    info: Object.freeze(['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M12 16v-4', 'M12 8h.01']),
+    file: Object.freeze(['M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z', 'M14 2v6h6']),
+  });
+  /** החלון שפתוח עכשיו, או שהצורה שלו עוד בדרך חזרה ל-ℹ️. אחד בעמוד. */
+  let descSession = null;
+
+  function descEl(tag, cls, attrs){
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    Object.entries(attrs || {}).forEach(([k, v]) => el.setAttribute(k, String(v)));
+    return el;
+  }
+  function descSvg(tag, attrs){
+    const el = document.createElementNS(DESC_SVG_NS, tag);
+    Object.entries(attrs || {}).forEach(([k, v]) => el.setAttribute(k, String(v)));
+    return el;
+  }
+  function descIcon(paths){
+    const svg = descSvg('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2,
+      'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false' });
+    paths.forEach((d) => svg.appendChild(descSvg('path', { d })));
+    return svg;
+  }
+  const descTr = (props, ms, easing, delay) => props.map((p) => `${p} ${Math.round(ms)}ms ${easing} ${Math.round(delay || 0)}ms`).join(', ');
+  function descSetBox(el, b){
+    el.style.left = `${b.left}px`;
+    el.style.top = `${b.top}px`;
+    el.style.width = `${b.width}px`;
+    el.style.height = `${b.height}px`;
+    el.style.borderRadius = `${b.radius}px`;
+  }
+  /** הקופסה כמו שהיא מצוירת עכשיו — גם באמצע ``transition``, כי הערך המחושב הוא הערך הנוכחי שלו. */
+  function descBoxNow(el){
+    const cs = getComputedStyle(el);
+    return { left: parseFloat(cs.left) || 0, top: parseFloat(cs.top) || 0, width: parseFloat(cs.width) || 0,
+      height: parseFloat(cs.height) || 0, radius: parseFloat(cs.borderTopLeftRadius) || 0 };
+  }
+  function descDropsOpen(box){
+    const size = Math.min(DESC_SHAPE.dropSize, box.height * DESC_SHAPE.dropHeightShare);
+    return DESC_SHAPE.drops.map((x) => ({ cx: box.left + box.width * x, cy: box.top + box.height - size / 2 - DESC_SHAPE.dropInset,
+      size, scale: 1 }));
+  }
+  function descDropsClosed(rect, size){
+    const scale = DESC_SHAPE.dropClosedShare * Math.min(rect.width, rect.height) / size;
+    return DESC_SHAPE.drops.map(() => ({ cx: rect.left + rect.width / 2, cy: rect.top + rect.height / 2, size, scale }));
+  }
+  function descSetDrop(el, d){
+    el.style.width = `${d.size}px`;
+    el.style.height = `${d.size}px`;
+    el.style.transform = `translate(${d.cx - d.size / 2}px, ${d.cy - d.size / 2}px) scale(${d.scale})`;
+  }
+
+  /** התזמונים (``MOTION.desc*``), או ``null`` — בלי ``AnimUtils``, כשביקשו פחות תנועה, או כש-ℹ️ אינו מצויר. */
+  function descMotion(btn){
+    const AU = window.AnimUtils;
+    const M = AU && AU.MOTION;
+    if (!M || !M.descOpen || !M.descClose || !M.descDropClose || !M.descWordsIn || !M.descWordsOut
+      || !M.descGlyphHide || !M.descGlyphShow || typeof AU.prefersReducedMotion !== 'function') return null;
+    if (AU.prefersReducedMotion()) return null;
+    const r = btn.getBoundingClientRect();
+    return (r.width && r.height) ? M : null;
+  }
+
+  /**
+   * ℹ️ בכרטיס אוסף — חלון קריאה בלבד עם שם הקובץ ותיאורו. **המשטח הוא של הערכה** (``.desc-dialog-card`` בבוררים
+   * המקובצים של חלון התזכורות ב-``base.html``). שם הקובץ נושא ``file-name-text``, ולכן ערכה שמצהירה על
+   * ``--file-name-color-override`` צובעת אותו כמו בעמוד הקבצים (``dark-mode.css``). **התנועה היא ``MorphTooltip``
+   * המשופר שהמשתמש מסר** (``MOTION.desc*``): הצורה צומחת מ-ℹ️ אל מרכז המסך, ובסגירה מתכווצת בחזרה לתוכו, ושתי הפינות
+   * התחתונות נגררות אחריה כטיפות ונמסות לתוכה (פילטר "goo").
+   *
+   * **שתי שכבות** (ההסבר ב-``collections.css``): ``<dialog>`` שנפתח ב-``showModal()`` ומחזיק את הכרטיס, ו-``.desc-morph``
+   * — הרקע המעומעם והצורה, שקופה ללחיצות. **המצב משתנה מיד** (הכלל הראשון של ``AnimUtils``): "סגור", Escape או נגיעה
+   * ברקע סוגרים את ה-``<dialog>`` באותו רגע — העמוד כבר לא אינרטי, והמיקוד חוזר ל-ℹ️ — והצורה ממשיכה לבד, עם העתק
+   * של הכרטיס שדוהה. **לחיצה באמצע התנועה הופכת את הכיוון מהמקום שבו היא נמצאת**: "סגור" באמצע הצמיחה, ו-ℹ️ באמצע
+   * הסגירה. הגוף, הטיפות והרקע הם אותם אלמנטים לאורך כל הדרך, עם ``transition`` ב-``style`` (החריג של הכלל השלישי),
+   * והדפדפן ממשיך מהערך הנוכחי בעצמו; הכרטיס, שעובר בין ה-``<dialog>`` לשכבה, מתחיל מהקופסה שנקראה מקודמו.
+   */
+  function openDescriptionModal(btn){
+    if (!btn || !btn.isConnected) return;
+    const prev = descSession;
+    if (prev && prev.btn === btn && prev.phase === 'closing') {
+      reopenDescription(prev);
+      return;
+    }
+    if (prev) endDescription(prev);
+    const card = btn.closest('.collection-card');
+    const s = {
+      btn,
+      glyph: btn.querySelector('.desc-info__glyph'),
+      name: card ? String(card.dataset.name || '') : '',
+      text: String(btn.dataset.description || ''),
+      phase: 'open',
+      timers: [],
+      motion: descMotion(btn),
+      goo: false,
+      clone: null,
     };
-    const onKeydown = (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); cleanup(); } };
-    document.addEventListener('keydown', onKeydown);
-    if (backdrop) backdrop.addEventListener('click', cleanup);
-    if (closeBtn) closeBtn.addEventListener('click', cleanup);
-    requestAnimationFrame(() => { try { if (closeBtn) closeBtn.focus(); } catch (_e) {} });
+    descSession = s;
+    buildDescStage(s);
+    const r = btn.getBoundingClientRect();
+    showDescription(s, s.motion ? { fresh: true, box: { left: r.left, top: r.top, width: r.width, height: r.height,
+      radius: DESC_SHAPE.closedRadius }, opacity: 0, bodyTransform: null } : null);
+  }
+
+  /** השכבה של העמוד: הרקע, והצורה — גוף ושתי טיפות — עם הפילטר שלה. */
+  function buildDescStage(s){
+    const stage = descEl('div', 'desc-morph', { 'aria-hidden': 'true' });
+    const backdrop = descEl('div', 'desc-morph-backdrop');
+    const shape = descEl('div', 'desc-morph-shape');
+    const shapeBody = descEl('div', 'desc-morph-body');
+    const drops = DESC_SHAPE.drops.map(() => descEl('div', 'desc-morph-drop'));
+    shape.append(shapeBody, ...drops);
+    const defs = descSvg('svg', { class: 'desc-morph-defs', width: 0, height: 0, focusable: 'false' });
+    const filter = descSvg('filter', { id: DESC_GOO_ID, filterUnits: 'userSpaceOnUse', 'color-interpolation-filters': 'sRGB' });
+    filter.append(
+      descSvg('feGaussianBlur', { in: 'SourceGraphic', stdDeviation: DESC_SHAPE.gooBlur, result: 'blur' }),
+      descSvg('feColorMatrix', { in: 'blur', values: DESC_SHAPE.gooMatrix, result: 'goo' }),
+      descSvg('feComposite', { in: 'SourceGraphic', in2: 'goo', operator: 'atop' }),
+    );
+    defs.appendChild(filter);
+    stage.append(backdrop, shape, defs);
+    document.body.appendChild(stage);
+    Object.assign(s, { stage, backdrop, shape, shapeBody, drops, filter });
+  }
+
+  /** ה-``<dialog>`` והכרטיס, בצמתים ולא ב-``innerHTML``: השם והתיאור הם מה שהמשתמש כתב. */
+  function buildDescDialog(s){
+    const dialog = descEl('dialog', 'desc-dialog', { dir: 'rtl', 'aria-labelledby': 'descDialogTitle',
+      'aria-describedby': 'descDialogText' });
+    const card = descEl('div', 'desc-dialog-card');
+    const body = descEl('div', 'desc-dialog-body');
+    const head = descEl('div', 'desc-dialog-title');
+    const icon = descEl('span', 'desc-dialog-icon');
+    icon.appendChild(descIcon(DESC_ICONS.info));
+    const title = descEl('span', 'desc-dialog-title-text', { id: 'descDialogTitle' });
+    title.textContent = 'תיאור הקובץ';
+    head.append(icon, title);
+    body.appendChild(head);
+    if (s.name) {
+      const file = descEl('div', 'desc-dialog-file');
+      const name = descEl('span', 'desc-dialog-name file-name-text');
+      window.FileName.fill(name, s.name);
+      file.append(descIcon(DESC_ICONS.file), name);
+      body.appendChild(file);
+    }
+    const text = descEl('div', 'desc-dialog-text', { id: 'descDialogText', dir: 'auto' });
+    text.textContent = s.text;
+    const actions = descEl('div', 'desc-dialog-actions');
+    const closeBtn = descEl('button', 'btn btn-secondary', { type: 'button' });
+    closeBtn.textContent = 'סגור';
+    actions.appendChild(closeBtn);
+    body.append(text, actions);
+    card.appendChild(body);
+    dialog.appendChild(card);
+    closeBtn.addEventListener('click', () => closeDescription(s));
+    // הרקע הוא ה-``<dialog>`` עצמו, שמכסה את המסך ושקוף: הרקע המעומעם שנראה מאחוריו הוא של השכבה.
+    dialog.addEventListener('click', (ev) => { if (ev.target === dialog) closeDescription(s); });
+    dialog.addEventListener('cancel', (ev) => { ev.preventDefault(); closeDescription(s); });
+    // ``close`` מגיע גם כשהדפדפן סגר את החלון בעצמו; כשאנחנו סגרנו אותו, הוא מגיע אחרי שהשלב כבר "closing".
+    dialog.addEventListener('close', () => closeDescription(s));
+    Object.assign(s, { dialog, card, body, closeBtn });
+  }
+
+  /**
+   * הקופסה הסופית של הכרטיס, במרכז. הרוחב של התוכן נקבע ב-CSS בלבד (``.desc-dialog-body``), ותקרת הגובה כאן בלבד, מגובה
+   * החלון — מקור אחד לכל מימד (H7). הכרטיס בגודל התוכן ועוד המסגרת, והטקסט נגלל בתוך התקרה.
+   */
+  function fitDescCard(s){
+    const cs = getComputedStyle(s.card);
+    const bx = (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0);
+    const by = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+    const vw = s.dialog.clientWidth;
+    const vh = s.dialog.clientHeight;
+    const cap = `${Math.max(0, vh - 2 * DESC_SHAPE.edge - by)}px`;
+    if (s.body.style.maxHeight !== cap) s.body.style.maxHeight = cap;
+    const width = s.body.offsetWidth + bx;
+    const height = s.body.offsetHeight + by;
+    return { left: (vw - width) / 2, top: (vh - height) / 2, width, height, radius: s.cardRadius };
+  }
+
+  /**
+   * פותח את ה-``<dialog>``. ``from`` — מאיפה הכרטיס מתחיל: ``null`` כשאין תנועה; ``fresh`` כשהצורה נבנתה עכשיו מ-ℹ️;
+   * ואחרת — מהמקום שבו ההעתק של הכרטיס היה באמצע הסגירה, והצורה ממשיכה מהמקום שבו היא נמצאת.
+   */
+  function showDescription(s, from){
+    buildDescDialog(s);
+    document.body.appendChild(s.dialog);
+    // ``showModal`` זורק על חלון שאינו מחובר, ולכן הוא אחרי ההוספה. בלי ``showModal`` (הכרעה סטטית על יכולת) — ``open``.
+    if (typeof s.dialog.showModal === 'function') s.dialog.showModal();
+    else s.dialog.setAttribute('open', '');
+    // הפינות הסופיות — מה-CSS, לפני שה-``style`` דורס אותן.
+    s.cardRadius = parseFloat(getComputedStyle(s.card).borderTopLeftRadius) || 0;
+    const fit = fitDescCard(s);
+    s.onKey = (ev) => {
+      if (ev.key !== 'Escape') return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeDescription(s);
+    };
+    document.addEventListener('keydown', s.onKey, true);
+    s.onResize = () => refitDescription(s);
+    window.addEventListener('resize', s.onResize);
+    if (typeof ResizeObserver === 'function') {
+      s.ro = new ResizeObserver(s.onResize);
+      s.ro.observe(s.body);
+    }
+    if (!from) {
+      descSetBox(s.card, fit);
+      s.shape.hidden = true;
+      s.closeBtn.focus({ preventScroll: true });
+      return;
+    }
+    const W = s.motion.descWordsIn;
+    s.card.style.transition = 'none';
+    descSetBox(s.card, from.box);
+    s.card.style.opacity = String(from.opacity);
+    s.body.style.transition = 'none';
+    s.body.style.transform = from.bodyTransform || `translateX(-50%) scale(${W.from})`;
+    if (from.fresh) {
+      // הצורה בצבע של הכרטיס — מהמשטח של הערכה, ולא מעותק של הצבעים.
+      const paint = getComputedStyle(s.card);
+      [s.shapeBody, ...s.drops].forEach((el) => {
+        el.style.backgroundColor = paint.backgroundColor;
+        el.style.backgroundImage = paint.backgroundImage;
+      });
+      [s.backdrop, s.shape, s.shapeBody, ...s.drops].forEach((el) => { el.style.transition = 'none'; });
+      s.backdrop.style.opacity = '0';
+      s.shape.style.opacity = '1';
+      s.shape.style.filter = DESC_SHAPE.shadow;
+      descSetBox(s.shapeBody, from.box);
+      const r = s.btn.getBoundingClientRect();
+      const closed = descDropsClosed(r, descDropsOpen(fit)[0].size);
+      s.drops.forEach((el, i) => descSetDrop(el, closed[i]));
+    }
+    // ערכי ההתחלה נכנסים לפני שהיעד מתחלף; בלי זה הדפדפן רואה רק את היעד, ואין מעבר.
+    void s.card.getBoundingClientRect();
+    descToOpen(s, fit);
+    s.closeBtn.focus({ preventScroll: true });
+  }
+
+  /** היעד של הפתיחה: הכרטיס במרכז, הצורה מתחתיו, הרקע מעומעם, ו-ℹ️ נעלם. */
+  function descToOpen(s, fit){
+    const M = s.motion;
+    const O = M.descOpen;
+    const W = M.descWordsIn;
+    const G = M.descGlyphHide;
+    s.card.style.transition = `${descTr(DESC_BOX, O.duration, O.easing)}, ${descTr(['opacity'], W.fade, 'ease', W.fadeDelay)}`;
+    descSetBox(s.card, fit);
+    s.card.style.opacity = '1';
+    s.body.style.transition = descTr(['transform'], W.grow, W.growEasing, W.growDelay);
+    s.body.style.transform = 'translateX(-50%)';
+    descMoveShape(s, fit);
+    s.backdrop.style.transition = descTr(['opacity'], O.duration, 'ease');
+    s.backdrop.style.opacity = '1';
+    s.shape.style.transition = descTr(['opacity'], G.fade, 'ease');
+    s.shape.style.opacity = '1';
+    if (s.glyph) {
+      s.glyph.style.transition = `${descTr(['opacity'], G.fade, 'ease')}, ${descTr(['transform'], G.shrink, 'ease')}`;
+      s.glyph.style.opacity = '0';
+      s.glyph.style.transform = `scale(${G.to})`;
+    }
+    s.btn.style.transition = `visibility 0s linear ${G.hideAfter}ms`;
+    s.btn.style.visibility = 'hidden';
+    descClearTimers(s);
+    // בסוף הפתיחה הטיפות בתוך הגוף, והפילטר יורד עד הסגירה: הוא היקר כאן, ובלי טיפות בחוץ אין לו מה לעשות.
+    const settled = Math.max(O.duration, W.fadeDelay + W.fade, W.growDelay + W.grow);
+    descLater(s, settled, () => descGoo(s, false));
+  }
+
+  /** הגוף והטיפות אל הקופסה הפתוחה ``box``, בתזמון של הפתיחה — גם הטיפות, באותו זמן ובאותה עקומה. */
+  function descMoveShape(s, box){
+    const O = s.motion.descOpen;
+    if (s.goo) descGooRegion(s, [box]);
+    s.shapeBody.style.transition = descTr(DESC_BOX, O.duration, O.easing);
+    descSetBox(s.shapeBody, box);
+    const targets = descDropsOpen(box);
+    s.drops.forEach((el, i) => {
+      el.style.transition = descTr(['transform'], O.duration, O.easing);
+      descSetDrop(el, targets[i]);
+    });
+  }
+
+  /** הפילטר "goo" על הצורה, או רק הצל שלה. */
+  function descGoo(s, on){
+    s.goo = on;
+    s.shape.style.filter = on ? `url(#${DESC_GOO_ID}) ${DESC_SHAPE.shadow}` : DESC_SHAPE.shadow;
+  }
+
+  /**
+   * האזור שהפילטר מחשב: המלבן שמכיל את הצורה עכשיו ואת ``targets``, ועוד שוליים. הפילטר מטשטש כל פיקסל באזור שלו בכל
+   * פריים, ולכן הוא תחום לדרך שהצורה עוברת, ולא למסך כולו. הקואורדינטות הן של ``.desc-morph-shape``, שמכסה את המסך.
+   */
+  function descGooRegion(s, targets){
+    const rects = [s.shapeBody.getBoundingClientRect(), ...s.drops.map((d) => d.getBoundingClientRect()), ...targets];
+    const left = Math.min(...rects.map((r) => r.left));
+    const top = Math.min(...rects.map((r) => r.top));
+    const right = Math.max(...rects.map((r) => r.left + r.width));
+    const bottom = Math.max(...rects.map((r) => r.top + r.height));
+    const m = DESC_SHAPE.gooMargin;
+    s.filter.setAttribute('x', String(left - m));
+    s.filter.setAttribute('y', String(top - m));
+    s.filter.setAttribute('width', String(right - left + 2 * m));
+    s.filter.setAttribute('height', String(bottom - top + 2 * m));
+  }
+
+  /** המסך או התוכן השתנו בזמן שהחלון פתוח — הכרטיס והצורה אל הקופסה החדשה. */
+  function refitDescription(s){
+    if (descSession !== s || s.phase !== 'open') return;
+    const fit = fitDescCard(s);
+    descSetBox(s.card, fit);
+    if (s.motion) descMoveShape(s, fit);
+  }
+
+  /**
+   * סוגר את ה-``<dialog>`` מיד, ומחזיר את הצורה ל-ℹ️. ההעתק של הכרטיס מתחיל מהקופסה, מהשקיפות ומקנה המידה שלו ברגע
+   * הסגירה — גם באמצע הצמיחה — ודוהה; הגוף, הטיפות והרקע ממשיכים מהמקום שבו הם נמצאים.
+   */
+  function closeDescription(s){
+    if (descSession !== s || s.phase !== 'open') return;
+    s.phase = 'closing';
+    descClearTimers(s);
+    descDetach(s);
+    // נקרא לפני הסגירה: ``<dialog>`` סגור אינו מצויר, ואין לו קופסה.
+    const snap = s.motion ? { box: descBoxNow(s.card), opacity: parseFloat(getComputedStyle(s.card).opacity),
+      bodyTransform: getComputedStyle(s.body).transform } : null;
+    const clone = s.motion ? s.card.cloneNode(true) : null;
+    descCloseDialog(s);
+    // ℹ️ גלוי ומקבל את המיקוד מיד; הסימן שבו חוזר כשהצורה מגיעה אליו. המלבן שלו נקרא **אחרי** המיקוד: ב-
+    // ``:focus-visible`` הוא גדל (``.desc-info``), והצורה צריכה לנחות על מה שמצויר.
+    s.btn.style.transition = 'visibility 0s';
+    s.btn.style.visibility = 'visible';
+    if (s.btn.isConnected) s.btn.focus({ preventScroll: true });
+    const r = s.btn.isConnected ? s.btn.getBoundingClientRect() : null;
+    const moving = !!(snap && r && r.width && r.height);
+    if (!moving) {
+      endDescription(s);
+      return;
+    }
+    const M = s.motion;
+    const C = M.descClose;
+    const W = M.descWordsOut;
+    const D = M.descDropClose;
+    const G = M.descGlyphShow;
+    // ההעתק: חזותי בלבד, בלי מזהים כפולים, ובלי מיקוד.
+    clone.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
+    clone.inert = true;
+    const cloneBody = clone.querySelector('.desc-dialog-body');
+    clone.style.transition = 'none';
+    descSetBox(clone, snap.box);
+    clone.style.opacity = String(snap.opacity);
+    cloneBody.style.transition = 'none';
+    cloneBody.style.transform = snap.bodyTransform;
+    s.stage.appendChild(clone);
+    s.clone = clone;
+    s.cloneBody = cloneBody;
+    void clone.getBoundingClientRect();
+    const closedBox = { left: r.left, top: r.top, width: r.width, height: r.height, radius: DESC_SHAPE.closedRadius };
+    clone.style.transition = `${descTr(DESC_BOX, C.duration, C.easing)}, ${descTr(['opacity'], W.fade, 'ease')}`;
+    descSetBox(clone, closedBox);
+    clone.style.opacity = '0';
+    cloneBody.style.transition = descTr(['transform'], W.shrink, W.shrinkEasing);
+    cloneBody.style.transform = `translateX(-50%) scale(${W.to})`;
+    // הטיפות נגררות רק עם הפילטר: בלעדיו הן עיגולים נפרדים.
+    descGoo(s, true);
+    descGooRegion(s, [closedBox]);
+    s.shapeBody.style.transition = descTr(DESC_BOX, C.duration, C.easing);
+    descSetBox(s.shapeBody, closedBox);
+    const closed = descDropsClosed(r, parseFloat(s.drops[0].style.width) || DESC_SHAPE.dropSize);
+    let lateMost = 0;
+    s.drops.forEach((el, i) => {
+      // **האיחור קטן ככל שהדרך ארוכה יותר**, אחרת טיפה שדרכה ארוכה מתנתקת מהגוף. ובאותה עקומה של הגוף: רק כך המרחק
+      // שהטיפה נגררת נשאר קטן בכל אורך של דרך (``MOTION.descDropClose``).
+      const at = el.getBoundingClientRect();
+      const dist = Math.hypot(at.left + at.width / 2 - closed[i].cx, at.top + at.height / 2 - closed[i].cy);
+      const late = dist > 0 ? Math.min(D.lateMax, D.lateOver / dist) : D.lateMax;
+      lateMost = Math.max(lateMost, late);
+      el.style.transition = descTr(['transform'], C.duration + late, C.easing);
+      descSetDrop(el, closed[i]);
+    });
+    s.backdrop.style.transition = descTr(['opacity'], C.duration, 'ease');
+    s.backdrop.style.opacity = '0';
+    // **הצורה נמסה לתוך הסימן אחרי שהטיפות הגיעו.** ברכיב הצורה נשארת — היא הרקע של הכפתור, והסימן מעליה. כאן ל-ℹ️
+    // אין רקע, והשכבה מעל העמוד, ולכן הצורה דוהה והסימן מופיע באותו זמן.
+    const arrive = C.duration + lateMost;
+    s.shape.style.transition = descTr(['opacity'], G.duration, G.easing, arrive);
+    s.shape.style.opacity = '0';
+    if (s.glyph) {
+      s.glyph.style.transition = descTr(['opacity', 'transform'], G.duration, G.easing, arrive);
+      s.glyph.style.opacity = '1';
+      s.glyph.style.transform = 'none';
+    }
+    descLater(s, arrive + G.duration, () => endDescription(s));
+  }
+
+  /** לחיצה על ℹ️ באמצע הסגירה: החלון נפתח שוב, והכרטיס מתחיל מההעתק — או מהצורה, אם ההעתק כבר דהה וירד. */
+  function reopenDescription(s){
+    descClearTimers(s);
+    s.phase = 'open';
+    let from;
+    if (s.clone && s.clone.isConnected) {
+      from = { box: descBoxNow(s.clone), opacity: parseFloat(getComputedStyle(s.clone).opacity),
+        bodyTransform: getComputedStyle(s.cloneBody).transform };
+    } else {
+      from = { box: descBoxNow(s.shapeBody), opacity: 0, bodyTransform: null };
+    }
+    if (s.clone) s.clone.remove();
+    s.clone = null;
+    s.cloneBody = null;
+    showDescription(s, from);
+  }
+
+  function descCloseDialog(s){
+    if (!s.dialog) return;
+    if (s.dialog.open && typeof s.dialog.close === 'function') s.dialog.close();
+    s.dialog.remove();
+  }
+
+  function descDetach(s){
+    if (s.onKey) document.removeEventListener('keydown', s.onKey, true);
+    if (s.onResize) window.removeEventListener('resize', s.onResize);
+    if (s.ro) s.ro.disconnect();
+    s.onKey = null;
+    s.onResize = null;
+    s.ro = null;
+  }
+
+  function descLater(s, ms, fn){
+    s.timers.push(setTimeout(fn, ms));
+  }
+  function descClearTimers(s){
+    s.timers.forEach((t) => clearTimeout(t));
+    s.timers = [];
+  }
+
+  /** מסיים מיד: בלי חלון, בלי שכבה, ו-ℹ️ חוזר לכללים של ה-CSS. */
+  function endDescription(s){
+    s.phase = 'ended';
+    descClearTimers(s);
+    descDetach(s);
+    descCloseDialog(s);
+    if (s.stage) s.stage.remove();
+    ['transition', 'visibility'].forEach((p) => s.btn.style.removeProperty(p));
+    if (s.glyph) ['transition', 'opacity', 'transform'].forEach((p) => s.glyph.style.removeProperty(p));
+    if (descSession === s) descSession = null;
   }
 
   function openIconPicker(initialIcon){
@@ -2192,12 +2629,12 @@
           return;
         }
 
-        // הצגת תיאור הקובץ במודאל קטן (קריאה בלבד)
+        // הצגת תיאור הקובץ בחלון קריאה בלבד, שצומח מ-ℹ️ (``openDescriptionModal``)
         const descBtn = ev.target.closest('.desc-info');
         if (descBtn) {
           ev.preventDefault();
           ev.stopPropagation();
-          openDescriptionModal(descBtn.dataset.description || '');
+          openDescriptionModal(descBtn);
           return;
         }
 
@@ -2887,7 +3324,7 @@
               <div class="collection-card__name">
                 <a class="collection-card__link" ${openFileLinkAttrs(fileName)} draggable="false" data-open="${escapeHtml(fileName)}"></a>
               </div>
-              ${item.description ? `<button type="button" class="desc-info" data-description="${escapeHtml(item.description)}" title="הצג תיאור" aria-label="הצג תיאור">ℹ️</button>` : ''}
+              ${item.description ? `<button type="button" class="desc-info" data-description="${escapeHtml(item.description)}" title="הצג תיאור" aria-label="הצג תיאור"><span class="desc-info__glyph" aria-hidden="true">ℹ️</span></button>` : ''}
             </div>
             <div class="collection-card__meta">
               ${tagsHtml}
