@@ -79,6 +79,8 @@ def _build(default_scopes=("read",)):
         ),
         revocation_options=RevocationOptions(enabled=True),
         required_scopes=[],
+        # כמו ב-``_build_oauth`` (``mcp_server/app.py``), ששם כתוב למה לא ``True``.
+        validate_token_resource=False,
     )
     app = build_app(
         _FakeBackend(),

@@ -667,7 +667,11 @@ def test_metadata_the_sdk_builds_differently_fails_the_registration(monkeypatch)
 
 
 def test_the_pinned_sdk_is_the_one_installed():
-    """התיקון נשען על ``FuncMetadata.pre_parse_json`` כפי שהוא ב-``mcp 1.28.1``.
+    """התיקון נשען על ``FuncMetadata.pre_parse_json`` כפי שהוא ב-``mcp 1.30.0``.
+
+    התיקון נכתב על ``mcp 1.28.1``. בשדרוג ל-1.30.0 נקרא ההבדל בין שתי הגרסאות של
+    ``mcp/server/fastmcp/utilities/func_metadata.py``: ``pre_parse_json`` והקריאה אליו לא השתנו,
+    והטסטים בקובץ הזה רצים על הגרסה החדשה.
 
     טסט שרץ על גרסה אחרת מזו שבייצור בודק תצורה שאף אחד לא מריץ. הנעיצה נקראת
     מ-``requirements/base.txt``, שממנו גם ה-Dockerfile וגם ה-CI מתקינים.

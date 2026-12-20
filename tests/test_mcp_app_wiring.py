@@ -136,6 +136,72 @@ def test_the_body_cap_follows_the_code_size_ceiling_the_service_runs_with():
     assert wired["caps"][0]["max_bytes"] > limits.DEFAULT_MAX_REQUEST_BYTES
 
 
+#: נטען כמו ``_PROBE`` — אותו ``database`` מדומה, אותו ייבוא של נקודת הכניסה — ואז מנפיק
+#: טוקן אישי וטוקן OAuth במסד המדומה שהשירות קורא ממנו, ושולח בכל אחד ``tools/list``
+#: ל-``/mcp``. בלי ``with TestClient`` אין lifespan, ומנהל הסשנים של ה-SDK מסרב לבקשה.
+_TOKENS_PROBE = """
+import json, sys, types
+sys.path.insert(0, {tests!r})
+sys.path.insert(0, {repo!r})
+from _fake_mongo import FakeDB
+
+db = FakeDB()
+fake_database = types.ModuleType("database")
+fake_database.db = types.SimpleNamespace(db=db)
+sys.modules["database"] = fake_database
+
+import mcp_server.app as app_module
+from mcp_server.oauth_store import ACCESS_PREFIX, OAuthStore, new_secret
+from mcp_server.token_store import MCPTokenStore
+from starlette.testclient import TestClient
+
+personal = MCPTokenStore(db).issue(7, scopes=["read"])
+oauth = new_secret(ACCESS_PREFIX)
+OAuthStore(db).save_token(oauth, kind="access", data={{"client_id": "c", "subject": "7", "scopes": ["read"]}})
+
+request = {{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}}
+headers = {{"accept": "application/json, text/event-stream"}}
+statuses = {{}}
+with TestClient(app_module.app) as client:
+    for name, token in (("personal", personal), ("oauth", oauth), ("unknown", ACCESS_PREFIX + "not-issued")):
+        response = client.post("/mcp", json=request, headers={{**headers, "authorization": "Bearer " + token}})
+        statuses[name] = response.status_code
+print("STATUSES=" + json.dumps(statuses), flush=True)
+print("PROBE-DONE", flush=True)
+"""
+
+
+def test_in_oauth_mode_the_tokens_this_service_issued_are_accepted_on_mcp(tmp_path):
+    """הקבלה של ``validate_token_resource`` ב-``_build_oauth``, על נקודת הכניסה כמו ש-uvicorn מייבא אותה.
+
+    מ-mcp 1.30.0 ``AuthSettings.validate_token_resource=True`` מקבל טוקן רק כשה-``AccessToken.resource``
+    שלו הוא ``resource_server_url`` (``BearerAuthBackend`` ב-``mcp/server/auth/middleware/bearer_auth.py``).
+    ‏``CodeKeeperOAuthProvider.load_access_token`` אינו ממלא את השדה, לא לטוקן אישי ולא לטוקן OAuth, ולכן
+    ``True`` היה מנתק את Claude.ai ואת Claude Code ב-401. הטסט נופל אם זה קורה. הטוקן שלא הונפק הוא
+    הבקרה: הוא 401, ולכן ה-200 של השניים האחרים הם האימות שעובר, ולא אימות שלא רץ.
+    """
+    env = dict(os.environ)
+    for key in ("MCP_MAX_REQUEST_BYTES", "MCP_RATE_LIMIT_PER_MINUTE", "MAX_CODE_SIZE"):
+        env.pop(key, None)
+    env.update(
+        MCP_REPO_AUTOSYNC="0",
+        MCP_SERVER_URL="https://mcp.test",
+        WEBAPP_URL="https://web.test",
+        SECRET_KEY=_STRONG_SECRET,
+        # ה-lifespan מריץ את ניקוי ההרשאות של המראות (``attach_credential_sweep``): תיקייה ריקה, לא ברירת המחדל.
+        REPO_MIRROR_PATH=str(tmp_path / "mirrors"),
+        MCP_PUSH_NOTIFICATIONS_ENABLED="false",
+    )
+    proc = subprocess.run(
+        [sys.executable, "-B", "-c", textwrap.dedent(_TOKENS_PROBE.format(repo=REPO, tests=TESTS))],
+        capture_output=True, text=True, timeout=180, cwd=REPO, env=env,
+    )
+    assert "PROBE-DONE" in proc.stdout, f"the probe did not finish\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    line = next(ln for ln in proc.stdout.splitlines() if ln.startswith("STATUSES="))
+
+    assert json.loads(line[len("STATUSES="):]) == {"personal": 200, "oauth": 200, "unknown": 401}
+
+
 @pytest.mark.parametrize("webapp_url", ["https://web.test/", "http://web.test"])
 def test_an_invalid_webapp_url_keeps_the_service_pat_only(webapp_url):
     """``WEBAPP_URL`` עובר את אותה בדיקת פורמט כמו בבוט ובוובאפ (``webapp_url.py``): ערך פגום הוא כמו חסר.

@@ -62,6 +62,8 @@ def oauth_app(backend: Any, *, tokens: PatTokens | None = None, **kwargs: Any) -
         client_registration_options=ClientRegistrationOptions(
             enabled=True, valid_scopes=["read", "write"], default_scopes=["read"]),
         revocation_options=RevocationOptions(enabled=True), required_scopes=[],
+        # כמו ב-``_build_oauth`` (``mcp_server/app.py``), ששם כתוב למה לא ``True``.
+        validate_token_resource=False,
     )
     return build_app(backend, auth_provider=provider, auth_settings=settings,
                      consent_routes=oauth_consent_routes(store, "e2e-secret"), **kwargs)

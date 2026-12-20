@@ -108,6 +108,17 @@ def _build_oauth(mongo: Any, *, mcp_base: str, webapp_base: str) -> tuple[Any, A
         ),
         revocation_options=RevocationOptions(enabled=True),
         required_scopes=[],
+        # ``False`` במפורש, ולעולם לא ``True``. ``True`` מקבל ב-``/mcp`` רק טוקן
+        # שה-``AccessToken.resource`` שלו הוא ``resource_server_url`` (``BearerAuthBackend``
+        # ב-``mcp/server/auth/middleware/bearer_auth.py``, mcp 1.30.0), ו-
+        # ``CodeKeeperOAuthProvider.load_access_token`` אינו ממלא את השדה, לא לטוקן אישי ולא
+        # לטוקן OAuth: כל בקשה הייתה 401, מ-Claude.ai ומ-Claude Code. הבדיקה גם אינה נחוצה
+        # כאן: טוקן תקין הוא רק טוקן שהשרת הזה הנפיק, ו-``load_access_token`` מוצא אותו במסד
+        # של השרת. בלי הערך ה-SDK פולט ``DeprecationWarning``, וב-3.0 ברירת המחדל תהיה
+        # ``True``. הראוטים שמאמתים בעצמם (הפריימר, ההעלאה, ההורדה) קוראים ל-
+        # ``load_access_token`` ישירות ולא עוברים בבדיקה הזו. הקבלה של שני סוגי הטוקן נבדקת
+        # על נקודת הכניסה הזו ב-``tests/test_mcp_app_wiring.py``.
+        validate_token_resource=False,
     )
     consent = oauth_consent_routes(store, secret)
     return provider, settings, consent
