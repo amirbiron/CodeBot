@@ -696,9 +696,12 @@ THREADED = note("n1", "גוף", w=340, h=220, x=60, y=90, title="עם שרשור
 def test_thread_bubbles_above_the_note_stay_whole_until_the_wipe_reaches_them(browser, measured):
     """הבועות יושבות מעל הפתק (``.sticky-note-outside``). ההעתק נחתך מעליו במרחק שנמדד עד אליהן, ולא ב-30 קבועים —
     שבריצת הבקרה חותכים את ראש הבועה כבר בפריים הראשון."""
+    # הקטע כולל את השורה שלפניו: לולאה זהה על ``.sticky-note-outside`` יושבת גם ב-``_offlineObstacles``, ובלי השורה
+    # הבקרה לא מצאה קטע אחד בדיוק ונכשלה לפני שבדקה משהו.
     mutations = {} if measured else {"js/sticky-notes.js": [(
-        "for (const part of el.querySelectorAll('.sticky-note-outside')) {",
-        "for (const part of []) {")]}
+        "let reachTop = 30, reachBottom = 40, reachLeft = 30;\n"
+        "      for (const part of el.querySelectorAll('.sticky-note-outside')) {",
+        "let reachTop = 30, reachBottom = 40, reachLeft = 30;\n      for (const part of []) {")]}
     np = DeletePage(browser, [THREADED], mutations=mutations)
     try:
         bubbles = np.page.evaluate(BUBBLES_JS)

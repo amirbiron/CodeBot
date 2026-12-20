@@ -607,6 +607,72 @@ def test_a_colour_picked_in_fullscreen_is_thrown_where_it_is_seen(site):
         ctx.close()
 
 
+#: עוצר את התנועה של פתק חדש ברגע שהשכבה שלה נכנסת, ומודד באותה משימה את הפתק הקדמי שבאייקון — המלבן שהקוד מדד (הלחיצה
+#: של הכפתור עוד רצה; ההסבר ב-``HOOK_JS`` של ``tests/test_note_birth_browser.py``).
+_BIRTH_HOOK = """() => { window.__birth = null;
+  new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => {
+    if (!n.classList || !n.classList.contains('sticky-note-birth')) return;
+    const f = document.querySelector('.sticky-note-fab [data-note-origin]').getBoundingClientRect();
+    window.__front = { left: f.left, top: f.top, width: f.width, height: f.height };
+    document.getAnimations().forEach((a) => a.pause()); window.__birth = n;
+  }))).observe(document, { childList: true, subtree: true }); }"""
+#: הגלילה של המשטח ושל העמוד.
+_SCROLL_DIMS = """() => { const s = document.getElementById('htmlPreviewSurface'), html = document.documentElement;
+  return [s.scrollWidth, s.scrollHeight, html.scrollWidth, html.scrollHeight]; }"""
+#: מעביר ל-``ms`` את האנימציות של השכבה ושל הפתק (לא את הלחיצה), ומחזיר את ההעתק, את הפתק הקדמי שבאייקון ואת הגלילה.
+_BIRTH_AT = f"""(ms) => {{ const note = document.querySelector('#htmlPreviewSurface .sticky-note');
+  document.getAnimations().forEach((a) => {{ const el = a.effect && a.effect.target;
+    if (a.playState === 'paused' && el && (el === note || window.__birth.contains(el))) a.currentTime = ms; }});
+  const g = window.__birth.querySelector('.sticky-note').getBoundingClientRect();
+  return {{ ghost: {{ left: g.left, top: g.top, width: g.width, height: g.height }}, front: window.__front,
+    host: window.__birth.parentElement === (document.fullscreenElement || document.body),
+    scroll: ({_SCROLL_DIMS})() }}; }}"""
+
+
+@pytest.mark.parametrize("fullscreen", [False, True], ids=["page", "fullscreen"])
+def test_a_new_note_grows_out_of_the_icon_over_the_frame_and_opens_no_scrolling(site, fullscreen):
+    """פתק חדש מ-➕ יוצא מהפתק הקדמי שבאייקון (``_growNoteFrom``), בשכבה ב-``_dialogHost`` — ב-``body``, ובמסך מלא באלמנט
+    שבמסך מלא, שרק אותו הדפדפן מצייר אז. בתחילת התנועה ההעתק בדיוק על האייקון ובמרכזו רואים את הנייר; לאורך התנועה
+    הגלילה של המשטח (``overflow: clip``) ושל העמוד אינה משתנה; ובסוף השכבה יורדת והפתק נראה. על הקוד שלפני השינוי אין
+    שכבה."""
+    import io
+
+    from PIL import Image  # מוצמד ב-requirements/base.txt
+
+    _b, _wa, db = site
+    ctx, page, errors = _open(site, _file(db))
+    try:
+        if fullscreen:
+            page.click("#btnFullscreen")
+            poll(page, "() => document.fullscreenElement && document.fullscreenElement.id === 'htmlPreviewSurface'",
+                 "המשטח במסך מלא")
+        page.evaluate(_BIRTH_HOOK)
+        before = page.evaluate(_SCROLL_DIMS)
+        page.click(".sticky-note-fab")
+        poll(page, "() => !!window.__birth", "השכבה של התנועה נכנסה לעמוד")
+        first = page.evaluate(_BIRTH_AT, 0)
+        g, f = first["ghost"], first["front"]
+        assert first["host"] is True, first
+        assert all(abs(g[k] - f[k]) <= 1 for k in ("left", "top", "width", "height")), first
+        shot = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
+        center = shot.getpixel((int(g["left"] + g["width"] / 2), int(g["top"] + g["height"] / 2)))
+        duration = page.evaluate("() => window.AnimUtils.MOTION.noteBirth.duration")
+        during = [page.evaluate(_BIRTH_AT, ms)["scroll"] for ms in range(0, duration, 50)]
+        assert all(d == before for d in during), (before, during)
+        page.evaluate("() => document.getAnimations().forEach((a) => { if (a.playState === 'paused') a.play(); })")
+        poll(page, """() => { const n = document.querySelector('#htmlPreviewSurface .sticky-note');
+                              return !!n && !document.querySelector('.sticky-note-birth')
+                                && n.getAnimations().length === 0; }""",
+             "הפתק נח, והשכבה ירדה")
+        paper = page.evaluate(
+            "() => getComputedStyle(document.querySelector('#htmlPreviewSurface .sticky-note')).backgroundColor")
+        paper_rgb = tuple(int(v) for v in paper[paper.index("(") + 1:paper.index(")")].split(",")[:3])
+        assert center == paper_rgb, (center, paper)
+        assert errors == []
+    finally:
+        ctx.close()
+
+
 def test_the_link_of_a_note_on_an_html_file_opens_it_in_the_browser_view(site):
     """``/note/<id>`` — הקישור של התראות, הפעמון ו"פתקים אחרונים" — נוחת על התצוגה הזו, והפתק נמצא בה."""
     _b, _wa, db = site

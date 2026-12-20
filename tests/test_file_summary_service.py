@@ -37,6 +37,7 @@ from services.llm_endpoint_settings import LlmEndpoint
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MD_SUMMARY_JS = REPO_ROOT / "webapp" / "static" / "js" / "md-summary.js"
+STICKY_NOTES_JS = REPO_ROOT / "webapp" / "static" / "js" / "sticky-notes.js"
 
 ENV = {
     "FILE_SUMMARY_API_KEY": "summary-key-123",
@@ -1011,10 +1012,27 @@ def test_every_code_has_a_message_in_the_browser():
     assert raised <= messages, sorted(raised - messages)
 
 
+def _note_message_codes() -> "set[str]":
+    """הקודים ש"שמור כפתק" מציג להם הודעה: המפתחות של ``NOTE_MESSAGES`` ב-``md-summary.js``, ועוד
+    ``SHARED_NOTE_CODES`` — שנלקחים מ-``NOTE_CREATE_MESSAGES`` של ``sticky-notes.js`` (המקור האחד שלהן, משותף עם ➕),
+    ונספרים רק כשהם שם."""
+    source = MD_SUMMARY_JS.read_text(encoding="utf-8")
+    block = source.split("var NOTE_MESSAGES = {", 1)[1].split("};", 1)[0]
+    own = set(re.findall(r"^\s{4}([a-z_0-9]+): '", block, flags=re.M))
+    shared_line = re.search(r"var SHARED_NOTE_CODES = \[([^\]]*)\];", source)
+    assert shared_line, "בקרה: SHARED_NOTE_CODES לא נמצא ב-md-summary.js"
+    shared = set(re.findall(r"'([a-z_]+)'", shared_line.group(1)))
+    sticky = STICKY_NOTES_JS.read_text(encoding="utf-8")
+    created = sticky.split("const NOTE_CREATE_MESSAGES = Object.freeze({", 1)[1].split("});", 1)[0]
+    defined = set(re.findall(r"^\s{4}([a-z_0-9]+): '", created, flags=re.M))
+    assert shared, "בקרה: SHARED_NOTE_CODES ריק"
+    return own | (shared & defined)
+
+
 def test_every_code_of_the_file_note_route_has_a_note_message():
     """"שמור כפתק" יוצר את הפתק על המסמך דרך מנהל הפתקים של העמוד, בנתיב של פתק על קובץ (``create_note`` ב-
     ``webapp/sticky_notes_api.py``). כל קוד שהנתיב מחזיר מוצג עם הסיבה — לכל אחד הודעה ב-``NOTE_MESSAGES`` של
-    ``md-summary.js``.
+    ``md-summary.js``, או בהודעות המשותפות עם ➕ (``_note_message_codes``).
 
     **חוץ מ-``duplicate_title``**: הנתיב מחזיר אותו על ``DuplicateKeyError``, ושני האינדקסים הייחודיים על שם של פתק
     מסננים לפי היעד — פתק לוח (``board_id``) ופתק ריפו (``repo_path``). פתק על קובץ אינו נושא אף אחד מהם, ולכן אינו נכנס
@@ -1022,9 +1040,7 @@ def test_every_code_of_the_file_note_route_has_a_note_message():
     import sticky_notes_target as target
     from webapp import sticky_notes_api
 
-    source = MD_SUMMARY_JS.read_text(encoding="utf-8")
-    block = source.split("var NOTE_MESSAGES = {", 1)[1].split("};", 1)[0]
-    messages = set(re.findall(r"^\s{4}([a-z_0-9]+): '", block, flags=re.M))
+    messages = _note_message_codes()
     returned = set(re.findall(r"'error': '([a-z_]+)'", inspect.getsource(sticky_notes_api.create_note)))
 
     assert {"content_too_long", "note_quota_exceeded"} <= returned, f"בקרה: הקודים נגזרו מהנתיב — {sorted(returned)}"

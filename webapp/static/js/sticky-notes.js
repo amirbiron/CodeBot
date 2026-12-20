@@ -319,8 +319,9 @@
   const FAB_ICON_SHAPES = [
     // הפתק האחורי
     ['rect', { x: '6', y: '2.5', width: '13', height: '13', rx: '2.5', fill: '#E5DB8C' }],
-    // הפתק הקדמי, עם הפינה המקופלת
-    ['path', { d: 'M2 8a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v6a2 2 0 0 1-.59 1.41l-2 2A2 2 0 0 1 13 18H4a2 2 0 0 1-2-2z', fill: '#F7F2B8' }],
+    // הפתק הקדמי, עם הפינה המקופלת. **ממנו פתק חדש יוצא** (``FAB_ORIGIN_SELECTOR``, ``_growNoteFrom``): המלבן שלו הוא מלבן
+    // ההתחלה של התנועה, ולא כל שטח הכפתור.
+    ['path', { d: 'M2 8a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v6a2 2 0 0 1-.59 1.41l-2 2A2 2 0 0 1 13 18H4a2 2 0 0 1-2-2z', fill: '#F7F2B8', 'data-note-origin': '' }],
     ['path', { d: 'M17 14.2h-2.6a1.2 1.2 0 0 0-1.2 1.2V18z', fill: '#E9B978' }],
     // שתי שורות הטקסט
     ['rect', { x: '5', y: '9', width: '9', height: '1.5', rx: '.75', fill: '#CFC15C' }],
@@ -442,6 +443,31 @@
         : { width: NEW_NOTE_W, height: NEW_NOTE_H },
     };
   }
+  //: הצורה באייקון של ➕ שממנה פתק חדש יוצא (הפתק הקדמי ב-``FAB_ICON_SHAPES``).
+  const FAB_ORIGIN_SELECTOR = '[data-note-origin]';
+
+  /**
+   * **ההודעות כשפתק חדש לא נוצר** — מקור אחד ל-➕ ול"הוסיפו פתק ראשון" (``_createFailureMessage``), ול"שמור כפתק" של
+   * "סכם את המסמך" (``md-summary.js``), שקורא מכאן את שתי התקרות ואת "אין חיבור" דרך ``window.StickyNotesCreateMessages``.
+   *
+   * - ``note_quota_exceeded`` / ``note_quota_unknown`` — הקודים של שלושת הנתיבים שיוצרים פתק בשרת (``create_note``,
+   *   ``create_board_note`` ו-``create_repo_note`` ב-``webapp/sticky_notes_api.py``), שבשניהם "נסו שוב" אומר משהו אחר.
+   * - ``network`` — לא הגיעה תשובה: ``fetch`` נדחה ב-``TypeError`` (MDN, ``Window.fetch``, Exceptions).
+   * - ``timeout`` — התקרה של ➕ (``saveRequestSignal``) עברה. **בלי "לא נוצר":** ייתכן שהשרת כבר שמר, ואז הפתק יגיע בדגימה.
+   * - ``failed`` — השרת ענה בלי ליצור, בלי סיבה מוכרת.
+   *
+   * הנוסח — הצעה שמחכה לאישור המשתמש (הפתק "פתק חדש יוצא מהכפתור" ב-Ck, 20.12.2026: נוסח נפרד לכל סיבה, ולא משפט אחד).
+   */
+  const NOTE_CREATE_MESSAGES = Object.freeze({
+    note_quota_exceeded: 'אין מקום לפתק חדש: הגעתם לתקרת הפתקים.',
+    note_quota_unknown: 'לא הצלחתי לבדוק אם יש מקום לפתק חדש. נסו שוב.',
+    network: 'אין חיבור לשרת. בדקו את החיבור ונסו שוב.',
+    timeout: 'לא התקבל אישור שהפתק נוצר. אם הוא לא יופיע בעוד רגע, נסו שוב.',
+    failed: 'הפתק לא נוצר. נסו שוב.',
+  });
+  //: **401 — כמו בשאר הפעולות של הפתק** (``_threadErrorMessage``, ששרשורים ומחיקה עוברים בו).
+  const SESSION_ENDED_MESSAGE = 'החיבור פג — יש לרענן את העמוד ולהתחבר שוב.';
+
   // המרווח בין הפתק לקצה אזור התצוגה. משותף לכל המסלולים שמודדים מול
   // אזור התצוגה, כדי ששינוי מדיניות שוליים לא ייפרד בין מצב למצב.
   const NOTE_EDGE_GAP = 12, NOTE_TOP_GAP = 60, NOTE_BOTTOM_GAP = 20;
@@ -1858,8 +1884,62 @@
         'aria-label': 'הוסף פתק',
       });
       btn.appendChild(buildFabIcon());
-      btn.addEventListener('click', () => this.createNote());
+      // הפתק החדש יוצא מהפתק הקדמי שבאייקון (``FAB_ORIGIN_SELECTOR``), ולא מכל שטח הכפתור.
+      btn.addEventListener('click', () => this.createNoteFromButton(btn, btn.querySelector(FAB_ORIGIN_SELECTOR)));
       this.container.appendChild(btn);
+    }
+
+    /**
+     * **פתק חדש מכפתור — ➕ (``_createFab``), ו"הוסיפו פתק ראשון" בלוח ריק** (``note_board.html``). הכפתור מגיב ללחיצה מיד
+     * (``_pressButton``), הבקשה יוצאת עם תקרת זמן (``saveRequestSignal``), והפתק יוצא מ-``origin`` — או מהכפתור עצמו —
+     * רק אחרי שהשרת אישר שנוצר (``createNote`` עם ``growFrom``, ומשם ``_growNoteFrom``). כשהוא לא נוצר מופיעה הודעה
+     * (``_createFailureMessage`` ← ``_notify``); עד דצמבר 2026 כשל של ➕ נרשם רק בקונסול.
+     *
+     * **רק שני הכפתורים האלה.** פתק שסוכן יצר, פתק שהגיע ממכשיר אחר ופתק מ"שמור כפתק" לא יצאו מכפתור, ולכן נכנסים כמו
+     * קודם (``noteAppear``) — הכרעת המשתמש. מחזיר את התשובה של ``createNote``.
+     *
+     * **הלחיצה רצה גם ב"הוסיפו פתק ראשון", ולא רק ב-➕** — החלטה של קלאוד שמחכה להכרעת המשתמש: הפתק אומר "הכפתור מגיב
+     * ללחיצה מיד" בלי לומר איזה, וכאן שני הכפתורים מגיבים אותו דבר. הכפתור הזה יורד ברגע שהפתק נכנס, ולכן רואים אותה רק לרגע.
+     */
+    async createNoteFromButton(button, origin){
+      // **התנועה היא קישוט, והיצירה היא המצב:** חריגה בלחיצה נרשמת, והבקשה יוצאת בכל זאת — כמו ההתפוררות והצבע במכחול.
+      try { this._pressButton(button); } catch(err) { console.error('sticky note: the button press motion failed', err); }
+      const signal = saveRequestSignal();
+      const out = await this.createNote(undefined, { signal, growFrom: origin || button });
+      if (out && out.ok === true) return out;
+      this._notify(this._createFailureMessage(out, signal), 'error');
+      return out;
+    }
+
+    /**
+     * ההודעה כשפתק מכפתור לא נוצר — לפי התשובה של ``createNote`` (``NOTE_CREATE_MESSAGES``). ``signal`` הוא התקרה של
+     * הבקשה: כשהוא בוטל, הבקשה לא הגיעה לתשובה בזמן — ולא "אין חיבור".
+     */
+    _createFailureMessage(out, signal){
+      if (!out || !out.res) {
+        if (signal && signal.aborted) return NOTE_CREATE_MESSAGES.timeout;
+        return (out && out.error && out.error.name === 'TypeError') ? NOTE_CREATE_MESSAGES.network : NOTE_CREATE_MESSAGES.failed;
+      }
+      if (out.res.status === 401) return SESSION_ENDED_MESSAGE;
+      const code = (out.data && typeof out.data.error === 'string') ? out.data.error : '';
+      if (code === 'note_quota_exceeded' || code === 'note_quota_unknown') return NOTE_CREATE_MESSAGES[code];
+      // **429 נופל לכאן** — החלטה של קלאוד שמחכה להכרעת המשתמש: הטבלה בפתק לא מזכירה אותו, ושאר הפעולות על פתק אומרות
+      // "יותר מדי פעולות ברצף" (``_threadErrorMessage``).
+      return NOTE_CREATE_MESSAGES.failed;
+    }
+
+    /**
+     * **הכפתור מגיב ללחיצה מיד**, עוד לפני שהשרת ענה: מתכווץ וחוזר (``MOTION.noteBirthPress``). ``scale`` ולא ``transform``,
+     * כדי שהתנועה תתווסף להגדלה של ``:hover`` (``transform`` ב-``.sticky-note-fab:hover``) ולא תדרוס אותה: ``scale`` הוא
+     * מאפיין נפרד מ-``transform`` (MDN, ``scale``: "independently of the transform property"), ונמדד בכרומיום 158 ב-20.12.2026
+     * — כפתור ברוחב 100 עם ``scale(1.05)`` ב-``transform`` נמדד 94.5 באמצע הלחיצה, כלומר 1.05 × 0.9. בלי ``AnimUtils`` או
+     * כשביקשו פחות תנועה — לא זז (``play`` בודק ``canAnimate``).
+     */
+    _pressButton(button){
+      const AU = window.AnimUtils;
+      const t = AU && AU.MOTION ? AU.MOTION.noteBirthPress : null;
+      if (!button || !t || typeof AU.play !== 'function') return;
+      AU.play([button], [{ scale: '1' }, { scale: String(t.scale) }, { scale: '1' }], t);
     }
 
     _setupLifecycleGuards(){
@@ -1942,7 +2022,9 @@
      *
      * - ``fields`` — רשות: ``title`` ו-``content`` של הפתק. בלעדיהם הפתק ריק ובלי שם, כמו ב-➕.
      * - ``opts.focus`` — ``false``: הפתק לא מקבל פוקוס. ברירת המחדל — מקבל, כמו ב-➕.
-     * - ``opts.signal`` — ``AbortSignal`` של הקורא, לתקרת זמן משלו. ➕ שולח בלעדיו, כמו קודם.
+     * - ``opts.signal`` — ``AbortSignal`` של הקורא, לתקרת זמן משלו. ➕ שולח עם ``saveRequestSignal`` (``createNoteFromButton``).
+     * - ``opts.growFrom`` — אלמנט שהפתק יוצא ממנו (``_growNoteFrom``): ➕ ו"הוסיפו פתק ראשון" בלבד. המלבן שלו נמדד אחרי
+     *   שהשרת ענה ורגע לפני שהפתק נכנס לעמוד — בזמן ההמתנה אפשר לגלול, ו"הוסיפו פתק ראשון" נעלם ברגע שיש פתק בלוח.
      *
      * **מחזיר תשובה, ואינו זורק** (➕ אינו מחכה לה):
      *
@@ -2058,7 +2140,7 @@
             is_minimized: false, created_at: null,
             updated_at: (typeof data.updated_at === 'string' && data.updated_at) || null,
           });
-          this._addNewNote(note, focus);
+          this._addNewNote(note, focus, this._growOrigin(opts && opts.growFrom));
         } catch(e){
           // הפתק כבר בשרת, ולכן התשובה לקורא נשארת "נוצר". כשל ברינדור הוא באג, והוא נרשם.
           console.error('createNote error', e);
@@ -2078,14 +2160,124 @@
      * **רק פתק חדש.** פתק קיים שהתעדכן ממקום אחר נשאר בשכבה שלו (``_reconcileServerNote`` אינו מעלה): אחרת פתק
      * שסוכן מעדכן היה קופץ מעל מה שהמשתמש עובד עליו, בכל עדכון.
      */
-    _addNewNote(note, focus){
-      const el = this._renderNote(note, focus);
+    _addNewNote(note, focus, fromRect){
+      // **פתק שיוצא מכפתור נכנס בלי ``noteAppear``**, כבר מהרגע שהוא בעמוד: האנימציה של ה-CSS מקטינה אותו, ומלבן היעד של
+      // התנועה היה נמדד מוקטן (``_growNoteFrom``). כל פתק אחר — סוכן, מכשיר אחר, "שמור כפתק" — נכנס כמו קודם.
+      const el = this._renderNote(note, focus, fromRect ? { noEntrance: true } : undefined);
       this._raiseToFront(el);
+      if (fromRect) {
+        // התנועה היא קישוט, והפתק כבר במקומו ובגודלו: חריגה בה נרשמת, והפתק נשאר כמו שהוא (וכמו ``_crumbleNote``).
+        try { this._growNoteFrom(el, fromRect); }
+        catch(err) { console.error('sticky note: the new note motion failed', err); }
+      }
       return el;
     }
 
-    _renderNote(note, focus){
+    /**
+     * **המלבן שהפתק החדש יוצא ממנו** — של ``origin`` כמו שהוא מוצג עכשיו, או ``null`` כשאין תנועה: אין אלמנט, הוא אינו
+     * מצויר (``display: none``, או ש"הוסיפו פתק ראשון" כבר ירד), אין ``AnimUtils``, או שביקשו פחות תנועה (``canAnimate``).
+     * ``null`` פירושו שהפתק נכנס כמו כל פתק אחר, עם ``noteAppear`` — ההחלטה נעשית לפני הרינדור, כי היא קובעת אם הוא יכבה.
+     */
+    _growOrigin(origin){
+      const AU = window.AnimUtils;
+      if (!origin || typeof origin.getBoundingClientRect !== 'function') return null;
+      if (!AU || !AU.MOTION || !AU.MOTION.noteBirth || typeof AU.springFromRect !== 'function') return null;
+      if (typeof AU.canAnimate !== 'function' || !AU.canAnimate(origin)) return null;
+      // הקריאה רצה בתוך הרינדור של ``createNote``, ושם חריגה הייתה משאירה את הפתק מחוץ למשטח. התנועה היא קישוט: חריגה
+      // כאן נרשמת, והפתק נכנס כמו כל פתק אחר.
+      try {
+        const r = origin.getBoundingClientRect();
+        if (!r.width || !r.height) return null;
+        return { left: r.left, top: r.top, width: r.width, height: r.height };
+      } catch(err) {
+        console.error('sticky note: measuring where the new note comes from failed', err);
+        return null;
+      }
+    }
+
+    /**
+     * **הפתק החדש יוצא מ-``fromRect``** (``MOTION.noteBirth``, דרך ``AnimUtils.springFromRect``): גדל מהפתק הקטן שבאייקון
+     * אל המקום והגודל שלו, עם הפינות שמתגמשות, והתוכן מופיע בהדרגה (``MOTION.noteBirthContent``).
+     *
+     * **מה שזז הוא העתק, בשכבה צפה — ולא הפתק** (``.sticky-note-birth``, ב-``_dialogHost``), כמו ההתפוררות והחותמת. ➕
+     * יושב מול החלון, מחוץ למשטח: בלוח, במסך של הטאבלט של המשתמש (1472×920), הפתק הקדמי שבאייקון ב-x≈10 והמשטח מתחיל
+     * ב-x=104 (נמדד בכרומיום 158 ב-20.12.2026) — ו-``.board-surface`` גולל וחותך, וכך גם דפדפן הריפו ותצוגת ה-HTML. פתק
+     * שהיה מונפש בתוך המשטח היה נחתך דווקא בתחילת התנועה, והיה מרחיב את הגלילה של המשטח לרוחב (בעמוד מימין לשמאל, מה
+     * שיוצא משמאל נגלל). השכבה ``fixed``, ולכן אינה מרחיבה שום גלילה.
+     *
+     * **הפתק עצמו כבר במקומו, בגודלו ובפוקוס** (הכלל הראשון של ``AnimUtils``), ורק אינו נראה עד שההעתק נוחת בו — אנימציה
+     * של ``opacity`` בלי ``fill``, כמו היעד של החותמת ב-``_stampLand``. ``opacity`` אינו משנה את המלבן, ולכן שום דבר שמודד
+     * אותו באמצע — השמירה (``_notePayloadFromEl``) או גובה המשטח (``_applySurfaceExtent``) — אינו רואה מצב ביניים.
+     * **נגיעה בפתק באמצע** — במגע, בעכבר או במקלדת — מסיימת את התנועה מיד (``_finishNoteGrowth``), וכך גם ירידה שלו מהמסך
+     * ופירוק המנהל. ``fill`` נמצא רק על הרכיבים שבשכבה, והשכבה יוצאת כשהתנועה נגמרת או מבוטלת (``_removeWhenDone``).
+     */
+    _growNoteFrom(el, fromRect){
+      const AU = window.AnimUtils;
+      const t = AU && AU.MOTION ? AU.MOTION.noteBirth : null;
+      const entry = this._getEntry(el);
+      if (!t || !entry || this._destroyed || typeof AU.springFromRect !== 'function') return;
+      const box = el.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      const frame = createEl('div', 'sticky-note-birth', { 'aria-hidden': 'true' });
+      frame.inert = true;
+      const ghost = this._inertNoteCopy(el, box);
+      ghost.style.left = `${box.left}px`;
+      ghost.style.top = `${box.top}px`;
+      frame.appendChild(ghost);
+      this._dialogHost().appendChild(frame);
+      // **השכבה יוצאת בכל מסלול:** עד ש-``_removeWhenDone`` נרשם אין מי שיוריד אותה, וחריגה כאן הייתה משאירה העתק קפוא
+      // מעל הפתק לתמיד. החריגה עצמה ממשיכה ל-``_addNewNote``, שרושם אותה.
+      let flight = null;
+      try {
+        this._copyScrollState(el, ghost);
+        flight = AU.springFromRect(ghost, fromRect, t);
+      } finally {
+        if (!flight) frame.remove();
+      }
+      if (!flight) return;
+      this._removeWhenDone(frame, flight);
+      // **הפתק מוסתר רק כשההעתק כבר עף**, ובלי הסתרה אין העתק: העתק שעף מעל פתק גלוי היה מראה שני פתקים.
+      let hold;
+      try {
+        hold = el.animate([{ opacity: 0 }, { opacity: 0 }], { duration: t.duration });
+      } catch(err) {
+        flight.cancel();
+        throw err;
+      }
+      const growth = { flight, hold };
+      entry.growth = growth;
+      // **שני הענפים של ``finished``**: תנועה שבוטלה (נגיעה, פירוק) נדחית ב-``AbortError``, וגם אז הפתק חייב להיראות.
+      const done = () => {
+        hold.cancel();
+        if (entry.growth === growth) entry.growth = null;
+      };
+      flight.finished.then(done, done);
+      if (typeof AU.play === 'function' && AU.MOTION.noteBirthContent) {
+        AU.play(Array.from(ghost.children), [{ opacity: 0 }, { opacity: 1 }], AU.MOTION.noteBirthContent);
+      }
+    }
+
+    /**
+     * **מסיים מיד את התנועה של פתק חדש** (``_growNoteFrom``): ההעתק יורד והפתק נראה. נקרא מנגיעה בפתק — לפני שגרירה, נעיצה
+     * או שינוי גודל מתחילים — ומירידה שלו מהמסך ומהפירוק: העתק שממשיך לעוף אחרי שהפתק ירד, או מעל הקובץ הבא בדפדפן הריפו,
+     * היה מראה פתק שאינו. ``cancel`` ולא ``finish``: שניהם משאירים את הפתק במקומו, ו-``cancel`` מוריד גם את ה-``fill`` של
+     * ההעתק באותו רגע.
+     */
+    _finishNoteGrowth(entry){
+      const growth = entry && entry.growth;
+      if (!growth) return;
+      entry.growth = null;
+      growth.hold.cancel();
+      growth.flight.cancel();
+    }
+
+    /**
+     * ``opts.noEntrance`` — הפתק נכנס בלי ``noteAppear`` (פתק שיוצא מכפתור, ``_addNewNote``). ``animation: none`` נכתב לפני
+     * שהפתק בעמוד, ואינו מוסר בסוף: הסרה שלו הייתה מפעילה את האנימציה של ה-CSS מחדש, והפתק היה קופץ שוב אחרי שנחת.
+     */
+    _renderNote(note, focus, opts){
       const el = createEl('div', 'sticky-note');
+      if (opts && opts.noEntrance) el.style.animation = 'none';
       el.dataset.noteId = note.id;
       if (note.anchor_id === PIN_SENTINEL) {
         el.dataset.pinned = 'true';
@@ -2390,6 +2582,9 @@
       // ``z-index``, ולכן הלחיצה ממשיכה לעריכה, לבחירת טקסט, לגרירה וללחיצה הממושכת
       // בדיוק כמו בלעדיו.
       el.addEventListener('pointerdown', (ev) => {
+        // **נגיעה בפתק שעוד יוצא מהכפתור מסיימת את התנועה** (``_growNoteFrom``) — לפני שגרירה, נעיצה או שינוי גודל
+        // מתחילים: המשתמש רואה את הפתק שהוא נוגע בו, ולא העתק שעוד בדרך.
+        this._finishNoteGrowth(this._getEntry(el));
         this._raiseToFront(el);
         this._trackPress(el);
         // **הנגיעה הראשונה בפתק מעבירה את החותמת "הוחלט בלעדיך" מעל הטקסט לשורת השם** (``_onStampTouch``). מאותה
@@ -2398,7 +2593,12 @@
       }, { capture: true });
       // **ומהמקלדת — מקש בתוך הפתק.** לא ``focusin``: גם מיקוד מתוך הקוד (פתק שנפתח מעל עמוד הקבצים מקבל פוקוס)
       // היה נספר כנגיעה, והחותמת הייתה עפה לכותרת לפני שהמשתמש ראה אותה מעל הטקסט.
-      el.addEventListener('keydown', (ev) => this._onStampTouch(el, ev), { capture: true });
+      el.addEventListener('keydown', (ev) => {
+        // ומקש בפתק שעוד יוצא מהכפתור — הפוקוס כבר בו, ומה שמוקלד צריך להיראות (``_growNoteFrom``). הפתק אמר "נגיעה";
+        // גם מקש — החלטה של קלאוד שמחכה להכרעת המשתמש.
+        this._finishNoteGrowth(this._getEntry(el));
+        this._onStampTouch(el, ev);
+      }, { capture: true });
       textarea.addEventListener('focus', () => {
         try {
           if (!this._isPinned(el)) {
@@ -6193,7 +6393,12 @@
             const el = entry && entry.el;
             if (!el || !el.classList || !el.classList.contains('is-pinned')) return;
             const top = parseInt(el.style.top || '0', 10) || 0;
-            const h = Math.round(el.getBoundingClientRect().height) || 0;
+            // **``offsetHeight`` ולא ``getBoundingClientRect``**: המלבן כולל ``transform``, והמדידה רצה בפריים שאחרי
+            // הרינדור — באמצע ``noteAppear``, שמתחילה ב-``scale(.9)``. פתק תחתון בגובה 380 נמדד כך קצר ב-38 פיקסלים,
+            // מעבר ל-``SURFACE_TAIL_PAD``, ולוח בלי גלילה אינסופית נשאר קצר מדי: 1766 במקום 1804, וגם שנייה וחצי אחר
+            // כך (נמדד בכרומיום 158 ב-20.12.2026; ``test_a_board_without_infinite_scroll_gets_the_full_height_of_its_lowest_note``).
+            // ``offsetHeight`` הוא גובה הפריסה.
+            const h = el.offsetHeight || 0;
             if (top + h > bottom) bottom = top + h;
           });
           const pad = this.infiniteScroll ? INFINITE_PAD : SURFACE_TAIL_PAD;
@@ -7880,7 +8085,7 @@
           case 'note_not_found': case 'invalid_note_id': return 'הפתק כבר לא קיים.';
           default: break;
         }
-        if (res && res.status === 401) return 'החיבור פג — יש לרענן את העמוד ולהתחבר שוב.';
+        if (res && res.status === 401) return SESSION_ENDED_MESSAGE;
         if (res && res.status === 429) return 'יותר מדי פעולות ברצף — נסו שוב בעוד רגע.';
         if (action === 'delete') {
           // ``status: 0`` — לא הגיעה תשובה: רשת שנפלה, או תקרת הזמן של ``_apiFetch``. הבקשה אולי כבר הגיעה לשרת והמחיקה
@@ -12389,6 +12594,40 @@
     }
 
     /**
+     * **העתק של פתק שאינו פתק** — בשביל תנועה שמציירת אותו בשכבה משלה: ההתפוררות (``_crumbleNote``) והיציאה מהכפתור
+     * (``_growNoteFrom``). בלי ``data-note-id`` ובלי שום ``id`` — הוא אינו נספר כפתק בשום שאילתה, ואין שני אלמנטים עם אותו
+     * מזהה בעמוד. ממוקם ``absolute`` בפינה של מי שמחזיק אותו, בגודל של ``box``, ו-``animation: none`` — אחרת
+     * ``noteAppear``, שרצה על כל ``.sticky-note`` חדש, הייתה "מכניסה" אותו. ``inert`` ו-``aria-hidden`` הם על השכבה.
+     * מצב הגלילה מועתק אחרי שהשכבה בעמוד (``_copyScrollState``).
+     */
+    _inertNoteCopy(el, box){
+      const ghost = el.cloneNode(true);
+      ghost.removeAttribute('data-note-id');
+      ghost.removeAttribute('id');
+      for (const node of ghost.querySelectorAll('[id]')) node.removeAttribute('id');
+      Object.assign(ghost.style, {
+        position: 'absolute', left: '0', top: '0', width: `${box.width}px`, height: `${box.height}px`, margin: '0',
+        animation: 'none',
+      });
+      return ghost;
+    }
+
+    /**
+     * העתקה של אלמנט אינה מעתיקה את מצב הגלילה שלו — פתק ארוך שגלול באמצע היה קופץ לראש, ובלוק קוד או טבלה שגלולים
+     * לרוחב היו קופצים להתחלה. ``scrollLeft`` עובר כמו שהוא: ההעתק באותו כיוון כמו המקור, ולכן אותו ערך הוא אותו מקום.
+     * נקרא אחרי שההעתק בעמוד: לאלמנט שאינו מצויר אין גלילה.
+     */
+    _copyScrollState(el, ghost){
+      const from = el.querySelectorAll('*'), to = ghost.querySelectorAll('*');
+      from.forEach((node, i) => {
+        const twin = to[i];
+        if (!twin) return;
+        if (node.scrollTop) twin.scrollTop = node.scrollTop;
+        if (node.scrollLeft) twin.scrollLeft = node.scrollLeft;
+      });
+    }
+
+    /**
      * **פתק שהמשתמש מחק מתפורר לכ-300 חתיכות שנסחפות שמאלה** — "נמחק לתמיד" (``.fx-dust``) ממילון התנועה של המשתמש ב-Ck,
      * בקוד שהמשתמש מסר בפתק "מחיקת פתק: התפוררות ל-300 חתיכות" (שם גם הוכרע ש-300 מתאים לגדלים של פתקים). המשמעות
      * במילון: רק למחיקה שאין ממנה חזרה — ולפתקים אין סל מחזור. לכן
@@ -12440,15 +12679,8 @@
       layer.style.cssText = `position:absolute;left:${box.left - view.left}px;top:${box.top - view.top}px;width:${w}px;height:${h}px`;
       frame.appendChild(layer);
 
-      // ההעתק נמחק מימין לשמאל, בזמן שהחתיכות יוצאות מאותו קו. ``animation: none`` — אחרת ``noteAppear``, שרצה על כל
-      // ``.sticky-note`` חדש, הייתה "מכניסה" אותו לפני שהוא מתפורר.
-      const ghost = el.cloneNode(true);
-      ghost.removeAttribute('data-note-id');
-      ghost.removeAttribute('id');
-      for (const node of ghost.querySelectorAll('[id]')) node.removeAttribute('id');
-      Object.assign(ghost.style, {
-        position: 'absolute', left: '0', top: '0', width: `${w}px`, height: `${h}px`, margin: '0', animation: 'none',
-      });
+      // ההעתק נמחק מימין לשמאל, בזמן שהחתיכות יוצאות מאותו קו.
+      const ghost = this._inertNoteCopy(el, box);
       layer.appendChild(ghost);
 
       const paper = getComputedStyle(el).backgroundColor;
@@ -12469,16 +12701,7 @@
         }
       }
       this._dialogHost().appendChild(frame);
-
-      // העתקה של אלמנט אינה מעתיקה את מצב הגלילה שלו — פתק ארוך שגלול באמצע היה קופץ לראש, ובלוק קוד או טבלה שגלולים
-      // לרוחב היו קופצים להתחלה. ``scrollLeft`` עובר כמו שהוא: ההעתק באותו כיוון כמו המקור, ולכן אותו ערך הוא אותו מקום.
-      const from = el.querySelectorAll('*'), to = ghost.querySelectorAll('*');
-      from.forEach((node, i) => {
-        const twin = to[i];
-        if (!twin) return;
-        if (node.scrollTop) twin.scrollTop = node.scrollTop;
-        if (node.scrollLeft) twin.scrollLeft = node.scrollLeft;
-      });
+      this._copyScrollState(el, ghost);
 
       // הערכים השליליים משאירים את הצל של הפתק עד שהפתק עצמו נעלם — ואת מה שיושב מחוץ למלבן שלו (``.sticky-note-outside``:
       // בועות השרשורים, תיבת החיפוש) עד שהקו עובר בו. הבועות יושבות 39 פיקסלים מעל הפתק (נמדד בכרומיום ב-18.12.2026),
@@ -12529,6 +12752,8 @@
       // עדכון שחיכה ללחיצה על הפתק הזה — אין לו עוד על מה לרוץ.
       const removed = this.notes.get(id);
       if (removed && removed.pressTimer) { clearTimeout(removed.pressTimer); removed.pressTimer = null; }
+      // פתק שעוד יוצא מהכפתור — ההעתק יורד איתו, ולא ממשיך לעוף אל מקום שכבר אין בו פתק (``_growNoteFrom``).
+      this._finishNoteGrowth(removed);
       // **הטיוטה של הרשומה הזו** (``entry.draftKey``, למשל טיוטת סגירה) — לפני ``el.remove()``, כי הכתיבה קוראת את מה
       // שבתיבה. בדרך כלל היא יוצאת איתו: אף טעינה לא מגיעה לטיוטה של פתק שנמחק — היא נמצאת רק לפי מזהה של פתק שמוצג
       // (``_listHeldDrafts``) — ולכן היא הייתה נשארת באחסון לתמיד, ותופסת מקום שהטיוטות של פתקים אחרים צריכות. פתק
@@ -13261,6 +13486,8 @@
           // אותו נימוק כמו במחיקת פתק בודד: טיימר ההתפרצות מחזיק הפניה
           // ל-``entry``, והוא ימשיך לרוץ אחרי שהאלמנט ירד מה-DOM.
           try { if (entry && entry.el) this._clearUndoTimer(entry.el); } catch(_) {}
+          // פתק שעוד יוצא מהכפתור: בדפדפן הריפו פירוק הוא החלפת קובץ, וההעתק היה נוחת מעל הקובץ הבא (``_growNoteFrom``).
+          this._finishNoteGrowth(entry);
           this._teardownNoteSearchOf(entry);
           this._teardownThreadsOf(entry);
           try { entry && entry.el && entry.el.remove && entry.el.remove(); } catch(_) {}
@@ -13325,6 +13552,8 @@
    * אותה פונקציה של הפתק, ולא עותק שלה: מה ש"דולקת" אומר נכתב פעם אחת.
    */
   window.StickyNotesStamp = Object.freeze({ decisionStampOf, stampPlacement, label: DECISION_STAMP_LABEL });
+  // ההודעות כשפתק חדש לא נוצר — "שמור כפתק" (``md-summary.js``) קורא מכאן, ולא מעותק (``NOTE_CREATE_MESSAGES``).
+  window.StickyNotesCreateMessages = NOTE_CREATE_MESSAGES;
 
   /**
    * **הדפיקה של "עצר ומחכה לך" — לכרטיס הסגור בעמוד הקבצים** (``note-cards.js``): אותו שעון משותף ואותו ניסוח של

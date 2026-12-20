@@ -4570,10 +4570,14 @@ function makeWideRepoContainer({ scrollTop = 0, scrollLeft = 0, scrollWidth = 30
 }
 
 /** פתק נעוץ שה-``top`` שלו כבר נכתב — מה ש-``_applySurfaceExtent`` קורא. */
-function pinnedAt(top) {
-  return { style: { top: `${top}px` }, dataset: {},
+/**
+ * פתק משטח מונח ב-``top``. ``offsetHeight`` הוא גובה הפריסה, שממנו ``_applySurfaceExtent`` מודד; ``scale`` — ``transform``
+ * שרץ עליו, שמקטין רק את המלבן (כמו ``noteAppear`` בתחילתה).
+ */
+function pinnedAt(top, scale = 1) {
+  return { style: { top: `${top}px` }, dataset: {}, offsetHeight: 200,
            classList: { add() {}, remove() {}, contains: (c) => c === 'is-pinned' },
-           getBoundingClientRect: () => ({ left: 0, top, width: 260, height: 200, bottom: top + 200 }) };
+           getBoundingClientRect: () => ({ left: 0, top, width: 260 * scale, height: 200 * scale, bottom: top + 200 * scale }) };
 }
 
 check('ריפו: פתק חדש נשמר בתוך מה שהגולל מראה עכשיו, בשני הצירים', async () => {
@@ -4651,6 +4655,17 @@ check('לוח: המשטח עדיין גדל עם הפתקים שלו', () => {
   const container = makeRepoContainer(0);
   const m = new sb.window.StickyNotesManager({ board: 'b1', container, anchorHost: null });
   m.notes.set('deep', { el: pinnedAt(2400), data: { mode: 'surface' } });
+  m._applySurfaceExtent();
+  eq(container.style.minHeight, 'max(var(--board-fill, 0px), 2624px)', 'min-height של הלוח');
+});
+
+check('לוח: גובה המשטח נמדד מגובה הפריסה של הפתק, ולא מהמלבן שמוקטן באמצע אנימציה', () => {
+  // המדידה רצה בפריים שאחרי הרינדור, באמצע ``noteAppear`` (``scale(.9)``). נופל על ``getBoundingClientRect().height``:
+  // 2400 + 180 + 24 במקום 2400 + 200 + 24.
+  const sb = makeSandbox();
+  const container = makeRepoContainer(0);
+  const m = new sb.window.StickyNotesManager({ board: 'b1', container, anchorHost: null });
+  m.notes.set('deep', { el: pinnedAt(2400, 0.9), data: { mode: 'surface' } });
   m._applySurfaceExtent();
   eq(container.style.minHeight, 'max(var(--board-fill, 0px), 2624px)', 'min-height של הלוח');
 });
@@ -11174,7 +11189,7 @@ async function fileManagerForCreate() {
   await new Promise((resolve) => setTimeout(resolve, 0));
   const renders = [];
   const render = m._renderNote.bind(m);
-  m._renderNote = (note, focus) => { renders.push({ id: note.id, focus }); return render(note, focus); };
+  m._renderNote = (note, focus, ...rest) => { renders.push({ id: note.id, focus }); return render(note, focus, ...rest); };
   return { sb, m, renders };
 }
 
@@ -11264,7 +11279,8 @@ check('פתק חדש מקוד: פתק שהדגימה כבר הביאה בזמן 
   eq(out && out.ok, true, 'ונוצר');
 });
 
-check('פתק חדש מקוד: הסיגנל של הקורא מגיע לבקשה, ו-➕ שולח בלעדיו', async () => {
+check('פתק חדש מקוד: הסיגנל של הקורא מגיע לבקשה, וקריאה בלי סיגנל שולחת בלעדיו', async () => {
+  // ➕ עצמו שולח עם תקרה (``createNoteFromButton``) — בבלוק "פתק מכפתור" שלמטה.
   const { sb, m } = await fileManagerForCreate();
   const inits = [];
   sb.fetch = async (_url, init) => { inits.push(init); return createdResponse(`n-${inits.length}`); };
@@ -11272,7 +11288,187 @@ check('פתק חדש מקוד: הסיגנל של הקורא מגיע לבקשה,
   await m.createNote({ content: 'x' }, { focus: false, signal });
   await m.createNote();
   eq(inits[0].signal, signal, 'הסיגנל של הקורא');
-  eq('signal' in inits[1], false, '➕ — בלי סיגנל, כמו קודם');
+  eq('signal' in inits[1], false, 'בלי סיגנל — כמו קודם');
+});
+
+// ---------- פתק מכפתור: ➕ ו"הוסיפו פתק ראשון" — התנועה, התקרה וההודעות ----------
+//
+// ``createNoteFromButton``: הכפתור מגיב מיד, הבקשה יוצאת עם תקרה (``saveRequestSignal``), והפתק יוצא מהכפתור רק אחרי
+// שהשרת אישר — בלי ``noteAppear``. כשהוא לא נוצר — הודעה לכל סיבה (``NOTE_CREATE_MESSAGES``). התנועה עצמה, השכבה
+// והגאומטריה — בדפדפן (``tests/test_note_birth_browser.py``).
+
+/** ``AnimUtils`` מדומה: רושם את הקריאות, ו-``canAnimate`` לפי ``motion`` (פחות תנועה — ``false``). */
+function birthAnimUtils(motion = true) {
+  const calls = { play: [] };
+  return {
+    calls,
+    MOTION: {
+      noteBirth: { duration: 650 },
+      noteBirthContent: { duration: 300, delay: 330, easing: 'ease' },
+      noteBirthPress: { duration: 220, easing: 'ease-out', scale: 0.9 },
+    },
+    canAnimate: () => motion,
+    play: (nodes, frames, timing) => { calls.play.push({ nodes: Array.from(nodes), frames, timing }); return []; },
+    springFromRect: () => null,
+  };
+}
+
+/** כפתור מדומה עם מלבן על המסך. */
+function fakeButton(rect = { left: 10, top: 700, width: 29, height: 23 }) {
+  const btn = new FakeEl('button');
+  btn.getBoundingClientRect = () => rect;
+  return btn;
+}
+
+/** מנהל של קובץ עם ``AnimUtils`` מדומה, ורשמים: מה שנכנס למכל (ועם איזה ``animation``), וההודעות. */
+async function birthManager(motion = true) {
+  const env = await fileManagerForCreate();
+  const AU = birthAnimUtils(motion);
+  env.sb.window.AnimUtils = AU;
+  const inserted = [];
+  const append = env.m.container.appendChild;
+  env.m.container.appendChild = function appendChild(child) {
+    if (child && child.dataset && child.dataset.noteId) inserted.push({ id: child.dataset.noteId, animation: child.style.animation });
+    return append.call(this, child);
+  };
+  const notified = [];
+  env.m._notify = (message, type) => { notified.push({ message, type }); };
+  return Object.assign(env, { AU, inserted, notified });
+}
+
+check('פתק מכפתור: ➕ ו"הוסיפו פתק ראשון" נכנסים בלי noteAppear; "שמור כפתק" והעדכון החי — כמו קודם', async () => {
+  // נופל כש-``_addNewNote`` אינו מעביר את ``noEntrance``, או כשכל פתק חדש מקבל אותו.
+  const { sb, m, inserted } = await birthManager();
+  sb.fetch = async () => createdResponse('from-plus');
+  const out = await m.createNoteFromButton(fakeButton());
+  eq(out && out.ok, true, 'נוצר');
+  sb.fetch = async () => createdResponse('from-summary');
+  await m.createNote({ title: 'סיכום', content: 'גוף' }, { focus: false });
+  m._applyFetchedNote('from-poll', { ok: true, status: 200,
+    note: { id: 'from-poll', file_id: 'create-file', content: 'סוכן', position: { x: 0, y: 0 } } });
+  eq(m.notes.has('from-poll'), true, 'בקרה: העדכון החי הכניס את הפתק');
+  const animation = Object.fromEntries(inserted.map((r) => [r.id, r.animation || '']));
+  eq(JSON.stringify(animation), JSON.stringify({ 'from-plus': 'none', 'from-summary': '', 'from-poll': '' }),
+     'animation כשהפתק נכנס למכל');
+});
+
+check('פתק מכפתור: כשביקשו פחות תנועה, או כשהכפתור אינו מצויר — הפתק נכנס כמו קודם', async () => {
+  const reduced = await birthManager(false);
+  reduced.sb.fetch = async () => createdResponse('reduced');
+  await reduced.m.createNoteFromButton(fakeButton());
+  eq(reduced.inserted.map((r) => r.animation || '').join('|'), '', 'פחות תנועה — noteAppear');
+  eq(reduced.inserted.length, 1, 'בקרה: הפתק נכנס');
+  const hidden = await birthManager();
+  hidden.sb.fetch = async () => createdResponse('hidden');
+  await hidden.m.createNoteFromButton(fakeButton({ left: 0, top: 0, width: 0, height: 0 }));
+  eq(hidden.inserted.map((r) => r.animation || '').join('|'), '', 'כפתור בלי מלבן — noteAppear');
+  eq(hidden.inserted.length, 1, 'בקרה: הפתק נכנס');
+});
+
+check('פתק מכפתור: הכפתור מתכווץ מיד, לפני שהשרת ענה — ב-scale, בתזמון של noteBirthPress', async () => {
+  const { sb, m, AU } = await birthManager();
+  let answer;
+  sb.fetch = () => new Promise((resolve) => { answer = resolve; });
+  const btn = fakeButton();
+  const run = m.createNoteFromButton(btn);
+  eq(AU.calls.play.length, 1, 'הלחיצה רצה לפני התשובה');
+  const [press] = AU.calls.play;
+  eq(press.nodes[0], btn, 'על הכפתור');
+  eq(press.frames.map((f) => f.scale).join(), '1,0.9,1', 'מתכווץ וחוזר');
+  eq(press.timing, AU.MOTION.noteBirthPress, 'התזמון');
+  answer(createdResponse('pressed'));
+  await run;
+});
+
+check('פתק מכפתור: הבקשה יוצאת עם תקרת הזמן של saveRequestSignal', async () => {
+  const { sb, m } = await birthManager();
+  const made = [];
+  sb.AbortSignal = { timeout: (ms) => { const c = new AbortController(); made.push({ ms, signal: c.signal }); return c.signal; } };
+  let init = null;
+  sb.fetch = async (_url, i) => { init = i; return createdResponse('deadline'); };
+  try {
+    await m.createNoteFromButton(fakeButton());
+  } finally {
+    delete sb.AbortSignal;
+  }
+  eq(made.length, 1, 'תקרה אחת');
+  eq(init && init.signal, made[0].signal, 'הסיגנל שלה הוא של הבקשה');
+});
+
+check('פתק מכפתור: לכל סיבה ההודעה שלה, ובהצלחה אין הודעה', async () => {
+  // הטקסטים מהמקור — ``window.StickyNotesCreateMessages`` — ולא מוקלדים כאן. 401 — כמו בשאר הפעולות של הפתק.
+  const { sb, m, notified } = await birthManager();
+  const M = sb.window.StickyNotesCreateMessages;
+  const reply = (status, body) => async () => ({ ok: status < 300, status, json: async () => body });
+  const failure = (name) => async () => { throw Object.assign(new Error(name), { name }); };
+  const cases = [
+    ['תקרה מלאה', reply(409, { ok: false, error: 'note_quota_exceeded' }), M.note_quota_exceeded],
+    ['ספירה שנכשלה', reply(409, { ok: false, error: 'note_quota_unknown' }), M.note_quota_unknown],
+    ['שגיאת שרת', reply(500, { ok: false, error: 'Failed to create note' }), M.failed],
+    ['סירוב אחר', reply(400, { ok: false, error: 'content_too_long', max: 1 }), M.failed],
+    ['דף שגיאה שאינו JSON', async () => ({ ok: false, status: 502, json: async () => { throw Object.assign(new Error('x'), { name: 'SyntaxError' }); } }), M.failed],
+    ['החיבור פג', reply(401, { ok: false, error: 'Unauthorized' }), m._threadErrorMessage({ status: 401, data: {} }, false)],
+    ['אין רשת', failure('TypeError'), M.network],
+    ['חריגה אחרת', failure('RangeError'), M.failed],
+  ];
+  for (const [what, fetchImpl, expected] of cases) {
+    sb.fetch = fetchImpl;
+    notified.length = 0;
+    const out = await m.createNoteFromButton(fakeButton());
+    eq(out && out.ok, false, `${what}: לא נוצר`);
+    eq(JSON.stringify(notified), JSON.stringify([{ message: expected, type: 'error' }]), what);
+  }
+  sb.fetch = async () => createdResponse('fine');
+  notified.length = 0;
+  await m.createNoteFromButton(fakeButton());
+  eq(notified.length, 0, 'הצלחה — בלי הודעה');
+  eq(Object.values(M).every((text) => typeof text === 'string' && text.length > 0), true, 'כל ההודעות קיימות');
+});
+
+check('פתק מכפתור: בקשה שלא חוזרת — התקרה מבטלת אותה, וההודעה היא "לא התקבל אישור", ולא "לא נוצר"', async () => {
+  // נופל בלי סיגנל לבקשה (ההודעה לא מגיעה לעולם), או כשביטול נקרא "אין חיבור".
+  const { sb, m, notified } = await birthManager();
+  let deadline = null;
+  sb.AbortSignal = { timeout: () => { deadline = new AbortController(); return deadline.signal; } };
+  sb.fetch = (_url, init) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener('abort', () => reject(init.signal.reason));
+  });
+  try {
+    const run = m.createNoteFromButton(fakeButton());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    eq(notified.length, 0, 'בקרה: עוד מחכה');
+    deadline.abort(new DOMException('signal timed out', 'TimeoutError'));
+    await run;
+  } finally {
+    delete sb.AbortSignal;
+  }
+  eq(JSON.stringify(notified), JSON.stringify([{ message: sb.window.StickyNotesCreateMessages.timeout, type: 'error' }]));
+});
+
+check('פתק מכפתור: נגיעה בפתק, מקש בו, ירידה שלו ופירוק — מסיימים את התנועה מיד', async () => {
+  // התנועה עצמה רצה בדפדפן; כאן — מי מסיים אותה. נופל כשאחד המסלולים אינו קורא ל-``_finishNoteGrowth``.
+  const { m } = await birthManager();
+  const fakeAnim = () => ({ cancelled: false, cancel() { this.cancelled = true; } });
+  const growing = (id) => {
+    m._renderNote({ id, content: '', position: { x: 0, y: 0 } });
+    const entry = m.notes.get(id);
+    entry.growth = { flight: fakeAnim(), hold: fakeAnim() };
+    return { entry, growth: entry.growth };
+  };
+  const done = ({ entry, growth }) => growth.flight.cancelled && growth.hold.cancelled && entry.growth === null;
+  const touched = growing('touch');
+  touched.entry.el._fire('pointerdown', { target: touched.entry.el });
+  eq(done(touched), true, 'נגיעה');
+  eq(touched.entry.el._listenerOpts.pointerdown && touched.entry.el._listenerOpts.pointerdown.capture, true, 'בשלב הלכידה');
+  const typed = growing('type');
+  typed.entry.el._fire('keydown', { target: typed.entry.el, key: 'a' });
+  eq(done(typed), true, 'מקש');
+  const removed = growing('removed');
+  m._removeNoteLocally(removed.entry.el);
+  eq(removed.growth.flight.cancelled && removed.growth.hold.cancelled, true, 'ירידה מהמסך');
+  const cleared = growing('cleared');
+  m._clearAllNotes();
+  eq(cleared.growth.flight.cancelled && cleared.growth.hold.cancelled, true, 'פירוק');
 });
 
 // ---------- החותמת "הוחלט בלעדיך" ----------

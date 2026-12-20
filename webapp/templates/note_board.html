@@ -578,8 +578,12 @@
     });
   }
 
-  document.getElementById('firstNoteBtn').addEventListener('click', function () {
-    window._boardNotes.createNote();
+  // **הפתק הראשון יוצא מהכפתור עצמו** — כמו פתק מ-➕, דרך ``createNoteFromButton`` (``sticky-notes.js``): הכפתור מגיב
+  // מיד, הפתק יוצא רק אחרי שהשרת אישר, ובכשל מופיעה הודעה. המצב הריק יורד ברגע שהפתק במשטח (``refreshEmptyState``),
+  // ולכן המלבן של הכפתור נמדד רגע לפני כן.
+  const firstNoteBtn = document.getElementById('firstNoteBtn');
+  firstNoteBtn.addEventListener('click', function () {
+    window._boardNotes.createNoteFromButton(firstNoteBtn);
   });
 
   // ==================== מעבר מהיר ולוחות נעוצים ====================
