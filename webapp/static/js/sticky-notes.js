@@ -448,12 +448,14 @@
 
   /**
    * **ההודעות כשפתק חדש לא נוצר** — מקור אחד ל-➕ ול"הוסיפו פתק ראשון" (``_createFailureMessage``), ול"שמור כפתק" של
-   * "סכם את המסמך" (``md-summary.js``), שקורא מכאן את שתי התקרות ואת "אין חיבור" דרך ``window.StickyNotesCreateMessages``.
+   * "סכם את המסמך" (``md-summary.js``), שקורא מכאן את שתי התקרות, את "אין חיבור" ואת "לא התקבל אישור" דרך
+   * ``window.StickyNotesCreateMessages``.
    *
    * - ``note_quota_exceeded`` / ``note_quota_unknown`` — הקודים של שלושת הנתיבים שיוצרים פתק בשרת (``create_note``,
    *   ``create_board_note`` ו-``create_repo_note`` ב-``webapp/sticky_notes_api.py``), שבשניהם "נסו שוב" אומר משהו אחר.
    * - ``network`` — לא הגיעה תשובה: ``fetch`` נדחה ב-``TypeError`` (MDN, ``Window.fetch``, Exceptions).
-   * - ``timeout`` — התקרה של ➕ (``saveRequestSignal``) עברה. **בלי "לא נוצר":** ייתכן שהשרת כבר שמר, ואז הפתק יגיע בדגימה.
+   * - ``unconfirmed`` — לא התקבל אישור עם מזהה: תקרת הזמן של הבקשה עברה, או שהשרת ענה ``ok`` בלי מזהה. **בלי "לא נוצר":**
+   *   ייתכן שהשרת כבר שמר, ואז הפתק יגיע בדגימה — ולחיצה מיידית שנייה הייתה יוצרת פתק כפול.
    * - ``failed`` — השרת ענה בלי ליצור, בלי סיבה מוכרת.
    *
    * הנוסח — הצעה שמחכה לאישור המשתמש (הפתק "פתק חדש יוצא מהכפתור" ב-Ck, 20.12.2026: נוסח נפרד לכל סיבה, ולא משפט אחד).
@@ -462,7 +464,7 @@
     note_quota_exceeded: 'אין מקום לפתק חדש: הגעתם לתקרת הפתקים.',
     note_quota_unknown: 'לא הצלחתי לבדוק אם יש מקום לפתק חדש. נסו שוב.',
     network: 'אין חיבור לשרת. בדקו את החיבור ונסו שוב.',
-    timeout: 'לא התקבל אישור שהפתק נוצר. אם הוא לא יופיע בעוד רגע, נסו שוב.',
+    unconfirmed: 'לא התקבל אישור שהפתק נוצר. אם הוא לא יופיע בעוד רגע, נסו שוב.',
     failed: 'הפתק לא נוצר. נסו שוב.',
   });
   //: **401 — כמו בשאר הפעולות של הפתק** (``_threadErrorMessage``, ששרשורים ומחיקה עוברים בו).
@@ -1917,10 +1919,12 @@
      */
     _createFailureMessage(out, signal){
       if (!out || !out.res) {
-        if (signal && signal.aborted) return NOTE_CREATE_MESSAGES.timeout;
+        if (signal && signal.aborted) return NOTE_CREATE_MESSAGES.unconfirmed;
         return (out && out.error && out.error.name === 'TypeError') ? NOTE_CREATE_MESSAGES.network : NOTE_CREATE_MESSAGES.failed;
       }
       if (out.res.status === 401) return SESSION_ENDED_MESSAGE;
+      // השרת ענה ``ok`` בלי מזהה: אולי שמר, ולא ידוע איזה פתק — כמו תקרת זמן, ולא "לא נוצר" (``createNote``).
+      if (out.data && out.data.ok === true) return NOTE_CREATE_MESSAGES.unconfirmed;
       const code = (out.data && typeof out.data.error === 'string') ? out.data.error : '';
       if (code === 'note_quota_exceeded' || code === 'note_quota_unknown') return NOTE_CREATE_MESSAGES[code];
       // **429 נופל לכאן** — החלטה של קלאוד שמחכה להכרעת המשתמש: הטבלה בפתק לא מזכירה אותו, ושאר הפעולות על פתק אומרות
@@ -2032,8 +2036,9 @@
      * - ``{ok: false, res, data}`` — השרת ענה בלי לאשר יצירה. ``data`` הוא גוף ה-JSON, או ``null`` כשהגוף אינו JSON.
      * - ``{ok: false, error}`` — לא הגיעה תשובה שלמה (ביטול, רשת), או חריגה בדרך. נרשם בקונסול.
      *
-     * **מה מוצג על המשטח לא השתנה:** פתק נכנס כשהתשובה היא JSON שאינו ``ok: false``, גם בלי מזהה — הענף ש-
-     * ``test_a_note_the_server_gave_no_id_says_not_saved_and_copies_nothing`` פותח בכוונה. רק התשובה לקורא מחמירה.
+     * **פתק נכנס למשטח רק עם מזהה מהשרת**, אותו תנאי של ``ok: true``. עד דצמבר 2026 נכנס פתק גם מתשובה ``ok: true`` בלי
+     * מזהה, בזמן שהתשובה לקורא אמרה שלא נוצר: ➕ הציג "הפתק לא נוצר" ליד פתק שעל המסך, וכל שמירה של פתק כזה נשלחה ל-
+     * ``/note/undefined`` (``_noteUrl``). אם השרת בכל זאת שמר, הפתק מגיע עם המזהה שלו בדגימה (``_applyFetchedNote``).
      */
     async createNote(fields, opts){
       const focus = !(opts && opts.focus === false);
@@ -2123,11 +2128,13 @@
         }
       }
       const created = !!(resp.ok && data && data.ok === true && typeof data.id === 'string' && data.id);
-      if (!created) console.warn('createNote: the server did not confirm a new note', resp.status, data && data.error);
-      if (!data || data.ok === false) return { ok: false, res: resp, data };
+      if (!created) {
+        console.warn('createNote: the server did not confirm a new note', resp.status, data && data.error);
+        return { ok: false, res: resp, data };
+      }
       // **פתק שכבר על המשטח לא נכנס שוב.** הדגימה (``_applyFetchedNote``) יכולה להביא את הפתק החדש בזמן שהתשובה
       // הזו עוד בדרך, ושני רינדורים היו משאירים שני אלמנטים עם אותו מזהה.
-      if (!(created && this.notes.has(data.id))) {
+      if (!this.notes.has(data.id)) {
         try {
           const target = this.boardId
             ? { board_id: this.boardId }
@@ -2146,7 +2153,7 @@
           console.error('createNote error', e);
         }
       }
-      return created ? { ok: true, id: data.id } : { ok: false, res: resp, data };
+      return { ok: true, id: data.id };
     }
 
     /**
@@ -2252,9 +2259,39 @@
         if (entry.growth === growth) entry.growth = null;
       };
       flight.finished.then(done, done);
+      this._followNoteWithGhost(el, ghost, box, () => entry.growth === growth);
       if (typeof AU.play === 'function' && AU.MOTION.noteBirthContent) {
         AU.play(Array.from(ghost.children), [{ opacity: 0 }, { opacity: 1 }], AU.MOTION.noteBirthContent);
       }
+    }
+
+    /**
+     * **ההעתק נוחת איפה שהפתק נמצא עכשיו, ולא איפה שהיה כשהתנועה התחילה.** הפתק יכול לזוז באמצע: גלילה של הלוח או של
+     * הגולל בדפדפן הריפו ובתצוגת ה-HTML (``_updatePinnedForScroll``), מקלדת של טאבלט שמצמידה פתק צף מחדש
+     * (``_reflowWithinViewport``), או שינוי פריסה אחר. ההעתק יושב בשכבה ``fixed`` ואינו זז עם אף אחד מהם, ובלי מעקב הוא
+     * היה נוחת במקום הישן, והפתק היה מופיע בקפיצה. לכן כל פריים, כל עוד התנועה חיה (``alive``), המלבן של הפתק נמדד, וכשהוא
+     * השתנה — הבסיס של ההעתק עובר אליו. ה-``transform`` של התנועה הוא יחסי לבסיס, ולכן בסוף הוא אפס בדיוק על המלבן
+     * החדש. מקום אחד לכל הסיבות, במקום מאזין לכל אחת מהן.
+     *
+     * ``left``/``top`` פיזיים ובכוונה (H7, ה-false positive של מערכת צירים משלה): השכבה ``fixed`` מהפינה השמאלית העליונה של
+     * החלון, ו-``getBoundingClientRect`` נמדד ממנה, בכל כיוון של העמוד. מלבן ריק — פתק שהוסתר — אינו בסיס, וההעתק נשאר.
+     */
+    _followNoteWithGhost(el, ghost, box, alive){
+      if (typeof requestAnimationFrame !== 'function') return;
+      let last = box;
+      const step = () => {
+        if (!alive() || !ghost.isConnected) return;
+        const now = el.getBoundingClientRect();
+        if (now.width && now.height && (now.left !== last.left || now.top !== last.top
+            || now.width !== last.width || now.height !== last.height)) {
+          Object.assign(ghost.style, {
+            left: `${now.left}px`, top: `${now.top}px`, width: `${now.width}px`, height: `${now.height}px`,
+          });
+          last = now;
+        }
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
     }
 
     /**
@@ -9555,9 +9592,9 @@
        * לחיצה מחדש.
        *
        * **היום הענף הזה אינו נפתח מהממשק.** פתק מוצג רק אחרי שהשרת החזיר לו
-       * מזהה — ``createNote`` מרנדר אחרי התשובה, ו-``loadNotes`` והקאש
-       * מרנדרים את מה שהשרת שלח — ולכן מזהה כזה מגיע רק מתשובה בלי מזהה או
-       * מקאש פגום ב-``localStorage``. מי שיוסיף יצירה אופטימית, עם מזהה זמני
+       * מזהה — ``createNote`` מרנדר רק תשובה שיש בה מזהה, ו-``loadNotes``
+       * והקאש מרנדרים את מה שהשרת שלח — ולכן מזהה כזה מגיע רק מקאש פגום
+       * ב-``localStorage``. מי שיוסיף יצירה אופטימית, עם מזהה זמני
        * עד שהשרת עונה, מקבל את ההתנהגות הנכונה בלי לגעת כאן — בתנאי שהמזהה
        * הקבוע נכתב ל-``el.dataset.noteId`` כשהוא מגיע.
        */

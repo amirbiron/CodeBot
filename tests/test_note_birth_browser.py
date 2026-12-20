@@ -279,18 +279,41 @@ def test_a_drag_that_starts_mid_motion_ends_it_and_saves_what_is_shown(admin_liv
         assert page.js_errors == []
 
 
+#: מחכה שני פריימים — המעקב של ההעתק אחרי הפתק (``_followNoteWithGhost``) מודד פעם בפריים.
+TWO_FRAMES_JS = "() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))"
+
+
 def test_a_note_moved_mid_motion_ends_where_it_is(admin_live_server, chromium_executable, db):
-    """פתק שזז באמצע התנועה (כמו פתק צף שהמקלדת מזיזה) נגמר במקום החדש: בלי שכבה, בלי אנימציה, ובמלבן שלו."""
-    board = insert_board(db, USER, "תזוזה")
-    with opened(admin_live_server, chromium_executable, board) as page:
-        _start(page)
-        page.evaluate(AT_JS, 250)
-        page.evaluate("""() => { const n = document.querySelector('#boardSurface .sticky-note');
-          n.style.top = (parseInt(n.style.top, 10) + 40) + 'px'; }""")
-        moved = page.evaluate(RECT_JS, "#boardSurface .sticky-note")
-        page.evaluate(PLAY_JS)
-        end = poll(page, SETTLED_JS, "הפתק נח")
-        assert _close(end["rect"], moved) and end["opacity"] == "1", (end, moved)
+    """פתק שזז באמצע התנועה (כמו פתק צף שהמקלדת מזיזה, או גלילה של הגולל שהוא בתוכו) — ההעתק נוחת עליו במקום החדש, ולא
+    במקום שבו הפתק היה כשהתנועה התחילה; ואחרי הסוף — בלי שכבה, בלי אנימציה, ובמלבן החדש.
+
+    **ריצת בקרה:** בלי המעקב (``_followNoteWithGhost``) ההעתק נוחת 40 פיקסלים מעל הפתק — והפתק מופיע בקפיצה."""
+    def run(mutations):
+        board = insert_board(db, USER, "תזוזה")
+        with opened(admin_live_server, chromium_executable, board, mutations=mutations) as page:
+            _start(page)
+            t = _motion(page)
+            page.evaluate(AT_JS, 250)
+            before = page.evaluate(RECT_JS, "#boardSurface .sticky-note")
+            page.evaluate("""() => { const n = document.querySelector('#boardSurface .sticky-note');
+              n.style.top = (parseInt(n.style.top, 10) + 40) + 'px'; }""")
+            moved = page.evaluate(RECT_JS, "#boardSurface .sticky-note")
+            assert abs(moved["top"] - before["top"] - 40) <= 1, ("בקרה: הפתק לא זז", before, moved)
+            page.evaluate(TWO_FRAMES_JS)
+            last = page.evaluate(AT_JS, t["duration"] - 0.5)
+            page.evaluate(PLAY_JS)
+            end = poll(page, SETTLED_JS, "הפתק נח")
+            assert page.js_errors == []
+            return moved, last, end
+
+    moved, last, end = run(None)
+    assert _close(last["note"], moved), (last, moved)
+    assert _close(last["ghost"], moved), (last, moved)
+    assert _close(end["rect"], moved) and end["opacity"] == "1", (end, moved)
+
+    follow = "      this._followNoteWithGhost(el, ghost, box, () => entry.growth === growth);\n"
+    _moved, control, _end = run([(follow, "")])
+    assert abs(control["ghost"]["top"] - (control["note"]["top"] - 40)) <= 1, control
 
 
 def test_the_first_note_button_grows_the_note_out_of_itself(admin_live_server, chromium_executable, db):

@@ -5493,7 +5493,8 @@ check('קדמת הערימה: פתק חדש נפתח מעל פתק שהועלה'
   // A הועלה כמו בפתיחת שרשור. החדש נכנס אחרון ל-DOM, אבל זה לא מספיק מולו.
   const { sb, m, els: [a] } = await stackOf('a');
   m._raiseToFront(a);
-  sb.fetch = async () => ({ json: async () => ({ ok: true, id: 'fresh' }) });
+  // תשובה בצורה של ``Response`` אמיתי, עם ``ok`` ו-``status``: ``createNote`` מכניס פתק רק כשהשרת אישר יצירה.
+  sb.fetch = async () => ({ ok: true, status: 201, json: async () => ({ ok: true, id: 'fresh' }) });
   await m.createNote();
   const fresh = m.notes.get('fresh');
   eq(!!fresh, true, 'בקרה: הפתק החדש רונדר');
@@ -11257,14 +11258,15 @@ check('פתק חדש מקוד: גוף שאינו JSON הוא תשובה בלי �
   eq(renders.length, 0, 'ואף פתק לא נכנס');
 });
 
-check('פתק חדש מקוד: "נוצר" רק עם מזהה מהשרת — ומה שמוצג בלי מזהה לא השתנה', async () => {
-  // הענף שבו השרת עונה ``{"ok": true}`` בלי מזהה נפתח בכוונה ב-``test_a_note_the_server_gave_no_id_says_not_saved_and_copies_nothing``:
-  // הפתק מוצג, ו"העתק מזהה" אומר שהוא עוד לא נשמר. לקורא התשובה היא שהפתק לא נוצר (K11).
+check('פתק חדש מקוד: "נוצר" רק עם מזהה מהשרת — ובלי מזהה שום פתק לא נכנס', async () => {
+  // תשובה ``{"ok": true}`` בלי מזהה: לקורא — לא נוצר (K11), ועל המשטח — כלום. נופל כשהפתק מרונדר בלי מזהה:
+  // פתק כזה נשמר אחר כך ל-``/note/undefined`` (``_noteUrl``), ועם ➕ — "לא התקבל אישור" ליד פתק שעומד על המסך.
   const { sb, m, renders } = await fileManagerForCreate();
   sb.fetch = async () => ({ ok: true, status: 201, json: async () => ({ ok: true }) });
   const out = await m.createNote({ content: 'x' }, { focus: false });
   eq(out.ok, false, 'לא "נוצר"');
-  eq(renders.length, 1, 'והפתק מוצג, כמו קודם');
+  eq(renders.length, 0, 'ואין פתק על המשטח');
+  eq(m.notes.size, 0, 'ולא ברשימה של המנהל');
 });
 
 check('פתק חדש מקוד: פתק שהדגימה כבר הביאה בזמן הבקשה לא נכנס פעם שנייה', async () => {
@@ -11410,6 +11412,8 @@ check('פתק מכפתור: לכל סיבה ההודעה שלה, ובהצלחה 
     ['החיבור פג', reply(401, { ok: false, error: 'Unauthorized' }), m._threadErrorMessage({ status: 401, data: {} }, false)],
     ['אין רשת', failure('TypeError'), M.network],
     ['חריגה אחרת', failure('RangeError'), M.failed],
+    // השרת אמר "נוצר" ולא נתן מזהה: אולי הפתק כן נוצר, ולכן לא "לא נוצר" — אותה הודעה כמו בקשה שלא חזרה.
+    ['"נוצר" בלי מזהה', reply(201, { ok: true }), M.unconfirmed],
   ];
   for (const [what, fetchImpl, expected] of cases) {
     sb.fetch = fetchImpl;
@@ -11442,7 +11446,7 @@ check('פתק מכפתור: בקשה שלא חוזרת — התקרה מבטלת
   } finally {
     delete sb.AbortSignal;
   }
-  eq(JSON.stringify(notified), JSON.stringify([{ message: sb.window.StickyNotesCreateMessages.timeout, type: 'error' }]));
+  eq(JSON.stringify(notified), JSON.stringify([{ message: sb.window.StickyNotesCreateMessages.unconfirmed, type: 'error' }]));
 });
 
 check('פתק מכפתור: נגיעה בפתק, מקש בו, ירידה שלו ופירוק — מסיימים את התנועה מיד', async () => {

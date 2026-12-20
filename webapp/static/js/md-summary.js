@@ -101,8 +101,8 @@
    * של השמירה עצמה. ``content_too_long`` נבנה מה-``max`` שבתשובה (:func:`noteFailureMessage`), כדי שהמספר לא ייכתב פעם
    * שנייה כאן. ``notes_unavailable`` — מנהל הפתקים לא נטען בעמוד.
    *
-   * **שלוש הודעות אינן כאן, כי הן משותפות עם ➕** (:data:`SHARED_NOTE_CODES`): שתי התקרות ו"אין חיבור" כתובות פעם אחת, ב-
-   * ``NOTE_CREATE_MESSAGES`` של ``sticky-notes.js``, ונקראות משם דרך ``window.StickyNotesCreateMessages`` — רק כשצריך
+   * **ארבע הודעות אינן כאן, כי הן משותפות עם ➕** (:data:`SHARED_NOTE_CODES`): שתי התקרות, "אין חיבור" ו"לא התקבל
+   * אישור" כתובות פעם אחת, ב-``NOTE_CREATE_MESSAGES`` של ``sticky-notes.js``, ונקראות משם דרך ``window.StickyNotesCreateMessages`` — רק כשצריך
    * אותן, כי הקובץ הזה נטען לפני ``sticky-notes.js``. כשהמנהל לא נטען, השמירה עוצרת קודם ב-``notes_unavailable``.
    */
   var NOTE_MESSAGES = {
@@ -112,14 +112,15 @@
     invalid_content_b64: 'תוכן הפתק לא תקין.',
     http_429: 'הגעתם למגבלת הבקשות. נסו שוב מאוחר יותר.',
     failed: 'השמירה כפתק נכשלה. נסו שוב.',
-    timeout: 'השמירה לא הסתיימה בזמן. נסו שוב.',
   };
 
   /**
    * הקודים ש"שמור כפתק" לוקח מההודעות של מנהל הפתקים (``window.StickyNotesCreateMessages``), ולא מ-:data:`NOTE_MESSAGES`.
-   * לתקרות הנוסח שלהן אינו תלוי במה שנשמר; ל"אין חיבור" — כי הוא אותו כשל.
+   * לתקרות הנוסח שלהן אינו תלוי במה שנשמר; ל"אין חיבור" — כי הוא אותו כשל. ו-``unconfirmed`` — תקרת הזמן, או ``ok`` בלי
+   * מזהה — כי בשניהם ייתכן שהשרת כן שמר: הודעה שאומרת "לא נשמר" מזמינה לחיצה נוספת מיד, ואין כאן הגנה מפני כפילות, אז
+   * נוצר פתק שני. הנוסח המשותף אומר לחכות רגע לפני שמנסים שוב.
    */
-  var SHARED_NOTE_CODES = ['note_quota_exceeded', 'note_quota_unknown', 'network'];
+  var SHARED_NOTE_CODES = ['note_quota_exceeded', 'note_quota_unknown', 'network', 'unconfirmed'];
 
   /**
    * הבסיס של הקידומת שכל מזהה בסיכום מקבל (:func:`idPrefix`, :func:`renderSummary`). הסיכום מוצג באותו עמוד כמו המסמך,
@@ -611,7 +612,7 @@
       if (!out || !out.res) {
         // לא הגיעה תשובה: התקרה, או ``TypeError`` — מה ש-``fetch`` נדחה בו בכשל רשת (MDN, ``Window.fetch``, Exceptions). כל
         // חריגה אחרת היא באג, והמנהל כבר רשם אותה בקונסול.
-        if (timedOut) return NOTE_MESSAGES.timeout;
+        if (timedOut) return sharedNoteMessage('unconfirmed') || NOTE_MESSAGES.failed;
         return out && out.error && out.error.name === 'TypeError'
           ? (sharedNoteMessage('network') || NOTE_MESSAGES.failed) : NOTE_MESSAGES.failed;
       }
@@ -619,6 +620,8 @@
         goToLogin();
         return NOTE_MESSAGES.failed;
       }
+      // השרת ענה ``ok`` בלי מזהה — אולי שמר. כמו תקרת הזמן, ולא "נכשלה" (``createNote`` אינו מכניס פתק כזה למסך).
+      if (out.data && out.data.ok === true) return sharedNoteMessage('unconfirmed') || NOTE_MESSAGES.failed;
       return noteFailureMessage(failureCode(out.res, out.data), out.data);
     }
 

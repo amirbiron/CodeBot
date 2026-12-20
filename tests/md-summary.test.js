@@ -120,11 +120,11 @@ check('השם של פתק הסיכום הוא "סיכום", בלי שם הקוב
 check('לכל קוד שהשמירה כפתק מטפלת בו יש הודעה, ואף הודעה לא מדברת על לוח', () => {
   // הקודים של הנתיב עצמו נגזרים מהמקור ב-``test_every_code_of_the_file_note_route_has_a_note_message``
   // (``tests/test_file_summary_service.py``); כאן — הקודים של הדפדפן.
-  for (const code of ['notes_unavailable', 'http_429', 'failed', 'timeout']) {
+  for (const code of ['notes_unavailable', 'http_429', 'failed']) {
     eq(typeof MdSummary.NOTE_MESSAGES[code], 'string', code);
   }
-  // התקרות ו"אין חיבור" — מההודעות של מנהל הפתקים, ולא עותק כאן (``SHARED_NOTE_CODES``).
-  eq(MdSummary.SHARED_NOTE_CODES, ['note_quota_exceeded', 'note_quota_unknown', 'network']);
+  // התקרות, "אין חיבור" ו"לא התקבל אישור" — מההודעות של מנהל הפתקים, ולא עותק כאן (``SHARED_NOTE_CODES``).
+  eq(MdSummary.SHARED_NOTE_CODES, ['note_quota_exceeded', 'note_quota_unknown', 'network', 'unconfirmed']);
   for (const code of MdSummary.SHARED_NOTE_CODES) {
     eq(typeof CREATE_MESSAGES[code], 'string', `${code} — ב-NOTE_CREATE_MESSAGES`);
     eq(code in MdSummary.NOTE_MESSAGES, false, `${code} — אין עותק שני ב-NOTE_MESSAGES`);
@@ -267,7 +267,8 @@ await checkAsync('שמירה: סירוב של השרת — ההודעה של ה�
     [{ ok: false, res: res(429), data: { ok: false, error: 'Rate limited' } }, MdSummary.NOTE_MESSAGES.http_429],
     [{ ok: false, res: res(500), data: { ok: false, error: 'Failed to create note' } }, MdSummary.NOTE_MESSAGES.failed],
     [{ ok: false, res: res(502), data: null }, MdSummary.NOTE_MESSAGES.failed],
-    [{ ok: false, res: res(201), data: { ok: true } }, MdSummary.NOTE_MESSAGES.failed],
+    // "נוצר" בלי מזהה: אולי נשמר — לא "נכשלה", שמזמינה לחיצה שנייה ופתק כפול.
+    [{ ok: false, res: res(201), data: { ok: true } }, CREATE_MESSAGES.unconfirmed],
   ];
   for (const [answer, message] of cases) {
     const page = await summaryShown(fakeNotes(() => answer));
@@ -303,7 +304,7 @@ await checkAsync('שמירה: הודעה משותפת שמנהל הפתקים ל
   eq(network.shown().message, MdSummary.NOTE_MESSAGES.failed, 'רשת');
 });
 
-await checkAsync('שמירה: התקרה מבטלת את הבקשה דרך הסיגנל, וההודעה היא "לא הסתיימה בזמן"', async () => {
+await checkAsync('שמירה: התקרה מבטלת את הבקשה דרך הסיגנל, וההודעה היא "לא התקבל אישור" — ולא "נכשלה"', async () => {
   const notes = fakeNotes((_f, opts) => new Promise((resolve) => {
     opts.signal.addEventListener('abort', () => resolve({ ok: false, error: new DOMException('aborted', 'AbortError') }));
   }));
@@ -315,7 +316,7 @@ await checkAsync('שמירה: התקרה מבטלת את הבקשה דרך הס�
   eq(!!deadline, true, 'בקרה: התקרה נדרכה');
   deadline.fn();
   await new Promise((resolve) => setTimeout(resolve, 0));
-  eq(page.shown(), { label: 'שמור כפתק', disabled: null, message: MdSummary.NOTE_MESSAGES.timeout });
+  eq(page.shown(), { label: 'שמור כפתק', disabled: null, message: CREATE_MESSAGES.unconfirmed });
 });
 
 await checkAsync('שמירה: בלי הגנה מפני כפילות — אחרי כשל, לחיצה נוספת שולחת שוב (החלטת המשתמש מ-13.12.2026)', async () => {
