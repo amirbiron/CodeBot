@@ -47,6 +47,15 @@ FILES = {
                  + "\n\n".join(f"פסקה {i} שממלאת את התקציב של הקטע, עם מספיק מילים כדי שתתפוס מקום." for i in range(60))
                  + "\n\n## סעיף רחוק\n\nכאן.\n",
     "far.py": "".join(f"filler_{i} = '{'x' * 60}'\n" for i in range(12)) + "def needle_func():\n    return 1\n",
+    # ``\r`` בודד: הפרסור מסרב (``InconsistentLineEndings``), והקטע הוא מקור — שממולא מיד, בלי לחכות לרינדור. שורות
+    # ארוכות, שנשברות בתצוגה לעשרות שורות, כדי שהקטע יהיה גבוה מהחלון המכווץ.
+    "old_mac.md": "\r".join(f"שורה {i} " + ("zzsrcmark " if i == 6 else "") + "מילה ארוכה " * 150
+                            for i in range(10)) + "\r",
+    # אותו עוגן מפורש בשני קבצים — שני כרטיסים באותו עמוד.
+    "anchor_a.md": "# א\n\n## יעד <a id=\"zzsame\"></a>\n\nטקסט עם zzanch ו-[קפיצה](#zzsame).\n",
+    "anchor_b.md": "# ב\n\n## יעד <a id=\"zzsame\"></a>\n\nעוד טקסט עם zzanch ו-[קפיצה](#zzsame).\n",
+    # קובץ ריק: "מטושטש" מוצא אותו לפי השם, ואין ממה לבנות קטע.
+    "zzemptyname.md": "",
 }
 
 
@@ -100,7 +109,8 @@ def _session_cookie(server, user_id: int) -> str:
 
 
 @contextlib.contextmanager
-def files_page(server, executable, user_id: int = 1):
+def files_page(server, executable, user_id: int = 1, block: tuple = ()):
+    """``block`` — כתובות בעמוד שנקטעות, כמו קובץ סקריפט שלא נטען."""
     with sync_playwright() as pw:
         try:
             browser = pw.chromium.launch(executable_path=executable) if executable else pw.chromium.launch()
@@ -116,6 +126,10 @@ def files_page(server, executable, user_id: int = 1):
             page.on("dialog", lambda dialog: (errors.append(f"dialog: {dialog.message}"), dialog.dismiss()))
             page.route("**/*", lambda route: route.abort()
                        if urlsplit(route.request.url).hostname != "127.0.0.1" else route.continue_())
+            for pattern in block:
+                # נרשם אחרי הכלל הכללי, ולכן קודם לו: "they run in the order opposite to their registration"
+                # (playwright 1.49.0, ``Route.fallback`` ב-``sync_api/_generated.py``).
+                page.route(pattern, lambda route: route.abort())
             page.goto(f"{server.base_url}/files", wait_until="load")
             page.errors = errors
             yield page
@@ -155,6 +169,8 @@ CARD_STATE_JS = """(name) => {
     heading: heading && !heading.hidden ? heading.textContent : null,
     tableText: body && body.querySelector('table') ? body.querySelector('table').textContent : null,
     code: card.querySelector('[data-excerpt-code]') ? card.querySelector('[data-excerpt-code]').textContent : null,
+    note: card.querySelector('.rendered-note') ? card.querySelector('.rendered-note').textContent : null,
+    expand: !!(card.querySelector('[data-rendered-expand]') && !card.querySelector('[data-rendered-expand]').hidden),
   };
 }"""
 
@@ -240,3 +256,67 @@ def test_a_code_file_gets_whole_lines_with_the_match_marked(searchable, admin_li
         assert not page.errors, page.errors
     assert "def needle_func():" in state["code"].split("\n"), state
     assert state["marks"] == ["needle_func"], state
+
+
+def test_a_source_excerpt_in_the_first_search_is_collapsed_at_the_match(
+        searchable, admin_live_server, chromium_executable):
+    """בחיפוש הראשון המכל של התוצאות מוסתר (``display: none``). קטע של מקור ממולא מיד, ונמדד מיד — ועד התיקון זה קרה
+    לפני שהמכל נחשף: כל גובה היה אפס, הקטע נפתח כולו בלי כפתור ההרחבה, ושום התאמה לא סומנה כזו שהחלון זז אליה."""
+    with files_page(admin_live_server, chromium_executable) as page:
+        search(page, "zzsrcmark")
+        state = card_state(page, "old_mac.md")
+        assert not page.errors, page.errors
+    assert state["source"] and state["marks"] == ["zzsrcmark"], state
+    assert state["collapsed"] and state["expand"], state
+    assert state["hitInClip"] is True and state["scrolled"] > 0, state
+
+
+def test_without_the_renderer_the_card_shows_the_marked_source_with_a_note(
+        searchable, admin_live_server, chromium_executable):
+    """כשהרינדור לא נטען, הכרטיס מציג את המקור עם הודעה. עד התיקון המקור הוצג בלי סימון, והחלון נשאר בראש הקטע — כאן
+    שורה 150 של טבלה ארוכה, הרחק מתחת לחלון המכווץ."""
+    with files_page(admin_live_server, chromium_executable, block=("**/static/js/live-preview.js*",)) as page:
+        search(page, "שורה 150")
+        state = card_state(page, "table.md")
+        assert not page.errors, page.errors
+    assert state["note"] == "התצוגה המעוצבת לא נטענה, ולכן מוצג המקור.", state
+    assert state["source"] and state["marks"] == ["שורה 150"], state
+    assert state["hitInClip"] is True and state["scrolled"] > 0, state
+
+
+def test_the_same_explicit_anchor_in_two_cards_stays_in_its_own_card(
+        searchable, admin_live_server, chromium_executable):
+    """``<a id="zzsame">`` בשני קבצים. העוגן נכנס לעמוד ב-``enhance``, אחרי שהמזהים של הכרטיס קיבלו קידומת, ו-
+    ``enhance`` בודק מזהה תפוס בכל העמוד. עד התיקון העוגן נכנס רק לכרטיס הראשון, והקישור בשני הוביל ממנו החוצה."""
+    with files_page(admin_live_server, chromium_executable) as page:
+        search(page, "zzanch")
+        card_state(page, "anchor_a.md")
+        card_state(page, "anchor_b.md")
+        links = page.evaluate("""() => ['anchor_a.md', 'anchor_b.md'].map((name) => {
+            const card = [...document.querySelectorAll('[data-testid="file-result"]')]
+              .find((c) => c.querySelector('.file-name').textContent === name);
+            const a = [...card.querySelectorAll('[data-rendered-body] a')].find((el) => el.textContent === 'קפיצה');
+            const href = a.getAttribute('href');
+            const target = href.startsWith('#') ? document.getElementById(href.slice(1)) : null;
+            return {href, inOwnCard: !!(target && card.contains(target))};
+          })""")
+        assert not page.errors, page.errors
+    assert all(link["href"].startswith("#") and link["inOwnCard"] for link in links), links
+    assert links[0]["href"] != links[1]["href"], links
+
+
+def test_a_result_without_an_excerpt_says_so(searchable, admin_live_server, chromium_executable):
+    """קובץ ריק שנמצא לפי השם: אין ממה לבנות קטע (``excerpt`` הוא ``null``). עד התיקון הכרטיס הציג תיבת קוד ריקה."""
+    with files_page(admin_live_server, chromium_executable) as page:
+        search(page, "zzemptyname", "fuzzy")
+        state = poll(page, """() => {
+            const card = [...document.querySelectorAll('[data-testid="file-result"]')]
+              .find((c) => c.querySelector('.file-name')
+                && c.querySelector('.file-name').textContent === 'zzemptyname.md');
+            if (!card) return null;
+            const none = card.querySelector('[data-excerpt-none]');
+            return {ok: true, none: none && none.textContent, dir: none && getComputedStyle(none).direction,
+                    code: !!card.querySelector('[data-excerpt-code]')};
+          }""", "הכרטיס של zzemptyname.md מוכן")
+        assert not page.errors, page.errors
+    assert state["none"] == "אין קטע להצגה." and state["dir"] == "rtl" and not state["code"], state

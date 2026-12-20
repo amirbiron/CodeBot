@@ -13,7 +13,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple, cast
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple, cast
 
 try:
     # rapidfuzz מספק API דומה אך מהיר וללא קומפילציה
@@ -35,7 +35,7 @@ from file_versions import SEMANTIC_LATEST_VERSION_SORT_BY
 # (``search_errors.py``). מיוצאות מכאן הלאה: ``search_engine.SearchUnavailableError`` היא אותה מחלקה.
 from search_errors import MEMORY_INDEX_DISABLED, SearchUnavailableError
 from services.embedding_service import get_embedding_service
-from services.search_excerpt import Mark, MatchSpot, newline_line_of_splitline
+from services.search_excerpt import Mark, MatchSpot, line_of_splitline, split_lines
 from services.semantic_embedding_settings import get_embedding_settings_cached
 
 logger = logging.getLogger(__name__)
@@ -140,13 +140,16 @@ class MatchRule:
 
     ``kind``:
 
-    - ``spot`` — המקום כבר ידוע (``spot``): "תוכן" — ההופעה הראשונה של המחרוזת; Regex — ההתאמה הראשונה.
-      מסמנים את ``terms`` כמו שהם.
-    - ``words`` — "טקסט": השורה ש-``_text_line_score`` בוחר. מסמנים את ``terms`` כמילים שלמות.
+    - ``spot`` — המקום כבר ידוע (``spot``): "תוכן" — ההופעה הראשונה של המחרוזת; Regex — ההתאמה הראשונה, מהשורה
+      שבה היא מתחילה עד זו שבה היא נגמרת. מסמנים את ``terms`` כמו שהם.
+    - ``words`` — "טקסט": השורה ש-``_text_line_score`` בוחר, מהמילה הראשונה בה שהחיפוש מצא. מסמנים את ``terms``
+      כמילים שלמות.
     - ``function`` — "פונקציות": ההופעה הראשונה של אחד מ-``names`` — שמות הפונקציות בקובץ שהתאימו.
     - ``fuzzy`` — "מטושטש" שמצא בתוכן: המקום ש-``partial_ratio_alignment`` מחזיר, והקטע שהוא מצא מסומן.
     - ``chunk`` — "חיפוש חכם": השורות של הנתח שנמצא (``lines``, בספירה של ``splitlines`` מ-1, כמו
-      ``startLine``/``endLine`` ב-``snippet_chunks``). בלי סימון.
+      ``startLine``/``endLine`` ב-``snippet_chunks``), ו-``text`` — הנתח עצמו (``codeChunk``), שממנו נמצאת העמודה
+      שבה הוא מתחיל: שורה ארוכה מהתקציב של הנתחים מתפצלת לכמה נתחים עם אותו מספר שורה
+      (``_split_oversized_line`` ב-``services/chunking_service.py``). בלי סימון.
     - ``none`` — ראש הקובץ, בלי סימון: "מטושטש" שמצא בשם הקובץ או בתגית.
     """
 
@@ -155,17 +158,31 @@ class MatchRule:
     spot: Optional[MatchSpot] = None
     names: Tuple[str, ...] = ()
     lines: Tuple[int, int] = (1, 1)
+    text: str = ""
 
 
 #: כמה ביטויים שונים מתוך ההתאמות של Regex נשלחים לסימון. ההתאמות עצמן — עד עשר (``_regex_search``).
 _REGEX_MARK_TERMS = 10
 
 
-def _lowered_spot(lowered: str, offset: int) -> MatchSpot:
-    """המקום של היסט שנמצא בתוכן אחרי ``lower()``. ``lower()`` יכול לשנות את האורך של תו (``İ`` הופך לשני תווים),
-    ולכן היסט בטקסט המוקטן לא תמיד נכון בטקסט המקורי. מספר השורה כן — ``lower()`` לא נוגע ב-``\n`` — ולכן המקום
-    מחושב על הטקסט המוקטן עצמו. העמודה משמשת רק לחיתוך שורה ארוכה, ושם תו או שניים לא משנים."""
-    return MatchSpot.at_offset(lowered, offset)
+def _lowered_spot(lowered: str, offset: int, end: Optional[int] = None) -> MatchSpot:
+    """המקום של היסט שנמצא בתוכן אחרי ``lower()`` — וכשיש ``end``, של ההתאמה ``lowered[offset:end]``.
+    ``lower()`` יכול לשנות את האורך של תו (``İ`` הופך לשני תווים), ולכן היסט בטקסט המוקטן לא תמיד נכון בטקסט
+    המקורי. מספר השורה כן — ``lower()`` לא נוגע ב-``\\r`` וב-``\\n`` — ולכן המקום מחושב על הטקסט המוקטן עצמו. העמודה
+    משמשת רק לחיתוך שורה ארוכה, ושם תו או שניים לא משנים."""
+    if end is None:
+        return MatchSpot.at_offset(lowered, offset)
+    return MatchSpot.span(lowered, offset, end)
+
+
+def _first_word_column(line: str, query_words: Sequence[str]) -> int:
+    """העמודה של המילה הראשונה בשורה שאחת ממילות השאילתה היא אחד המונחים שלה — לפי אותו כלל של ``_text_line_score``
+    (``_token_search_terms``). ``0`` כשאין כזו."""
+    for token in _WORD_RE.finditer(line):
+        terms = _token_search_terms(token.group())
+        if any(word in terms for word in query_words):
+            return token.start()
+    return 0
 
 
 def locate_match(content: str, rule: Optional[MatchRule]) -> Tuple[Optional[MatchSpot], Mark]:
@@ -176,12 +193,16 @@ def locate_match(content: str, rule: Optional[MatchRule]) -> Tuple[Optional[Matc
         return rule.spot, Mark("literal", rule.terms)
     if rule.kind == "words":
         score = _text_line_score(list(rule.terms))
+        lines = split_lines(content)
         best_line, best = 0, 0
-        for index, line in enumerate(content.split("\n")):
+        for index, line in enumerate(lines):
             value = score(line)
             if value > best:
                 best_line, best = index, value
-        return MatchSpot.at_line(best_line), Mark("words", rule.terms)
+        # העמודה — בשביל שורה ארוכה מ-``MAX_LINE_CHARS``, שנחתכת סביבה: בלעדיה היא נחתכת מתחילתה, ומילה שאחרי
+        # התו ה-2,000 לא מופיעה בכרטיס.
+        column = _first_word_column(lines[best_line], rule.terms) if best else 0
+        return MatchSpot.at_line(best_line, column), Mark("words", rule.terms)
     if rule.kind == "function":
         lowered = content.lower()
         offsets = [found for found in (lowered.find(name) for name in rule.names if name) if found >= 0]
@@ -201,9 +222,14 @@ def locate_match(content: str, rule: Optional[MatchRule]) -> Tuple[Optional[Matc
         found = lowered[alignment.dest_start:alignment.dest_end]
         return _lowered_spot(lowered, alignment.dest_start), Mark("literal", (found,) if found.strip() else ())
     if rule.kind == "chunk":
-        first = newline_line_of_splitline(content, rule.lines[0])
-        last = max(first, newline_line_of_splitline(content, rule.lines[1]))
-        return MatchSpot(first, last), Mark()
+        first = line_of_splitline(content, rule.lines[0])
+        last = max(first, line_of_splitline(content, rule.lines[1]))
+        # נתח שהוא המשך של שורה ארוכה מתחיל באמצעה. העמודה שלו — המקום של השורה הראשונה שלו בתוך השורה בקובץ;
+        # כשהיא לא נמצאת (נתח ריק, או תוכן שהשתנה) — תחילת השורה.
+        head = split_lines(rule.text)[0] if rule.text else ""
+        lines = split_lines(content)
+        column = lines[first].find(head) if head and first < len(lines) else 0
+        return MatchSpot(first, last, max(0, column)), Mark()
     raise ValueError(f"MatchRule.kind לא מוכר: {rule.kind!r}")
 
 
@@ -669,7 +695,7 @@ async def _process_hybrid_results(
                         "chunkIndex": doc.get("chunkIndex", 0),
                     }
                 ],
-                match=_chunk_rule(start_line, end_line),
+                match=_chunk_rule(start_line, end_line, doc.get("codeChunk")),
             )
         )
 
@@ -679,14 +705,14 @@ async def _process_hybrid_results(
     return results
 
 
-def _chunk_rule(start_line: Any, end_line: Any) -> MatchRule:
-    """``MatchRule`` של נתח מ-``snippet_chunks``. השורות מגיעות מהמסד, ולכן נבדקות כמספר שלם חיובי לפני שהן
-    נכנסות לחשבון (``CORE-PATTERNS.md`` U3); ערך אחר — ראש הקובץ."""
+def _chunk_rule(start_line: Any, end_line: Any, chunk_text: Any = "") -> MatchRule:
+    """``MatchRule`` של נתח מ-``snippet_chunks``. השורות והנתח מגיעים מהמסד, ולכן נבדקים לפני שהם נכנסים לחשבון
+    (``CORE-PATTERNS.md`` U3): שורה שאינה מספר שלם חיובי — ראש הקובץ; נתח שאינו מחרוזת — בלי עמודה."""
     if isinstance(start_line, bool) or not isinstance(start_line, int) or start_line < 1:
         return MatchRule("none")
     if isinstance(end_line, bool) or not isinstance(end_line, int) or end_line < start_line:
         end_line = start_line
-    return MatchRule("chunk", lines=(start_line, end_line))
+    return MatchRule("chunk", lines=(start_line, end_line), text=chunk_text if isinstance(chunk_text, str) else "")
 
 
 async def _fallback_text_search(
@@ -1312,7 +1338,7 @@ class AdvancedSearchEngine:
                         if text.strip() and text not in terms and len(terms) < _REGEX_MARK_TERMS:
                             terms.append(text)
                     rule = MatchRule("spot", terms=tuple(terms),
-                                     spot=MatchSpot.at_offset(content, first.start()))
+                                     spot=MatchSpot.span(content, first.start(), first.end()))
                     result = self._create_search_result(file_data, score, rule)
                     
                     # הוספת מידע על ההתאמות
@@ -1406,9 +1432,11 @@ class AdvancedSearchEngine:
                     denom = max(1, len(content_value))
                     score = min(occurrences / (denom / 1000), 10.0)
                     
-                    # ההופעה הראשונה, בטקסט המוקטן שבו היא נספרה (``_lowered_spot``).
+                    # ההופעה הראשונה, בטקסט המוקטן שבו היא נספרה (``_lowered_spot``), כולה — גם כשיש בשאילתה מעבר
+                    # שורה.
+                    found_at = content_lower.find(query_lower)
                     rule = MatchRule("spot", terms=(query,),
-                                     spot=_lowered_spot(content_lower, content_lower.find(query_lower)))
+                                     spot=_lowered_spot(content_lower, found_at, found_at + len(query_lower)))
                     results.append(self._create_search_result(file_data, score, rule))
         
         return results

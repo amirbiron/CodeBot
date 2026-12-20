@@ -210,13 +210,58 @@ def test_without_a_location_the_head_of_the_file_is_shown():
     assert excerpt.text.split("\n") == [f"line {i}" for i in range(2 * sx.CODE_CONTEXT_LINES + 1)]
 
 
-def test_a_chunk_line_counted_by_splitlines_is_translated_to_newline_lines():
+def test_a_chunk_line_counted_by_splitlines_is_translated_to_the_excerpt_lines():
     """``splitlines`` מפצל גם על U+2028 ועל מעבר דף. בלי התרגום הקטע של נתח שאחריהם היה זז."""
-    content = "א\u2028ב\nג\x0cד\nהשורה של הנתח\nסוף\n"
+    content = "א\u2028ב\r\nג\x0cד\rהשורה של הנתח\nסוף\n"
     # בספירה של ``splitlines``: א, ב, ג, ד, השורה של הנתח — שורה 5.
     assert content.splitlines()[4] == "השורה של הנתח"
-    assert sx.newline_line_of_splitline(content, 5) == 2
-    assert content.split("\n")[2] == "השורה של הנתח"
+    assert sx.line_of_splitline(content, 5) == 2
+    assert sx.split_lines(content)[2] == "השורה של הנתח"
+
+
+@pytest.mark.parametrize(
+    ("content", "needle", "line", "column"),
+    [
+        ("a\nb\nזה כאן", "כאן", 2, 3),
+        ("a\r\nb\r\nזה כאן", "כאן", 2, 3),
+        ("a\rb\rזה כאן", "כאן", 2, 3),
+        ("a\r\nb", "\n", 0, 1),
+    ],
+)
+def test_the_line_model_is_the_one_the_card_shows(content, needle, line, column):
+    """``\\r\\n``, ``\\r`` בודד ו-``\\n`` — כל אחד מעבר שורה אחד (``_LINE_BREAK``). ההיסט של ה-``\\n`` שבתוך
+    ``\\r\\n`` שייך לשורה שה-``\\r`` מסיים, ולא לשורה הבאה."""
+    spot = _at(content, needle)
+    assert (spot.first_line, spot.column) == (line, column)
+    if needle.strip():
+        assert sx.split_lines(content)[line][column:].startswith(needle)
+
+
+def test_a_span_ends_on_the_line_of_its_last_character():
+    content = "first\nstart_x\nmiddle\nend_x\nafter\n"
+    start = content.index("start_x")
+    end = content.index("end_x") + len("end_x")
+    assert MatchSpot.span(content, start, end) == MatchSpot(1, 3, 0)
+    # התאמה שנגמרת במעבר השורה — שייכת לשורה שהוא מסיים.
+    assert MatchSpot.span(content, start, content.index("middle")) == MatchSpot(1, 1, 0)
+
+
+def test_a_definition_inside_an_omitted_list_item_is_sent_apart():
+    """ההגדרה של ``[r]`` בתוך פריט רשימה שהצמצום השמיט. היא הייתה בטווח השורות של הקטע, ולכן עד התיקון היא נחשבה
+    כאילו היא בקטע: לא נשלחה, והקישור הוצג כטקסט עם סוגריים. מה שבקטע נקבע עכשיו בפרסור של הקטע עצמו."""
+    items = "\n".join(f"- פריט {i}, עם מספיק מילים כדי לתפוס מקום בתקציב של הקטע הזה." for i in range(60))
+    doc = f"- פריט ההגדרה\n\n  [r]: https://example.com/r\n\n{items}\n- הפריט עם [הקישור][r] בסוף\n"
+    excerpt = _md(doc, "הפריט עם")
+    assert "[r]:" not in excerpt.text, "ההגדרה בקטע — הטסט לא בודק השמטה"
+    assert OMITTED in excerpt.text.split("\n")
+    assert excerpt.definitions == "[r]: <https://example.com/r>"
+
+
+def test_a_definition_that_stays_in_the_excerpt_is_not_sent_again():
+    doc = "פסקה עם [קישור][r].\n\n[r]: https://example.com/r\n"
+    excerpt = _md(doc, "פסקה עם")
+    assert "[r]: https://example.com/r" in excerpt.text.split("\n")
+    assert excerpt.definitions == ""
 
 
 def test_the_container_types_are_the_ones_of_the_browser_renderer():

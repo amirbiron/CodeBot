@@ -168,11 +168,24 @@
    * ברירת המחדל לתגית היא ``mark``. מחזיר **כמה מופעים סומנו**.
    *
    * זו הצורה למי שבונה את התוכן בעצמו מתוך מחרוזת (עמוד חיפוש הפתקים),
-   * ולא עובר על תצוגה שכבר קיימת.
+   * ולא עובר על תצוגה שכבר קיימת. ``opts.accept`` (``acceptOf``) מסנן כאן
+   * כמו ב-``highlightWithin``: מופע שהוא דוחה נשאר טקסט רגיל.
    */
   function appendHighlighted(container, text, term, opts) {
     var o = readOptions(opts, 'mark');
-    return appendParts(docOf(container), container, splitMatches(text, term), o).length;
+    var parts = splitMatches(text, term);
+    if (o.accept) parts = acceptedParts(asText(text), parts, o.accept);
+    return appendParts(docOf(container), container, parts, o).length;
+  }
+
+  /** הקטעים של ``splitMatches`` אחרי ``accept``: מופע שנדחה הופך לקטע רגיל. ``value`` — הטקסט כולו. */
+  function acceptedParts(value, parts, accept) {
+    var pos = 0;
+    return parts.map(function (part) {
+      var start = pos;
+      pos += part.text.length;
+      return part.hit && !accept(value, start, pos) ? { text: part.text, hit: false } : part;
+    });
   }
 
   /**

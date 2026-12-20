@@ -144,6 +144,58 @@ def test_a_markdown_file_gets_a_rendered_excerpt_of_whole_units_with_its_section
     assert len(excerpt["text"]) <= 1_600, len(excerpt["text"])
 
 
+#: שורה ארוכה מ-``MAX_LINE_CHARS``, וההתאמה אחרי התו ה-2,000 שלה — כמו פסקה עברית בלי שבירת שורות בקובץ טקסט.
+WIDE_LINE = "intro = '" + "wide " * 500 + "marker_word' + tail\n"
+
+
+@pytest.mark.parametrize("search_type", ["text", "content", "regex"])
+def test_a_match_past_the_line_cut_is_in_the_excerpt(api, monkeypatch, search_type):
+    """שורה ארוכה נחתכת סביב ההתאמה. עד התיקון "טקסט" החזיר רק את השורה, בלי עמודה, והשורה נחתכה מתחילתה — כלומר
+    בלי המילה. "תוכן" ו-Regex כבר החזירו עמודה, והם כאן כדי שהתיקון לא ישבור אותם."""
+    import services.search_excerpt as sx
+
+    monkeypatch.setitem(FILES, "wide.py", "x = 1\n" + WIDE_LINE + "y = 2\n")
+    assert WIDE_LINE.index("marker_word") > sx.MAX_LINE_CHARS
+    query = r"marker_\w+" if search_type == "regex" else "marker_word"
+    excerpt = api(query, search_type)["wide.py"]["excerpt"]
+    assert "marker_word" in excerpt["text"], excerpt["text"][:200]
+
+
+def test_a_file_with_lone_carriage_returns_is_split_into_its_lines(api, monkeypatch):
+    """``\\r`` בודד הוא מעבר שורה — בדפדפן וב-markdown-it. עד התיקון המנוע והקטע פיצלו לפי ``\\n`` בלבד: הקובץ היה
+    שורה אחת, "טקסט" בחר את השורה הראשונה מעמודה 0, והקטע נחתך לפני ההתאמה."""
+    import services.search_excerpt as sx
+
+    lines = [f"line_{i} = '{'y' * 60}'" for i in range(60)]
+    lines[45] = "found = marker_word"
+    content = "\r".join(lines)
+    monkeypatch.setitem(FILES, "old_mac.py", content)
+    excerpt = api("marker_word", "text")["old_mac.py"]["excerpt"]
+    shown = excerpt["text"].split("\n")
+    assert "found = marker_word" in shown, excerpt["text"][:200]
+    assert shown == lines[45 - sx.CODE_CONTEXT_LINES:46 + sx.CODE_CONTEXT_LINES]
+
+
+def test_a_regex_match_across_lines_is_shown_whole(api, monkeypatch):
+    """Regex שחוצה שורות מוצג מהשורה שבה הוא מתחיל עד זו שבה הוא נגמר. עד התיקון רק השורה הראשונה נחשבה, והקטע נגמר
+    שלוש שורות אחריה — לפני סוף ההתאמה."""
+    body = "".join(f"    step_{i}()\n" for i in range(10))
+    monkeypatch.setitem(FILES, "block.py", "def start_block():\n" + body + "    end_block()\n\nafter = 1\n")
+    excerpt = api(r"start_block[\s\S]*?end_block", "regex")["block.py"]["excerpt"]
+    assert "def start_block():" in excerpt["text"] and "    end_block()" in excerpt["text"], excerpt["text"]
+
+
+def test_a_regex_match_of_the_whole_file_is_capped(api, monkeypatch):
+    """בלי תקרה, ``[\\s\\S]+`` היה שולח בכל כרטיס את הקובץ כולו. ההתאמה מוצגת עד ``EXCERPT_TARGET_CHARS``, ואחריה
+    ``OMITTED``."""
+    import services.search_excerpt as sx
+
+    monkeypatch.setitem(FILES, "big.py", "".join(f"value_{i} = '{'z' * 70}'\n" for i in range(400)))
+    excerpt = api(r"value_0[\s\S]+", "regex")["big.py"]["excerpt"]
+    assert excerpt["text"].endswith("\n" + sx.OMITTED), excerpt["text"][-100:]
+    assert len(excerpt["text"]) <= sx.EXCERPT_TARGET_CHARS + len(sx.OMITTED) + 1, len(excerpt["text"])
+
+
 def test_the_cache_version_is_part_of_the_key_and_was_raised(api):
     """מבנה התשובה השתנה (``excerpt`` במקום ``snippet``). תשובה ישנה מהקאש הייתה מגיעה לקוד החדש בלי קטע."""
     assert api.wa._SEARCH_RESPONSE_CACHE_VERSION == 3
@@ -186,3 +238,106 @@ def test_the_semantic_search_builds_excerpts_only_for_the_page_from_one_query(ap
     assert "הפסקה שהנתח מצא." in excerpt["text"]
     assert excerpt["mark"] == {"mode": "none", "terms": []}
     assert "preview" not in results[2]
+
+
+def _semantic_results(oids, match):
+    return [
+        se.SearchResult(file_name=f"f{i}.md", content="", programming_language="markdown", tags=[],
+                        created_at=se.datetime.now(se.timezone.utc), updated_at=se.datetime.now(se.timezone.utc),
+                        version=1, relevance_score=0.03, snippet_id=str(oid),
+                        matches=[{"startLine": 1, "endLine": 1, "chunkIndex": 0}], match=match)
+        for i, oid in enumerate(oids)
+    ]
+
+
+def test_the_semantic_limit_covers_the_requested_page(api, monkeypatch):
+    """``page``/``per_page`` אומרים איזה חלק מהתוצאות מוצג, ו-``limit`` כמה תוצאות חוזרות. עד התיקון צרכן שביקש עמוד 2
+    בלי להגדיל את ``limit`` קיבל עמוד ריק: השרת ביקש רק ``limit`` תוצאות, והעמוד היה אחריהן."""
+    asked = []
+    oids = [ObjectId() for _ in range(4)]
+
+    async def fake_semantic(user_id, query, limit, language_filter):
+        asked.append(limit)
+        return _semantic_results(oids[:limit], se._chunk_rule(1, 1))
+
+    monkeypatch.setattr(api.wa, "semantic_search", fake_semantic, raising=True)
+    docs = {oid: {"_id": oid, "code": "# כותרת\n\nתוכן.\n", "programming_language": "markdown"} for oid in oids}
+    monkeypatch.setattr(api.web_db.code_snippets, "find",
+                        lambda query, projection=None: iter([docs[oid] for oid in query["_id"]["$in"]]))
+    response = api.client.post("/api/search/semantic", json={"query": "משהו", "limit": 2, "page": 2, "per_page": 2})
+    assert response.status_code == 200, response.get_data(as_text=True)
+    assert asked == [4]
+    results = response.get_json()["results"]
+    assert [r["excerpt"] is not None for r in results] == [False, False, True, True]
+
+
+def _post_semantic(api, monkeypatch, oids):
+    async def fake_semantic(user_id, query, limit, language_filter):
+        return _semantic_results(oids, se._chunk_rule(1, 1))
+
+    monkeypatch.setattr(api.wa, "semantic_search", fake_semantic, raising=True)
+    return api.client.post("/api/search/semantic", json={"query": "משהו", "limit": 2})
+
+
+def test_the_semantic_results_come_back_without_excerpts_when_the_database_is_cooling_down(api, monkeypatch):
+    """``get_db`` מחזיר ``None`` בחלון הצינון שלו. עד התיקון: ``AttributeError`` על ``None.code_snippets``, ו-500 על
+    תוצאות שכבר היו בידינו."""
+    monkeypatch.setattr(api.wa, "get_db", lambda: None, raising=True)
+    response = _post_semantic(api, monkeypatch, [ObjectId(), ObjectId()])
+    assert response.status_code == 200, response.get_data(as_text=True)
+    assert [r["excerpt"] for r in response.get_json()["results"]] == [None, None]
+
+
+def test_the_semantic_results_come_back_without_excerpts_when_the_database_fails(api, monkeypatch, caplog):
+    from pymongo.errors import ServerSelectionTimeoutError
+
+    def failing_find(query, projection=None):
+        raise ServerSelectionTimeoutError("no primary")
+
+    monkeypatch.setattr(api.web_db.code_snippets, "find", failing_find)
+    with caplog.at_level("ERROR"):
+        response = _post_semantic(api, monkeypatch, [ObjectId(), ObjectId()])
+    assert response.status_code == 200, response.get_data(as_text=True)
+    assert [r["excerpt"] for r in response.get_json()["results"]] == [None, None]
+    assert any("reading the page contents failed" in r.getMessage() for r in caplog.records), caplog.text
+
+
+def test_a_bug_while_reading_the_semantic_page_contents_is_not_labelled_a_database_failure(api, monkeypatch):
+    """רק ``PyMongoError`` הוא "המסד לא ענה" (``RECURRING-PATTERNS.md`` R10). חריגה אחרת — באג — לא נבלעת לתוך
+    התוצאות בלי קטע, ועולה למטפל של הראוט."""
+    def broken_find(query, projection=None):
+        raise TypeError("find() got an unexpected keyword argument")
+
+    monkeypatch.setattr(api.web_db.code_snippets, "find", broken_find)
+    response = _post_semantic(api, monkeypatch, [ObjectId(), ObjectId()])
+    assert response.status_code == 500
+
+
+def test_a_semantic_chunk_inside_a_long_line_is_in_the_excerpt(api, monkeypatch):
+    """שורה ארוכה מהתקציב של הנתחים מתפצלת לכמה נתחים עם אותו מספר שורה (``_split_oversized_line``). עד התיקון
+    הקטע ידע רק את השורה, והיא נחתכה מתחילתה — בלי הנתח שנמצא. הנתח עובר מהמסד (``codeChunk``) דרך
+    ``_process_hybrid_results``, כמו בייצור."""
+    import asyncio
+
+    from services.chunking_service import split_code_to_chunks
+
+    oid = ObjectId()
+    content = "header = 1\n" + "data = '" + "".join(f"part{i:04d} " for i in range(600)) + "'\n"
+    chunks = split_code_to_chunks(content)
+    winner = next(c for c in chunks if "part0450" in c.content)
+    assert winner.start_line == 2 and not winner.content.startswith("data =")
+    raw = [{"snippetId": oid, "rrfScore": 0.5, "language": "python", "fileName": "long.py", "tags": [],
+            "codeChunk": winner.content, "startLine": winner.start_line, "endLine": winner.end_line,
+            "chunkIndex": winner.index}]
+    results = asyncio.run(se._process_hybrid_results(raw, "משהו", 0.0, 10))
+
+    async def fake_semantic(user_id, query, limit, language_filter):
+        return results
+
+    monkeypatch.setattr(api.wa, "semantic_search", fake_semantic, raising=True)
+    monkeypatch.setattr(api.web_db.code_snippets, "find", lambda query, projection=None: iter(
+        [{"_id": oid, "code": content, "programming_language": "python"}]))
+    response = api.client.post("/api/search/semantic", json={"query": "משהו", "limit": 1})
+    assert response.status_code == 200, response.get_data(as_text=True)
+    excerpt = response.get_json()["results"][0]["excerpt"]
+    assert "part0450" in excerpt["text"], excerpt["text"][:120]

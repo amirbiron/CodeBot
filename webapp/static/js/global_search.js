@@ -621,22 +621,27 @@
     }
   }
 
+  // ההודעה מעל המקור כשהרינדור לא זמין — בכרטיס של "תיעוד" (``renderMarkdownInto``) ובכרטיס של קובץ
+  // (``showExcerptSource``).
+  const RENDER_UNAVAILABLE_NOTE = 'התצוגה המעוצבת לא נטענה, ולכן מוצג המקור.';
+
   // מארקדאון בתוך ``body``: אותו רינדור כמו בדפדפן הריפו (``renderWithAnchors`` ואז ``enhance``), עם קידומת
-  // ``idPrefix`` למזהים. כשהרינדור לא זמין, מוצג המקור עם הודעה גלויה, ולא גוף ריק או רינדור חלקי שנראה תקין.
-  // מחזיר ``true`` כשהרינדור הצליח.
+  // ``idPrefix`` למזהים — גם לעוגנים המפורשים (``<a id>``), שנכנסים לעמוד רק ב-``enhance``. כשהרינדור לא זמין, מוצג
+  // המקור עם הודעה גלויה, ולא גוף ריק או רינדור חלקי שנראה תקין. מחזיר ``true`` כשהרינדור הצליח.
   async function renderMarkdownInto(body, markdown, idPrefix, renderer){
     if (renderer) {
       try {
         const rendered = await renderer.renderWithAnchors(markdown);
         body.innerHTML = rendered.html;
-        scopeIds(body, idPrefix);
-        await renderer.enhance(body, rendered.anchors);
+        const explicit = explicitAnchorIds(rendered.anchors);
+        scopeIds(body, idPrefix, explicit);
+        await renderer.enhance(body, scopedAnchors(rendered.anchors, idPrefix));
         return true;
       } catch (err) {
         console.warn('markdown render failed', err);
       }
     }
-    body.innerHTML = '<p class="rendered-note">התצוגה המעוצבת לא נטענה, ולכן מוצג המקור.</p>' +
+    body.innerHTML = '<p class="rendered-note">' + escapeHtml(RENDER_UNAVAILABLE_NOTE) + '</p>' +
       '<pre class="rendered-source" dir="auto">' + escapeHtml(markdown) + '</pre>';
     return false;
   }
@@ -711,14 +716,33 @@
 
   // מזהים בתוך כרטיס מקבלים קידומת משלו. שני סעיפים עם אותה כותרת היו נותנים אותו ``id``, וקישור
   // ¶ או הערת שוליים בכרטיס אחד היו קופצים לכרטיס אחר. רץ לפני ``enhance``, כי התרשימים של
-  // Mermaid נשענים על המזהים שהם יוצרים בעצמם.
-  function scopeIds(root, prefix){
+  // Mermaid נשענים על המזהים שהם יוצרים בעצמם. ``explicit`` — המזהים של העוגנים המפורשים, שעוד אינם בעמוד
+  // (``explicitAnchorIds``): קישור אליהם מקבל את הקידומת כמו קישור לכותרת, והעוגן מקבל אותה ב-``scopedAnchors``.
+  function scopeIds(root, prefix, explicit){
     root.querySelectorAll('[id]').forEach(function(el){ el.id = prefix + el.id; });
     root.querySelectorAll('a[href^="#"]').forEach(function(a){
       const target = a.getAttribute('href').slice(1);
-      if (target && root.querySelector('[id="' + CSS.escape(prefix + target) + '"]')) {
+      if (target && (explicit.has(target) || root.querySelector('[id="' + CSS.escape(prefix + target) + '"]'))) {
         a.setAttribute('href', '#' + prefix + target);
       }
+    });
+  }
+
+  // העוגנים המפורשים (``## סעיף <a id="x"></a>``) נשלפים מהמקור לפני הרינדור (``MdAnchors.extractExplicitAnchors``),
+  // ו-``enhance`` מכניס אותם לעמוד אחריו — ובודק אז אם המזהה כבר תפוס **בכל העמוד** (``takenIds`` ב-``md-anchors.js``).
+  // בלי הקידומת, אותו עוגן בשני כרטיסים נכנס רק לראשון, והקישור אליו מהשני קופץ לכרטיס הראשון.
+  function explicitAnchorIds(anchors){
+    const ids = new Set();
+    (Array.isArray(anchors) ? anchors : []).forEach(function(entry){
+      (entry && Array.isArray(entry.ids) ? entry.ids : []).forEach(function(id){ if (id) ids.add(id); });
+    });
+    return ids;
+  }
+
+  function scopedAnchors(anchors, prefix){
+    return (Array.isArray(anchors) ? anchors : []).map(function(entry){
+      if (!entry || !Array.isArray(entry.ids)) return entry;
+      return Object.assign({}, entry, { ids: entry.ids.map(function(id){ return id ? prefix + id : id; }) });
     });
   }
 
@@ -1002,6 +1026,7 @@
 
     // ``innerHTML`` שלמטה מחליף את מה שהיה כאן, וההצעה של החיפוש הקודם יורדת איתו.
     wordsSearchOfferBox = null;
+    let cards = null;
     if (!data.results || data.results.length === 0){
       results.innerHTML = '<p class="text-muted">לא נמצאו תוצאות</p>';
       if (data.words_search_suggested) {
@@ -1014,16 +1039,22 @@
       // השם נכנס אחרי השלד, דרך ``FileName.fill`` (``utils/file-name.js``) — לא כמחרוזת ב-``innerHTML``. כך שם עברי
       // שנגמר בחלק לטיני מוצג עם הסיומת בקצה השמאלי, וכל שם מבודד מהכרטיס, שהוא ``direction: ltr``
       // (``global_search.css``) — בלי הבידוד גם ``ערכות.md`` יצא שם עם הסיומת מימין. כרטיס אחד לכל תוצאה, באותו סדר.
-      const cards = results.querySelectorAll('.search-result-card');
+      cards = results.querySelectorAll('.search-result-card');
       data.results.forEach(function (r, i) {
         const nameLink = cards[i] ? cards[i].querySelector('.file-name') : null;
         if (nameLink) window.FileName.fill(nameLink, r.file_name || '');
       });
-      fillExcerpts(cards, data.results, context.seq).catch(function(err){ console.error('search excerpts failed', err); });
     }
 
     renderPagination(pagination, data);
     container.style.display = 'block';
+    // **הקטעים נכנסים רק אחרי שהמכל גלוי.** קטע של מקור ממולא מיד, ונמדד מיד: הקיפול (``settleClip``) משווה
+    // ``scrollHeight`` ל-``clientHeight``, והסימון בוחר את ההתאמה שמצוירת (``TextHighlight.isRendered``). במכל
+    // ``display: none`` — בחיפוש הראשון, ואחרי ניקוי — שניהם אפס ושום התאמה אינה מצוירת: הקטע היה נפתח כולו, בלי
+    // הצללה ובלי גלילה אל ההתאמה.
+    if (cards) {
+      fillExcerpts(cards, data.results, context.seq).catch(function(err){ console.error('search excerpts failed', err); });
+    }
     container.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
@@ -1074,13 +1105,21 @@
   }
 
   // המקור של קטע בשורות שלמות, בתוך ``body``, עם ההתאמות מסומנות. ההגדרות של קישורים שנוספו לרינדור אינן כאן.
-  function showExcerptSource(body, excerpt){
+  // ``note`` — הודעה מעל המקור, כשהוא מוצג כי הרינדור לא זמין (``RENDER_UNAVAILABLE_NOTE``).
+  function showExcerptSource(body, excerpt, note){
     const pre = document.createElement('pre');
     pre.className = 'rendered-source';
     pre.setAttribute('dir', 'auto');
     pre.setAttribute('data-excerpt-source', '');
     pre.textContent = excerpt.text;
-    body.replaceChildren(pre);
+    if (note) {
+      const p = document.createElement('p');
+      p.className = 'rendered-note';
+      p.textContent = note;
+      body.replaceChildren(p, pre);
+    } else {
+      body.replaceChildren(pre);
+    }
     markHits(pre, excerpt.mark);
   }
 
@@ -1119,7 +1158,8 @@
   // תוצאה כזו, כרטיס אחרי כרטיס. אחרי כל המתנה נבדק ``searchSeq``: חיפוש חדש מחליף את הכרטיסים, והקטעים הישנים לא
   // נכתבים לתוכם. הסדר: רינדור ו-``enhance`` (הדגשת התחביר ו-Mermaid מחליפים את התוכן), סימון, ורק אז הבדיקה אם
   // ההתאמה נראית: בתוך ``details`` סגור — הבלוק נפתח; ואם היא לא נמצאה בעמוד בכלל — למשל בכתובת של קישור, בהגדרת
-  // קישור, בקוד של תרשים — מוצג המקור.
+  // קישור, בקוד של תרשים — מוצג המקור. כשהרינדור לא זמין, מוצג המקור עם ההודעה — מסומן, והחלון זז אל ההתאמה, כמו
+  // בכל קטע של מקור. נקרא רק כשהמכל גלוי (``displayResults``).
   async function fillExcerpts(cards, items, seq){
     const pending = [];
     items.forEach(function(r, i){
@@ -1154,7 +1194,9 @@
       const markdown = ex.definitions ? ex.text + '\n\n' + ex.definitions : ex.text;
       const rendered = await renderMarkdownInto(item.body, markdown, 'file-result-' + item.index + '-', renderer);
       if (seq !== searchSeq) return;
-      if (rendered) {
+      if (!rendered) {
+        showExcerptSource(item.body, ex, RENDER_UNAVAILABLE_NOTE);
+      } else {
         routeOuterAnchors(item.body, item.r.file_id || '');
         let heads = markHits(item.body, ex.mark);
         if (heads.length && !item.body.querySelector('[data-excerpt-hit]')) {
@@ -1209,7 +1251,9 @@
   }
 
   // הכרטיס של קובץ: הראש (שם הקובץ, השפה) והתחתית (ציון, גודל, תאריך) משותפים, ובאמצע הקטע — תצוגת קוד, או
-  // תצוגה מרונדרת כשהשרת אומר שהקובץ הוא Markdown. התוכן עצמו נכנס אחרי ה-``innerHTML`` (``fillExcerpts``).
+  // תצוגה מרונדרת כשהשרת אומר שהקובץ הוא Markdown. התוכן עצמו נכנס אחרי ה-``innerHTML`` (``fillExcerpts``). תוצאה
+  // בלי קטע — קובץ ריק, או "חיפוש חכם" שהתוכן שלו לא נקרא מהמסד (``api_semantic_search``) — מקבלת שורה שאומרת את
+  // זה, ולא תיבת קוד ריקה. מימין לשמאל: בכרטיס, שהוא ``direction: ltr``, הנקודה שבסוף המשפט הייתה עוברת לצד ימין.
   function renderCard(r) {
     const ex = excerptOf(r);
     const icon = fileIcon(r.language || '');
@@ -1230,8 +1274,10 @@
           '</div>' +
           badgeHtml +
         '</div>' +
-        (ex && ex.kind === 'markdown'
-          ? '<div class="excerpt-heading" dir="auto" data-excerpt-heading hidden></div>' +
+        (!ex
+          ? '<p class="rendered-note" dir="rtl" data-excerpt-none>אין קטע להצגה.</p>'
+          : ex.kind === 'markdown'
+          ? '<div class="excerpt-heading" data-excerpt-heading hidden></div>' +
             renderedSurfaceHtml('') +
             '<div class="excerpt-actions">' + expandButtonHtml('הצג הכל', 'כווץ') + '</div>'
           : '<div class="result-card-snippet">' +

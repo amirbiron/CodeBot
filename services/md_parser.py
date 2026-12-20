@@ -292,8 +292,8 @@ def _ceiling_rule(state, startLine: int, endLine: int, silent: bool) -> bool:
 
 
 #: המפתח שתחתיו יושבת רשימת הטוקנים עם התקרה ב-``env`` של פרסור בודד.
-#: :func:`parse_document` בונה אותה, :func:`_install_token_ceiling` מתקין אותה,
-#: ו-:func:`parse_document` בודק אחרי הפרסור שזו הרשימה שחזרה.
+#: :func:`parse_tokens_capped` בונה אותה, :func:`_install_token_ceiling` מתקין אותה,
+#: ו-:func:`parse_tokens_capped` בודק אחרי הפרסור שזו הרשימה שחזרה — ומסיר אותה מ-``env``.
 _ENV_TOKENS = "ck_md_capped_tokens"
 
 
@@ -560,7 +560,8 @@ def token_count(text: str) -> int:
 
 
 def install_token_ceiling(md: MarkdownIt) -> None:
-    """מתקין על מופע ``markdown-it`` את כלל תקרת הטוקנים, שבלעדיו :func:`parse_tokens_capped` מסרב לפרסר בו.
+    """מתקין על מופע ``markdown-it`` את כלל תקרת הטוקנים. בלעדיו :func:`parse_tokens_capped` עם תקרת טוקנים מפרסר
+    בלי תקרה, ורק אחרי הפרסור זורק ``RuntimeError`` — כי הרשימה שחזרה אינה זו שהותקנה.
 
     בשביל מופע שאינו :data:`_MD` ושצריך את אותן תקרות: הפירוק של מסמך ליחידות לכרטיסי החיפוש הגלובלי
     (``services/search_excerpt.py``), שמכיר תחביר אחר — זה של הרינדור בדפדפן. הכלל הוא אותו
@@ -582,9 +583,11 @@ def parse_tokens_capped(
     השלבים 1–5 ו-7 של :func:`parse_document`, בסדר שלה ובאותן חריגות (``TypeError``,
     :class:`~services.doc_sections.InconsistentLineEndings`, :class:`~services.doc_sections.TooManyLines`,
     :class:`~services.doc_sections.TooManyTokens`). ``parse_document`` עצמה עוברת כאן, ולכן יש לתקרות
-    עותק אחד. המופע חייב לשאת את כלל התקרה (:func:`install_token_ceiling`): בלעדיו הרשימה שחוזרת אינה זו
-    שהותקנה, והמעקה שבסוף זורק ``RuntimeError`` במקום לפרסר בלי תקרה. ``env`` עובר ל-``md.parse``, וחוזר
-    אצל הקורא עם מה שהפרסר כתב בו (למשל ``references``).
+    עותק אחד. המופע חייב לשאת את כלל התקרה (:func:`install_token_ceiling`): בלעדיו הפרסור רץ עד סופו בלי
+    תקרה, ואז המעקה שבסוף זורק ``RuntimeError``, כי הרשימה שחזרה אינה זו שהותקנה — כלומר תוצאה של פרסור בלי
+    תקרה לא חוזרת לקורא. ``env`` עובר ל-``md.parse``, וחוזר אצל הקורא עם מה שהפרסר כתב בו (למשל
+    ``references``), בלי רשימת הטוקנים עם התקרה: היא של הפרסור הזה בלבד, ו-``env`` שעובר שוב — גם בלי תקרה —
+    לא מתקין אותה מחדש עם הטוקנים של הפרסור הקודם.
     """
     text = _entry_checks(require_str(text))
 
@@ -607,7 +610,12 @@ def parse_tokens_capped(
         capped = _CappedTokens(max_tokens)
         env[_ENV_TOKENS] = capped
 
-    tokens = md.parse(normalized, env)
+    try:
+        tokens = md.parse(normalized, env)
+    finally:
+        # המצב של הפרסור הזה בלבד (``_install_token_ceiling``) — לא חוזר לקורא עם ``env``. ``env`` שעובר שוב,
+        # בלי תקרה, היה מתקין אותה מחדש, עם הטוקנים של הפרסור הזה בראשה.
+        env.pop(_ENV_TOKENS, None)
 
     # **המעקה של תקרת הטוקנים — הרשימה שחזרה היא זו שהותקנה.** ההתקנה עוברת
     # בכלל core ולא בבנאי של ``StateCore``, כי שם רשימה ריקה נבלעת בשקט

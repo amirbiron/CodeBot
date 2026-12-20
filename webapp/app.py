@@ -11038,8 +11038,11 @@ async def api_semantic_search():
                 return default
             return value
 
-        per_page = _positive_int(data.get("per_page"), limit)
+        per_page = _positive_int(data.get("per_page"), max(1, limit))
         page = _positive_int(data.get("page"), 1)
+        # ``limit`` הוא כמה תוצאות חוזרות מההתחלה, ו-``page``/``per_page`` — איזה חלק מהן מוצג. העמוד חייב להיות
+        # בתוך מה שחוזר, אחרת אין לו תוצאות ואין לו קטעים: לכן ``limit`` הוא לפחות עד סוף העמוד, באותה תקרה.
+        limit = min(50, max(limit, page * per_page))
 
         user_id = get_current_user_id()
         if not user_id:
@@ -11056,17 +11059,29 @@ async def api_semantic_search():
 
         # התוכן של הקבצים בעמוד, בשאילתה אחת, ורק של המשתמש. נתח של "חיפוש חכם" אינו מחזיק את הקובץ, והקטע בנוי
         # מיחידות שלמות של הקובץ. תוצאה של הגיבוי ל"מטושטש" כבר מחזיקה את התוכן, ואינה נקראת שוב.
+        # **כשהמסד לא עונה — התוצאות בלי קטע, ולא 500.** התוצאות כבר בידינו, והקטע הוא תוספת עליהן: ``get_db``
+        # שמחזיר ``None`` (חלון הצינון שלו) או ``PyMongoError`` משאירים את ``contents`` ריק, ונרשמים. באג — חריגה
+        # שאינה של המסד — עולה, כמו קודם.
         wanted = []
         for r in page_results:
             if not r.content and r.snippet_id and ObjectId.is_valid(r.snippet_id):
                 wanted.append(ObjectId(r.snippet_id))
         contents = {}
         if wanted:
-            for doc in get_db().code_snippets.find(
-                {"_id": {"$in": wanted}, "user_id": user_id},
-                {"code": 1, "programming_language": 1},
-            ):
-                contents[str(doc["_id"])] = doc
+            db_ref = get_db()
+            if db_ref is None:
+                logger.warning("semantic search: database unavailable; results are sent without excerpts")
+            else:
+                try:
+                    for doc in db_ref.code_snippets.find(
+                        {"_id": {"$in": wanted}, "user_id": user_id},
+                        {"code": 1, "programming_language": 1},
+                    ):
+                        contents[str(doc["_id"])] = doc
+                except PyMongoError:
+                    logger.exception("semantic search: reading the page contents failed; results are sent "
+                                     "without excerpts")
+                    contents = {}
         page_excerpts, _budget = _page_excerpts(page_results, contents)
         excerpt_of = {id(r): excerpt for r, excerpt in zip(page_results, page_excerpts)}
 
@@ -11129,6 +11144,9 @@ def _page_excerpts(results, contents=None) -> tuple:
 
     ``contents`` — התוכן לפי ``snippet_id``, לתוצאה שהמנוע לא מחזיק את התוכן שלה ("חיפוש חכם"). תוצאה בלי
     תוכן מקבלת ``None``, והכרטיס שלה מוצג בלי קטע. מחזיר גם את התקציב, בשביל האירוע של התשובה.
+
+    ``ExcerptBudget`` ו-``locate_match`` מיובאים באותו ``try`` של ``search_engine`` ו-``semantic_search``, ולכן הם
+    ``None`` רק כששניהם ``None`` — ושני הקוראים עונים "לא זמין" לפני שהם מגיעים לכאן.
     """
     budget = ExcerptBudget()
     out = []

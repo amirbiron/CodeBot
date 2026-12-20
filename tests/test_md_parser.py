@@ -1746,3 +1746,20 @@ def test_the_two_ceilings_are_the_same_number():
     from mcp_server.outline_scanners import _ceiling
 
     assert md_parser.MAX_SECTIONS == _ceiling.MAX_SYMBOLS
+
+
+# ════════════════════════════════════════════════════════════════════
+# parse_tokens_capped — env של הקורא
+# ════════════════════════════════════════════════════════════════════
+
+
+def test_an_env_used_again_without_a_ceiling_does_not_bring_back_the_old_tokens():
+    """רשימת הטוקנים עם התקרה היא של פרסור אחד. עד התיקון היא נשארה ב-``env`` של הקורא, ופרסור נוסף באותו ``env``
+    בלי תקרה התקין אותה מחדש (``_install_token_ceiling``): הטוקנים של הפרסור הקודם חזרו בראש הרשימה."""
+    env: dict = {}
+    first = md_parser.parse_tokens_capped(md_parser._MD, "# ראשון\n\nפסקה.\n", env)
+    assert first, "הפרסור הראשון לא החזיר טוקנים"
+    assert md_parser._ENV_TOKENS not in env
+    again = md_parser.parse_tokens_capped(md_parser._MD, "שני\n", env, max_tokens=None)
+    fresh = md_parser.parse_tokens_capped(md_parser._MD, "שני\n", {}, max_tokens=None)
+    assert [t.type for t in again] == [t.type for t in fresh] == ["paragraph_open", "inline", "paragraph_close"]

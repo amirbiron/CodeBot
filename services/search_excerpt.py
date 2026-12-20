@@ -51,14 +51,15 @@ from services.doc_sections import InconsistentLineEndings, TooManyLines, TooMany
 #: התקציב של קטע במסמך Markdown, בתווים (נקודות קוד בפייתון, ולא בתים — ``BY-STACK/hebrew-source.md`` H6): עד
 #: כאן מצטרפות יחידות שכנות, ויחידה ארוכה ממנו מצטמצמת. הגובה של החלון המכווץ בכרטיס הוא זה של כרטיס "תיעוד"
 #: (``.rendered-clip.is-collapsed`` ב-``global_search.css``), ו"הצג הכל" פותח את מה שנשלח — לא את הסעיף ולא את
-#: הקובץ. הערך הוכרע עם המשתמש (דצמבר 2026).
+#: הקובץ. הערך הוכרע עם המשתמש (דצמבר 2026). בקטע של מקור הוא התקרה של התאמה שחוצה שורות (``_source_lines``).
 EXCERPT_TARGET_CHARS = 1_500
 
 #: כמה שורות מעל שורת ההתאמה ומתחתיה בקובץ שאינו מרונדר. הוכרע עם המשתמש (דצמבר 2026).
 CODE_CONTEXT_LINES = 3
 
 #: הסימן במקום שבו הושמטו שורות: מטבלה, מרשימה, מבלוק קוד ומתוך קופסה. בלעדיו טבלה מצומצמת נראית כמו הטבלה
-#: המלאה. ובקטע של מקור — בקצה של שורה שנחתכה (``MAX_LINE_CHARS``).
+#: המלאה. ובקטע של מקור — בקצה של שורה שנחתכה (``MAX_LINE_CHARS``), ואחרי התאמה שחוצה שורות וארוכה מהתקרה שלה
+#: (``_source_lines``).
 OMITTED = "⋯"
 
 #: יחידה שארוכה מזה גם אחרי הצמצום — פסקה של עשרות אלפי תווים, פריט רשימה ענק, תרשים — לא נשלחת כמארקדאון:
@@ -101,6 +102,14 @@ _TOC_PLACEHOLDER = re.compile(r"^(\$\{toc\}|\[\[?_?toc_?\]?\]|\$\<toc(\{[^}]*\})
 
 #: תווית של הפניה בתוך הקטע: ``[...]`` בלי סוגר מרובע לא-מוברח בפנים, עד 999 תווים (CommonMark, "link label").
 _LABEL_RE = re.compile(r"\[((?:[^\[\]\\]|\\.){1,999})\]", re.DOTALL)
+
+#: **מעבר שורה, כמו שהכרטיס מציג אותו: ``\r\n``, ``\r`` בודד או ``\n``.** זה מודל השורות של כל הקטע — מספרי
+#: השורות ב-``MatchSpot``, השורות של קטע מקור, והיחידות של מסמך Markdown — ושל ``locate_match`` במנוע. ``\r`` בודד
+#: הוא מעבר שורה גם בדפדפן (תקן HTML מנרמל אותו ל-``\n``) וגם ב-markdown-it; בלי המודל הזה קובץ ששורותיו נגמרות
+#: ב-``\r`` בודד היה שורה אחת ארוכה, וההתאמה בו הייתה מחוץ לחיתוך של ``MAX_LINE_CHARS``. ו-``splitlines()`` אינו
+#: המודל: הוא מפצל גם על ``\x0c``, ``\u2028`` ועוד, ש-markdown-it והדפדפן לא רואים בהם מעבר שורה, ואז מספרי השורות
+#: של הקטע היו זזים מול אלה של הטוקנים. אותה תבנית, מאותה סיבה, יושבת ב-``services/mcp_analytics_service.py``.
+_LINE_BREAK = re.compile(r"\r\n|\r|\n")
 
 
 # --------------------------------------------------------------------------- כללי הבלוקים של הדפדפן
@@ -349,11 +358,35 @@ class Mark:
         return {"mode": self.mode, "terms": list(self.terms)}
 
 
+def split_lines(content: str) -> List[str]:
+    """השורות של ``content`` לפי ``_LINE_BREAK``, בלי סימני מעבר השורה."""
+    return _LINE_BREAK.split(content)
+
+
+def _line_and_column(content: str, offset: int) -> Tuple[int, int]:
+    """השורה (מ-0, לפי ``_LINE_BREAK``) והעמודה של תו ``offset`` (אינדקס פייתון, בנקודות קוד).
+
+    ``offset`` שנוחת על ה-``\\n`` של ``\\r\\n`` שייך לשורה שה-``\\r`` שלפניו מסיים — בלי ההזזה, ``\\r`` שבסוף הטווח
+    שנסרק היה נספר כמעבר שורה בודד. אחריה כל ``\\r\\n`` לפני ``offset`` שלם, ולכן מספר המעברים הוא ה-``\\n`` ועוד
+    ה-``\\r`` שאין אחריו ``\\n``. ב-``str.count`` ולא בלולאה על ``_LINE_BREAK``: Regex ו"תוכן" מחשבים את המקום לכל
+    קובץ שהתאים, עוד לפני החיתוך לעמוד.
+    """
+    offset = max(0, min(offset, len(content)))
+    if 0 < offset < len(content) and content[offset] == "\n" and content[offset - 1] == "\r":
+        offset -= 1
+    line = (content.count("\n", 0, offset) + content.count("\r", 0, offset)
+            - content.count("\r\n", 0, offset))
+    line_start = max(content.rfind("\n", 0, offset), content.rfind("\r", 0, offset)) + 1
+    return line, offset - line_start
+
+
 @dataclass(frozen=True)
 class MatchSpot:
-    """איפה ההתאמה בקובץ: השורה הראשונה והאחרונה (אינדקס מ-0, לפי ``\\n``) והעמודה של תחילת ההתאמה בראשונה.
+    """איפה ההתאמה בקובץ: השורה הראשונה והאחרונה (אינדקס מ-0, לפי ``_LINE_BREAK``) והעמודה של תחילת ההתאמה
+    בראשונה.
 
-    ``column`` משמש רק לחיתוך שורה ארוכה סביב ההתאמה (``MAX_LINE_CHARS``). ב"חיפוש חכם" הטווח הוא של הנתח שנמצא.
+    ``column`` משמש רק לחיתוך שורה ארוכה סביב ההתאמה (``MAX_LINE_CHARS``). כשההתאמה חוצה שורות — נתח של "חיפוש חכם",
+    או התאמה של Regex או של "תוכן" שיש בה מעבר שורה — ``last_line`` היא השורה שבה היא נגמרת.
     """
 
     first_line: int
@@ -363,28 +396,33 @@ class MatchSpot:
     @classmethod
     def at_offset(cls, content: str, offset: int) -> "MatchSpot":
         """המקום של תו ``offset`` בתוכן (אינדקס פייתון, בנקודות קוד)."""
-        offset = max(0, min(offset, len(content)))
-        line = content.count("\n", 0, offset)
-        line_start = content.rfind("\n", 0, offset) + 1
-        return cls(line, line, offset - line_start)
+        line, column = _line_and_column(content, offset)
+        return cls(line, line, column)
 
     @classmethod
-    def at_line(cls, line: int) -> "MatchSpot":
-        return cls(line, line, 0)
+    def span(cls, content: str, start: int, end: int) -> "MatchSpot":
+        """המקום של ההתאמה ``content[start:end]``: מהשורה של התו הראשון שלה עד השורה של התו האחרון."""
+        first, column = _line_and_column(content, start)
+        last = _line_and_column(content, end - 1)[0] if end - 1 > start else first
+        return cls(first, max(first, last), column)
+
+    @classmethod
+    def at_line(cls, line: int, column: int = 0) -> "MatchSpot":
+        return cls(line, line, column)
 
 
-def newline_line_of_splitline(content: str, number: int) -> int:
-    """השורה לפי ``\\n`` (מ-0) של שורה ``number`` (מ-1) בספירה של ``str.splitlines()``.
+def line_of_splitline(content: str, number: int) -> int:
+    """השורה לפי ``_LINE_BREAK`` (מ-0) של שורה ``number`` (מ-1) בספירה של ``str.splitlines()``.
 
-    הנתחים של "חיפוש חכם" נספרים ב-``splitlines()`` (``services/chunking_service.py``), שמפצל גם על ``\\r`` בודד,
-    על מעבר דף, על U+2028 ועוד. הפרסר והקטע סופרים לפי ``\\n``, ובלי התרגום קטע של נתח שאחרי תו כזה היה זז.
+    הנתחים של "חיפוש חכם" נספרים ב-``splitlines()`` (``services/chunking_service.py``), שמפצל גם על מעבר דף, על
+    U+2028 ועוד. הקטע סופר לפי ``_LINE_BREAK``, ובלי התרגום קטע של נתח שאחרי תו כזה היה זז.
     """
     offset = 0
     for index, line in enumerate(content.splitlines(keepends=True), start=1):
         if index >= number:
             break
         offset += len(line)
-    return content.count("\n", 0, min(offset, len(content)))
+    return _line_and_column(content, offset)[0]
 
 
 # --------------------------------------------------------------------------- היחידות של המסמך
@@ -697,22 +735,31 @@ def _cut_line(line: str, column: Optional[int]) -> str:
 
 
 def _source_lines(content: str, spot: Optional[MatchSpot]) -> str:
-    """הקטע של מקור: ``CODE_CONTEXT_LINES`` שורות מעל ההתאמה ומתחתיה, או ראש הקובץ כשאין מקום."""
-    lines = content.split("\n")
+    """הקטע של מקור: ``CODE_CONTEXT_LINES`` שורות מעל ההתאמה ומתחתיה, או ראש הקובץ כשאין מקום.
+
+    **התאמה שחוצה שורות מוצגת עד ``EXCERPT_TARGET_CHARS`` תווים**, מהשורה הראשונה שלה — ושורה אחת לפחות. בלי
+    התקרה Regex כמו ``[\\s\\S]+`` היה שולח בכל כרטיס את הקובץ כולו. כשההתאמה ארוכה מהתקרה, אחרי מה שנכנס בא
+    ``OMITTED``, ולא שורות ההקשר — הן לא אחרי ההתאמה אלא באמצעה.
+    """
+    lines = split_lines(content)
+    cut = False
     if spot is None:
         first, last, match_line, column = 0, min(len(lines), 2 * CODE_CONTEXT_LINES + 1) - 1, None, None
     else:
         match_line = min(spot.first_line, len(lines) - 1)
         last_line = min(max(spot.last_line, match_line), len(lines) - 1)
+        end = match_line
+        used = min(len(lines[match_line]), MAX_LINE_CHARS)
+        while end < last_line and used + 1 + min(len(lines[end + 1]), MAX_LINE_CHARS) <= EXCERPT_TARGET_CHARS:
+            end += 1
+            used += 1 + min(len(lines[end]), MAX_LINE_CHARS)
+        cut = end < last_line
         first = max(0, match_line - CODE_CONTEXT_LINES)
-        last = min(len(lines) - 1, last_line + CODE_CONTEXT_LINES)
+        last = end if cut else min(len(lines) - 1, last_line + CODE_CONTEXT_LINES)
         column = spot.column
-    out = []
-    for number in range(first, last + 1):
-        line = lines[number]
-        if line.endswith("\r"):
-            line = line[:-1]
-        out.append(_cut_line(line, column if number == match_line else None))
+    out = [_cut_line(lines[number], column if number == match_line else None) for number in range(first, last + 1)]
+    if cut:
+        out.append(OMITTED)
     return "\n".join(out)
 
 
@@ -725,13 +772,24 @@ def _heading_text(token: Token, tokens: Sequence[Token]) -> str:
     return " ".join(part.strip() for part in following.content.strip().split("\n"))
 
 
-def _definitions(text: str, references: Dict[str, dict], start: int, end: int) -> str:
-    """הגדרות קישור לכל תווית ב-``text`` שמוגדרת במסמך מחוץ לשורות ``start``–``end``.
+def _definitions(text: str, references: Dict[str, dict]) -> str:
+    """הגדרות קישור לכל תווית ב-``text`` שמוגדרת במסמך (``references``) ואינה מוגדרת בקטע עצמו.
 
     בלעדיהן ``[טקסט][ref]`` מרונדר כטקסט עם סוגריים. התווית נכתבת כמו שהיא בקטע, כדי שהדפדפן ינרמל אותה בדיוק
     כמו את ההפניה; הכתובת והכותרת — כמו שהפרסר קרא אותן (``env["references"]``). ``^`` בתחילת התווית הוא הערת
     שוליים, ולא הפניה.
+
+    **מה מוגדר בקטע נקבע בפרסור של הקטע עצמו**, באותו מופע שמחקה את הדפדפן — ולא לפי טווח השורות שהקטע נלקח
+    ממנו. הגדרה שהייתה בטווח יכולה לא להיות בקטע: למשל בתוך פריט רשימה או בלוק בקופסה שהצמצום השמיט
+    (``_shrink``). סירוב של הפרסר לקטע — רק כשהקטע עצמו גדול כמו התקרות — נחשב כקטע בלי הגדרות משלו: כל תווית
+    מקבלת הגדרה, והגדרה כפולה אינה משנה את הרינדור, כי הראשונה קובעת (``reference`` ב-markdown-it) ושתיהן מהמסמך.
     """
+    try:
+        own_env: dict = {}
+        md_parser.parse_tokens_capped(_EXCERPT_MD, text, own_env)
+        own: Dict[str, dict] = own_env.get("references") or {}
+    except (InconsistentLineEndings, TooManyLines, TooManyTokens):
+        own = {}
     out: List[str] = []
     seen = set()
     for match in _LABEL_RE.finditer(text):
@@ -740,10 +798,7 @@ def _definitions(text: str, references: Dict[str, dict], start: int, end: int) -
             continue
         key = normalizeReference(label)
         ref = references.get(key)
-        if not ref or key in seen:
-            continue
-        ref_map = ref.get("map")
-        if ref_map and start <= ref_map[0] < end:
+        if not ref or key in seen or key in own:
             continue
         seen.add(key)
         title = ref.get("title") or ""
@@ -761,8 +816,8 @@ def _markdown_excerpt(content: str, spot: Optional[MatchSpot], mark: Mark) -> Ex
     except (InconsistentLineEndings, TooManyLines, TooManyTokens):
         return Excerpt("markdown", False, _source_lines(content, spot), mark, source_reason="parser_refused")
 
-    lines = content.split("\n")
-    lines = [line[:-1] if line.endswith("\r") else line for line in lines]
+    # ``\r`` בודד כבר נדחה בפרסור (``InconsistentLineEndings``), ולכן השורות כאן הן השורות של הטוקנים.
+    lines = split_lines(content)
     if lines and lines[0].startswith("\ufeff"):
         lines[0] = lines[0][1:]
     roots = _with_gaps(_block_units(tokens), 0, len(lines), lines)
@@ -772,7 +827,8 @@ def _markdown_excerpt(content: str, spot: Optional[MatchSpot], mark: Mark) -> Ex
     match_line = 0 if spot is None else min(spot.first_line, len(lines) - 1)
     anchor = _index_of(roots, match_line)
     if spot is not None and spot.last_line > spot.first_line:
-        # "חיפוש חכם": היחידות שהנתח מכסה, עד התקציב — ולא יחידה אחת ושכניה.
+        # התאמה שחוצה שורות — נתח של "חיפוש חכם", או Regex ו"תוכן" שיש בהם מעבר שורה: היחידות שהיא מכסה, עד
+        # התקציב — ולא יחידה אחת ושכניה.
         last_anchor = _index_of(roots, min(spot.last_line, len(lines) - 1))
         while last_anchor > anchor and _chars(lines[roots[anchor].start:roots[last_anchor].end]) > EXCERPT_TARGET_CHARS:
             last_anchor -= 1
@@ -786,7 +842,7 @@ def _markdown_excerpt(content: str, spot: Optional[MatchSpot], mark: Mark) -> Ex
     if _chars(anchor_lines) > MAX_UNIT_CHARS:
         return Excerpt("markdown", False, _source_lines(content, spot), mark, source_reason="too_long")
 
-    # ``_grow`` מרחיב מיחידה אחת. כשהעוגן הוא כמה יחידות ("חיפוש חכם"), הן נספרות כיחידה אחת.
+    # ``_grow`` מרחיב מיחידה אחת. כשהעוגן הוא כמה יחידות (התאמה שחוצה שורות), הן נספרות כיחידה אחת.
     view = roots[:anchor] + [_Unit("anchor", roots[anchor].start, roots[last_anchor].end)] + roots[last_anchor + 1:]
 
     def size_of(a: int, b: int) -> int:
@@ -812,7 +868,7 @@ def _markdown_excerpt(content: str, spot: Optional[MatchSpot], mark: Mark) -> Ex
             break
 
     return Excerpt("markdown", True, text, mark,
-                   definitions=_definitions(text, env.get("references") or {}, start, end),
+                   definitions=_definitions(text, env.get("references") or {}),
                    heading=heading)
 
 

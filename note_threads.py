@@ -1706,8 +1706,9 @@ def comment_search_pipeline(user_id: int, needle: str) -> list[dict[str, Any]]:
     בתוך הקטע נעשית בלקוח**, כמו בתצוגה המקדימה של הגוף: לא עובר שום היסט בין השרת, מונגו ו-JS.
 
     **הקטע של חיפוש הקבצים** (``services/search_excerpt.py``) לא משותף, כי החוזה אחר: הוא בנוי משורות
-    שלמות, או מיחידות שלמות של מסמך Markdown סביב ההתאמה, ולא מחלון של תווים. גם שם, כמו כאן, השרת לא
-    שולח היסטים אלא מה לסמן. עד דצמבר 2026 הוא היה חלון קבוע עם טווח הדגשה מהשרת.
+    שלמות, או מיחידות שלמות של מסמך Markdown סביב ההתאמה — רק שורה ארוכה מ-``MAX_LINE_CHARS`` נחתכת שם
+    לחלון סביב ההתאמה. גם שם, כמו כאן, השרת לא שולח היסטים אלא מה לסמן. עד דצמבר 2026 הוא היה חלון קבוע עם
+    טווח הדגשה מהשרת.
     """
     if not isinstance(needle, str) or not needle:
         raise ValueError("comment_search_pipeline: the needle must be a non-empty string")
