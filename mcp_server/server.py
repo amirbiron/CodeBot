@@ -3606,6 +3606,7 @@ def build_mcp(
     rate_limit_per_minute: int | None = None,
     tool_rate_limiter: ToolRateLimiter | None = None,
     public_url: str | None = None,
+    max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES,
 ) -> FastMCP:
     """``rate_limit_per_minute`` או ``tool_rate_limiter`` — אחד מהשניים, לא שניהם.
 
@@ -3614,6 +3615,10 @@ def build_mcp(
     שניהם יחד הם ``TypeError`` ולא העדפה שקטה של אחד — מספר שנשלח ונבלע היה
     נראה כמו מגבלה שחלה. בלי אף אחד — ``DEFAULT_RATE_LIMIT_PER_MINUTE``, כמו עד
     היום. ``public_url`` — ``MCP_SERVER_URL``, ל-host שבפקודות ההעלאה וההורדה בתיאורים.
+
+    ``max_request_bytes`` — התקרה של ``BodySizeLimitMiddleware``, ש-``build_app`` מעביר לכאן
+    כדי שגם התקרה של ה-SDK על ``/mcp`` תהיה אותו מספר (הנימוק ליד ``max_request_body_size``
+    למטה). ברירת המחדל זהה לזו של ``build_app``.
     """
     if tool_rate_limiter is not None and rate_limit_per_minute is not None:
         raise TypeError("pass rate_limit_per_minute or tool_rate_limiter, not both")
@@ -3624,6 +3629,14 @@ def build_mcp(
     kwargs: dict[str, Any] = {
         "stateless_http": True,
         "transport_security": _transport_security(),
+        # מ-mcp 1.29.0 ל-SDK יש תקרה משלו על גוף הבקשה ל-``/mcp`` (``RequestBodyLimitMiddleware``,
+        # בתוך ``StreamableHTTPSessionManager``), עם ``DEFAULT_MAX_REQUEST_BODY_SIZE`` כברירת מחדל
+        # (``mcp/server/transport_security.py``, נקרא ב-mcp 1.30.0). ‏``MCP_MAX_REQUEST_BYTES``
+        # ו-``MAX_CODE_SIZE`` מעלים את התקרה שלנו גם מעליה, ובלי הערך הזה בקשה שאנחנו מתירים הייתה
+        # נדחית בפנים, ב-413 של טקסט פשוט. מספר אחד לשתי השכבות. כשהן שוות, שלנו עונה ראשונה:
+        # היא החיצונית, והתשובה שלה נוקבת בסיבה (``body_too_large``). ``tests/test_mcp_limits.py``
+        # מריץ בקשה גדולה מברירת המחדל של ה-SDK, בשני מצבי האימות.
+        "max_request_body_size": max_request_bytes,
     }
     if auth_provider is not None and auth_settings is not None:
         # Enables the SDK's OAuth endpoints (.well-known / authorize / token /
@@ -5156,6 +5169,7 @@ def build_app(
         repo_backend=repo_backend,
         tool_rate_limiter=rate_limiter,
         public_url=public_url,
+        max_request_bytes=max_request_bytes,
     )
     app = mcp.streamable_http_app()  # Starlette app exposing POST/GET /mcp
     # Drain analytics on ASGI shutdown, before uvicorn's event loop closes.
@@ -5226,6 +5240,11 @@ def build_app(
     # ``mcp_server/limits.py``). ``/healthz`` is a GET, and GET is not a
     # method the cap looks at, so a spoofed ``Content-Length`` there is not a
     # 413; both modes pin that in ``tests/test_mcp_limits.py``.
+    #
+    # Since mcp 1.29.0 the SDK has a body cap of its own on ``/mcp`` too, inside
+    # the session manager and so inside the auth layer in both modes; ``build_mcp``
+    # hands it this same number (see ``max_request_body_size`` there). Equal caps
+    # mean this one answers first, with its reason, because it is the outer one.
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=max_request_bytes)
     if oauth:
         for route in consent_routes or []:

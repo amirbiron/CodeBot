@@ -40,6 +40,9 @@ SUBJECT = "7"
 #: ל-``subject`` — ושאילתה שעוברת על כולן קוראת את כולן.
 ROTATIONS = 300
 
+#: מה ש-``_issue`` (``mcp_server/oauth_provider.py``) כותב על כל טוקן OAuth שהוא מנפיק.
+BOUND = {"resource": "https://mcp.test/"}
+
 
 def test_the_oauth_check_reads_one_document_of_a_long_rotation_chain(wired_mongo):
     db = wired_mongo.get_db()
@@ -50,9 +53,9 @@ def test_the_oauth_check_reads_one_document_of_a_long_rotation_chain(wired_mongo
         # מבוטל, ונכתב זוג חדש. השורה המבוטלת נשארת עד ה-``expires_at`` שלה.
         if presented is not None:
             assert store.revoke_token(presented) is True
-        store.save_token(new_secret(ACCESS_PREFIX), kind="access", data={"client_id": "c1", "subject": SUBJECT})
+        store.save_token(new_secret(ACCESS_PREFIX), kind="access", data={"client_id": "c1", "subject": SUBJECT, **BOUND})
         presented = new_secret(REFRESH_PREFIX)
-        store.save_token(presented, kind="refresh", data={"client_id": "c1", "subject": SUBJECT})
+        store.save_token(presented, kind="refresh", data={"client_id": "c1", "subject": SUBJECT, **BOUND})
 
     with profiled(db) as entries:
         assert oauth_store.subject_has_live_token(db, SUBJECT) is True
@@ -63,6 +66,21 @@ def test_the_oauth_check_reads_one_document_of_a_long_rotation_chain(wired_mongo
     ]
     assert len(reads) == 1, reads
     assert reads[0]["docsExamined"] <= 2, reads[0]
+
+
+def test_a_token_without_resource_is_not_a_connection_on_mongod(wired_mongo):
+    """``{"$ne": None}`` על mongod: שדה חסר — טוקן מלפני הקשירה — אינו נספר, ושדה עם כתובת נספר.
+
+    הדמה מחקה את ``$ne``; כאן נבדק שהשרת האמיתי מתייחס לשדה **חסר** כמו ל-``null``.
+    """
+    db = wired_mongo.get_db()
+    store = OAuthStore(db)
+    store.save_token(new_secret(ACCESS_PREFIX), kind="access", data={"client_id": "c1", "subject": "legacy"})
+    store.save_token(new_secret(REFRESH_PREFIX), kind="refresh", data={"client_id": "c1", "subject": "legacy"})
+    store.save_token(new_secret(ACCESS_PREFIX), kind="access", data={"client_id": "c1", "subject": "bound", **BOUND})
+
+    assert oauth_store.subject_has_live_token(db, "legacy") is False
+    assert oauth_store.subject_has_live_token(db, "bound") is True
 
 
 def test_the_personal_token_condition_is_the_rule_on_mongod(wired_mongo):

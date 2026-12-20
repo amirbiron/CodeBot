@@ -109,7 +109,7 @@ def _build(monkeypatch, code: str, extra: dict | None = None, old_code: str | No
 def _payload(result):
     """התשובה של הכלי, מפוענחת.
 
-    נמדד מול ``mcp 1.28.1`` — הגרסה שנעולה ב-``requirements/base.txt``:
+    נמדד מול ``mcp 1.28.1``, ונבדק שוב מול ``mcp 1.30.0`` — הגרסה שנעולה ב-``requirements/base.txt``:
     ``FastMCP.call_tool`` מחזיר רשימת בלוקי תוכן. ההסתעפות על ``tuple``
     היא בשביל גרסאות שמחזירות ``(content, structured)``, כדי שעדכון גרסה
     ייפול על מה שבאמת השתנה ולא כאן.

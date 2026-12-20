@@ -99,7 +99,7 @@ Flask-Compress==1.20
 
 # MCP server (Model Context Protocol) — exposes user files to Claude via mcp_server/
 # Compatible with the existing pins above (uvicorn>=0.31, pydantic>=2.11, httpx 0.28.x, starlette).
-mcp==1.28.1
+mcp==1.30.0
 
 # PostHog MCP analytics — `posthog.mcp` ships inside the `posthog` package
 # (no separate install). Requires >=7.21; pinned exactly like everything else

@@ -244,12 +244,19 @@ class OAuthStore:
 def subject_has_live_token(db: Any, subject: str) -> bool:
     """Whether ``subject`` (a CodeKeeper ``user_id`` as str) holds an OAuth token that still works.
 
-    A token works when :meth:`OAuthStore.get_token` would hand it back: not revoked, and
-    ``_expired`` says no. Access and refresh tokens both count — a client whose access
-    token was revoked but whose refresh token lives can still mint a new one. Claude.ai and
-    Gemini connect through this server with no PAT, so this is their only trace.
+    A token works when :meth:`OAuthStore.get_token` would hand it back — not revoked, and
+    ``_expired`` says no — **and it carries a ``resource``**. The provider refuses a token
+    without one (``_bound_to_this_server`` in ``mcp_server/oauth_provider.py``): it was issued
+    before tokens were bound to the server they are for, and the client has to authorize
+    again, so counting it would show a connection that no longer works. The field's presence
+    is the whole check here, and not its value, because ``_issue`` is the only writer of
+    tokens and writes only this server's URL. **What that leaves out:** a token bound to an
+    earlier ``MCP_SERVER_URL`` still counts here, while the provider refuses it, until it
+    expires. Access and refresh tokens both count — a client whose access token was revoked
+    but whose refresh token lives can still mint a new one. Claude.ai and Gemini connect
+    through this server with no PAT, so this is their only trace.
 
-    **One document comes back: the non-revoked token that expires last.** If it still works,
+    **One document comes back: the non-revoked token with a ``resource`` that expires last.** If it still works,
     the subject has a live token; if it does not, none of the others does either, since none
     of them expires after it. So ``_expired`` on that one document is the whole answer, and
     the rule stays ``_expired``. ``expires_at >= now`` in the query only bounds the scan: it
@@ -268,7 +275,12 @@ def subject_has_live_token(db: Any, subject: str) -> bool:
     (the "first steps" checklist on the webapp dashboard).
     """
     newest = db[TOKENS_COLLECTION].find_one(
-        {"subject": str(subject), "revoked": {"$ne": True}, "expires_at": {"$gte": _now()}},
+        {
+            "subject": str(subject),
+            "revoked": {"$ne": True},
+            "resource": {"$ne": None},
+            "expires_at": {"$gte": _now()},
+        },
         {"expires_at": 1},
         sort=[("expires_at", -1)],
     )
