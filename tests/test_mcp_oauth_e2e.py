@@ -5,6 +5,7 @@ transport). The tool-call-with-OAuth-token path is covered by the manual spike.
 """
 
 import base64
+import logging
 import hashlib
 import secrets
 from urllib.parse import parse_qs, urlparse
@@ -400,3 +401,49 @@ async def test_authorize_for_another_server_is_an_error_redirect_and_no_consent(
     query = parse_qs(location.query)
     assert query["error"] == ["invalid_request"] and query["state"] == ["xyz"]
     assert "txn" not in query
+
+
+# ---------------------------------------------------------------------------
+# ‏``resource`` מנורמל לפני ההשוואה: פורט ברירת מחדל שנכתב במפורש הוא אותו שרת, וכתובת
+# ש-``urlsplit`` אינו מפרק היא ``invalid_request`` — לא חריגה שה-SDK רושם עם traceback.
+# ---------------------------------------------------------------------------
+
+
+async def test_the_default_port_spelled_out_names_this_server():
+    """``https://mcp.test:443/mcp`` הוא ``https://mcp.test/mcp``: עד הנרמול ``check_resource_allowed`` השווה
+    את ה-netloc כמחרוזת, ``mcp.test:443`` מול ``mcp.test``, ודחה אותו."""
+    app = _build()
+    _, challenge = _pkce()
+    async with _client(app) as c:
+        client_id = await _register(c)
+        az = await c.get("/authorize", params=_authorize_params(client_id, challenge, f"{BASE}:443/mcp"))
+
+    assert az.status_code == 302, az.text
+    assert "txn" in parse_qs(urlparse(az.headers["location"]).query), az.headers["location"]
+
+
+@pytest.mark.parametrize("resource", [
+    "https://[::1",  # ``urlsplit``: "Invalid IPv6 URL"
+    "https://user:secret\u2100@x/",  # ``urlsplit``: NFKC של ``℀`` הוא ``a/c``, וההודעה מצטטת את ה-netloc
+])
+async def test_an_unparseable_resource_is_an_invalid_request_and_its_secret_stays_out_of_the_log(resource, caplog):
+    app = _build()
+    _, challenge = _pkce()
+    caplog.set_level(logging.DEBUG)
+    async with _client(app) as c:
+        client_id = await _register(c)
+        az = await c.get("/authorize", params=_authorize_params(client_id, challenge, resource))
+
+    assert az.status_code == 302, az.text
+    query = parse_qs(urlparse(az.headers["location"]).query)
+    assert query.get("error") == ["invalid_request"], query
+    # בלי הלוגר של ``httpx``: זו שורת הבקשה של לקוח הטסט, בצד הלקוח, והיא מצטטת את ה-URL
+    # שהוא שלח. מה שנבדק הוא מה שהשרת רושם — הסירוב שלנו וה-``logger.exception`` של ה-SDK.
+    server_records = [r for r in caplog.records if not r.name.startswith("httpx")]
+    logged = "\n".join(
+        r.getMessage() + ("\n" + logging.Formatter().formatException(r.exc_info) if r.exc_info else "")
+        for r in server_records
+    )
+    assert "oauth authorize refused" in logged, logged
+    assert "secret" not in logged, logged
+    assert not [r for r in server_records if r.exc_info], "no traceback: the refusal is ours, not an error"

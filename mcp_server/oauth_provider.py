@@ -120,14 +120,36 @@ class CodeKeeperOAuthProvider:
         self._resource = str(AnyHttpUrl(resource_server_url))
         self._default_scopes = list(default_scopes)
 
+    def _is_this_server(self, resource: str) -> bool:
+        """The one comparison of a ``resource`` with this server, after normalizing it.
+
+        The value is spelled the way pydantic spells ``AnyHttpUrl`` — the spelling of
+        ``self._resource`` — before the SDK's ``check_resource_allowed`` sees it, because that
+        function compares the raw ``netloc`` and ``scheme`` strings: ``https://host:443/mcp``
+        would not match ``https://host``, and ``https://HOST`` only by its ``.lower()``.
+        Normalizing drops a default port and lowercases the host; a user name or another
+        port survives it, and still does not match. And ``check_resource_allowed`` parses
+        with ``urlparse``, which raises ``ValueError`` on what it cannot take apart — with the
+        netloc quoted in the message, password included (``https://user:pass℀@x/``: NFKC
+        of ``℀`` holds a ``/``). Out of ``authorize`` that was a ``server_error`` and a
+        traceback in the SDK's log. pydantic refuses the same values with its
+        ``ValidationError``, a ``ValueError``, caught here: not a URL is not this server.
+        """
+        try:
+            canonical = str(AnyHttpUrl(resource))
+        except ValueError:
+            return False
+        return check_resource_allowed(canonical, self._resource)
+
     def _names_this_server(self, resource: str | None) -> bool:
         """Whether a ``resource`` a client asked for (at ``/authorize``, or carried by a code) is this server.
 
         ``None`` is this server: the client asked for no particular resource, and this
         authorization server issues tokens for one resource only (RFC 8707 §2 lets it
-        apply a default). Otherwise the SDK's own rule, ``check_resource_allowed``
-        (``mcp/shared/auth_utils.py``): same scheme, host and port, and a path at or below
-        this server's. Another host never names this server.
+        apply a default). Otherwise :meth:`_is_this_server`: the SDK's own rule,
+        ``check_resource_allowed`` (``mcp/shared/auth_utils.py``), on the normalized value —
+        same scheme, host and port, and a path at or below this server's. Another host
+        never names this server.
 
         **Which paths do depends on this server's URL being its origin**, and here it is:
         ``resource_server_url`` is ``MCP_SERVER_URL``, which is also the OAuth issuer, and
@@ -135,9 +157,10 @@ class CodeKeeperOAuthProvider:
         ``/token`` (``build_metadata`` in ``mcp/server/auth/routes.py``) while mounting
         them at the root of the app. A path in ``MCP_SERVER_URL`` would advertise endpoints
         nothing serves, so no working OAuth setup has one. With the origin as the URL,
-        ``https://host``, ``https://host/`` and ``https://host/mcp`` all name this server.
+        ``https://host``, ``https://host/``, ``https://host:443/mcp`` and ``https://host/mcp``
+        all name this server.
         """
-        return resource is None or check_resource_allowed(resource, self._resource)
+        return resource is None or self._is_this_server(resource)
 
     def _bound_to_this_server(self, resource: object) -> bool:
         """Whether a stored token was issued for this server. Unlike a request, no ``resource`` is no.
@@ -146,7 +169,7 @@ class CodeKeeperOAuthProvider:
         issued before the binding existed, for a ``resource`` nobody recorded, and nothing
         tells a token meant for this server apart from one meant for another.
         """
-        return isinstance(resource, str) and check_resource_allowed(resource, self._resource)
+        return isinstance(resource, str) and self._is_this_server(resource)
 
     # -- clients -----------------------------------------------------------
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
@@ -287,11 +310,11 @@ class CodeKeeperOAuthProvider:
         # issued for is unknown, and issuing this server's URL now would turn a token meant
         # for another server into one meant for this one. The client authorizes again.
         if not self._bound_to_this_server(refresh_token.resource):
-            # Revoked as it is refused, since no later call can use it, and a live row keeps
-            # ``subject_has_live_token`` (the "first steps" checklist) saying "connected".
+            # Revoked as it is refused, since no later call can use it. Housekeeping, not what
+            # keeps it out: every use is refused here, and ``subject_has_live_token`` (the
+            # "first steps" checklist) does not count a token without a ``resource``.
             # ``revoke_token`` answers ``False`` both when no live row matched and when the
-            # write raised (it catches the error), so a ``False`` is said in the log: the
-            # token is refused either way, but its row still counts as live until it expires.
+            # write raised (it catches the error), so the log says which it was not.
             revoked = await anyio.to_thread.run_sync(self._store.revoke_token, refresh_token.token)
             logger.warning(
                 "oauth refresh refused: refresh token carries no resource of this server "
@@ -300,7 +323,7 @@ class CodeKeeperOAuthProvider:
                 client.client_id,
                 revoked,
                 "" if revoked else "; it was not revoked (already revoked, or the write "
-                "failed), so it counts as a live token until it expires",
+                "failed) and stays refused until it expires",
             )
             raise TokenError(
                 "invalid_grant", "refresh token was not issued for this server; authorize again"
