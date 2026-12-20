@@ -3957,11 +3957,15 @@ function goBackTwoSteps(ev){
 <link rel="stylesheet" href="{{ url_for('static', filename='css/sticky-notes.css') }}?v={{ static_version }}">
 <!-- הטוסט המשותף — ההודעה אחרי העברת פתק לארכיון (``_notify`` ב-sticky-notes.js). -->
 <link rel="stylesheet" href="{{ url_for('static', filename='css/toast.css') }}?v={{ static_version }}">
+{# ההודעה "אין חיבור לשרת" (``offline-notice.js``) — לפתק שלא נשמר בגלל ניתוק. #}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/offline-notice.css') }}?v={{ static_version }}">
 <script src="{{ url_for('static', filename='js/toast.js') }}?v={{ static_version }}"></script>
 <script>window.STICKY_NOTE_MAX_CHARS = {{ max_note_chars | tojson }}; window.NOTE_THREAD_MAX_CHARS = {{ max_thread_comment_chars | tojson }};</script>
 <!-- מנוע התצוגה של הפתק (sticky-md-render.js) — לפני sticky-notes.js ואחרי התלויות שהוא קורא מ-window, ובלי defer:
      המודול קורא ממנו בטעינה. ההסבר בראש הקובץ. -->
 <script src="{{ url_for('static', filename='js/sticky-md-render.js') }}?v={{ static_version }}"></script>
+<!-- ההודעה "אין חיבור לשרת" — המנהל של הפתקים בונה אותה כששמירה נכשלת בגלל ניתוק (``_offlineNoticeController``). -->
+<script src="{{ url_for('static', filename='js/offline-notice.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/sticky-notes.js') }}?v={{ static_version }}"></script>
 <script>
   // אתחול פתקים דביקים רק לאחר שרינדור ה-Markdown הושלם (או fallback בטוח)

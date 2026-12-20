@@ -1,7 +1,7 @@
 (function () {
   // העזרים המשותפים: webapp/static/js/utils/editor-page-utils.js, שנטען לפני הקובץ הזה.
   const {
-    waitFor, debounce, formatTime, getEditorContent, setEditorContent, storageAvailable,
+    waitFor, debounce, formatTime, setEditorContent, formFields, collectFormState, hasFormContent, storageAvailable,
   } = window.EditorPageUtils;
 
   document.addEventListener('DOMContentLoaded', async () => {
@@ -10,12 +10,14 @@
       return;
     }
 
-    const fileNameInput = document.querySelector('input[name="file_name"]');
-    const descriptionInput = document.querySelector('input[name="description"]');
-    const tagsInput = document.querySelector('input[name="tags"]');
-    const languageSelect = document.getElementById('languageSelect');
-    const codeTextarea = document.querySelector('textarea[name="code"]');
-    const sourceUrlInput = document.getElementById('sourceUrlInput');
+    // השדות והקריאה שלהם — מ-``EditorPageUtils``, המקור המשותף לטיוטה בשני העמודים ולהודעה "אין חיבור לשרת".
+    const fields = formFields();
+    const fileNameInput = fields.fileName;
+    const descriptionInput = fields.description;
+    const tagsInput = fields.tags;
+    const languageSelect = fields.language;
+    const codeTextarea = fields.code;
+    const sourceUrlInput = fields.sourceUrl;
     const sourceUrlTouched = document.getElementById('sourceUrlTouched');
 
     // --- טיוטה מקומית (Upload בלבד) ---
@@ -42,11 +44,7 @@
     const initialState = collectState();
     let lastSnapshot = JSON.stringify(initialState);
 
-    const prefilledFields = ['fileName', 'description', 'tags', 'code', 'sourceUrl'];
-    const hasPrefill = prefilledFields.some((key) => {
-      const val = (initialState[key] || '').trim();
-      return val.length > 0;
-    });
+    const hasPrefill = hasFormContent(initialState);
 
     const existingDraft = loadDraft();
     toggleClearButton(!existingDraft);
@@ -95,21 +93,7 @@
     }
 
     function collectState() {
-      return {
-        fileName: (fileNameInput && fileNameInput.value) || '',
-        description: (descriptionInput && descriptionInput.value) || '',
-        tags: (tagsInput && tagsInput.value) || '',
-        language: (languageSelect && languageSelect.value) || '',
-        code: getEditorContent(codeTextarea),
-        sourceUrl: (sourceUrlInput && sourceUrlInput.value) || '',
-      };
-    }
-
-    function hasMeaningfulContent(state) {
-      return ['fileName', 'description', 'tags', 'code', 'sourceUrl'].some((key) => {
-        const val = (state[key] || '').trim();
-        return val.length > 0;
-      });
+      return collectFormState(fields);
     }
 
     function saveDraft() {
@@ -118,7 +102,7 @@
       if (snapshot === lastSnapshot) {
         return;
       }
-      if (!hasMeaningfulContent(state)) {
+      if (!hasFormContent(state)) {
         removeDraft(true);
         lastSnapshot = snapshot;
         return;

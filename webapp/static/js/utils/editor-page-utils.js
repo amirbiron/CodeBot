@@ -2,8 +2,8 @@
  * עזרים לעמודים שיש בהם עורך קוד וטיוטה מקומית — מקור אחד במקום עותק בכל עמוד.
  *
  * הצרכנים: ``edit-draft.js`` (עמוד העריכה ועמוד הצפייה), ``upload-page.js`` (עמוד ההעלאה),
- * ``file-form-manager.js`` (העריכה וההעלאה), ו-``markdown-editor.js`` ו-``markdown-editor-export.js`` (העורך
- * הציבורי, ``/markdown-editor``). עד העורך הציבורי לכל אחד מהם היה עותק משלו: ``edit-draft.js``
+ * ``file-form-manager.js`` ו-``editor-offline-notice.js`` (העריכה וההעלאה), ו-``markdown-editor.js`` ו-
+ * ``markdown-editor-export.js`` (העורך הציבורי, ``/markdown-editor``). עד העורך הציבורי לכל אחד מהם היה עותק משלו: ``edit-draft.js``
  * ו-``upload-page.js`` החזיקו את אותו בלוק בדיוק, ו-``file-form-manager.js`` את ``sleep`` ואת
  * ``waitFor``.
  *
@@ -91,6 +91,66 @@
   }
 
   /**
+   * **השדות של טופס העריכה או ההעלאה** — לקריאה ב-``collectFormState``. אותם בוררים בשני העמודים: עמוד העריכה מזהה את
+   * שם הקובץ ואת הקוד לפי ``id``, ועמוד ההעלאה לפי ``name``, ולכן כל שדה נמצא באחת משתי הדרכים. שדה שאין בעמוד — ``null``.
+   */
+  function formFields() {
+    return {
+      fileName: document.getElementById('fileNameInput') || document.querySelector('input[name="file_name"]'),
+      description: document.querySelector('input[name="description"]'),
+      tags: document.querySelector('input[name="tags"]'),
+      language: document.getElementById('languageSelect'),
+      code: document.getElementById('codeTextarea') || document.querySelector('textarea[name="code"]'),
+      sourceUrl: document.getElementById('sourceUrlInput'),
+    };
+  }
+
+  /**
+   * **מה שבטופס עכשיו** — השדות שהטיוטה המקומית שומרת (``edit-draft.js``, ``upload-page.js``), וגם מה שההודעה "אין חיבור
+   * לשרת" שואלת עליו (``editor-offline-notice.js``): האם יש בטופס שינוי שלא נשמר. מקור אחד, כי עד דצמבר 2026 שני עמודי
+   * הטיוטה החזיקו עותק זהה משלהם, והצרכן השלישי היה עותק שלישי (R6). הקוד נקרא דרך ``getEditorContent``.
+   */
+  function collectFormState(fields) {
+    return {
+      fileName: (fields.fileName && fields.fileName.value) || '',
+      description: (fields.description && fields.description.value) || '',
+      tags: (fields.tags && fields.tags.value) || '',
+      language: (fields.language && fields.language.value) || '',
+      code: getEditorContent(fields.code),
+      sourceUrl: (fields.sourceUrl && fields.sourceUrl.value) || '',
+    };
+  }
+
+  /**
+   * **הטופס כמו שהשרת רינדר אותו** — אותה צורה של ``collectFormState``, מהערכים שבתבנית: ``defaultValue`` של כל שדה, והאפשרות
+   * שמסומנת בתבנית (או הראשונה, כשאף אחת אינה מסומנת — כך דפדפן בוחר ב-``select`` רגיל). הקלדה אינה משנה אותם, ולכן הם
+   * הבסיס של "כמו בשרת" גם כשהמשתמש מתחיל להקליד לפני שהעמוד סיים לעלות. הקוד — ה-``defaultValue`` של ה-textarea, שממנו
+   * CodeMirror נבנה.
+   */
+  function loadedFormState(fields) {
+    const select = fields.language;
+    let language = '';
+    if (select && select.options && select.options.length) {
+      const chosen = Array.from(select.options).find((o) => o.defaultSelected) || select.options[0];
+      language = chosen.value || '';
+    }
+    const loaded = (el) => (el && el.defaultValue) || '';
+    return {
+      fileName: loaded(fields.fileName),
+      description: loaded(fields.description),
+      tags: loaded(fields.tags),
+      language,
+      code: loaded(fields.code),
+      sourceUrl: loaded(fields.sourceUrl),
+    };
+  }
+
+  /** האם יש בטופס תוכן כלשהו — השפה לא נחשבת: יש לה תמיד ערך. בעמוד ההעלאה כל תוכן הוא שינוי שעוד לא בשרת. */
+  function hasFormContent(state) {
+    return ['fileName', 'description', 'tags', 'code', 'sourceUrl'].some((key) => (state[key] || '').trim().length > 0);
+  }
+
+  /**
    * האם אפשר לכתוב ל-localStorage.
    *
    * ה-``catch`` רחב בכוונה: המצב "אין אחסון" מוצהר לכל כשל של האחסון עצמו — חסימה, מכסה מלאה, או
@@ -137,6 +197,10 @@
       formatTime,
       getEditorContent,
       setEditorContent,
+      formFields,
+      collectFormState,
+      loadedFormState,
+      hasFormContent,
       storageAvailable,
       downloadBlob,
     });

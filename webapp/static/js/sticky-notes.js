@@ -1130,6 +1130,11 @@
   //: שדות העריכה של פתק — הגוף והשם. מי שעובר "על כל שדה עריכה" עובר על הרשימה הזו.
   const EDIT_FIELDS = Object.freeze(['content', 'title']);
 
+  /** האם מטען של שמירה נושא שדה עריכה (``EDIT_FIELDS``) — ולא רק מיקום, גודל או צבע. ההודעה "אין חיבור לשרת" נשענת עליו. */
+  function carriesNoteText(payload){
+    return !!payload && EDIT_FIELDS.some((f) => Object.prototype.hasOwnProperty.call(payload, f));
+  }
+
   /**
    * **אילו שדות עריכה ש-``remote`` מחזיק הם שמירה שלנו שנחתה** — מתוך ``sends`` (צילומים כמו ב-``entry.unconfirmed``), מול
    * ``base`` (גוף, שם קנוני ואסימון). הכלל של הפיוס, במקום אחד לשני הקוראים שלו (``_reconcileFields``, ``evaluateHeldDraft``):
@@ -1289,6 +1294,13 @@
 
   const AUTO_SAVE_FORCE_INTERVAL_MS = 3500;
   const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24h
+
+  // ── ההודעה "אין חיבור לשרת" — מה תופס פינה של המסך (``_offlineObstacles``) ───────────────────
+  //: שני החיישנים השקופים של מה שבולט מהפתק — הם נושאים את ``sticky-note-outside``, אבל אינם נראים, ואינם תופסים מקום.
+  const OFFLINE_NOTICE_SENSORS = '.sticky-threads-room, .sticky-note-search-room';
+  //: מה שצף על העמוד בכל המשטחים שההודעה מופיעה בהם (חוץ מעמוד הקבצים, שם הפתק מעל שכבה עם רקע): כפתור הפתק החדש, סרגל
+  //: הלוח, הנאבבר (תפוס רק כשהוא בתצוגה — המלבן שלו מחוץ למסך אינו חותך אף פינה), ותוכן העניינים והסימניות של המסמך.
+  const OFFLINE_NOTICE_PAGE_CHROME = '.sticky-note-fab, .board-toolbar, .navbar, .md-toc, .md-toc-mini-btn, .bookmarks-toggle-btn';
 
   // ── עדכון בזמן אמת ─────────────────────────────────────────────────
   //
@@ -1587,6 +1599,14 @@
       // אוגרת כל מאזין שנרשם, ו-``destroy`` מסיר את כולם.
       this._destroyed = false;
       this._boundHandlers = [];
+      // **ההודעה "אין חיבור לשרת"** (``offline-notice.js``, ``_offlineSaveFailed``). בלוח, על מסמך ומעל עמוד הקבצים — לא
+      // בארכיון, לא בדפדפן הריפו ולא בתצוגת ה-HTML (הכרעת המשתמש). ``_offlineIds`` — הפתקים שמחכים: תוכן או שם שלהם לא נשמרו
+      // בגלל ניתוק. ``_offlineEpisode`` — מה עלה בגורל כל פתק שחיכה מאז שההודעה עלתה (``_settleOfflineNotice``). ההודעה אחת
+      // לכל העמוד, ויורדת כשהאחרון מביניהם נשמר, נדחה בידי השרת, או ירד מהמסך. נבנית רק כשצריך אותה.
+      this._offlineNoticeOn = !!(this.boardId || this.filesPageMode || (this.fileId != null && !this.frameTarget));
+      this._offlineIds = new Set();
+      this._offlineEpisode = new Map();
+      this._offlineNotice = null;
       this._init();
     }
 
@@ -10140,6 +10160,10 @@
 
       _showRemoteNotice(entry, server){
         entry.remote = server;
+        // **"יש עדכון חדש" בפתק שמחכה בהודעה "אין חיבור לשרת"** — השרת ענה, והפתק לא יישמר עד שהמשתמש בוחר (``_isSaveHeld``).
+        // ההודעה יורדת בלי "הפתק נשמר" (הכרעת המשתמש). כאן ולא רק ב-``_resolveSaveConflict``, כי ההתראה יכולה לעלות גם בפיוס
+        // שנדחה עד שהאצבע עזבה את הפתק (``_deferWhilePressed``).
+        this._offlineSaveAnswered(entry.el && entry.el.dataset ? entry.el.dataset.noteId : '', 'rejected');
         const el = entry.el;
         let bar = el.querySelector('.sticky-note-remote');
         if (!bar) {
@@ -10724,6 +10748,157 @@
           const entry = this.notes.get(String(id));
           if (entry && entry.el && entry.el.classList) entry.el.classList.remove('has-save-error');
         } catch(_) {}
+      }
+
+      /**
+       * **שמירה של הפתק נכשלה — הכניסה היחידה של כל כשל אל ההודעה "אין חיבור לשרת"**, משני מסלולי השמירה (``_sendUpdate``,
+       * ``_performSaveBatch``). ``payload`` — מה שהבקשה שנכשלה נשאה; ``status`` — הסטטוס של התשובה, או ``null`` לבקשה שלא
+       * הושלמה (שגיאת רשת, תקרת זמן). מה נחשב ניתוק מכריע ``CkOfflineNotice.isDisconnectStatus``, ולא עותק כאן;
+       * ``_isPermanentFailure`` אינו עונה על השאלה הזו — הוא מבדיל בין "לנסות שוב" ל"לא לנסות", ו-500 ו-429 נופלים אצלו יחד עם
+       * 502. כל תשובה אחרת של השרת — "אין חיבור לשרת" כבר אינו נכון (``_offlineSaveAnswered``).
+       *
+       * **בעמוד שלא טוען את** ``offline-notice.js`` אין ממי לשאול מה נחשב ניתוק, ולכן כל כשל של שמירה שנשאה תוכן או שם מזהיר
+       * (פעם אחת) — גם 503, ולא רק בקשה שלא הושלמה.
+       */
+      _offlineSaveFailed(id, payload, status){
+        if (!this._offlineNoticeOn || this._destroyed) return;
+        const api = window.CkOfflineNotice;
+        if (!api) {
+          if (carriesNoteText(payload)) this._warnOfflineNoticeMissing();
+          return;
+        }
+        if (status == null || api.isDisconnectStatus(status)) this._onSaveDisconnected(id, payload);
+        else this._offlineSaveAnswered(id, 'rejected');
+      }
+
+      /**
+       * **שמירה של תוכן או שם נכשלה בגלל ניתוק** — הפתק נכנס להודעה, בשני תנאים יחד. **הבקשה שנכשלה נשאה תוכן או שם**: גרירה,
+       * שינוי גודל וצבע נשמרים ונכשלים גם הם, ומקבלים רק את המסגרת האדומה (``_markSaveFailed``), שאינה סימן לניתוק — היא נדלקת
+       * על כל כשל. **ובמסך עדיין יש תוכן או שם שלא נשמרו** (``_dirtyFields``). התנאי הראשון הוא מה שמבטיח שיש שמירה של הטקסט
+       * בדרך, שתענה: פתק שהטקסט שלו נדחה בעבר לתמיד (למשל 400, ארוך מדי) נשאר עם טקסט שלא נשמר ושאיש לא ישלח שוב, וכשל של
+       * גרירה שלו בזמן ניתוק היה מכניס אותו להודעה בלי שום דבר שיוציא אותו — ההודעה הייתה נשארת "אין חיבור לשרת" גם אחרי
+       * שהחיבור חזר. הכשל יכול להגיע אחרי שהפתק יצא מהעריכה (``_flushFor`` ב-``blur``), וגם אז הוא נכנס, ונשאר עד שהוא נשמר.
+       */
+      _onSaveDisconnected(id, payload){
+        if (!carriesNoteText(payload)) return;
+        const key = String(id);
+        const entry = this.notes.get(key);
+        if (!entry || !entry.el) return;
+        const dirty = this._dirtyFields(entry);
+        if (!dirty.content && !dirty.title) return;
+        const notice = this._offlineNoticeController();
+        if (!notice) return;
+        this._offlineIds.add(key);
+        this._offlineEpisode.set(key, 'waiting');
+        notice.offline();
+      }
+
+      /**
+       * **שמירה של הפתק אושרה.** הפתק יוצא מההודעה כ"נשמר" רק כשהשמירה **נשאה תוכן או שם** (כמו ``_markTitleConflict``: אישור
+       * של מיקום בלבד אינו אומר דבר על הטקסט) **ואין במסך תוכן או שם חדשים יותר** (``_dirtyFields``, אחרי ש-``_onSaveConfirmed``
+       * יישר את הבסיס): כשהמשתמש המשיך להקליד בזמן שהשמירה הייתה באוויר, מה שאושר הוא טקסט ישן, והחדש עוד בתור — "הפתק נשמר"
+       * עליו היה מוקדם. השמירה שלו כבר בדרך, והאישור שלה הוא שיוציא את הפתק.
+       */
+      _offlineSaveConfirmed(id, payload){
+        if (!carriesNoteText(payload)) return;
+        const key = String(id);
+        if (!this._offlineIds.has(key)) return;
+        const entry = this.notes.get(key);
+        const dirty = entry && entry.el ? this._dirtyFields(entry) : { content: false, title: false };
+        if (dirty.content || dirty.title) return;
+        this._offlineSaveAnswered(key, 'saved');
+      }
+
+      /**
+       * **השרת ענה על פתק שמחכה בהודעה** — ``'saved'`` (``_offlineSaveConfirmed``) או ``'rejected'``: ענה בלי לשמור — סטטוס
+       * שאינו ניתוק, שם תפוס, 404 בקריאה שאחרי 409, או 409 שנגמר בהתראה "יש עדכון חדש" (``_showRemoteNotice``). בשני המקרים
+       * "אין חיבור לשרת" כבר אינו נכון, והפתק יוצא מההודעה. 409 שהפיוס מצא בו שמירה שלנו שנחתה ממשיך לחכות לשמירה החוזרת
+       * (``_resolveSaveConflict``).
+       */
+      _offlineSaveAnswered(id, outcome){
+        const key = String(id);
+        if (!this._offlineIds.delete(key)) return;
+        this._offlineEpisode.set(key, outcome);
+        this._settleOfflineNotice();
+      }
+
+      /**
+       * ההודעה אחת לכל העמוד, גם כשכמה פתקים לא נשמרו, ויורדת כשהאחרון מביניהם יצא. **"מחובר שוב · הפתק נשמר" — רק כשכל
+       * פתק שחיכה בה מאז שהיא עלתה נשמר** (``_offlineEpisode``), ולא רק האחרון: פתק שהשרת דחה בינתיים (למשל 500), או שירד
+       * מהמסך, לא נשמר — "הפתק נשמר" היה אומר את ההפך על המסגרת האדומה שלו. אחרת היא יורדת בלי זה.
+       */
+      _settleOfflineNotice(){
+        if (this._offlineIds.size) return;
+        const outcomes = Array.from(this._offlineEpisode.values());
+        this._offlineEpisode.clear();
+        if (!this._offlineNotice) return;
+        if (outcomes.length && outcomes.every((outcome) => outcome === 'saved')) this._offlineNotice.reconnected();
+        else this._offlineNotice.dismiss();
+      }
+
+      /** אזהרה אחת בקונסול: משטח שההודעה שייכת לו, ו-``offline-notice.js`` אינו בעמוד — המסגרת האדומה נשארת הסימן היחיד. */
+      _warnOfflineNoticeMissing(){
+        if (this._offlineNoticeMissingWarned) return;
+        this._offlineNoticeMissingWarned = true;
+        console.warn('sticky note: offline-notice.js is not loaded on this page; a save that failed while disconnected shows only the red frame');
+      }
+
+      /**
+       * הרכיב של ההודעה, בפעם הראשונה שצריך אותו. בלי ``offline-notice.js`` בעמוד — אזהרה אחת בקונסול, ובלי הודעה: המסגרת
+       * האדומה נשארת הסימן. ``tests/sticky-notes-target.test.js`` בודק שהתבניות שבהיקף טוענות אותו.
+       */
+      _offlineNoticeController(){
+        if (this._offlineNotice) return this._offlineNotice;
+        if (this._destroyed) return null;
+        const api = window.CkOfflineNotice;
+        if (!api) {
+          this._warnOfflineNoticeMissing();
+          return null;
+        }
+        // על מסמך ההודעה יושבת בשוליים שמשני צדי הטקסט, ולכן בגרסה הצרה; בלוח ומעל עמוד הקבצים — ברחבה.
+        const onDocument = this.fileId != null && !this.frameTarget;
+        const notice = api.create({
+          surface: 'note',
+          variant: onDocument ? 'narrow' : 'wide',
+          locate: api.cornerLocator(() => this._offlineObstacles()),
+          host: () => this._dialogHost(),
+        });
+        this._offlineNotice = notice;
+        return notice;
+      }
+
+      /**
+       * **מה תופס פינה של המסך** — המלבנים שההודעה לא יושבת עליהם, בקואורדינטות החלון: הפתקים ומה שבולט מהם
+       * (``.sticky-note-outside``, חוץ משני החיישנים השקופים), כל אחד חתוך לאזור שבו הוא באמת נראה (``_fixedLayerClip`` —
+       * ``.board-surface`` גולל וחותך), ובשאר המשטחים גם מה שצף על העמוד (``OFFLINE_NOTICE_PAGE_CHROME``) והטקסט של המסמך
+       * (``_anchorHost``). **מעל עמוד הקבצים** הפתק יושב בשכבה עם רקע (``.note-overlay``), ומה שמאחוריה אינו נחשב תפוס.
+       */
+      _offlineObstacles(){
+        const rects = [];
+        const add = (el, clip) => {
+          const r = el.getBoundingClientRect();
+          const box = clip ? this._fixedLayerClip(el) : null;
+          const rect = box
+            ? { left: Math.max(r.left, box.left), top: Math.max(r.top, box.top), right: Math.min(r.right, box.right), bottom: Math.min(r.bottom, box.bottom) }
+            : { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+          if (rect.right > rect.left && rect.bottom > rect.top) rects.push(rect);
+        };
+        for (const entry of this.notes.values()) {
+          const el = entry && entry.el;
+          if (!el || !el.isConnected) continue;
+          add(el, true);
+          for (const part of el.querySelectorAll('.sticky-note-outside')) {
+            if (part.matches(OFFLINE_NOTICE_SENSORS)) continue;
+            add(part, true);
+          }
+        }
+        if (this.overlayMode) return rects;
+        for (const el of document.querySelectorAll(OFFLINE_NOTICE_PAGE_CHROME)) {
+          if (getComputedStyle(el).visibility === 'hidden') continue;
+          add(el, false);
+        }
+        if (this._anchorHost && this._anchorHost.isConnected) add(this._anchorHost, false);
+        return rects;
       }
 
       /**
@@ -11543,6 +11718,7 @@
         this._markSaveFailed(key);
         this._markServerGone(key);
         this._pending.delete(key);
+        this._offlineSaveAnswered(key, 'rejected');
         return false;
       }
       // הקריאה נכשלה — "לא ידוע". המטען בתור, וה-auto-flush ינסה שוב (ושוב יגיע לכאן אם עדיין 409).
@@ -11603,8 +11779,12 @@
         }
         // נזכר לפני השליחה: אם התשובה תלך לאיבוד, הגוף שבשרת יזוהה כשלנו (``_rememberUnconfirmed``).
         const snap = this._rememberUnconfirmed(id, original, withToken.prev_updated_at);
+        // **האם הבקשה הושלמה** — רק חריגה מ-``send`` היא בקשה שלא הושלמה (רשת, תקרת זמן), כלומר ניתוק. חריגה בעיבוד התשובה
+        // היא באג, ו"אין חיבור לשרת" עליה היה מסתיר אותו (R10).
+        let answered = false;
         try {
           const { resp, json } = await send(withContentB64(withToken));
+          answered = true;
           // 409 נושא שני מובנים שונים לגמרי, ורק ``error`` מבדיל ביניהם. שם תפוס לא ייפתר לעולם
           // בניסיון חוזר — הוא דורש שהמשתמש יבחר שם אחר. התנגשות גרסה — ``_resolveSaveConflict``.
           if (resp.status === 409 && json && json.error === 'duplicate_title') {
@@ -11613,6 +11793,7 @@
             if ((this._pendingSeq.get(String(id)) || 0) === (seqAtSend || 0)) {
               this._pending.delete(String(id));
             }
+            this._offlineSaveAnswered(id, 'rejected');
             return false;
           }
           if (resp.status === 409) {
@@ -11622,6 +11803,8 @@
           }
           if (!resp.ok) {
             this._markSaveFailed(id);
+            // ניתוק או תשובה של השרת — ``_offlineSaveFailed`` מכריע (ההודעה "אין חיבור לשרת").
+            this._offlineSaveFailed(id, original, resp.status);
             if (!this._isPermanentFailure(resp.status)) {
               // כשל זמני — מחזירים לתור, אבל בלי לדרוס עריכה חדשה יותר. ``snap`` נשאר: 5xx יכול
               // להגיע אחרי שהשרת כבר כתב.
@@ -11642,12 +11825,15 @@
           // רק אם השם עצמו הוא מה שנשמר. שמירה מוצלחת של גרירה או שינוי גודל אינה אומרת דבר על
           // השם — הוא נשאר תפוס בשרת — וניקוי הסימון כאן היה מציג "נשמר" על שדה שהשרת לא קיבל.
           if ('title' in original) this._markTitleConflict(id, false);
+          // ומאותה סיבה "הפתק נשמר" רק כשהתוכן או השם הם מה שנשמר, ושום טקסט חדש יותר לא מחכה (``_offlineSaveConfirmed``).
+          this._offlineSaveConfirmed(id, original);
           return true;
         } catch(err) {
           // כשל רשת — "לא ידוע": השרת אולי כתב. ``snap`` נשאר, והמטען חוזר לתור.
           console.warn('save note failed', id, err);
           this._markSaveFailed(id);
           this._restorePending(id, original);
+          if (!answered) this._offlineSaveFailed(id, original, null);
           return false;
         }
       };
@@ -11727,6 +11913,8 @@
                   this._clearSaveFailed(id);
                   // כמו במסלול הבודד: רק שמירה שכללה שם מנקה את הסימון
                   if (snap && snap.payload && 'title' in snap.payload) this._markTitleConflict(id, false);
+                  // וגם "הפתק נשמר" — באותה הכרעה של המסלול הבודד (``_offlineSaveConfirmed``).
+                  this._offlineSaveConfirmed(id, snap ? snap.payload : null);
                   // clear pending only if no newer edits arrived during request
                   if (snap && currentSeq === snap.seq) {
                     this._pending.delete(id);
@@ -11736,6 +11924,7 @@
                   if (snap) this._forgetUnconfirmed(id, snap.sent);
                   this._markTitleConflict(id, true);
                   if (snap && currentSeq === snap.seq) this._pending.delete(id);
+                  this._offlineSaveAnswered(id, 'rejected');
                 } else if (Number(result.status) === 409) {
                   // התנגשות גרסה — אותה הכרעה של המסלול הבודד (``_resolveSaveConflict``). השרת לא כתב.
                   if (snap) {
@@ -11744,6 +11933,8 @@
                   }
                 } else {
                   this._markSaveFailed(id);
+                  // אותה הכרעה של המסלול הבודד: ניתוק או תשובה של השרת — ``_offlineSaveFailed``.
+                  this._offlineSaveFailed(id, snap ? snap.payload : null, result.status);
                   if (this._isPermanentFailure(result.status)) {
                     // 400 לא יתוקן בניסיון חוזר. מפסיקים לנסות ומשאירים את
                     // הסימון הגלוי — אבל רק אם לא הוקלד משהו חדש בינתיים,
@@ -12382,6 +12573,12 @@
       if (openDeleteConfirm && openDeleteConfirm.el === el) openDeleteConfirm.close({ returnFocus: false });
       try { el.remove(); } catch(_) {}
       this.notes.delete(id);
+      // **וההודעה "אין חיבור לשרת" כבר אינה מחכה לו** — היא תלויה מחוץ לפתק, ולכן אינה יורדת איתו לבד. כשהוא היה האחרון
+      // שמחכה, היא יורדת בלי "הפתק נשמר".
+      if (this._offlineIds.delete(String(id))) {
+        this._offlineEpisode.set(String(id), 'removed');
+        this._settleOfflineNotice();
+      }
       // **מה שנשאר בתור לפתק יוצא איתו.** המסלולים שמורידים פתק שהמשתמש עדיין עובד עליו עוצרים קודם
       // (``_settleBeforeLeaving``, ואחרי הבקשה לשרת ``_leaveSurfaceAfterServer``), ולכן מה שנשאר כאן שייך לפתק
       // שהשרת כבר אישר שאינו כאן — נמחק, עבר לארכיון, או הוסר מעמוד הקבצים. מטען שהיה נשאר בתור היה נשלח בלי
@@ -13019,6 +13216,11 @@
       this._persistHeldDrafts();
       // 2) לעצור טיימרים ופריימים תלויים — וגם את הדגימה, שאחרת הייתה ממשיכה לשאול על משטח שכבר אינו.
       if (this._livePoll) { this._livePoll.destroy(); this._livePoll = null; }
+      //    וההודעה "אין חיבור לשרת": היא תלויה מחוץ למכל, ולכן אינה יורדת עם הפתקים — היא מוסרת כאן, עם הטיימר של השורות
+      //    והמאזינים שלה. שמירה שנגמרת אחרי הפירוק אינה בונה אותה מחדש (``_offlineNoticeController``).
+      if (this._offlineNotice) { this._offlineNotice.destroy(); this._offlineNotice = null; }
+      this._offlineIds.clear();
+      this._offlineEpisode.clear();
       for (const entry of this.notes.values()) { if (entry && entry.pressTimer) clearTimeout(entry.pressTimer); }
       try { if (this._autoFlushTimer) clearInterval(this._autoFlushTimer); } catch(_) {}
       try {

@@ -25,6 +25,8 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/note-cards.css') }}?v={{ static_version }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/files-page-notes.css') }}?v={{ static_version }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/toast.css') }}?v={{ static_version }}">
+{# ההודעה "אין חיבור לשרת" (``offline-notice.js``) — לפתק שלא נשמר בגלל ניתוק. #}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/offline-notice.css') }}?v={{ static_version }}">
 {% endblock %}
 
 {% block content %}
@@ -700,6 +702,8 @@
 <!-- מנוע התצוגה של הפתק (sticky-md-render.js) — לפני sticky-notes.js ואחרי התלויות שהוא קורא מ-window, ובלי defer:
      המודול קורא ממנו בטעינה. ההסבר בראש הקובץ. -->
 <script src="{{ url_for('static', filename='js/sticky-md-render.js') }}?v={{ static_version }}"></script>
+<!-- ההודעה "אין חיבור לשרת" — המנהל של הפתקים בונה אותה כששמירה נכשלת בגלל ניתוק (``_offlineNoticeController``). -->
+<script src="{{ url_for('static', filename='js/offline-notice.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/sticky-notes.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/note-cards.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/files-page-notes.js') }}?v={{ static_version }}"></script>
