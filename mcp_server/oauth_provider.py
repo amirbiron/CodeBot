@@ -38,7 +38,7 @@ import logging
 from datetime import datetime, UTC
 from typing import Any
 from collections.abc import Callable
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import anyio
 from pydantic import AnyHttpUrl, AnyUrl
@@ -67,6 +67,26 @@ logger = logging.getLogger(__name__)
 
 # Callable that verifies a raw PAT -> {"user_id", "scopes"} | None
 PatVerify = Callable[[str], "dict[str, Any] | None"]
+
+
+def _origin_for_log(resource: str | None) -> str:
+    """What a log line may hold of a ``resource`` a client sent: its scheme, host and port.
+
+    The value is client input, and its user name, password, path or query may carry a
+    secret (K13), so a refusal never logs it raw. The origin is what tells an operator
+    which server the client asked for. It is rebuilt from parsed parts, never cut from
+    the string, and anything ``urlsplit`` cannot take apart is a fixed placeholder, the
+    way ``why_not_usable`` (``mcp_server/public_url.py``) logs a reason and not a value.
+    """
+    try:
+        parts = urlsplit(resource or "")
+        host = parts.hostname
+        port = parts.port
+    except ValueError:
+        return "<not a URL>"
+    if not parts.scheme or not host:
+        return "<not a URL>"
+    return f"{parts.scheme.lower()}://{host}" + (f":{port}" if port is not None else "")
 
 
 def _epoch(dt: Any) -> int | None:
@@ -107,8 +127,15 @@ class CodeKeeperOAuthProvider:
         authorization server issues tokens for one resource only (RFC 8707 §2 lets it
         apply a default). Otherwise the SDK's own rule, ``check_resource_allowed``
         (``mcp/shared/auth_utils.py``): same scheme, host and port, and a path at or below
-        this server's. So ``https://host``, ``https://host/`` and ``https://host/mcp`` all
-        name this server, and another host never does.
+        this server's. Another host never names this server.
+
+        **Which paths do depends on this server's URL being its origin**, and here it is:
+        ``resource_server_url`` is ``MCP_SERVER_URL``, which is also the OAuth issuer, and
+        the SDK advertises the OAuth endpoints as the issuer plus ``/authorize`` and
+        ``/token`` (``build_metadata`` in ``mcp/server/auth/routes.py``) while mounting
+        them at the root of the app. A path in ``MCP_SERVER_URL`` would advertise endpoints
+        nothing serves, so no working OAuth setup has one. With the origin as the URL,
+        ``https://host``, ``https://host/`` and ``https://host/mcp`` all name this server.
         """
         return resource is None or check_resource_allowed(resource, self._resource)
 
@@ -140,8 +167,9 @@ class CodeKeeperOAuthProvider:
         # codes have no ``invalid_target`` (RFC 8707 §2), so ``invalid_request``.
         if not self._names_this_server(params.resource):
             logger.warning(
-                "oauth authorize refused: resource %r is not this server (%s), client_id=%s",
-                params.resource,
+                "oauth authorize refused: the requested resource (origin %r) is not this server "
+                "(%s), client_id=%s",
+                _origin_for_log(params.resource),
                 self._resource,
                 client.client_id,
             )
@@ -211,8 +239,9 @@ class CodeKeeperOAuthProvider:
         # refused here by the same rule: the code is consumed and nothing is issued.
         if not self._names_this_server(authorization_code.resource):
             logger.warning(
-                "oauth code exchange refused: resource %r is not this server (%s), client_id=%s",
-                authorization_code.resource,
+                "oauth code exchange refused: the code's resource (origin %r) is not this server "
+                "(%s), client_id=%s",
+                _origin_for_log(authorization_code.resource),
                 self._resource,
                 client.client_id,
             )
@@ -260,12 +289,18 @@ class CodeKeeperOAuthProvider:
         if not self._bound_to_this_server(refresh_token.resource):
             # Revoked as it is refused, since no later call can use it, and a live row keeps
             # ``subject_has_live_token`` (the "first steps" checklist) saying "connected".
-            # The result does not change the answer: refused either way.
-            await anyio.to_thread.run_sync(self._store.revoke_token, refresh_token.token)
+            # ``revoke_token`` answers ``False`` both when no live row matched and when the
+            # write raised (it catches the error), so a ``False`` is said in the log: the
+            # token is refused either way, but its row still counts as live until it expires.
+            revoked = await anyio.to_thread.run_sync(self._store.revoke_token, refresh_token.token)
             logger.warning(
                 "oauth refresh refused: refresh token carries no resource of this server "
-                "(issued before the binding), client_id=%s — the client must authorize again",
+                "(issued before the binding), client_id=%s, revoked=%s — the client must "
+                "authorize again%s",
                 client.client_id,
+                revoked,
+                "" if revoked else "; it was not revoked (already revoked, or the write "
+                "failed), so it counts as a live token until it expires",
             )
             raise TokenError(
                 "invalid_grant", "refresh token was not issued for this server; authorize again"

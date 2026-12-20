@@ -353,3 +353,77 @@ async def test_a_personal_token_is_bound_to_this_server():
     _, prov = _provider()
     at = await prov.load_access_token("ckmcp_good")
     assert at is not None and at.resource == CANONICAL and at.client_id == "pat"
+
+
+async def test_a_token_bound_to_the_previous_server_url_is_refused_after_the_url_changes():
+    """שינוי של ``MCP_SERVER_URL`` מנתק את חיבורי ה-OAuth: הטוקנים קשורים לכתובת הקודמת."""
+    store, prov = _provider()
+    loaded = await prov.load_authorization_code(_client(), _saved_code(store))
+    tok = await prov.exchange_authorization_code(_client(), loaded)
+    moved = CodeKeeperOAuthProvider(store=store, pat_verify=_pat, identify_url="https://web/oauth/identify",
+                                    consent_url="https://mcp/oauth/consent", resource_server_url="https://new.test")
+
+    assert await prov.load_access_token(tok.access_token) is not None
+    assert await moved.load_access_token(tok.access_token) is None
+    assert (await moved.load_access_token("ckmcp_good")).resource == "https://new.test/"
+
+
+# == הלוג של סירוב: ה-origin, ולא הערך שהלקוח שלח (K13) ==========================
+
+_SECRET_RESOURCE = "https://user:s3cretpass@evil.example:8443/mcp?key=topsecretvalue#frag"
+
+
+async def test_a_refused_authorize_logs_the_origin_and_never_the_raw_resource(caplog):
+    _, prov = _provider()
+    caplog.set_level("WARNING", logger="mcp_server.oauth_provider")
+    with pytest.raises(AuthorizeError):
+        await prov.authorize(_client(), _params_for(_SECRET_RESOURCE))
+
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    assert "'https://evil.example:8443'" in text
+    for secret in ("s3cretpass", "user:", "topsecretvalue", "/mcp?", "frag"):
+        assert secret not in text, (secret, text)
+
+
+async def test_a_refused_code_exchange_logs_the_origin_and_never_the_raw_resource(caplog):
+    store, prov = _provider()
+    loaded = await prov.load_authorization_code(_client(), _saved_code(store, resource=_SECRET_RESOURCE))
+    caplog.set_level("WARNING", logger="mcp_server.oauth_provider")
+    with pytest.raises(TokenError):
+        await prov.exchange_authorization_code(_client(), loaded)
+
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    assert "'https://evil.example:8443'" in text
+    assert "s3cretpass" not in text and "topsecretvalue" not in text, text
+
+
+@pytest.mark.parametrize("raw, logged", [
+    ("https://[::1/x", "<not a URL>"),  # ``urlsplit`` זורק "Invalid IPv6 URL"
+    ("https://evil.example:99999/", "<not a URL>"),  # ``port`` זורק על פורט מחוץ לטווח
+    ("not a url", "<not a URL>"),
+    ("https://EVIL.example/a?b=c", "https://evil.example"),
+])
+def test_the_origin_for_the_log_is_rebuilt_from_parts_and_fails_closed(raw, logged):
+    from mcp_server.oauth_provider import _origin_for_log
+
+    assert _origin_for_log(raw) == logged
+
+
+# == רענון ישן שהביטול שלו לא קרה ==================================================
+
+
+async def test_a_legacy_refresh_whose_revoke_did_not_happen_is_still_refused_and_says_so(caplog, monkeypatch):
+    """``revoke_token`` מחזיר ``False`` גם כשהכתיבה נכשלה (הוא תופס את החריגה): הסירוב נשאר, והלוג אומר שלא בוטל."""
+    store, prov = _provider()
+    token = new_secret(REFRESH_PREFIX)
+    store.save_token(token, kind="refresh", data={"client_id": "c1", "subject": "42", "scopes": ["read"]})
+    rt = await prov.load_refresh_token(_client(), token)
+    monkeypatch.setattr(store, "revoke_token", lambda _token: False)
+    caplog.set_level("WARNING", logger="mcp_server.oauth_provider")
+
+    with pytest.raises(TokenError) as ei:
+        await prov.exchange_refresh_token(_client(), rt, ["read"])
+
+    assert ei.value.error == "invalid_grant"
+    assert store.get_token(token, kind="refresh") is not None, "the stand-in revoked nothing"
+    assert any("revoked=False" in r.getMessage() and "was not revoked" in r.getMessage() for r in caplog.records)
