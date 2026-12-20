@@ -132,6 +132,25 @@ def _build_units(lines: List[str], budget: int) -> List[_Unit]:
     return units
 
 
+def _effective_budget(max_bytes: Optional[int]) -> int:
+    """תקציב הבייטים של צ'אנק: ``max_bytes``, או ``CHUNK_MAX_BYTES`` כשהוא חסר או לא חיובי."""
+    budget = int(max_bytes if max_bytes is not None else CHUNK_MAX_BYTES)
+    return budget if budget > 0 else CHUNK_MAX_BYTES
+
+
+def piece_columns(line: str, max_bytes: Optional[int] = None) -> List[int]:
+    """העמודות, בתווים, שבהן מתחילות היחידות של ``line`` כמו ש-``split_code_to_chunks`` חותך אותה — ``[0]`` לשורה
+    שנכנסת בתקציב, ולשורה ארוכה ממנו תחילת כל חתיכה (``_split_oversized_line``). צ'אנק שמתחיל באמצע שורה מתחיל
+    באחת מהן, ולכן זה מה שהחיפוש הסמנטי בודק כשהוא מחפש את המקום של נתח בתוך שורה ארוכה
+    (``search_engine._chunk_column``). ``max_bytes`` — כמו ב-``split_code_to_chunks``."""
+    columns: List[int] = []
+    pos = 0
+    for unit in _build_units([line], _effective_budget(max_bytes)):
+        columns.append(pos)
+        pos += len(unit.text)
+    return columns
+
+
 def _join_units(units: List[_Unit]) -> str:
     parts: List[str] = []
     for pos, unit in enumerate(units):
@@ -167,9 +186,7 @@ def split_code_to_chunks(
     if not code or not code.strip():
         return []
 
-    budget = int(max_bytes if max_bytes is not None else CHUNK_MAX_BYTES)
-    if budget <= 0:
-        budget = CHUNK_MAX_BYTES
+    budget = _effective_budget(max_bytes)
 
     try:
         line_ceiling = int(chunk_size)

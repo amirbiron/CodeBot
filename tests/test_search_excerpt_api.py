@@ -341,3 +341,54 @@ def test_a_semantic_chunk_inside_a_long_line_is_in_the_excerpt(api, monkeypatch)
     assert response.status_code == 200, response.get_data(as_text=True)
     excerpt = response.get_json()["results"][0]["excerpt"]
     assert "part0450" in excerpt["text"], excerpt["text"][:120]
+
+
+def _semantic_excerpt(api, monkeypatch, content, chunk):
+    """הקטע של נתח ``chunk`` (``CodeChunk`` של ה-chunker) מקובץ ``content``, דרך ``_process_hybrid_results`` וה-API."""
+    import asyncio
+
+    oid = ObjectId()
+    raw = [{"snippetId": oid, "rrfScore": 0.5, "language": "python", "fileName": "long.py", "tags": [],
+            "codeChunk": chunk.content, "startLine": chunk.start_line, "endLine": chunk.end_line,
+            "chunkIndex": chunk.index}]
+    results = asyncio.run(se._process_hybrid_results(raw, "משהו", 0.0, 10))
+
+    async def fake_semantic(user_id, query, limit, language_filter):
+        return results
+
+    monkeypatch.setattr(api.wa, "semantic_search", fake_semantic, raising=True)
+    monkeypatch.setattr(api.web_db.code_snippets, "find", lambda query, projection=None: iter(
+        [{"_id": oid, "code": content, "programming_language": "python"}]))
+    response = api.client.post("/api/search/semantic", json={"query": "משהו", "limit": 1})
+    assert response.status_code == 200, response.get_data(as_text=True)
+    return response.get_json()["results"][0]["excerpt"]["text"]
+
+
+#: 2,000 תווים לטיניים — חתיכה שלמה של שורה ארוכה (``CHUNK_MAX_BYTES``), בתוכן שאינו חוזר על עצמו.
+PIECE = "".join(f"<{i:05d}>" for i in range(300))[:2000]
+
+
+def test_a_chunk_whose_text_appears_earlier_in_the_line_is_found_where_it_was_cut(api, monkeypatch):
+    """הטקסט של הנתח מופיע פעמיים באותה שורה: בעמודה 500, ובעמודה 4000 — שם ה-chunker חתך אותו. עד התיקון העמודה
+    הייתה ההופעה הראשונה, והשורה נחתכה סביב 500; ``TRUE_CONTEXT`` שלפני 4000 לא הופיע. נתח מתחיל תמיד בתחילת
+    יחידה של ה-chunker (``piece_columns``)."""
+    from services.chunking_service import split_code_to_chunks
+
+    line = "a" * 500 + PIECE + "b" * 1000 + "TRUE_CONTEXT" + "c" * 488 + PIECE + "d" * 1000
+    assert line.index(PIECE, 501) == 4000
+    content = "header = 1\n" + line + "\n"
+    chunk = next(c for c in split_code_to_chunks(content) if c.content == PIECE)
+    assert "TRUE_CONTEXT" in _semantic_excerpt(api, monkeypatch, content, chunk)
+
+
+def test_a_chunk_that_continues_to_the_next_line_starts_where_its_first_line_ends_the_line(api, monkeypatch):
+    """הנתח הוא סוף השורה הארוכה ועוד שורות. השורה הראשונה שלו מופיעה גם בתחילת חתיכה מוקדמת יותר (עמודה 2000) —
+    אבל נתח שממשיך לשורה הבאה מגיע עד סוף השורה, ולכן הוא מתחיל ב-4000. עד התיקון — 2000, ו-``NEAR_END`` לא הופיע."""
+    from services.chunking_service import split_code_to_chunks
+
+    tail = "".join(f"[{i:03d}]" for i in range(120))[:600]
+    line = "e" * 2000 + tail + "f" * 1100 + "NEAR_END" + "g" * 292 + tail
+    assert len(line) == 4600 and line.rindex(tail) == 4000
+    content = "header = 1\n" + line + "\nnext_line = 2\n"
+    chunk = next(c for c in split_code_to_chunks(content) if c.content.startswith(tail + "\n"))
+    assert "NEAR_END" in _semantic_excerpt(api, monkeypatch, content, chunk)

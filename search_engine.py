@@ -35,6 +35,7 @@ from file_versions import SEMANTIC_LATEST_VERSION_SORT_BY
 # (``search_errors.py``). מיוצאות מכאן הלאה: ``search_engine.SearchUnavailableError`` היא אותה מחלקה.
 from search_errors import MEMORY_INDEX_DISABLED, SearchUnavailableError
 from services.embedding_service import get_embedding_service
+from services.chunking_service import piece_columns
 from services.search_excerpt import Mark, MatchSpot, line_of_splitline, split_lines
 from services.semantic_embedding_settings import get_embedding_settings_cached
 
@@ -147,8 +148,8 @@ class MatchRule:
     - ``function`` — "פונקציות": ההופעה הראשונה של אחד מ-``names`` — שמות הפונקציות בקובץ שהתאימו.
     - ``fuzzy`` — "מטושטש" שמצא בתוכן: המקום ש-``partial_ratio_alignment`` מחזיר, והקטע שהוא מצא מסומן.
     - ``chunk`` — "חיפוש חכם": השורות של הנתח שנמצא (``lines``, בספירה של ``splitlines`` מ-1, כמו
-      ``startLine``/``endLine`` ב-``snippet_chunks``), ו-``text`` — הנתח עצמו (``codeChunk``), שממנו נמצאת העמודה
-      שבה הוא מתחיל: שורה ארוכה מהתקציב של הנתחים מתפצלת לכמה נתחים עם אותו מספר שורה
+      ``startLine``/``endLine`` ב-``snippet_chunks``), ו-``text`` — הנתח עצמו (``codeChunk``), שממנו נגזרת העמודה
+      שבה הוא מתחיל (``_chunk_column``): שורה ארוכה מהתקציב של הנתחים מתפצלת לכמה נתחים עם אותו מספר שורה
       (``_split_oversized_line`` ב-``services/chunking_service.py``). בלי סימון.
     - ``none`` — ראש הקובץ, בלי סימון: "מטושטש" שמצא בשם הקובץ או בתגית.
     """
@@ -183,6 +184,32 @@ def _first_word_column(line: str, query_words: Sequence[str]) -> int:
         if any(word in terms for word in query_words):
             return token.start()
     return 0
+
+
+def _chunk_column(line: str, chunk_text: str) -> int:
+    """העמודה שבה נתח של "חיפוש חכם" מתחיל בשורה הראשונה שלו, ``line``.
+
+    **המקום אינו שמור במסד** (``snippet_chunks`` שומר שורות בלבד), ולכן הוא נגזר מהנתח עצמו, לפי איך שהוא נחתך —
+    ולא מההופעה הראשונה של הטקסט שלו, שיכולה להיות מוקדמת יותר באותה שורה:
+
+    - נתח מתחיל תמיד בתחילת יחידה של ה-chunker: תחילת השורה, או תחילת חתיכה של שורה ארוכה מהתקציב.
+      ``piece_columns`` מחזיר את המקומות האלה, מאותו חיתוך (``services/chunking_service.py``), והנתח מתחיל באחד מהם.
+    - נתח שממשיך לשורה הבאה מגיע עד סוף השורה, ולכן השורה הראשונה שלו היא סוף ``line`` — ומבין המקומות, רק מי
+      שמסתיים בסוף השורה.
+
+    כשאף מקום לא מתאים — תקציב הצ'אנקים השתנה מאז האינדוקס, או מעבר דף ו-U+2028 בתוך שורה ארוכה, שה-chunker מפצל
+    לפיהם (``splitlines``) והקטע לא — ההופעה הראשונה של השורה הראשונה של הנתח, ואם גם היא לא נמצאה, תחילת השורה.
+    """
+    chunk_lines = split_lines(chunk_text)
+    head = chunk_lines[0]
+    if not head:
+        return 0
+    starts = [column for column in piece_columns(line) if line.startswith(head, column)]
+    if len(chunk_lines) > 1:
+        starts = [column for column in starts if column + len(head) == len(line)]
+    if starts:
+        return starts[0]
+    return max(0, line.find(head))
 
 
 def locate_match(content: str, rule: Optional[MatchRule]) -> Tuple[Optional[MatchSpot], Mark]:
@@ -224,12 +251,9 @@ def locate_match(content: str, rule: Optional[MatchRule]) -> Tuple[Optional[Matc
     if rule.kind == "chunk":
         first = line_of_splitline(content, rule.lines[0])
         last = max(first, line_of_splitline(content, rule.lines[1]))
-        # נתח שהוא המשך של שורה ארוכה מתחיל באמצעה. העמודה שלו — המקום של השורה הראשונה שלו בתוך השורה בקובץ;
-        # כשהיא לא נמצאת (נתח ריק, או תוכן שהשתנה) — תחילת השורה.
-        head = split_lines(rule.text)[0] if rule.text else ""
         lines = split_lines(content)
-        column = lines[first].find(head) if head and first < len(lines) else 0
-        return MatchSpot(first, last, max(0, column)), Mark()
+        column = _chunk_column(lines[first], rule.text) if rule.text and first < len(lines) else 0
+        return MatchSpot(first, last, column), Mark()
     raise ValueError(f"MatchRule.kind לא מוכר: {rule.kind!r}")
 
 

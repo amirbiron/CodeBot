@@ -298,3 +298,20 @@ class TestOversizedLineSplitting:
         _assert_invariants(chunks, source)
         assert "".join(c.content for c in chunks) == source
         assert "�" not in "".join(c.content for c in chunks)
+
+
+@pytest.mark.parametrize("letter", ["x", "א", "😀"])
+def test_piece_columns_are_where_the_chunks_of_a_long_line_start_in_characters(letter):
+    """``piece_columns`` — המקומות שבהם ``split_code_to_chunks`` חותך שורה ארוכה, בתווים ולא בבייטים: אות עברית היא
+    שני בייטים ואימוג'י ארבעה (``BY-STACK/hebrew-source.md`` H6). החיפוש הסמנטי מוצא לפיהם את הנתח בתוך השורה
+    (``search_engine._chunk_column``), ולכן כל נתח של השורה מתחיל באחד מהם — בטקסט שלו."""
+    from services.chunking_service import piece_columns
+
+    line = "".join(f"{letter}{i % 10}" for i in range(4000))
+    columns = piece_columns(line)
+    assert len(columns) > 1 and columns[0] == 0
+    chunks = [c for c in split_code_to_chunks(line + "\n") if c.start_line == 1]
+    assert len(chunks) == len(columns)
+    for column, chunk in zip(columns, chunks):
+        assert line.startswith(chunk.content, column), column
+    assert piece_columns("short line") == [0]
