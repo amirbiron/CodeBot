@@ -320,7 +320,36 @@ def test_a_result_without_an_excerpt_says_so(searchable, admin_live_server, chro
             if (!card) return null;
             const none = card.querySelector('[data-excerpt-none]');
             return {ok: true, none: none && none.textContent, dir: none && getComputedStyle(none).direction,
-                    code: !!card.querySelector('[data-excerpt-code]')};
+                    code: !!card.querySelector('[data-excerpt-code]'),
+                    href: card.querySelector('.file-name').getAttribute('href')};
           }""", "הכרטיס של zzemptyname.md מוכן")
         assert not page.errors, page.errors
     assert state["none"] == "אין קטע להצגה." and state["dir"] == "rtl" and not state["code"], state
+    # בלי קטע אין הכרעה מהשרת שהקובץ הוא Markdown (``excerpt.kind``), והשם מוביל לתצוגת הקוד — הכרעת המשתמש.
+    assert state["href"].startswith("/file/"), state
+
+
+NAME_HREF_JS = """(name) => {
+  const card = [...document.querySelectorAll('[data-testid="file-result"]')]
+    .find((c) => c.querySelector('.file-name') && c.querySelector('.file-name').textContent === name);
+  const link = card && card.querySelector('.file-name');
+  return link ? {ok: true, href: link.getAttribute('href'), target: link.target} : null;
+}"""
+
+
+def test_the_name_of_a_markdown_file_opens_the_rendered_view(searchable, admin_live_server, chromium_executable):
+    """שם הקובץ בכרטיס: קובץ Markdown — התצוגה המרונדרת (``/md/<id>``), כל קובץ אחר — תצוגת הקוד (``/file/<id>``).
+    ההכרעה מהשרת, ב-``excerpt.kind``. עד השינוי כל שם הוביל ל-``/file/``."""
+    import re
+
+    with files_page(admin_live_server, chromium_executable) as page:
+        search(page, "zzanch")
+        card_state(page, "anchor_a.md")
+        markdown_link = poll(page, NAME_HREF_JS, "הקישור של anchor_a.md", "anchor_a.md")
+        search(page, "needle_func")
+        card_state(page, "far.py")
+        code_link = poll(page, NAME_HREF_JS, "הקישור של far.py", "far.py")
+        assert not page.errors, page.errors
+    assert re.fullmatch(r"/md/[0-9a-f]{24}", markdown_link["href"]), markdown_link
+    assert re.fullmatch(r"/file/[0-9a-f]{24}", code_link["href"]), code_link
+    assert markdown_link["target"] == code_link["target"] == "_blank"

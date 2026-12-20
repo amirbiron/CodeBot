@@ -12,7 +12,7 @@
 
 הדפדפן (``performGlobalSearch`` ב-``webapp/static/js/global_search.js``) שולח את החיפוש ל-``POST /api/search/global`` (``api_search_global``). שני סוגים נשלחים ל-endpoint נפרד: **חיפוש חכם** (:ref:`global-search-smart`) ו\ **תיעוד** (:ref:`global-search-docs`).
 
-**שם הקובץ בכרטיס של תוצאה, ובהצעות ההשלמה, נבנה כ-**\ ``<bdi>`` (``FileName.fill``, :ref:`markdown-auto-dir`). הכרטיס הוא ``direction: ltr`` (``.search-result-card`` ב-``webapp/static/css/global_search.css``), ובלי הבידוד גם שם שנגמר בעברית, כמו ``ערכות.md``, היה מוצג שם עם הסיומת מימין לשם. השלד של הכרטיס נבנה כמחרוזת, והשם נכנס אחריו — לא כמחרוזת ב-``innerHTML``. מתחת לשם מוצג קטע מהקובץ סביב ההתאמה — מרונדר בקובץ Markdown, ובתצוגת קוד בכל קובץ אחר (:ref:`global-search-excerpt`).
+**שם הקובץ בכרטיס של תוצאה, ובהצעות ההשלמה, נבנה כ-**\ ``<bdi>`` (``FileName.fill``, :ref:`markdown-auto-dir`). הכרטיס הוא ``direction: ltr`` (``.search-result-card`` ב-``webapp/static/css/global_search.css``), ובלי הבידוד גם שם שנגמר בעברית, כמו ``ערכות.md``, היה מוצג שם עם הסיומת מימין לשם. השלד של הכרטיס נבנה כמחרוזת, והשם נכנס אחריו — לא כמחרוזת ב-``innerHTML``. מתחת לשם מוצג קטע מהקובץ סביב ההתאמה — מרונדר בקובץ Markdown, ובתצוגת קוד בכל קובץ אחר (:ref:`global-search-excerpt`). השם עצמו הוא קישור, שנפתח בלשונית חדשה: בקובץ Markdown לתצוגה המרונדרת (``/md/<id>``), ובכל קובץ אחר לתצוגת הקוד (``/file/<id>``). ההכרעה היא של השרת, מהקטע (``excerpt.kind``), ולכן תוצאה בלי קטע — קובץ ריק, או "חיפוש חכם" שהמסד לא החזיר את התוכן שלו — נפתחת בתצוגת הקוד גם כשהיא Markdown.
 
 .. _global-search-types:
 
