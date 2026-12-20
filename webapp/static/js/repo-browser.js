@@ -676,7 +676,7 @@ function setupMarkdownAnchorScrolling(root) {
 }
 
 // ``loadMarkdownDependencies`` ו-``ensureHighlightJsLoaded`` מגיעים מ-``markdown-deps.js``,
-// שמשותף לדפדפן הקוד ולכרטיסי התיעוד בחיפוש בעמוד הקבצים.
+// שמשותף לדפדפן הקוד ולכרטיסים המרונדרים בחיפוש הגלובלי בעמוד הקבצים.
 
 // ========================================
 // Repo Management

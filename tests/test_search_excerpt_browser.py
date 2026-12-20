@@ -37,7 +37,8 @@ REGULAR_USER = 2
 TABLE_ROWS = "\n".join(f"| שורה {i} | ערך {i} |" for i in range(200))
 
 FILES = {
-    "table.md": f"# מדריך\n\nפתיחה.\n\n## טבלת `ערכים`\n\n::: note הערה\n| שם | ערך |\n|---|---|\n{TABLE_ROWS}\n:::\n\nסוף.\n",
+    "table.md": (f"# מדריך\n\nפתיחה.\n\n## טבלת `ערכים`\n\n::: note הערה\n| שם | ערך |\n|---|---|\n{TABLE_ROWS}\n"
+                 ":::\n\nסוף.\n"),
     "link.md": "# קישורים\n\nקראו את [המדריך](https://example.com/zzqqurl/page) לפני שמתחילים.\n",
     "details.md": "# פרטים\n\n::: details לחצו לפתיחה\nהמילה החבויה נמצאת כאן.\n:::\n\nאחרי.\n",
     "emoji.md": "# חגיגה\n\n🎉🎉🎉 שלום עולם יפה, עם עוד מילים.\n",
@@ -189,7 +190,8 @@ def test_a_match_in_a_closed_details_block_opens_it(searchable, admin_live_serve
     with files_page(admin_live_server, chromium_executable) as page:
         search(page, "החבויה")
         state = card_state(page, "details.md")
-        opened = page.evaluate("() => [...document.querySelectorAll('[data-rendered-body] details')].map((d) => d.open)")
+        opened = page.evaluate(
+            "() => [...document.querySelectorAll('[data-rendered-body] details')].map((d) => d.open)")
         assert not page.errors, page.errors
     assert not state["source"] and state["marks"] == ["החבויה"], state
     assert opened == [True], opened
@@ -208,8 +210,10 @@ def test_a_text_search_marks_whole_words_only(searchable, admin_live_server, chr
     with files_page(admin_live_server, chromium_executable) as page:
         search(page, "port", "text")
         state = card_state(page, "words.md")
-        marked_words = page.evaluate("""() => [...document.querySelectorAll('[data-testid="file-result"] .global-search-highlight')]
-            .map((m) => (m.previousSibling ? m.previousSibling.textContent.slice(-3) : '') + '[' + m.textContent + ']')""")
+        marked_words = page.evaluate("""() => [...document.querySelectorAll(
+              '[data-testid="file-result"] .global-search-highlight')]
+            .map((m) => (m.previousSibling ? m.previousSibling.textContent.slice(-3) : '')
+              + '[' + m.textContent + ']')""")
         assert not page.errors, page.errors
     assert state["marks"] == ["port", "port"], (state, marked_words)
     assert not any(word.endswith("re[port]") for word in marked_words), marked_words

@@ -165,7 +165,8 @@ def test_a_blockquote_that_is_too_long_keeps_its_prefix_on_the_omitted_line():
 
 
 def test_link_definitions_outside_the_excerpt_are_sent_apart():
-    doc = "פסקה עם [קישור][Ref] ו-[^1].\n\n" + LONG_PARAGRAPH + '\n\n[ref]: https://example.com/a?b=1 "כותרת עם \\"מרכאות\\""\n'
+    definition = '[ref]: https://example.com/a?b=1 "כותרת עם \\"מרכאות\\""'
+    doc = "פסקה עם [קישור][Ref] ו-[^1].\n\n" + LONG_PARAGRAPH + "\n\n" + definition + "\n"
     excerpt = _md(doc, "פסקה עם")
     assert "[ref]:" not in excerpt.text
     assert excerpt.definitions == '[Ref]: <https://example.com/a?b=1> "כותרת עם \\"מרכאות\\""'

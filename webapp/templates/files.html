@@ -718,6 +718,10 @@
 <script src="{{ url_for('static', filename='js/md-math-plugin.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/live-preview.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/markdown-deps.js') }}?v={{ static_version }}" defer></script>
+{# החיפוש הגלובלי — רק כאן, העמוד היחיד שיש בו את התיבה (``#globalSearchInput`` ו-``#searchBtn``). עד דצמבר 2026 הוא נטען
+   מ-``base.html`` בכל עמוד ויצא מיד בכל עמוד אחר. הוא צורך את ``text-highlight.js`` ואת ``search-terms.js``, שנטענים למעלה
+   בלי ``defer``, ואת ``agent-ui.js`` ו-``animations.js`` מ-``base.html``. #}
+<script src="{{ url_for('static', filename='js/global_search.js') }}?v={{ static_version }}" defer></script>
 <script>
     // ---- UI קטן לבחירת שפות לחיפוש ----
     (function languageFilterUI(){

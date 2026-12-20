@@ -1,8 +1,8 @@
 /**
  * markdown-deps.js — טעינת התלויות של תצוגת ה-Markdown: הבאנדל המקומי ``md_preview.bundle.js``.
  *
- * משותף לדפדפן הקוד (``repo-browser.js``) ולכרטיסי התיעוד בחיפוש של עמוד הקבצים
- * (``global_search.js``). הבאנדל מגדיר את markdown-it עם כל התוספים, highlight.js, KaTeX
+ * משותף לדפדפן הקוד (``repo-browser.js``) ולכרטיסים המרונדרים בחיפוש הגלובלי של עמוד הקבצים — של "תיעוד"
+ * (לאדמין) ושל קבצי Markdown (לכל משתמש), ב-``global_search.js``, שטוען את הבאנדל רק בחיפוש הראשון שצריך אותו. הבאנדל מגדיר את markdown-it עם כל התוספים, highlight.js, KaTeX
  * ו-Mermaid (``webapp/static_build/md-preview-entry.js``), ו-``MarkdownLiveRenderer``
  * (``live-preview.js``) נשען עליהם.
  *

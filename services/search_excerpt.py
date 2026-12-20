@@ -102,9 +102,6 @@ _TOC_PLACEHOLDER = re.compile(r"^(\$\{toc\}|\[\[?_?toc_?\]?\]|\$\<toc(\{[^}]*\})
 #: תווית של הפניה בתוך הקטע: ``[...]`` בלי סוגר מרובע לא-מוברח בפנים, עד 999 תווים (CommonMark, "link label").
 _LABEL_RE = re.compile(r"\[((?:[^\[\]\\]|\\.){1,999})\]", re.DOTALL)
 
-#: שורה שסוגרת גדר קוד: עד שלושה רווחים, ואחריהם רק תו הגדר (``_fence_closes``).
-_FENCE_INDENT_RE = re.compile(r"^ {0,3}")
-
 
 # --------------------------------------------------------------------------- כללי הבלוקים של הדפדפן
 
@@ -512,7 +509,7 @@ def _grow(units: Sequence[_Unit], anchor: int, size_of, budget: int, used: int) 
 
 def _fence_closes(line: str, markup: str) -> bool:
     """האם ``line`` סוגרת גדר שנפתחה ב-``markup``: עד שלושה רווחים, לפחות אותו אורך מאותו תו, ורק רווחים אחריו."""
-    rest = line[_FENCE_INDENT_RE.match(line).end():].rstrip(" \t")
+    rest = line[min(3, len(line) - len(line.lstrip(" "))):].rstrip(" \t")
     return bool(markup) and len(rest) >= len(markup) and set(rest) == {markup[0]}
 
 
@@ -607,9 +604,10 @@ def _shrink(unit: _Unit, lines: Sequence[str], match_line: int, budget: int) -> 
         if not children:
             return own
         opening = lines[unit.start]
-        closing = [lines[unit.end - 1]] if closed else []
-        inner_budget = budget - len(opening) - _chars(closing) - 2
-        return [opening] + _select(children, lines, match_line, inner_budget, ["", OMITTED, ""], recurse=True) + closing
+        closing_lines = [lines[unit.end - 1]] if closed else []
+        inner_budget = budget - len(opening) - _chars(closing_lines) - 2
+        inner = _select(children, lines, match_line, inner_budget, ["", OMITTED, ""], recurse=True)
+        return [opening] + inner + closing_lines
 
     if unit.kind == "blockquote" and unit.children:
         children = _with_gaps(unit.children, unit.start, unit.end, lines)

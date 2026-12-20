@@ -139,7 +139,7 @@ def test_no_other_plugin_of_the_renderer_adds_block_rules():
     assert used == sorted({
         "containerPlugin",              # ``:::`` — הועתק (``_fenced_block_rule``)
         "window.MdAutoDirPlugin",       # מאפיינים בלבד
-        "window.MdHeadingLevel.plugin", # לא בווריאנט של הכרטיסים, ובלי כללי בלוק
+        "window.MdHeadingLevel.plugin",  # לא בווריאנט של הכרטיסים, ובלי כללי בלוק
         "window.MdLinkTargetPlugin",    # רינדור קישור
         "window.MdLinkifyPlugin",       # בתוך שורה
         "window.MdMarkPlugin",          # בתוך שורה
