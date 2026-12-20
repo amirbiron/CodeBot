@@ -1105,20 +1105,25 @@
   }
 
   // המקור של קטע בשורות שלמות, בתוך ``body``, עם ההתאמות מסומנות. ההגדרות של קישורים שנוספו לרינדור אינן כאן.
-  // ``note`` — הודעה מעל המקור, כשהוא מוצג כי הרינדור לא זמין (``RENDER_UNAVAILABLE_NOTE``).
+  // ``note`` — הודעה שאומרת למה מוצג המקור, כשהרינדור לא זמין (``RENDER_UNAVAILABLE_NOTE``). היא נכנסת לשורה של
+  // הכרטיס שמעל המשטח (``[data-excerpt-note]``), מחוץ לחלון המכווץ: בתוך החלון היא הייתה בראש הגוף, והחלון — שנגלל
+  // אל ההתאמה (``placeClipAtHit``) — היה מסתיר אותה.
   function showExcerptSource(body, excerpt, note){
     const pre = document.createElement('pre');
     pre.className = 'rendered-source';
     pre.setAttribute('dir', 'auto');
     pre.setAttribute('data-excerpt-source', '');
     pre.textContent = excerpt.text;
+    body.replaceChildren(pre);
     if (note) {
-      const p = document.createElement('p');
-      p.className = 'rendered-note';
-      p.textContent = note;
-      body.replaceChildren(p, pre);
-    } else {
-      body.replaceChildren(pre);
+      const card = body.closest('.search-result-card');
+      const slot = card ? card.querySelector('[data-excerpt-note]') : null;
+      if (slot) {
+        slot.textContent = note;
+        slot.hidden = false;
+      } else {
+        console.warn('global_search: no [data-excerpt-note] in the card; the source is shown without its note');
+      }
     }
     markHits(pre, excerpt.mark);
   }
@@ -1278,6 +1283,7 @@
           ? '<p class="rendered-note" dir="rtl" data-excerpt-none>אין קטע להצגה.</p>'
           : ex.kind === 'markdown'
           ? '<div class="excerpt-heading" data-excerpt-heading hidden></div>' +
+            '<p class="rendered-note" dir="rtl" data-excerpt-note hidden></p>' +
             renderedSurfaceHtml('') +
             '<div class="excerpt-actions">' + expandButtonHtml('הצג הכל', 'כווץ') + '</div>'
           : '<div class="result-card-snippet">' +

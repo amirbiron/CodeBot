@@ -11068,20 +11068,22 @@ async def api_semantic_search():
                 wanted.append(ObjectId(r.snippet_id))
         contents = {}
         if wanted:
-            db_ref = get_db()
-            if db_ref is None:
-                logger.warning("semantic search: database unavailable; results are sent without excerpts")
-            else:
-                try:
+            # ``get_db`` בתוך ה-``try``: חיבור ראשון שנכשל זורק את החריגה של pymongo (``server_info``), ורק בחלון
+            # הצינון שאחריו הוא מחזיר ``None``.
+            try:
+                db_ref = get_db()
+                if db_ref is None:
+                    logger.warning("semantic search: database unavailable; results are sent without excerpts")
+                else:
                     for doc in db_ref.code_snippets.find(
                         {"_id": {"$in": wanted}, "user_id": user_id},
                         {"code": 1, "programming_language": 1},
                     ):
                         contents[str(doc["_id"])] = doc
-                except PyMongoError:
-                    logger.exception("semantic search: reading the page contents failed; results are sent "
-                                     "without excerpts")
-                    contents = {}
+            except PyMongoError:
+                logger.exception("semantic search: reading the page contents failed; results are sent "
+                                 "without excerpts")
+                contents = {}
         page_excerpts, _budget = _page_excerpts(page_results, contents)
         excerpt_of = {id(r): excerpt for r, excerpt in zip(page_results, page_excerpts)}
 

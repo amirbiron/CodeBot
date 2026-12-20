@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from markdown_it import MarkdownIt
@@ -342,6 +342,10 @@ _EXCERPT_MD = _build_excerpt_parser()
 # --------------------------------------------------------------------------- מה המנוע מוסר
 
 
+#: כמה טקסטים שונים, לכל היותר, מסומנים בקטע של Regex (``Mark.shown_in``).
+MARK_TERMS_MAX = 10
+
+
 @dataclass(frozen=True)
 class Mark:
     """מה הדפדפן מסמן בקטע. ``mode``:
@@ -350,10 +354,32 @@ class Mark:
     - ``words`` — כל אחד מ-``terms`` כמילה שלמה לפי הכלל של "טקסט" (``_token_search_terms`` ב-``search_engine.py``,
       והעותק בדפדפן ב-``webapp/static/js/utils/search-terms.js``).
     - ``none`` — בלי סימון ("חיפוש חכם", או "מטושטש" שמצא בשם הקובץ).
+
+    ``pattern`` — של Regex: ה-``terms`` הם מה שהוא מוצא **בקטע עצמו**, ולא בקובץ (``shown_in``).
     """
 
     mode: str = "none"
     terms: Tuple[str, ...] = ()
+    pattern: Optional["re.Pattern[str]"] = None
+
+    def shown_in(self, text: str) -> "Mark":
+        """הסימון של קטע ``text``, כמו שהוא נשלח — בשורות של הקטע.
+
+        **Regex — מה שהוא מוצא בקטע**, עד ``MARK_TERMS_MAX`` טקסטים שונים. ההתאמות בקובץ כולו לא נשלחות: Regex
+        כמו ``[\\s\\S]+`` מוצא את הקובץ כולו, וטקסט כזה היה נשלח שלם בתשובה — בזמן שהקטע עצמו מוגבל. והטקסט שהוא
+        מוצא בקטע כתוב כמו הקטע, כך שאין מה להתאים. **כל סימון אחר — המונחים, עם מעבר שורה כמו בקטע**: הקטע מפצל
+        לפי ``_LINE_BREAK`` ומחבר ב-``\\n``, ומונח עם ``\\r\\n`` בפנים — של "תוכן" או של "מטושטש" — לא היה נמצא בו.
+        """
+        if self.pattern is not None:
+            found: List[str] = []
+            for match in self.pattern.finditer(text):
+                value = match.group()
+                if value.strip() and value not in found:
+                    found.append(value)
+                    if len(found) >= MARK_TERMS_MAX:
+                        break
+            return Mark(self.mode, tuple(found))
+        return Mark(self.mode, tuple(dict.fromkeys(_LINE_BREAK.sub("\n", term) for term in self.terms)))
 
     def to_json(self) -> Dict[str, object]:
         return {"mode": self.mode, "terms": list(self.terms)}
@@ -919,9 +945,13 @@ def build_excerpt(content: str, *, markdown: bool, spot: Optional[MatchSpot], ma
     :param mark: מה הדפדפן יסמן.
     :param parse_allowed: ``False`` כשהתקציב של התשובה לפרסור נגמר (``api_search_global``): קובץ Markdown מקבל
         קטע של מקור, עם ``source_reason="budget"``.
+
+    הסימון שחוזר הוא של הקטע שנבנה (``Mark.shown_in``), ולא של הקובץ.
     """
     if not markdown:
-        return Excerpt("code", False, _source_lines(content, spot), mark)
-    if not parse_allowed:
-        return Excerpt("markdown", False, _source_lines(content, spot), mark, source_reason="budget")
-    return _markdown_excerpt(content, spot, mark)
+        excerpt = Excerpt("code", False, _source_lines(content, spot), mark)
+    elif not parse_allowed:
+        excerpt = Excerpt("markdown", False, _source_lines(content, spot), mark, source_reason="budget")
+    else:
+        excerpt = _markdown_excerpt(content, spot, mark)
+    return replace(excerpt, mark=excerpt.mark.shown_in(excerpt.text))

@@ -162,6 +162,7 @@ CARD_STATE_JS = """(name) => {
     hitInClip = h.height > 0 && h.top >= c.top - 1 && h.bottom <= c.bottom + 1;
   }
   const heading = card.querySelector('[data-excerpt-heading]');
+  const noteEl = card.querySelector('[data-excerpt-note]:not([hidden])');
   return {
     ok: marks.length > 0 || !!source, rendered, source: !!source, marks,
     hitInClip, collapsed: !!(clip && clip.classList.contains('is-collapsed')),
@@ -169,7 +170,8 @@ CARD_STATE_JS = """(name) => {
     heading: heading && !heading.hidden ? heading.textContent : null,
     tableText: body && body.querySelector('table') ? body.querySelector('table').textContent : null,
     code: card.querySelector('[data-excerpt-code]') ? card.querySelector('[data-excerpt-code]').textContent : null,
-    note: card.querySelector('.rendered-note') ? card.querySelector('.rendered-note').textContent : null,
+    note: noteEl ? noteEl.textContent : null,
+    noteShown: noteEl ? !noteEl.closest('[data-rendered-clip]') && noteEl.getClientRects().length > 0 : null,
     expand: !!(card.querySelector('[data-rendered-expand]') && !card.querySelector('[data-rendered-expand]').hidden),
   };
 }"""
@@ -280,6 +282,8 @@ def test_without_the_renderer_the_card_shows_the_marked_source_with_a_note(
         state = card_state(page, "table.md")
         assert not page.errors, page.errors
     assert state["note"] == "התצוגה המעוצבת לא נטענה, ולכן מוצג המקור.", state
+    # ההודעה מחוץ לחלון שנגלל אל ההתאמה — בתוכו היא הייתה בראש הגוף, ומוסתרת אחרי הגלילה.
+    assert state["noteShown"] is True, state
     assert state["source"] and state["marks"] == ["שורה 150"], state
     assert state["hitInClip"] is True and state["scrolled"] > 0, state
 

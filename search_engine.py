@@ -142,7 +142,7 @@ class MatchRule:
     ``kind``:
 
     - ``spot`` — המקום כבר ידוע (``spot``): "תוכן" — ההופעה הראשונה של המחרוזת; Regex — ההתאמה הראשונה, מהשורה
-      שבה היא מתחילה עד זו שבה היא נגמרת. מסמנים את ``terms`` כמו שהם.
+      שבה היא מתחילה עד זו שבה היא נגמרת. "תוכן" מסמן את ``terms`` כמו שהם, ו-Regex את מה ש-``pattern`` מוצא בקטע.
     - ``words`` — "טקסט": השורה ש-``_text_line_score`` בוחר, מהמילה הראשונה בה שהחיפוש מצא. מסמנים את ``terms``
       כמילים שלמות.
     - ``function`` — "פונקציות": ההופעה הראשונה של אחד מ-``names`` — שמות הפונקציות בקובץ שהתאימו.
@@ -160,10 +160,9 @@ class MatchRule:
     names: Tuple[str, ...] = ()
     lines: Tuple[int, int] = (1, 1)
     text: str = ""
-
-
-#: כמה ביטויים שונים מתוך ההתאמות של Regex נשלחים לסימון. ההתאמות עצמן — עד עשר (``_regex_search``).
-_REGEX_MARK_TERMS = 10
+    #: של Regex: הסימון הוא מה שהוא מוצא בקטע עצמו (``Mark.shown_in`` ב-``services/search_excerpt.py``), ולא
+    #: ההתאמות בקובץ — שיכולות להיות הקובץ כולו.
+    pattern: Optional["re.Pattern[str]"] = None
 
 
 def _lowered_spot(lowered: str, offset: int, end: Optional[int] = None) -> MatchSpot:
@@ -217,7 +216,7 @@ def locate_match(content: str, rule: Optional[MatchRule]) -> Tuple[Optional[Matc
     if rule is None or rule.kind == "none":
         return None, Mark()
     if rule.kind == "spot":
-        return rule.spot, Mark("literal", rule.terms)
+        return rule.spot, Mark("literal", rule.terms, pattern=rule.pattern)
     if rule.kind == "words":
         score = _text_line_score(list(rule.terms))
         lines = split_lines(content)
@@ -1356,12 +1355,7 @@ class AdvancedSearchEngine:
                 if matches:
                     score = len(matches)
                     first = matches[0]
-                    terms: List[str] = []
-                    for found in matches[:10]:
-                        text = found.group()
-                        if text.strip() and text not in terms and len(terms) < _REGEX_MARK_TERMS:
-                            terms.append(text)
-                    rule = MatchRule("spot", terms=tuple(terms),
+                    rule = MatchRule("spot", pattern=compiled_pattern,
                                      spot=MatchSpot.span(content, first.start(), first.end()))
                     result = self._create_search_result(file_data, score, rule)
                     

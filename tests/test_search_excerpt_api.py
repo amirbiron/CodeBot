@@ -392,3 +392,41 @@ def test_a_chunk_that_continues_to_the_next_line_starts_where_its_first_line_end
     content = "header = 1\n" + line + "\nnext_line = 2\n"
     chunk = next(c for c in split_code_to_chunks(content) if c.content.startswith(tail + "\n"))
     assert "NEAR_END" in _semantic_excerpt(api, monkeypatch, content, chunk)
+
+
+def test_regex_marks_are_what_it_finds_in_the_excerpt_and_not_the_whole_file(api, monkeypatch):
+    """``[\\s\\S]+`` מוצא את הקובץ כולו. עד התיקון הטקסט של ההתאמה הוא שנשלח לסימון — כלומר הקובץ כולו, בכל כרטיס,
+    בזמן שהקטע עצמו מוגבל. עכשיו מסומן מה שה-Regex מוצא בקטע עצמו (``Mark.shown_in``)."""
+    content = "".join(f"value_{i} = '{'z' * 70}'\n" for i in range(400))
+    monkeypatch.setitem(FILES, "big.py", content)
+    excerpt = api(r"value_0[\s\S]+", "regex")["big.py"]["excerpt"]
+    terms = excerpt["mark"]["terms"]
+    assert terms and all(term in excerpt["text"] for term in terms), [len(t) for t in terms]
+    assert sum(len(term) for term in terms) <= len(excerpt["text"])
+
+
+@pytest.mark.parametrize(
+    ("search_type", "query"),
+    [("content", "alpha_line\r\nbeta_line"), ("regex", r"alpha_line\r?\nbeta_line")],
+)
+def test_a_mark_across_a_crlf_line_break_is_written_like_the_excerpt(api, monkeypatch, search_type, query):
+    """הקטע מפצל לפי ``\\r\\n``, ``\\r`` או ``\\n`` ומחבר ב-``\\n``. עד התיקון מונח שחוצה ``\\r\\n`` נשלח כמו שהוא,
+    ולא נמצא בקטע — כלומר לא סומן."""
+    monkeypatch.setitem(FILES, "crlf.py", "first = 1\r\nalpha_line\r\nbeta_line\r\nlast = 2\r\n")
+    excerpt = api(query, search_type)["crlf.py"]["excerpt"]
+    assert excerpt["mark"]["terms"] == ["alpha_line\nbeta_line"], excerpt["mark"]
+    assert "alpha_line\nbeta_line" in excerpt["text"]
+
+
+def test_the_semantic_results_come_back_without_excerpts_when_connecting_fails(api, monkeypatch):
+    """חיבור ראשון שנכשל: ``get_db`` זורק את החריגה של pymongo (``server_info``), ורק אחריו, בחלון הצינון, מחזיר
+    ``None``. עד התיקון הקריאה הייתה מחוץ ל-``try``, והתשובה — 500."""
+    from pymongo.errors import ServerSelectionTimeoutError
+
+    def failing_get_db():
+        raise ServerSelectionTimeoutError("no servers found yet")
+
+    monkeypatch.setattr(api.wa, "get_db", failing_get_db, raising=True)
+    response = _post_semantic(api, monkeypatch, [ObjectId(), ObjectId()])
+    assert response.status_code == 200, response.get_data(as_text=True)
+    assert [r["excerpt"] for r in response.get_json()["results"]] == [None, None]

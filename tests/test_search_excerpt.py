@@ -273,3 +273,16 @@ def test_the_container_types_are_the_ones_of_the_browser_renderer():
     block = re.search(r"const containerTypes = \[(.*?)\];", source, re.DOTALL)
     assert block, "לא נמצא containerTypes ב-live-preview.js"
     assert tuple(re.findall(r"'([a-z]+)'", block.group(1))) == sx.CONTAINER_TYPES
+
+
+def test_a_regex_mark_is_what_the_pattern_finds_in_the_excerpt():
+    import re
+
+    mark = Mark("literal", (), pattern=re.compile(r"item_\d+", re.IGNORECASE))
+    shown = mark.shown_in("item_1 and ITEM_2, item_1 again\n" + " ".join(f"item_{i}" for i in range(3, 30)))
+    assert shown.terms[:2] == ("item_1", "ITEM_2") and len(shown.terms) == sx.MARK_TERMS_MAX
+    assert shown.pattern is None, "התבנית לא נשלחת"
+
+
+def test_literal_terms_get_the_line_breaks_of_the_excerpt():
+    assert Mark("literal", ("a\r\nb", "c\rd", "a\nb")).shown_in("").terms == ("a\nb", "c\nd")
