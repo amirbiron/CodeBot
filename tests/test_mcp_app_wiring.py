@@ -136,11 +136,15 @@ def test_the_body_cap_follows_the_code_size_ceiling_the_service_runs_with():
     assert wired["caps"][0]["max_bytes"] > limits.DEFAULT_MAX_REQUEST_BYTES
 
 
-#: נטען כמו ``_PROBE`` — אותו ``database`` מדומה, אותו ייבוא של נקודת הכניסה — ואז מנפיק
-#: טוקן אישי וטוקן OAuth במסד המדומה שהשירות קורא ממנו, ושולח בכל אחד ``tools/list``
-#: ל-``/mcp``. בלי ``with TestClient`` אין lifespan, ומנהל הסשנים של ה-SDK מסרב לבקשה.
+#: נטען כמו ``_PROBE`` — אותו ``database`` מדומה, אותו ייבוא של נקודת הכניסה — ואז מריץ את
+#: זרימת ה-OAuth כמו לקוח: הרשמה, ``/authorize`` עם ``resource`` של ``/mcp``, אישור וטוקן. כך
+#: הטוקן נכתב בדרך של הייצור (``_issue``) ועם הכתובת ש-``_build_oauth`` נתן לספק. לצידו טוקן
+#: אישי, טוקן OAuth מלפני הקשירה (בלי ``resource``) וטוקן שלא הונפק, ושליחה של כל אחד ל-``/mcp``
+#: ולפריימר — ראוט שמאמת בעצמו. בלי ``with TestClient`` אין lifespan, ומנהל הסשנים של ה-SDK
+#: מסרב לבקשה.
 _TOKENS_PROBE = """
-import json, sys, types
+import base64, hashlib, json, os, secrets, sys, types
+from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, {tests!r})
 sys.path.insert(0, {repo!r})
 from _fake_mongo import FakeDB
@@ -151,34 +155,60 @@ fake_database.db = types.SimpleNamespace(db=db)
 sys.modules["database"] = fake_database
 
 import mcp_server.app as app_module
+from mcp.server.auth.middleware.bearer_auth import BearerAuthBackend
+from mcp_server.oauth_identity import sign_identity
 from mcp_server.oauth_store import ACCESS_PREFIX, OAuthStore, new_secret
 from mcp_server.token_store import MCPTokenStore
 from starlette.testclient import TestClient
 
 personal = MCPTokenStore(db).issue(7, scopes=["read"])
-oauth = new_secret(ACCESS_PREFIX)
-OAuthStore(db).save_token(oauth, kind="access", data={{"client_id": "c", "subject": "7", "scopes": ["read"]}})
+legacy = new_secret(ACCESS_PREFIX)
+OAuthStore(db).save_token(legacy, kind="access", data={{"client_id": "c", "subject": "7", "scopes": ["read"]}})
 
-request = {{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}}
-headers = {{"accept": "application/json, text/event-stream"}}
-statuses = {{}}
-with TestClient(app_module.app) as client:
-    for name, token in (("personal", personal), ("oauth", oauth), ("unknown", ACCESS_PREFIX + "not-issued")):
-        response = client.post("/mcp", json=request, headers={{**headers, "authorization": "Bearer " + token}})
-        statuses[name] = response.status_code
-print("STATUSES=" + json.dumps(statuses), flush=True)
+verifier = secrets.token_urlsafe(48)
+challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+mcp_request = {{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}}
+accept = {{"accept": "application/json, text/event-stream"}}
+mcp, primer = {{}}, {{}}
+with TestClient(app_module.app, base_url="https://mcp.test", follow_redirects=False) as client:
+    client_id = client.post("/register", json={{
+        "redirect_uris": ["https://client.test/cb"], "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"], "token_endpoint_auth_method": "none"}}).json()["client_id"]
+    authorize = client.get("/authorize", params={{
+        "client_id": client_id, "redirect_uri": "https://client.test/cb", "response_type": "code",
+        "code_challenge": challenge, "code_challenge_method": "S256", "state": "s",
+        "resource": "https://mcp.test/mcp"}})
+    txn = parse_qs(urlparse(authorize.headers["location"]).query)["txn"][0]
+    exp, sig = sign_identity(os.environ["SECRET_KEY"], 7, txn)
+    consent = client.post("/oauth/consent", data={{
+        "txn": txn, "user_id": "7", "exp": str(exp), "sig": sig, "action": "approve"}})
+    code = parse_qs(urlparse(consent.headers["location"]).query)["code"][0]
+    oauth = client.post("/token", data={{
+        "grant_type": "authorization_code", "code": code, "redirect_uri": "https://client.test/cb",
+        "client_id": client_id, "code_verifier": verifier}}).json()["access_token"]
+    tokens = (("personal", personal), ("oauth", oauth), ("legacy", legacy), ("unknown", ACCESS_PREFIX + "x"))
+    for name, token in tokens:
+        bearer = {{**accept, "authorization": "Bearer " + token}}
+        mcp[name] = client.post("/mcp", json=mcp_request, headers=bearer).status_code
+        primer[name] = client.get("/api/agent/primer", headers=bearer).status_code
+backends = [m.kwargs["backend"] for m in app_module.app.user_middleware
+            if isinstance(m.kwargs.get("backend"), BearerAuthBackend)]
+print("RESULT=" + json.dumps({{"mcp": mcp, "primer_401": sorted(n for n, s in primer.items() if s == 401),
+                               "sdk_checks": [str(b.resource_server_url) for b in backends]}}), flush=True)
 print("PROBE-DONE", flush=True)
 """
 
 
-def test_in_oauth_mode_the_tokens_this_service_issued_are_accepted_on_mcp(tmp_path):
-    """הקבלה של ``validate_token_resource`` ב-``_build_oauth``, על נקודת הכניסה כמו ש-uvicorn מייבא אותה.
+def test_in_oauth_mode_only_tokens_bound_to_this_server_are_accepted(tmp_path):
+    """הקשירה של טוקן לשרת (RFC 8707 ``resource``), על נקודת הכניסה כמו ש-uvicorn מייבא אותה.
 
-    מ-mcp 1.30.0 ``AuthSettings.validate_token_resource=True`` מקבל טוקן רק כשה-``AccessToken.resource``
-    שלו הוא ``resource_server_url`` (``BearerAuthBackend`` ב-``mcp/server/auth/middleware/bearer_auth.py``).
-    ‏``CodeKeeperOAuthProvider.load_access_token`` אינו ממלא את השדה, לא לטוקן אישי ולא לטוקן OAuth, ולכן
-    ``True`` היה מנתק את Claude.ai ואת Claude Code ב-401. הטסט נופל אם זה קורה. הטוקן שלא הונפק הוא
-    הבקרה: הוא 401, ולכן ה-200 של השניים האחרים הם האימות שעובר, ולא אימות שלא רץ.
+    עד שדרוג mcp 1.30.0 שרת ההרשאה קיבל כל ``resource`` ולא שמר אותו על הטוקנים, ולכן
+    טוקן שהונפק דרכנו בשביל שרת אחר עבד גם מול ``/mcp`` שלנו (הנימוק ב-docstring של
+    ``mcp_server/oauth_provider.py``). מה שנבדק: טוקן מזרימה אמיתית, שביקשה את השרת בכתובת של
+    ``/mcp``, מתקבל — כי הספק שומר את כתובת השרת ולא את האיות של הלקוח, וה-SDK משווה בשוויון;
+    טוקן אישי מתקבל — הוא נקשר לשרת מעצם הנפקתו; טוקן OAuth מלפני הקשירה נדחה, גם ב-``/mcp`` וגם
+    בפריימר, שמאמת בעצמו ואינו עובר בבדיקה של ה-SDK. ו-``validate_token_resource`` דלוק:
+    ה-``BearerAuthBackend`` של ה-SDK מחזיק את כתובת השרת. הטוקן שלא הונפק הוא הבקרה.
     """
     env = dict(os.environ)
     for key in ("MCP_MAX_REQUEST_BYTES", "MCP_RATE_LIMIT_PER_MINUTE", "MAX_CODE_SIZE"):
@@ -197,9 +227,11 @@ def test_in_oauth_mode_the_tokens_this_service_issued_are_accepted_on_mcp(tmp_pa
         capture_output=True, text=True, timeout=180, cwd=REPO, env=env,
     )
     assert "PROBE-DONE" in proc.stdout, f"the probe did not finish\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
-    line = next(ln for ln in proc.stdout.splitlines() if ln.startswith("STATUSES="))
+    result = json.loads(next(ln for ln in proc.stdout.splitlines() if ln.startswith("RESULT="))[len("RESULT="):])
 
-    assert json.loads(line[len("STATUSES="):]) == {"personal": 200, "oauth": 200, "unknown": 401}
+    assert result["mcp"] == {"personal": 200, "oauth": 200, "legacy": 401, "unknown": 401}, result
+    assert result["primer_401"] == ["legacy", "unknown"], result
+    assert result["sdk_checks"] == ["https://mcp.test/"], result
 
 
 @pytest.mark.parametrize("webapp_url", ["https://web.test/", "http://web.test"])

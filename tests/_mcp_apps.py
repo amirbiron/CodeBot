@@ -56,14 +56,15 @@ def oauth_app(backend: Any, *, tokens: PatTokens | None = None, **kwargs: Any) -
     provider = CodeKeeperOAuthProvider(
         store=store, pat_verify=tokens.verify if tokens is not None else (lambda t: None),
         identify_url=f"{OAUTH_BASE}/fake-identify", consent_url=f"{OAUTH_BASE}/oauth/consent",
+        resource_server_url=OAUTH_BASE,
     )
     settings = AuthSettings(
         issuer_url=AnyHttpUrl(OAUTH_BASE), resource_server_url=AnyHttpUrl(OAUTH_BASE),
         client_registration_options=ClientRegistrationOptions(
             enabled=True, valid_scopes=["read", "write"], default_scopes=["read"]),
         revocation_options=RevocationOptions(enabled=True), required_scopes=[],
-        # כמו ב-``_build_oauth`` (``mcp_server/app.py``), ששם כתוב למה לא ``True``.
-        validate_token_resource=False,
+        # כמו ב-``_build_oauth`` (``mcp_server/app.py``): הספק כותב ``OAUTH_BASE`` על כל טוקן.
+        validate_token_resource=True,
     )
     return build_app(backend, auth_provider=provider, auth_settings=settings,
                      consent_routes=oauth_consent_routes(store, "e2e-secret"), **kwargs)

@@ -86,15 +86,19 @@ def _build_oauth(mongo: Any, *, mcp_base: str, webapp_base: str) -> tuple[Any, A
     secret = os.getenv("SECRET_KEY", "")
     assert_strong_secret(secret)
 
+    # One value for the server's resource identifier: the provider writes it on every token,
+    # and the SDK checks tokens against it.
+    resource = AnyHttpUrl(mcp_base)
     provider = CodeKeeperOAuthProvider(
         store=store,
         pat_verify=token_store.verify,
         identify_url=f"{webapp_base}/oauth/identify",
         consent_url=f"{mcp_base}/oauth/consent",
+        resource_server_url=str(resource),
     )
     settings = AuthSettings(
         issuer_url=AnyHttpUrl(mcp_base),
-        resource_server_url=AnyHttpUrl(mcp_base),
+        resource_server_url=resource,
         client_registration_options=ClientRegistrationOptions(
             # Default new registrations to BOTH read+write. A client that registers
             # without naming a scope (Claude.ai does exactly this) then gets the
@@ -108,17 +112,14 @@ def _build_oauth(mongo: Any, *, mcp_base: str, webapp_base: str) -> tuple[Any, A
         ),
         revocation_options=RevocationOptions(enabled=True),
         required_scopes=[],
-        # ``False`` במפורש, ולעולם לא ``True``. ``True`` מקבל ב-``/mcp`` רק טוקן
-        # שה-``AccessToken.resource`` שלו הוא ``resource_server_url`` (``BearerAuthBackend``
-        # ב-``mcp/server/auth/middleware/bearer_auth.py``, mcp 1.30.0), ו-
-        # ``CodeKeeperOAuthProvider.load_access_token`` אינו ממלא את השדה, לא לטוקן אישי ולא
-        # לטוקן OAuth: כל בקשה הייתה 401, מ-Claude.ai ומ-Claude Code. הבדיקה גם אינה נחוצה
-        # כאן: טוקן תקין הוא רק טוקן שהשרת הזה הנפיק, ו-``load_access_token`` מוצא אותו במסד
-        # של השרת. בלי הערך ה-SDK פולט ``DeprecationWarning``, וב-3.0 ברירת המחדל תהיה
-        # ``True``. הראוטים שמאמתים בעצמם (הפריימר, ההעלאה, ההורדה) קוראים ל-
-        # ``load_access_token`` ישירות ולא עוברים בבדיקה הזו. הקבלה של שני סוגי הטוקן נבדקת
-        # על נקודת הכניסה הזו ב-``tests/test_mcp_app_wiring.py``.
-        validate_token_resource=False,
+        # ה-SDK מקבל ב-``/mcp`` רק טוקן שה-``AccessToken.resource`` שלו הוא ``resource``
+        # (``BearerAuthBackend`` ב-``mcp/server/auth/middleware/bearer_auth.py``, mcp 1.30.0).
+        # ``CodeKeeperOAuthProvider`` כותב את הכתובת הזו על כל טוקן שהוא מנפיק, מחזיר אותה
+        # לטוקן אישי, ומסרב בעצמו לטוקן OAuth שלא נקשר לשרת הזה, גם בראוטים שמאמתים
+        # בעצמם (הנימוק ב-docstring של ``mcp_server/oauth_provider.py``). הבדיקה כאן היא
+        # השכבה השנייה על ``/mcp``. ``tests/test_mcp_app_wiring.py`` מקבע את שתיהן על
+        # נקודת הכניסה הזו.
+        validate_token_resource=True,
     )
     consent = oauth_consent_routes(store, secret)
     return provider, settings, consent

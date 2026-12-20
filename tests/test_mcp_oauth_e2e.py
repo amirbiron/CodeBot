@@ -70,6 +70,7 @@ def _build(default_scopes=("read",)):
         pat_verify=lambda t: None,
         identify_url=f"{BASE}/fake-identify",
         consent_url=f"{BASE}/oauth/consent",
+        resource_server_url=BASE,
     )
     settings = AuthSettings(
         issuer_url=AnyHttpUrl(BASE),
@@ -79,8 +80,8 @@ def _build(default_scopes=("read",)):
         ),
         revocation_options=RevocationOptions(enabled=True),
         required_scopes=[],
-        # כמו ב-``_build_oauth`` (``mcp_server/app.py``), ששם כתוב למה לא ``True``.
-        validate_token_resource=False,
+        # כמו ב-``_build_oauth`` (``mcp_server/app.py``): הספק כותב ``BASE`` על כל טוקן.
+        validate_token_resource=True,
     )
     app = build_app(
         _FakeBackend(),
@@ -328,3 +329,74 @@ async def test_token_rejects_wrong_pkce_verifier():
             },
         )
     assert tok.status_code == 400  # PKCE mismatch rejected by the SDK
+
+
+# ---------------------------------------------------------------------------
+# ‏``resource`` (RFC 8707) לאורך כל הזרימה, ואז ``/mcp`` עם ``validate_token_resource=True``
+# כמו בייצור. עד שדרוג mcp 1.30.0 שרת ההרשאה הנפיק טוקן לכל ``resource``, ולכן שרת MCP
+# זדוני שמפנה לקוח להתחבר דרכנו היה מקבל טוקן שעובד מול ``/mcp`` שלנו.
+# ---------------------------------------------------------------------------
+
+
+async def _register(c):
+    reg = await c.post("/register", json={
+        "redirect_uris": [f"{BASE}/callback"], "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"], "token_endpoint_auth_method": "none"})
+    assert reg.status_code == 201, reg.text
+    return reg.json()["client_id"]
+
+
+def _authorize_params(client_id, challenge, resource):
+    params = {"client_id": client_id, "redirect_uri": f"{BASE}/callback", "response_type": "code",
+              "code_challenge": challenge, "code_challenge_method": "S256", "state": "xyz", "scope": "read"}
+    if resource is not None:
+        params["resource"] = resource
+    return params
+
+
+async def _tools_list(c, token):
+    return await c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={
+        "authorization": f"Bearer {token}", "accept": "application/json, text/event-stream"})
+
+
+@pytest.mark.parametrize("resource", [None, BASE, f"{BASE}/mcp"])
+async def test_a_token_for_this_server_reaches_mcp_and_so_does_its_refresh(resource):
+    """בלי ``resource``, עם כתובת השרת ועם ``/mcp`` — הטוקן נקשר לשרת הזה ומתקבל ב-``/mcp``."""
+    app = _build()
+    verifier, challenge = _pkce()
+    async with app.router.lifespan_context(app), _client(app) as c:
+        client_id = await _register(c)
+        az = await c.get("/authorize", params=_authorize_params(client_id, challenge, resource))
+        assert az.status_code == 302, az.text
+        txn = parse_qs(urlparse(az.headers["location"]).query)["txn"][0]
+        exp, sig = sign_identity(SECRET, 555, txn)
+        cp = await c.post("/oauth/consent", data={
+            "txn": txn, "user_id": "555", "exp": str(exp), "sig": sig, "action": "approve"})
+        code = parse_qs(urlparse(cp.headers["location"]).query)["code"][0]
+        tok = await c.post("/token", data={
+            "grant_type": "authorization_code", "code": code, "redirect_uri": f"{BASE}/callback",
+            "client_id": client_id, "code_verifier": verifier})
+        assert tok.status_code == 200, tok.text
+
+        assert (await _tools_list(c, tok.json()["access_token"])).status_code == 200
+
+        refreshed = await c.post("/token", data={
+            "grant_type": "refresh_token", "refresh_token": tok.json()["refresh_token"], "client_id": client_id})
+        assert refreshed.status_code == 200, refreshed.text
+        assert (await _tools_list(c, refreshed.json()["access_token"])).status_code == 200
+
+
+async def test_authorize_for_another_server_is_an_error_redirect_and_no_consent():
+    """שרת MCP זדוני שמפנה לכאן לקוח עם ``resource`` שלו: אין עסקה, אין מסך אישור, אין טוקן."""
+    app = _build()
+    _, challenge = _pkce()
+    async with _client(app) as c:
+        client_id = await _register(c)
+        az = await c.get("/authorize", params=_authorize_params(client_id, challenge, "https://evil.example/mcp"))
+
+    assert az.status_code == 302, az.text
+    location = urlparse(az.headers["location"])
+    assert f"{location.scheme}://{location.netloc}{location.path}" == f"{BASE}/callback"
+    query = parse_qs(location.query)
+    assert query["error"] == ["invalid_request"] and query["state"] == ["xyz"]
+    assert "txn" not in query

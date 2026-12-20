@@ -399,8 +399,8 @@ def _oauth_parts():
         issuer_url=AnyHttpUrl("https://mcp.example.com"),
         resource_server_url=AnyHttpUrl("https://mcp.example.com"),
         required_scopes=[],
-        # כמו ב-``_build_oauth`` (``mcp_server/app.py``), ששם כתוב למה לא ``True``.
-        validate_token_resource=False,
+        # כמו ב-``_build_oauth`` (``mcp_server/app.py``).
+        validate_token_resource=True,
     )
     return _Provider(), settings
 
