@@ -1274,8 +1274,11 @@
         '<div class="result-card-header">' +
           '<div class="file-info">' +
             '<span class="file-icon" aria-hidden="true">' + icon + '</span>' +
-            // השם עצמו נכנס אחרי ה-``innerHTML``, ב-``displayResults``.
-            '<a href="/file/' + r.file_id + '" target="_blank" class="file-name" title="' + escapeHtml(r.file_name || '') + '"></a>' +
+            // השם עצמו נכנס אחרי ה-``innerHTML``, ב-``displayResults``. הקישור — לתצוגה המרונדרת (``/md/``) כשהשרת
+            // אומר שהקובץ הוא Markdown (``ex.kind``), ואחרת לתצוגת הקוד. תוצאה בלי קטע לא נושאת את ההכרעה, ולכן
+            // נפתחת בתצוגת הקוד גם כשהיא Markdown — מתוך שם יש כפתור לתצוגה המרונדרת.
+            '<a href="' + (ex && ex.kind === 'markdown' ? '/md/' : '/file/') + encodeURIComponent(r.file_id || '') +
+              '" target="_blank" class="file-name" title="' + escapeHtml(r.file_name || '') + '"></a>' +
           '</div>' +
           badgeHtml +
         '</div>' +
