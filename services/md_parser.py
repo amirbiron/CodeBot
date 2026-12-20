@@ -559,6 +559,70 @@ def token_count(text: str) -> int:
     return len(_MD.parse(_entry_checks(text)))
 
 
+def install_token_ceiling(md: MarkdownIt) -> None:
+    """מתקין על מופע ``markdown-it`` את כלל תקרת הטוקנים, שבלעדיו :func:`parse_tokens_capped` מסרב לפרסר בו.
+
+    בשביל מופע שאינו :data:`_MD` ושצריך את אותן תקרות: הפירוק של מסמך ליחידות לכרטיסי החיפוש הגלובלי
+    (``services/search_excerpt.py``), שמכיר תחביר אחר — זה של הרינדור בדפדפן. הכלל הוא אותו
+    :func:`_install_token_ceiling`, באותו מקום בשרשרת (``core``, לפני ``block``), ולא עותק שלו.
+    """
+    md.core.ruler.before("block", "ck_max_tokens", _install_token_ceiling)
+
+
+def parse_tokens_capped(
+    md: MarkdownIt,
+    text: str,
+    env: Optional[dict] = None,
+    *,
+    max_lines: Optional[int] = MAX_LINES,
+    max_tokens: Optional[int] = MAX_TOKENS,
+) -> List[Token]:
+    """שער הכניסה, תקרת השורות ותקרת הטוקנים של :func:`parse_document` — על מופע שהקורא בוחר.
+
+    השלבים 1–5 ו-7 של :func:`parse_document`, בסדר שלה ובאותן חריגות (``TypeError``,
+    :class:`~services.doc_sections.InconsistentLineEndings`, :class:`~services.doc_sections.TooManyLines`,
+    :class:`~services.doc_sections.TooManyTokens`). ``parse_document`` עצמה עוברת כאן, ולכן יש לתקרות
+    עותק אחד. המופע חייב לשאת את כלל התקרה (:func:`install_token_ceiling`): בלעדיו הרשימה שחוזרת אינה זו
+    שהותקנה, והמעקה שבסוף זורק ``RuntimeError`` במקום לפרסר בלי תקרה. ``env`` עובר ל-``md.parse``, וחוזר
+    אצל הקורא עם מה שהפרסר כתב בו (למשל ``references``).
+    """
+    text = _entry_checks(require_str(text))
+
+    # **תקרת השורות — לפני כל עבודה שגדלה עם מספר השורות.** ``replace``,
+    # ``split`` והמערכים ש-``StateBlock`` בונה לכל שורה הם בדיוק העלות שהתקרה
+    # קיימת כדי לחסום, ולכן הספירה רצה על ``text`` עצמו. ``\r\n`` אינו משנה
+    # אותה (כל אחד נושא ``\n`` אחד בדיוק), ו-``\r`` בודד כבר נדחה בשלב הקודם.
+    # הנוסחה היא זו של ``count_lines`` ב-``mcp_server/handlers.py`` — ראו
+    # :data:`MAX_LINES`.
+    total_lines = text.count("\n") + 1 if text else 0
+    if max_lines is not None and total_lines > max_lines:
+        raise TooManyLines(total_lines, max_lines)
+
+    normalized = text.replace("\r\n", "\n")
+
+    if env is None:
+        env = {}
+    capped: Optional[_CappedTokens] = None
+    if max_tokens is not None:
+        capped = _CappedTokens(max_tokens)
+        env[_ENV_TOKENS] = capped
+
+    tokens = md.parse(normalized, env)
+
+    # **המעקה של תקרת הטוקנים — הרשימה שחזרה היא זו שהותקנה.** ההתקנה עוברת
+    # בכלל core ולא בבנאי של ``StateCore``, כי שם רשימה ריקה נבלעת בשקט
+    # (``tokens or []``); והבדיקה כאן היא מה שהופך כל החלפה עתידית — שינוי
+    # בספרייה, כלל נוסף, או מסלול התקנה אחר — מפרסור שרץ בלי תקרה ונראה כמו
+    # פרסור עם תקרה, לכשל בקול. ``is`` ולא ``isinstance``: השאלה היא אם זו
+    # **אותה** רשימה, ולא אם יש איפשהו רשימה מאותו סוג.
+    if capped is not None and tokens is not capped:
+        raise RuntimeError(
+            "תקרת הטוקנים לא נאכפה: markdown-it החזיר רשימה אחרת מזו שהותקנה — "
+            "ראו _install_token_ceiling"
+        )
+    return tokens
+
+
 def parse_document(
     text: str,
     *,
@@ -630,47 +694,19 @@ def parse_document(
         כותרות מהתקרה. הארגומנט הוא מספר השורה שבה נעצרנו — מה שמבדיל
         עצירה בתוך הפרסור מסינון של פלט אחריו.
     """
-    # ``source`` הוא הקלט כפי שהתקבל, ו-``text`` הוא מה שהפרסר רואה אחרי שער
-    # הכניסה. שניהם נחוצים: המפה נבנית מהשני, והשורות שחוזרות — מהראשון.
+    # ``source`` הוא הקלט כפי שהתקבל. המפה נבנית ממה שהפרסר ראה אחרי שער הכניסה
+    # (:func:`parse_tokens_capped`), והשורות שחוזרות — מהמקור.
     source = require_str(text)
-    text = _entry_checks(source)
-
-    # **תקרת השורות — לפני כל עבודה שגדלה עם מספר השורות.** ``replace``,
-    # ``split`` והמערכים ש-``StateBlock`` בונה לכל שורה הם בדיוק העלות שהתקרה
-    # קיימת כדי לחסום, ולכן הספירה רצה על ``text`` עצמו. ``\r\n`` אינו משנה
-    # אותה (כל אחד נושא ``\n`` אחד בדיוק), ו-``\r`` בודד כבר נדחה בשלב הקודם.
-    # הנוסחה היא זו של ``count_lines`` ב-``mcp_server/handlers.py`` — ראו
-    # :data:`MAX_LINES`.
-    total_lines = text.count("\n") + 1 if text else 0
-    if max_lines is not None and total_lines > max_lines:
-        raise TooManyLines(total_lines, max_lines)
-
-    normalized = text.replace("\r\n", "\n")
-    # **שורות המקור, ולא של הטקסט המנורמל** — ראו את ה-docstring. אותו מספר
-    # שורות בדיוק: BOM אינו מעבר שורה, וכל ``\r\n`` נושא ``\n`` אחד.
-    lines = source.split("\n")
 
     env: dict = {}
     if max_sections is not None:
         env[_ENV_COUNTER] = _SectionCounter(max_sections)
-    capped: Optional[_CappedTokens] = None
-    if max_tokens is not None:
-        capped = _CappedTokens(max_tokens)
-        env[_ENV_TOKENS] = capped
 
-    tokens = _MD.parse(normalized, env)
+    tokens = parse_tokens_capped(_MD, source, env, max_lines=max_lines, max_tokens=max_tokens)
 
-    # **המעקה של תקרת הטוקנים — הרשימה שחזרה היא זו שהותקנה.** ההתקנה עוברת
-    # בכלל core ולא בבנאי של ``StateCore``, כי שם רשימה ריקה נבלעת בשקט
-    # (``tokens or []``); והבדיקה כאן היא מה שהופך כל החלפה עתידית — שינוי
-    # בספרייה, כלל נוסף, או מסלול התקנה אחר — מפרסור שרץ בלי תקרה ונראה כמו
-    # פרסור עם תקרה, לכשל בקול. ``is`` ולא ``isinstance``: השאלה היא אם זו
-    # **אותה** רשימה, ולא אם יש איפשהו רשימה מאותו סוג.
-    if capped is not None and tokens is not capped:
-        raise RuntimeError(
-            "תקרת הטוקנים לא נאכפה: markdown-it החזיר רשימה אחרת מזו שהותקנה — "
-            "ראו _install_token_ceiling"
-        )
+    # **שורות המקור, ולא של הטקסט המנורמל** — ראו את ה-docstring. אותו מספר
+    # שורות בדיוק: BOM אינו מעבר שורה, וכל ``\r\n`` נושא ``\n`` אחד.
+    lines = source.split("\n")
 
     # **שער שני לאותה תקרה, ולא כפילות.** הכלל שבתוך הפרסור נקרא
     # ב**תחילת** כל בלוק, ולכן הטוקנים שנדחפו אחרי הקריאה האחרונה שלו

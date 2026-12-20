@@ -250,13 +250,13 @@ def test_a_long_section_is_collapsed_until_asked_and_a_short_one_is_not(
         search_docs(page, "קיפול")
         wait_rendered(page)
         state_js = """() => Array.from(document.querySelectorAll('[data-testid="docs-result"]')).map((card) => {
-          const clip = card.querySelector('[data-docs-clip]');
-          const button = card.querySelector('[data-docs-expand]');
+          const clip = card.querySelector('[data-rendered-clip]');
+          const button = card.querySelector('[data-rendered-expand]');
           return {collapsed: clip.classList.contains('is-collapsed'), cut: clip.scrollHeight > clip.clientHeight,
                   button: !button.hidden, expanded: button.getAttribute('aria-expanded')};
         })"""
         before = page.evaluate(state_js)
-        page.click('[data-testid="docs-result"] [data-docs-expand]')
+        page.click('[data-testid="docs-result"] [data-rendered-expand]')
         after = page.evaluate(state_js)
 
     long_card, short_card = before
@@ -272,11 +272,11 @@ IMAGE_SECTION = f"סעיף קצר עם תרשים.\n\n![תרשים]({IMAGE_URL})
 #: הקיפול של הכרטיס הראשון, מרגע שהתמונה שבו כבר בעמוד.
 CLIP_WITH_IMAGE_JS = """() => {
   const card = document.querySelector('[data-testid="docs-result"]');
-  const clip = card && card.querySelector('[data-docs-clip]');
+  const clip = card && card.querySelector('[data-rendered-clip]');
   const img = clip && clip.querySelector('img');
   if (!img) return 'no <img> yet';
   return {ok: true, collapsed: clip.classList.contains('is-collapsed'),
-          button: !card.querySelector('[data-docs-expand]').hidden,
+          button: !card.querySelector('[data-rendered-expand]').hidden,
           cut: clip.scrollHeight > clip.clientHeight, loaded: img.complete && img.naturalWidth > 0};
 }"""
 
@@ -322,9 +322,9 @@ def test_a_short_section_is_measured_again_when_its_image_loads(
 #: מה שכפתור ההרחבה של הכרטיס הראשון מראה, לצד המצב של הסעיף עצמו.
 EXPAND_BUTTON_JS = """() => {
   const card = document.querySelector('[data-testid="docs-result"]');
-  const button = card.querySelector('[data-docs-expand]');
+  const button = card.querySelector('[data-rendered-expand]');
   const icon = button.querySelector('i');
-  return {collapsed: card.querySelector('[data-docs-clip]').classList.contains('is-collapsed'),
+  return {collapsed: card.querySelector('[data-rendered-clip]').classList.contains('is-collapsed'),
           expanded: button.getAttribute('aria-expanded'), icon: icon && icon.className,
           text: button.textContent.trim()};
 }"""
@@ -359,7 +359,7 @@ def test_the_expand_button_shows_the_state_of_the_section_both_ways(
     with files_page(admin_live_server, chromium_executable, api, viewport=viewport) as page:
         search_docs(page, "הרחבה")
         wait_rendered(page)
-        button = page.locator('[data-testid="docs-result"] [data-docs-expand]').first
+        button = page.locator('[data-testid="docs-result"] [data-rendered-expand]').first
         button.scroll_into_view_if_needed()
         poll(page, SCROLL_SETTLED_JS, "הגלילה אל הכפתור הסתיימה")
         states = [page.evaluate(EXPAND_BUTTON_JS)]
@@ -398,7 +398,7 @@ def test_collapsing_brings_the_top_of_the_card_back_on_screen(
     with files_page(admin_live_server, chromium_executable, api, viewport=viewport) as page:
         search_docs(page, "כיווץ")
         wait_rendered(page)
-        button = page.locator('[data-testid="docs-result"] [data-docs-expand]').first
+        button = page.locator('[data-testid="docs-result"] [data-rendered-expand]').first
         button.click()
         button.scroll_into_view_if_needed()
         poll(page, SCROLL_SETTLED_JS, "הגלילה אל הכפתור הסתיימה")
@@ -424,9 +424,9 @@ def test_collapsing_a_card_that_is_all_on_screen_does_not_scroll(admin_live_serv
         search_docs(page, "כיווץ במקום")
         wait_rendered(page, cards=2 + len(others))
         poll(page, SCROLL_SETTLED_JS, "הגלילה לראש התוצאות הסתיימה")
-        page.click('[data-testid="docs-result"] [data-docs-expand]')
+        page.click('[data-testid="docs-result"] [data-rendered-expand]')
         before = poll(page, CARD_ON_SCREEN_JS, "הכרטיס הפתוח כולו על המסך")
-        page.click('[data-testid="docs-result"] [data-docs-expand]')
+        page.click('[data-testid="docs-result"] [data-rendered-expand]')
         poll(page, SCROLL_SETTLED_JS, "אין גלילה באוויר")
         after = page.evaluate(CARD_ON_SCREEN_JS)
         room = page.evaluate("() => document.body.scrollHeight - document.body.clientHeight - document.body.scrollTop")

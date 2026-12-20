@@ -338,30 +338,63 @@
   color: var(--search-meta-text);
 }
 
-/* בדפדפן הריפו המשטח מקבל מרווח מהפאנלים שסביבו. בכרטיס הוא מתיישר עם הראש ועם התחתית. */
-.search-result-card--docs .docs-result-surface{
+/* התצוגה המרונדרת בכרטיס — משותפת לכרטיס של "תיעוד" ולכרטיס של קובץ Markdown (``renderedSurfaceHtml`` ב-
+   global_search.js). בדפדפן הריפו המשטח מקבל מרווח מהפאנלים שסביבו. בכרטיס הוא מתיישר עם הראש ועם התחתית. */
+.search-result-card .rendered-surface{
   margin:0 0 1.15rem;
 }
 
 /* מקופל: גובה קבוע, והתוכן דוהה בתחתית. mask משנה רק שקיפות, ולכן אינו תלוי בצבע המשטח —
    וזה מה שגרדיאנט בצבע הרקע לא יכול להבטיח, כי בחלק מהערכות המשטח עצמו שקוף למחצה. */
-.docs-result-clip.is-collapsed{
+.rendered-clip.is-collapsed{
   max-height:22rem;
   overflow:hidden;
   -webkit-mask-image:linear-gradient(to bottom, black 75%, transparent);
   mask-image:linear-gradient(to bottom, black 75%, transparent);
 }
 
+/* בכרטיס של קובץ החלון המכווץ נגלל אל ההתאמה (``placeClipAtHit``), ואז מוסתר תוכן גם מעליו: דהייה גם למעלה.
+   כשאין עוד תוכן מתחת — בלי הדהייה בתחתית. */
+.rendered-clip.is-collapsed.has-above{
+  -webkit-mask-image:linear-gradient(to bottom, transparent, black 15%, black 75%, transparent);
+  mask-image:linear-gradient(to bottom, transparent, black 15%, black 75%, transparent);
+}
+.rendered-clip.is-collapsed.has-above.at-end{
+  -webkit-mask-image:linear-gradient(to bottom, transparent, black 15%);
+  mask-image:linear-gradient(to bottom, transparent, black 15%);
+}
+
+/* הכרטיס של קובץ Markdown: הראש והתחתית משמאל לימין, כמו בכל כרטיס של קובץ (בשביל שם הקובץ), והמשטח המרונדר
+   מימין לשמאל (``dir="rtl"`` עליו). מעליו הכותרת של הסעיף שהקטע נמצא בו, ומתחתיו כפתור ההרחבה. */
+.excerpt-heading{
+  direction:rtl;
+  text-align:start;
+  color: var(--search-meta-text);
+  font-weight:600;
+  font-size:0.95rem;
+  margin:0 0 0.5rem;
+  overflow-wrap:anywhere;
+}
+
+.excerpt-actions{
+  display:flex;
+  direction:rtl;
+  margin:-0.5rem 0 1rem;
+}
+.excerpt-actions:has(> [hidden]:only-child){
+  display:none;
+}
+
 .docs-result-actions{
   gap:0.6rem;
 }
 
-.docs-result-render-note{
+.rendered-note{
   color: var(--search-meta-text);
   font-size:0.9rem;
 }
 
-.docs-result-source{
+.rendered-source{
   white-space:pre-wrap;
   overflow-wrap:anywhere;
   font-family:'Fira Code',Consolas,Monaco,'Courier New',monospace;

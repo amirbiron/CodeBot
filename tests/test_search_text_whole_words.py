@@ -81,13 +81,21 @@ def test_one_word_is_enough_and_more_words_rank_higher(engine):
     assert set(names) == {"both.py", "port.py", "layout.css"}, names
 
 
-def test_the_preview_is_built_around_a_whole_word_line(engine, monkeypatch):
-    """הקטע מוצג סביב שורה עם המילה השלמה, ולא סביב ``report`` שקודם לה בקובץ."""
+def test_the_excerpt_is_built_around_a_whole_word_line(engine, monkeypatch):
+    """הקטע מוצג סביב שורה עם המילה השלמה, ולא סביב ``report`` שקודם לה בקובץ — והמילה מסומנת כמילה שלמה.
+
+    המנוע אומר איפה (``locate_match``), והקטע נבנה ב-``services/search_excerpt.py``, כמו ב-``api_search_global``.
+    """
+    from services.search_excerpt import build_excerpt
+
     monkeypatch.setitem(FILES, "mixed.py", "def report():\n    pass\n" + "x = 0\n" * 30 + "port = 1\n")
     results = engine.search(user_id=1, query="port", search_type=se.SearchType.TEXT, raise_on_error=True)
-    preview = next(r.snippet_preview for r in results if r.file_name == "mixed.py")
-    assert "port = 1" in preview
-    assert "report" not in preview, preview
+    result = next(r for r in results if r.file_name == "mixed.py")
+    spot, mark = se.locate_match(result.content, result.match)
+    excerpt = build_excerpt(result.content, markdown=False, spot=spot, mark=mark)
+    assert "port = 1" in excerpt.text
+    assert "report" not in excerpt.text, excerpt.text
+    assert (mark.mode, mark.terms) == ("words", ("port",))
 
 
 @pytest.mark.parametrize(

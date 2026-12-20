@@ -23,12 +23,13 @@ from services import docs_search_service as docs_search
 ROOT = Path(__file__).resolve().parent.parent
 GLOBAL_SEARCH_JS = ROOT / "webapp" / "static" / "js" / "global_search.js"
 
-#: הנכסים שמרנדרים את כרטיסי התיעוד, ושרק אדמין צריך.
+#: הנכסים שמרנדרים את הכרטיסים המרונדרים בחיפוש — של "תיעוד", ומדצמבר 2026 גם של קבצי Markdown, ולכן הם נטענים לכל
+#: משתמש (``tests/test_search_excerpt_api.py`` בודק את הקטע שהם מרנדרים). האפשרות "תיעוד" עצמה נשארה לאדמין בלבד.
 #:
 #: ``js/admonition-icons.js`` ו-``js/utils/rtl-code.js`` **אינם כאן מנובמבר 2026**: הפתק שנפתח מעל
 #: הכרטיסים הנעוצים בראש העמוד קורא מהם (אלרטים ובלוקי קוד בעברית), ולכן הם נטענים לכל משתמש —
 #: ``tests/test_files_page_pins.py`` בודק שהעמוד מגיש אותם גם בלי אדמין.
-DOCS_ASSETS = (
+RENDERING_ASSETS = (
     "js/utils/safe-highlight.js",
     "js/md-anchors.js",
     "js/md-mark-plugin.js",
@@ -39,6 +40,7 @@ DOCS_ASSETS = (
     "js/live-preview.js",
     "js/markdown-deps.js",
     "css/markdown-preview.css",
+    "js/utils/search-terms.js",
 )
 
 
@@ -171,22 +173,27 @@ def test_without_any_extract_setting_there_is_no_extract_url(files_page):
     assert option.get("data-search-url"), "בלי ההגדרות של החילוץ החיפוש עצמו לא אמור להשתנות"
 
 
-def test_an_admin_gets_the_rendering_assets_with_a_version_id(files_page):
-    wa, render = files_page
-    page = render(1)
+@pytest.mark.parametrize("who", ["an admin", "a user", "an admin viewing as a user"])
+def test_everyone_gets_the_rendering_assets_with_a_version_id(files_page, who):
+    """הכרטיס של קובץ Markdown מרונדר לכל משתמש, ולכן הנכסים של הרינדור נטענים לכל משתמש, עם מזהה הגרסה.
 
-    for name in DOCS_ASSETS:
+    הבאנדל הכבד אינו כאן: ``markdown-deps.js`` טוען אותו רק כשצריך אותו (``loadMarkdownRenderer`` ב-``global_search.js``).
+    """
+    wa, render = files_page
+    page = {"an admin": lambda: render(1), "a user": lambda: render(2),
+            "an admin viewing as a user": lambda: render(1, impersonating=True)}[who]()
+
+    for name in RENDERING_ASSETS:
         served = _served(page.assets, name)
-        assert served, f"{name} אינו נטען בעמוד הקבצים של אדמין"
+        assert served, f"{name} אינו נטען בעמוד הקבצים ({who})"
         assert all(src.endswith(f"?v={wa._STATIC_VERSION}") for src in served), served
+    assert not _served(page.assets, "js/md_preview.bundle.js"), "הבאנדל נטען עם העמוד, ולא כשצריך אותו"
 
 
 @pytest.mark.parametrize("who", ["a user", "an admin viewing as a user"])
-def test_without_an_effective_admin_there_is_no_docs_search(files_page, who):
-    """בלי האפשרות ובלי הנכסים: משתמש רגיל לא מוריד את מה שרק אדמין צריך."""
+def test_without_an_effective_admin_there_is_no_docs_option(files_page, who):
+    """האפשרות "תיעוד" נשארה לאדמין אפקטיבי בלבד, גם כשהרינדור עצמו נטען לכולם."""
     _wa, render = files_page
     page = render(2) if who == "a user" else render(1, impersonating=True)
 
     assert "docs" not in page.options, sorted(page.options)
-    for name in DOCS_ASSETS:
-        assert not _served(page.assets, name), f"{name} נטען בלי אדמין אפקטיבי"

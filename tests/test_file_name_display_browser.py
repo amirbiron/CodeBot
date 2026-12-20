@@ -284,12 +284,19 @@ def _search_page(control: bool) -> str:
     )
 
 
+def _markdown_excerpt(text: str) -> dict:
+    """הקטע של קובץ Markdown, בצורה של ``Excerpt.to_json`` (``services/search_excerpt.py``). העמוד כאן אינו טוען את
+    הרינדור, ולכן הכרטיס מציג את המקור עם הודעה — והשם, שהוא מה שנבדק כאן, באותו ראש של כרטיס."""
+    return {"kind": "markdown", "render": True, "text": text, "definitions": "", "heading": "",
+            "source_reason": None, "mark": {"mode": "literal", "terms": ["מדריך"]}}
+
+
 SEARCH_API = {"/api/search/global": {
     "success": True, "query": "מדריך", "total_results": 2, "page": 1, "total_pages": 1,
     "results": [
-        {"file_id": "f1", "file_name": SPLIT, "language": "markdown", "snippet": "x", "highlights": [], "score": 1.0,
+        {"file_id": "f1", "file_name": SPLIT, "language": "markdown", "excerpt": _markdown_excerpt("x"), "score": 1.0,
          "size": 10, "updated_at": "2026-11-14T10:00:00+00:00"},
-        {"file_id": "f2", "file_name": HEBREW_END, "language": "markdown", "snippet": "y", "highlights": [],
+        {"file_id": "f2", "file_name": HEBREW_END, "language": "markdown", "excerpt": _markdown_excerpt("y"),
          "score": 0.5, "size": 10, "updated_at": "2026-11-14T10:00:00+00:00"},
     ],
 }}

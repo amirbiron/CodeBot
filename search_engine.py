@@ -35,6 +35,7 @@ from file_versions import SEMANTIC_LATEST_VERSION_SORT_BY
 # (``search_errors.py``). מיוצאות מכאן הלאה: ``search_engine.SearchUnavailableError`` היא אותה מחלקה.
 from search_errors import MEMORY_INDEX_DISABLED, SearchUnavailableError
 from services.embedding_service import get_embedding_service
+from services.search_excerpt import Mark, MatchSpot, newline_line_of_splitline
 from services.semantic_embedding_settings import get_embedding_settings_cached
 
 logger = logging.getLogger(__name__)
@@ -124,8 +125,86 @@ class SearchResult:
     relevance_score: float
     snippet_id: Optional[str] = None
     matches: List[Dict[str, Any]] = field(default_factory=list)
-    snippet_preview: str = ""
-    highlight_ranges: List[Tuple[int, int]] = field(default_factory=list)
+    #: איפה ההתאמה שהכרטיס מציג, ומה הוא מסמן (``locate_match``). ``None`` — ראש הקובץ, בלי סימון.
+    match: Optional["MatchRule"] = None
+
+
+@dataclass(frozen=True)
+class MatchRule:
+    """איך מוצאים בתוכן של תוצאה את ההתאמה שהכרטיס מציג, ומה מסמנים — לפי סוג החיפוש. ``locate_match`` מתרגם אותו.
+
+    **המנוע לא בונה קטע.** הקטע נבנה ב-``services/search_excerpt.py``, רק לתוצאות של העמוד שמוצג
+    (``api_search_global``, ``api_semantic_search``). ולכן גם מה שעולה עבודה לחשב — ניקוד של כל שורה ב"טקסט",
+    יישור ב"מטושטש", חיפוש של שם פונקציה — נדחה עד שם, ורץ על עשר תוצאות ולא על כל קובץ שהתאים. עד דצמבר 2026
+    כל סוג בנה כאן קטע (``_create_context_preview``) לכל מועמד, עוד לפני המיון והחיתוך לעמוד.
+
+    ``kind``:
+
+    - ``spot`` — המקום כבר ידוע (``spot``): "תוכן" — ההופעה הראשונה של המחרוזת; Regex — ההתאמה הראשונה.
+      מסמנים את ``terms`` כמו שהם.
+    - ``words`` — "טקסט": השורה ש-``_text_line_score`` בוחר. מסמנים את ``terms`` כמילים שלמות.
+    - ``function`` — "פונקציות": ההופעה הראשונה של אחד מ-``names`` — שמות הפונקציות בקובץ שהתאימו.
+    - ``fuzzy`` — "מטושטש" שמצא בתוכן: המקום ש-``partial_ratio_alignment`` מחזיר, והקטע שהוא מצא מסומן.
+    - ``chunk`` — "חיפוש חכם": השורות של הנתח שנמצא (``lines``, בספירה של ``splitlines`` מ-1, כמו
+      ``startLine``/``endLine`` ב-``snippet_chunks``). בלי סימון.
+    - ``none`` — ראש הקובץ, בלי סימון: "מטושטש" שמצא בשם הקובץ או בתגית.
+    """
+
+    kind: str
+    terms: Tuple[str, ...] = ()
+    spot: Optional[MatchSpot] = None
+    names: Tuple[str, ...] = ()
+    lines: Tuple[int, int] = (1, 1)
+
+
+#: כמה ביטויים שונים מתוך ההתאמות של Regex נשלחים לסימון. ההתאמות עצמן — עד עשר (``_regex_search``).
+_REGEX_MARK_TERMS = 10
+
+
+def _lowered_spot(lowered: str, offset: int) -> MatchSpot:
+    """המקום של היסט שנמצא בתוכן אחרי ``lower()``. ``lower()`` יכול לשנות את האורך של תו (``İ`` הופך לשני תווים),
+    ולכן היסט בטקסט המוקטן לא תמיד נכון בטקסט המקורי. מספר השורה כן — ``lower()`` לא נוגע ב-``\n`` — ולכן המקום
+    מחושב על הטקסט המוקטן עצמו. העמודה משמשת רק לחיתוך שורה ארוכה, ושם תו או שניים לא משנים."""
+    return MatchSpot.at_offset(lowered, offset)
+
+
+def locate_match(content: str, rule: Optional[MatchRule]) -> Tuple[Optional[MatchSpot], Mark]:
+    """המקום של ההתאמה בתוכן, ומה לסמן — לפי ``rule`` (ראו ``MatchRule``). ``None`` במקום — ראש הקובץ."""
+    if rule is None or rule.kind == "none":
+        return None, Mark()
+    if rule.kind == "spot":
+        return rule.spot, Mark("literal", rule.terms)
+    if rule.kind == "words":
+        score = _text_line_score(list(rule.terms))
+        best_line, best = 0, 0
+        for index, line in enumerate(content.split("\n")):
+            value = score(line)
+            if value > best:
+                best_line, best = index, value
+        return MatchSpot.at_line(best_line), Mark("words", rule.terms)
+    if rule.kind == "function":
+        lowered = content.lower()
+        offsets = [found for found in (lowered.find(name) for name in rule.names if name) if found >= 0]
+        spot = _lowered_spot(lowered, min(offsets)) if offsets else None
+        return spot, Mark("literal", rule.terms)
+    if rule.kind == "fuzzy":
+        align = getattr(fuzz, "partial_ratio_alignment", None)
+        if align is None or not rule.terms:
+            # הכרעה סטטית: ``fuzzywuzzy``, שהמנוע נופל אליו כש-``rapidfuzz`` לא מותקן, אינו מחזיר יישור.
+            return None, Mark()
+        lowered = content.lower()
+        # ``dest_start``–``dest_end`` הם במחרוזת השנייה (rapidfuzz 3.14.1, ``fuzz_py.partial_ratio_alignment``:
+        # "the score has been calculated between src[src_start:src_end] and dest[dest_start:dest_end]").
+        alignment = align(rule.terms[0].lower(), lowered)
+        if alignment is None or alignment.dest_end <= alignment.dest_start:
+            return None, Mark()
+        found = lowered[alignment.dest_start:alignment.dest_end]
+        return _lowered_spot(lowered, alignment.dest_start), Mark("literal", (found,) if found.strip() else ())
+    if rule.kind == "chunk":
+        first = newline_line_of_splitline(content, rule.lines[0])
+        last = max(first, newline_line_of_splitline(content, rule.lines[1]))
+        return MatchSpot(first, last), Mark()
+    raise ValueError(f"MatchRule.kind לא מוכר: {rule.kind!r}")
 
 
 # RRF (Reciprocal Rank Fusion) parameters
@@ -570,12 +649,8 @@ async def _process_hybrid_results(
         if score < min_score:
             continue
 
-        preview = _create_context_preview(
-            code_chunk=doc.get("codeChunk", ""),
-            query=query,
-            context_lines=10,
-        )
-
+        start_line = doc.get("startLine", 1)
+        end_line = doc.get("endLine", 1)
         results.append(
             SearchResult(
                 file_name=doc.get("fileName", "unknown"),
@@ -587,14 +662,14 @@ async def _process_hybrid_results(
                 version=1,
                 relevance_score=score,
                 snippet_id=snippet_id or None,
-                snippet_preview=preview,
                 matches=[
                     {
-                        "startLine": doc.get("startLine", 1),
-                        "endLine": doc.get("endLine", 1),
+                        "startLine": start_line,
+                        "endLine": end_line,
                         "chunkIndex": doc.get("chunkIndex", 0),
                     }
                 ],
+                match=_chunk_rule(start_line, end_line),
             )
         )
 
@@ -604,38 +679,14 @@ async def _process_hybrid_results(
     return results
 
 
-def _create_context_preview(
-    code_chunk: str,
-    query: str,
-    context_lines: int = 10,
-    line_score: Optional[Callable[[str], int]] = None,
-) -> str:
-    """
-    Build a preview with context around query terms.
-
-    ``line_score`` — כמה מהשאילתה נמצא בשורה. בלעדיו: כמה ממילות השאילתה מופיעות בה
-    כמחרוזת, גם בתוך מילה אחרת. ``_text_search`` מעביר את הכלל שלו (``_text_line_score``).
-    """
-    if not code_chunk:
-        return ""
-    lines = code_chunk.splitlines()
-    query_terms = query.lower().split()
-
-    best_line_idx = 0
-    best_match_count = 0
-    for idx, line in enumerate(lines):
-        if line_score is not None:
-            match_count = line_score(line)
-        else:
-            line_lower = line.lower()
-            match_count = sum(1 for term in query_terms if term in line_lower)
-        if match_count > best_match_count:
-            best_match_count = match_count
-            best_line_idx = idx
-
-    start = max(0, best_line_idx - context_lines)
-    end = min(len(lines), best_line_idx + context_lines + 1)
-    return "\n".join(lines[start:end])
+def _chunk_rule(start_line: Any, end_line: Any) -> MatchRule:
+    """``MatchRule`` של נתח מ-``snippet_chunks``. השורות מגיעות מהמסד, ולכן נבדקות כמספר שלם חיובי לפני שהן
+    נכנסות לחשבון (``CORE-PATTERNS.md`` U3); ערך אחר — ראש הקובץ."""
+    if isinstance(start_line, bool) or not isinstance(start_line, int) or start_line < 1:
+        return MatchRule("none")
+    if isinstance(end_line, bool) or not isinstance(end_line, int) or end_line < start_line:
+        end_line = start_line
+    return MatchRule("chunk", lines=(start_line, end_line))
 
 
 async def _fallback_text_search(
@@ -1234,9 +1285,8 @@ class AdvancedSearchEngine:
             for file_key in matching_files:
                 file_scores[file_key] += 2.0 if file_key in exact_files else 1.0
 
-        return self._results_from_scores(
-            file_scores, query, user_id, line_score=_text_line_score(query_words)
-        )
+        rule = MatchRule("words", terms=tuple(query_words))
+        return self._results_from_scores(file_scores, user_id, lambda _file_key: rule)
 
     def _regex_search(self, pattern: str, user_id: int) -> List[SearchResult]:
         """חיפוש עם ביטויים רגולריים"""
@@ -1255,7 +1305,15 @@ class AdvancedSearchEngine:
                 
                 if matches:
                     score = len(matches)
-                    result = self._create_search_result(file_data, pattern, score)
+                    first = matches[0]
+                    terms: List[str] = []
+                    for found in matches[:10]:
+                        text = found.group()
+                        if text.strip() and text not in terms and len(terms) < _REGEX_MARK_TERMS:
+                            terms.append(text)
+                    rule = MatchRule("spot", terms=tuple(terms),
+                                     spot=MatchSpot.at_offset(content, first.start()))
+                    result = self._create_search_result(file_data, score, rule)
                     
                     # הוספת מידע על ההתאמות
                     result.matches = [
@@ -1299,7 +1357,11 @@ class AdvancedSearchEngine:
                 
                 if max_ratio >= 60:  # סף מינימלי
                     score = max_ratio / 100.0
-                    result = self._create_search_result(file_data, query, score)
+                    # המקום בתוכן רק כשהתוכן הוא שנתן את הציון. כשההתאמה בשם הקובץ או בתגית, אין מקום בתוכן:
+                    # הכרטיס מציג את ראש הקובץ, בלי סימון.
+                    rule = (MatchRule("fuzzy", terms=(query,)) if content_ratio >= max_ratio
+                            else MatchRule("none"))
+                    result = self._create_search_result(file_data, score, rule)
                     results.append(result)
         
         return results
@@ -1309,6 +1371,8 @@ class AdvancedSearchEngine:
         
         query_lower = query.lower()
         file_scores: Dict[str, float] = defaultdict(float)
+        # שמות הפונקציות שהתאימו, לכל קובץ — הכרטיס מציג את השורה שבה הראשון מהם מופיע (``locate_match``).
+        file_names: Dict[str, List[str]] = defaultdict(list)
         
         # חיפוש בשמות פונקציות
         for func_name, files in index.function_index.items():
@@ -1316,9 +1380,13 @@ class AdvancedSearchEngine:
                 similarity = fuzz.ratio(query_lower, func_name) / 100.0
                 for file_key in files:
                     file_scores[file_key] += similarity * 2.0
+                    file_names[file_key].append(func_name)
         
         # יצירת תוצאות
-        return self._results_from_scores(file_scores, query, user_id)
+        return self._results_from_scores(
+            file_scores, user_id,
+            lambda file_key: MatchRule("function", terms=(query,), names=tuple(file_names[file_key])),
+        )
     
     def _content_search(self, query: str, user_id: int) -> List[SearchResult]:
         """חיפוש "תוכן": השאילתה כמחרוזת רצופה, כמו שהוקלדה, בתוך הקוד — בלי הבדל בין אותיות גדולות לקטנות."""
@@ -1338,21 +1406,10 @@ class AdvancedSearchEngine:
                     denom = max(1, len(content_value))
                     score = min(occurrences / (denom / 1000), 10.0)
                     
-                    result = self._create_search_result(file_data, query, score)
-                    
-                    # יצירת קטע תצוגה מקדימה
-                    preview_start = content_lower.find(query_lower)
-                    if preview_start >= 0:
-                        start = max(0, preview_start - 50)
-                        end = min(len(content_value), preview_start + len(query) + 50)
-                        result.snippet_preview = content_value[start:end]
-                        
-                        # סימון המילה שנמצאה
-                        relative_start = preview_start - start
-                        relative_end = relative_start + len(query)
-                        result.highlight_ranges = [(relative_start, relative_end)]
-                    
-                    results.append(result)
+                    # ההופעה הראשונה, בטקסט המוקטן שבו היא נספרה (``_lowered_spot``).
+                    rule = MatchRule("spot", terms=(query,),
+                                     spot=_lowered_spot(content_lower, content_lower.find(query_lower)))
+                    results.append(self._create_search_result(file_data, score, rule))
         
         return results
     
@@ -1437,9 +1494,8 @@ class AdvancedSearchEngine:
         else:
             return results
     
-    def _results_from_scores(self, file_scores: Dict[str, float], query: str,
-                             user_id: int,
-                             line_score: Optional[Callable[[str], int]] = None) -> List[SearchResult]:
+    def _results_from_scores(self, file_scores: Dict[str, float], user_id: int,
+                             rule_of: Callable[[str], MatchRule]) -> List[SearchResult]:
         """הופך ניקוד לכל קובץ לרשימת תוצאות, בשליפה מקובצת אחת למנה.
 
         ``_text_search`` ו-``_function_search`` החזיקו את הבלוק הזה פעמיים,
@@ -1453,7 +1509,7 @@ class AdvancedSearchEngine:
         worker תפוס דקות. החריגה עולה ל-``search`` העוטפת, ובוובאפ, שקורא לה עם
         ``raise_on_error=True``, היא נגמרת בהודעת שגיאה למשתמש.
 
-        ``line_score`` בוחר את השורה שהקטע המוצג נבנה סביבה (``_create_context_preview``).
+        ``rule_of(file_key)`` — איפה ההתאמה בקובץ, בשביל הקטע שהכרטיס מציג (``MatchRule``).
         """
         wanted = [
             file_key.split(':', 1)[1]
@@ -1483,11 +1539,11 @@ class AdvancedSearchEngine:
                 continue
             file_data = docs.get(file_name)
             if file_data:
-                results.append(self._create_search_result(file_data, query, score, line_score=line_score))
+                results.append(self._create_search_result(file_data, score, rule_of(file_key)))
         return results
 
-    def _create_search_result(self, file_data: Dict, query: str, score: float,
-                              line_score: Optional[Callable[[str], int]] = None) -> SearchResult:
+    def _create_search_result(self, file_data: Dict, score: float,
+                              match: Optional[MatchRule] = None) -> SearchResult:
         """יצירת אובייקט תוצאת חיפוש"""
         
         # נרמול בטוח של שדות בעייתיים
@@ -1516,11 +1572,7 @@ class AdvancedSearchEngine:
         raw_id = file_data.get('_id')
         snippet_id_str = str(raw_id) if raw_id else None
 
-        # יצירת preview עם הקשר מסביב לquery terms
         code_content = str(file_data.get('code') or '')
-        snippet_preview = _create_context_preview(
-            code_content, query, context_lines=10, line_score=line_score
-        )
 
         return SearchResult(
             file_name=str(file_data.get('file_name') or ''),
@@ -1532,7 +1584,7 @@ class AdvancedSearchEngine:
             version=safe_version,
             relevance_score=float(score),
             snippet_id=snippet_id_str,
-            snippet_preview=snippet_preview,
+            match=match,
         )
 
     def _split_query_terms(self, query: str) -> Tuple[List[str], str]:

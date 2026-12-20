@@ -784,7 +784,9 @@ try:
         SearchFilter,
         SortOrder,
         semantic_search,
+        locate_match,
     )
+    from services.search_excerpt import ExcerptBudget
 except Exception:
     # בלי המנוע, החיפוש הגלובלי עונה שהוא לא זמין (``api_search_global``), ולא מחליף אותו בחיפוש
     # אחר. השורה הזו היא המקום היחיד שאומר למה.
@@ -796,6 +798,8 @@ except Exception:
     SearchFilter = _Missing
     SortOrder = _Missing
     semantic_search = None
+    locate_match = None
+    ExcerptBudget = None
 
 # Structured logging (optional and safe-noop fallbacks)
 try:
@@ -11026,6 +11030,17 @@ async def api_semantic_search():
         if isinstance(language, list):
             language = language[0] if language else None
 
+        # העמוד שמוצג: הדפדפן מבקש את כל התוצאות מההתחלה ועד סוף העמוד, וחותך אצלו (``performGlobalSearch``).
+        # השרת בונה קטע רק לתוצאות של העמוד הזה. ``page``/``per_page`` מגיעים בגוף הבקשה, ולכן נבדקים כמספר שלם
+        # חיובי; בלעדיהם — כל מה שחוזר הוא עמוד אחד.
+        def _positive_int(value, default):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                return default
+            return value
+
+        per_page = _positive_int(data.get("per_page"), limit)
+        page = _positive_int(data.get("page"), 1)
+
         user_id = get_current_user_id()
         if not user_id:
             return jsonify({"error": "נדרש להתחבר"}), 401
@@ -11036,6 +11051,24 @@ async def api_semantic_search():
             limit=limit,
             language_filter=language,
         )
+        page_start = (page - 1) * per_page
+        page_results = results[page_start:page_start + per_page]
+
+        # התוכן של הקבצים בעמוד, בשאילתה אחת, ורק של המשתמש. נתח של "חיפוש חכם" אינו מחזיק את הקובץ, והקטע בנוי
+        # מיחידות שלמות של הקובץ. תוצאה של הגיבוי ל"מטושטש" כבר מחזיקה את התוכן, ואינה נקראת שוב.
+        wanted = []
+        for r in page_results:
+            if not r.content and r.snippet_id and ObjectId.is_valid(r.snippet_id):
+                wanted.append(ObjectId(r.snippet_id))
+        contents = {}
+        if wanted:
+            for doc in get_db().code_snippets.find(
+                {"_id": {"$in": wanted}, "user_id": user_id},
+                {"code": 1, "programming_language": 1},
+            ):
+                contents[str(doc["_id"])] = doc
+        page_excerpts, _budget = _page_excerpts(page_results, contents)
+        excerpt_of = {id(r): excerpt for r, excerpt in zip(page_results, page_excerpts)}
 
         def _result_file_id(result_obj):
             snippet_id = getattr(result_obj, "snippet_id", None)
@@ -11065,7 +11098,8 @@ async def api_semantic_search():
                         "language": r.programming_language,
                         "tags": r.tags,
                         "score": round(r.relevance_score, 4),
-                        "preview": r.snippet_preview,
+                        # רק לתוצאות של העמוד שמוצג (``page``, ``per_page``); לשאר — ``None``.
+                        "excerpt": excerpt_of.get(id(r)),
                         "matches": r.matches,
                         "updated_at": safe_iso(
                             getattr(r, "updated_at", datetime.now(timezone.utc))
@@ -11085,8 +11119,34 @@ async def api_semantic_search():
 
 #: הגרסה של מה שתשובת ``/api/search/global`` אומרת, כחלק ממפתח הקאש שלה. מעלים אותה בכל שינוי במה שחיפוש
 #: מחזיר על אותה בקשה, כדי שתשובה שנשמרה לפני השינוי לא תוגש אחריו — עד שהיא פגה (``search_results`` ב-
-#: ``DynamicTTL.BASE_TTL``). 2 — דצמבר 2026: בלי הגיבוי במונגו, ו"טקסט" לפי מילה שלמה.
-_SEARCH_RESPONSE_CACHE_VERSION = 2
+#: ``DynamicTTL.BASE_TTL``). 2 — דצמבר 2026: בלי הגיבוי במונגו, ו"טקסט" לפי מילה שלמה. 3 — דצמבר 2026: הקטע של
+#: כרטיס הוא ``excerpt`` (``services/search_excerpt.py``) במקום ``snippet`` ו-``highlights``.
+_SEARCH_RESPONSE_CACHE_VERSION = 3
+
+
+def _page_excerpts(results, contents=None) -> tuple:
+    """הקטע של כל כרטיס בעמוד, לפי הסדר (``Excerpt.to_json``), בתקציב אחד לכל התשובה (``ExcerptBudget``).
+
+    ``contents`` — התוכן לפי ``snippet_id``, לתוצאה שהמנוע לא מחזיק את התוכן שלה ("חיפוש חכם"). תוצאה בלי
+    תוכן מקבלת ``None``, והכרטיס שלה מוצג בלי קטע. מחזיר גם את התקציב, בשביל האירוע של התשובה.
+    """
+    budget = ExcerptBudget()
+    out = []
+    for r in results:
+        content = r.content
+        language = r.programming_language
+        if not content and contents is not None:
+            doc = contents.get(r.snippet_id or "")
+            if doc is not None:
+                content = doc.get("code") if isinstance(doc.get("code"), str) else ""
+                language = doc.get("programming_language") or language
+        if not content:
+            out.append(None)
+            continue
+        spot, mark = locate_match(content, r.match)
+        excerpt = budget.build(content, markdown=_is_markdown_file(language, r.file_name), spot=spot, mark=mark)
+        out.append(excerpt.to_json())
+    return out, budget
 
 
 @app.route('/api/search/global', methods=['POST'])
@@ -11319,6 +11379,8 @@ def api_search_global():
         start_idx = (page - 1) * limit
         end_idx = start_idx + limit
         page_results = results[start_idx:end_idx] if isinstance(results, list) else []
+        # הקטע של כל כרטיס — רק לתוצאות של העמוד, אחרי המיון והחיתוך.
+        page_excerpts, excerpt_budget = _page_excerpts(page_results)
 
         # Build response
         def _safe_getattr(obj, name, default=None):
@@ -11390,8 +11452,7 @@ def api_search_global():
                     'language': _safe_getattr(r, 'programming_language', ''),
                     'tags': _safe_getattr(r, 'tags', []) or [],
                     'score': round(float(_safe_getattr(r, 'relevance_score', 0.0) or 0.0), 2),
-                    'snippet': (_safe_getattr(r, 'snippet_preview', '') or '')[:200],
-                    'highlights': _safe_getattr(r, 'highlight_ranges', []) or [],
+                    'excerpt': excerpt,
                     'matches': (_safe_getattr(r, 'matches', []) or [])[:5],
                     'updated_at': safe_iso((_safe_getattr(r, 'updated_at', datetime.now(timezone.utc)) or datetime.now(timezone.utc)), field='updated_at'),
                     # עקביות: לא מחזירים `code` או `content`. מחזירים מטא בלבד.
@@ -11401,7 +11462,7 @@ def api_search_global():
                     # תאימות לאחור: `size` נשאר, אבל עכשיו הוא size-bytes ולא אורך תוכן שנשלף.
                     'size': int(_safe_getattr(r, 'file_size', 0) or 0),
                 }
-                for r in page_results
+                for r, excerpt in zip(page_results, page_excerpts)
             ],
         }
 
@@ -11437,6 +11498,9 @@ def api_search_global():
                 page_results=int(len(resp.get('results') or [])),
                 duration_ms=int(round((time.time() - start_time) * 1000)),
                 cache_hit=False,
+                # כמה מהזמן הלך לקטעים המרונדרים, והאם התקציב שלהם נגמר (``EXCERPT_PARSE_BUDGET_SECONDS``).
+                excerpt_ms=int(round(excerpt_budget.spent * 1000)),
+                excerpt_budget_exhausted=bool(excerpt_budget.spent >= excerpt_budget.seconds),
             )
         except Exception:
             pass
