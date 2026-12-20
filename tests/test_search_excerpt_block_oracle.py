@@ -27,6 +27,9 @@ import pytest
 from services import md_parser
 from services import search_excerpt as sx
 
+#: השוואה לאורקל — המסלול ``md_heavy`` ב-CI, כמו ``tests/test_md_parser_oracle.py`` (``docs/testing.rst``).
+pytestmark = pytest.mark.md_heavy
+
 ROOT = Path(__file__).resolve().parent.parent
 ORACLE = ROOT / "tests" / "excerpt_block_oracle.mjs"
 
