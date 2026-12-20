@@ -125,7 +125,20 @@
       className: className,
       tagName: tagName,
       skip: skipSelector(o),
+      accept: acceptOf(o),
     };
+  }
+
+  /**
+   * ``opts.accept`` — **כבויה כברירת מחדל**: בלעדיה כל מופע מסומן, כמו תמיד. פונקציה ``(text, start, end)`` שמחליטה על
+   * כל מופע אם הוא נשאר: ``text`` הוא הטקסט המחובר של הרצף (``collectRuns``), ו-``start``–``end`` המופע בתוכו. הצרכן:
+   * הכרטיס בחיפוש הגלובלי, שמסמן תוצאה של "טקסט" רק כמילה שלמה (``SearchTerms.wholeWordAcceptor`` ב-
+   * ``utils/search-terms.js``). ערך שאינו פונקציה הוא שגיאה של הקורא, ונזרק.
+   */
+  function acceptOf(o) {
+    if (o.accept === undefined || o.accept === null) return null;
+    if (typeof o.accept !== 'function') throw new TypeError('TextHighlight: accept must be a function');
+    return o.accept;
   }
 
   function docOf(node) {
@@ -155,11 +168,24 @@
    * ברירת המחדל לתגית היא ``mark``. מחזיר **כמה מופעים סומנו**.
    *
    * זו הצורה למי שבונה את התוכן בעצמו מתוך מחרוזת (עמוד חיפוש הפתקים),
-   * ולא עובר על תצוגה שכבר קיימת.
+   * ולא עובר על תצוגה שכבר קיימת. ``opts.accept`` (``acceptOf``) מסנן כאן
+   * כמו ב-``highlightWithin``: מופע שהוא דוחה נשאר טקסט רגיל.
    */
   function appendHighlighted(container, text, term, opts) {
     var o = readOptions(opts, 'mark');
-    return appendParts(docOf(container), container, splitMatches(text, term), o).length;
+    var parts = splitMatches(text, term);
+    if (o.accept) parts = acceptedParts(asText(text), parts, o.accept);
+    return appendParts(docOf(container), container, parts, o).length;
+  }
+
+  /** הקטעים של ``splitMatches`` אחרי ``accept``: מופע שנדחה הופך לקטע רגיל. ``value`` — הטקסט כולו. */
+  function acceptedParts(value, parts, accept) {
+    var pos = 0;
+    return parts.map(function (part) {
+      var start = pos;
+      pos += part.text.length;
+      return part.hit && !accept(value, start, pos) ? { text: part.text, hit: false } : part;
+    });
   }
 
   /**
@@ -240,7 +266,7 @@
     var heads = [];
     var next = { id: 0 };
     for (var r = 0; r < runs.length; r++) {
-      var ranges = matchRanges(runs[r], needles, next);
+      var ranges = matchRanges(runs[r], needles, next, o.accept);
       if (ranges.length) wrapRanges(doc, runs[r], ranges, o, heads);
     }
     return heads;
@@ -262,10 +288,11 @@
     if (!needles.length) return [];
     var doc = docOf(root);
     var runs = collectRuns(root, skipSelector(opts || {}));
+    var accept = acceptOf(opts || {});
     var out = [];
     var next = { id: 0 };
     for (var r = 0; r < runs.length; r++) {
-      var spans = matchRanges(runs[r], needles, next);
+      var spans = matchRanges(runs[r], needles, next, accept);
       for (var s = 0; s < spans.length; s++) out.push(rangeOver(doc, runs[r], spans[s].start, spans[s].end));
     }
     return out;
@@ -331,9 +358,9 @@
    * וטווח שמתחיל לפני שהקודם לו נגמר מתאחד איתו (חפיפה, או מחט שמוכלת באחרת). טווח שמתחיל בדיוק בסוף הקודם — לא: שני
    * מופעים שנוגעים זה בזה הם שתי התאמות, כמו שני מופעים סמוכים של מחט אחת. האיחוד הוא קבוצת התווים שמחט כלשהי
    * מכסה, ולכן אינו תלוי בסדר המחטים; מחט שחוזרת פעמיים, גם ברישיות אחרת, אינה מוסיפה דבר. המזהים ניתנים אחרי
-   * האיחוד, כך שלהתאמה מאוחדת יש מזהה אחד.
+   * האיחוד, כך שלהתאמה מאוחדת יש מזהה אחד. ``accept`` (``acceptOf``), כשיש, מסנן כל מופע לפני האיחוד.
    */
-  function matchRanges(nodes, needles, next) {
+  function matchRanges(nodes, needles, next, accept) {
     var text = '';
     for (var n = 0; n < nodes.length; n++) text += nodes[n].nodeValue;
     var found = [];
@@ -341,8 +368,9 @@
       var pos = 0;
       var parts = splitMatches(text, needles[k]);
       for (var p = 0; p < parts.length; p++) {
-        if (parts[p].hit) found.push({ start: pos, end: pos + parts[p].text.length });
-        pos += parts[p].text.length;
+        var end = pos + parts[p].text.length;
+        if (parts[p].hit && (!accept || accept(text, pos, end))) found.push({ start: pos, end: end });
+        pos = end;
       }
     }
     if (needles.length > 1) {

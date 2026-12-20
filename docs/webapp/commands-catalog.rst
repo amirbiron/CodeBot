@@ -6,7 +6,7 @@
 מבוא
 ----
 קטלוג הפקודות ב-``webapp/static/data/commands.json`` מזין את כרטיסי ה-"קיצורי דרך"
-שנראים בחיפוש הגלובלי. ``webapp/static/js/global_search.js`` נטען ומאתחל את עצמו רק
+שנראים בחיפוש הגלובלי. ``webapp/static/js/global_search.js`` נטען בעמוד הקבצים (``files.html``), ומאתחל את עצמו רק
 בדפים שמכילים גם את ``globalSearchInput`` וגם את ``searchBtn`` — הוא יוצא מיד אחרת —
 ואז מושך את הקובץ דרך ``/static/data/commands.json`` ומוסיף את הכרטיסים שזוהו ברמת
 הטייפ (``chatops``/``cli``/``playbook``).

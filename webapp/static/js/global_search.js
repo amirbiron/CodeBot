@@ -134,14 +134,16 @@
       performDocsExtract(extractBtn);
     });
     document.addEventListener('click', function(e){
-      const expandBtn = e.target.closest('button[data-docs-expand]');
+      const expandBtn = e.target.closest('button[data-rendered-expand]');
       if (!expandBtn) return;
       e.preventDefault();
-      const card = expandBtn.closest('.search-result-card--docs');
-      const clip = card ? card.querySelector('[data-docs-clip]') : null;
+      const card = expandBtn.closest('.search-result-card');
+      const clip = card ? card.querySelector('[data-rendered-clip]') : null;
       if (!clip) return;
       const collapsed = clip.classList.toggle('is-collapsed');
-      syncDocsExpandButton(expandBtn, clip);
+      syncExpandButton(expandBtn, clip);
+      // בכרטיס של קובץ החלון המכווץ חוזר אל ההתאמה, ובפתוח אין מה לגלול (``placeClipAtHit``).
+      placeClipAtHit(clip);
       // הסעיף התקצר מעל הכפתור, והגלילה זזה רק בחלק מהקיצור, ולכן ראש הכרטיס נשאר הרבה מעל המסך. המסך
       // חוזר לראש הכרטיס — קובץ המקור והכותרת — גם כשהכרטיס המכווץ גבוה מהמסך, שם ``nearest`` היה מיישר
       // את התחתית וחותך את הראש. כרטיס שראשו על המסך לא זז. ``scrollIntoView`` גולל את מי שבאמת מחזיק את
@@ -226,13 +228,15 @@
   }
   window.clearSearch = clearSearch;
 
+  // ``page`` ו-``per_page``: השרת בונה קטע רק לתוצאות של העמוד שמוצג (``api_semantic_search``), גם כשהוא מחזיר את
+  // כל התוצאות מההתחלה ועד סוף העמוד, והחיתוך לעמוד נשאר כאן.
   async function performSemanticSearch(query, options = {}){
-    const { limit = 20, language = null } = options;
+    const { limit = 20, language = null, page = 1, perPage = limit } = options;
     const response = await fetch('/api/search/semantic', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ query, limit, language })
+      body: JSON.stringify({ query, limit, language, page, per_page: perPage })
     });
     if (!response.ok) {
       throw new Error('Semantic search failed: ' + response.status);
@@ -284,7 +288,7 @@
         const languages = (payload.filters && payload.filters.languages) ? payload.filters.languages : [];
         const language = (languages && languages.length) ? languages[0] : null;
         try {
-          const semanticData = await performSemanticSearch(q, { limit: totalLimit, language });
+          const semanticData = await performSemanticSearch(q, { limit: totalLimit, language, page, perPage });
           if (seq !== searchSeq) return;
           const semanticResults = Array.isArray(semanticData.results) ? semanticData.results : [];
           const startIdx = (page - 1) * perPage;
@@ -295,8 +299,7 @@
             language: r.language || '',
             tags: Array.isArray(r.tags) ? r.tags : [],
             score: typeof r.score === 'number' ? r.score : 0,
-            snippet: r.preview || '',
-            highlights: [],
+            excerpt: r.excerpt || null,
             matches: Array.isArray(r.matches) ? r.matches : [],
             updated_at: r.updated_at || ''
           }));
@@ -307,7 +310,7 @@
             page: page,
             per_page: perPage,
             results: mappedResults.slice(startIdx, endIdx)
-          });
+          }, { seq });
           return;
         } catch (err) {
           if (seq !== searchSeq) return;
@@ -342,7 +345,7 @@
       const data = await res.json();
       if (seq !== searchSeq) return;
       if (res.ok && data && data.success){
-        displayResults(data, { languagesFiltered: Boolean(payload.filters) });
+        displayResults(data, { languagesFiltered: Boolean(payload.filters), seq });
       } else {
         alert(data.error || 'אירעה שגיאה בחיפוש');
       }
@@ -533,14 +536,9 @@
           '</div>' +
           '<div class="meta-item docs-result-score">' + META_ICONS.score + '<span>ציון: ' + score + '</span></div>' +
         '</div>' +
-        '<div class="markdown-preview-container docs-result-surface">' +
-          '<div class="docs-result-clip is-collapsed" data-docs-clip>' +
-            '<div class="markdown-preview-content markdown-body" data-docs-body="' + index + '"></div>' +
-          '</div>' +
-        '</div>' +
+        renderedSurfaceHtml('data-docs-body="' + index + '"') +
         '<div class="result-card-footer docs-result-actions">' +
-          // התוכן והמצב נקבעים ב-``syncDocsExpandButton`` כשהכפתור נחשף.
-          '<button type="button" class="btn btn-secondary btn-icon" data-docs-expand hidden></button>' +
+          expandButtonHtml('הצג את כל הסעיף', 'כווץ את הסעיף') +
           docsSiteLinkHtml(siteUrl) +
           '<button type="button" class="btn btn-secondary btn-icon" data-docs-copy="' + index + '">' +
             '<i class="fas fa-copy"></i><span class="btn-text"> העתק כמארקדאון</span>' +
@@ -579,18 +577,37 @@
     container.style.display = 'block';
     container.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
-    const renderer = await loadDocsRenderer();
+    const renderer = await loadMarkdownRenderer();
     if (seq !== searchSeq) return;
 
     const bodies = results.querySelectorAll('[data-docs-body]');
     for (let i = 0; i < bodies.length; i += 1) {
-      await renderDocsBody(bodies[i], docsResults[i].markdown, i, renderer);
+      await renderMarkdownInto(bodies[i], docsResults[i].markdown, 'docs-result-' + i + '-', renderer);
       if (seq !== searchSeq) return;
+      watchClip(bodies[i]);
     }
   }
 
+  // ── התצוגה המרונדרת בכרטיס: משותפת לכרטיסי "תיעוד" ולכרטיסים של קבצי Markdown ─────────────────────────
+
+  // המשטח של כרטיס מרונדר: אותו משטח ואותו עיצוב כמו בדפדפן הריפו (``markdown-preview.css``), מימין לשמאל, ובתוכו
+  // החלון שמתקפל. ``bodyAttr`` — המאפיין של הגוף, שהקורא מוצא אותו לפיו.
+  function renderedSurfaceHtml(bodyAttr){
+    return '<div class="markdown-preview-container rendered-surface" dir="rtl">' +
+        '<div class="rendered-clip is-collapsed" data-rendered-clip>' +
+          '<div class="markdown-preview-content markdown-body" data-rendered-body ' + bodyAttr + '></div>' +
+        '</div>' +
+      '</div>';
+  }
+
+  // כפתור ההרחבה של החלון. התוכן והמצב נקבעים ב-``syncExpandButton`` כשהכפתור נחשף, והנוסח — מכאן.
+  function expandButtonHtml(expandText, collapseText){
+    return '<button type="button" class="btn btn-secondary btn-icon" data-rendered-expand hidden' +
+      ' data-expand-text="' + escapeHtml(expandText) + '" data-collapse-text="' + escapeHtml(collapseText) + '"></button>';
+  }
+
   // ``MarkdownLiveRenderer`` אחרי שהתלויות שלו נטענו, או ``null`` כשאין אותו. הכרטיסים ותוצאת "חלץ" מרונדרים בו.
-  async function loadDocsRenderer(){
+  async function loadMarkdownRenderer(){
     try {
       if (typeof window.loadMarkdownDependencies !== 'function' || typeof window.MarkdownLiveRenderer === 'undefined') {
         throw new Error('markdown_scripts_missing');
@@ -604,81 +621,128 @@
     }
   }
 
-  // מארקדאון מהתיעוד בתוך ``body``: אותו רינדור כמו בדפדפן הריפו (``renderWithAnchors`` ואז ``enhance``),
-  // עם קידומת ``idPrefix`` למזהים. כשהרינדור לא זמין, מוצג המקור עם הודעה גלויה, ולא גוף ריק או רינדור
-  // חלקי שנראה תקין.
-  async function renderDocsMarkdown(body, markdown, idPrefix, renderer){
+  // ההודעה מעל המקור כשהרינדור לא זמין — בכרטיס של "תיעוד" (``renderMarkdownInto``) ובכרטיס של קובץ
+  // (``showExcerptSource``).
+  const RENDER_UNAVAILABLE_NOTE = 'התצוגה המעוצבת לא נטענה, ולכן מוצג המקור.';
+
+  // מארקדאון בתוך ``body``: אותו רינדור כמו בדפדפן הריפו (``renderWithAnchors`` ואז ``enhance``), עם קידומת
+  // ``idPrefix`` למזהים — גם לעוגנים המפורשים (``<a id>``), שנכנסים לעמוד רק ב-``enhance``. כשהרינדור לא זמין, מוצג
+  // המקור עם הודעה גלויה, ולא גוף ריק או רינדור חלקי שנראה תקין. מחזיר ``true`` כשהרינדור הצליח.
+  async function renderMarkdownInto(body, markdown, idPrefix, renderer){
     if (renderer) {
       try {
         const rendered = await renderer.renderWithAnchors(markdown);
         body.innerHTML = rendered.html;
-        scopeIds(body, idPrefix);
-        await renderer.enhance(body, rendered.anchors);
-        return;
+        const explicit = explicitAnchorIds(rendered.anchors);
+        scopeIds(body, idPrefix, explicit);
+        await renderer.enhance(body, scopedAnchors(rendered.anchors, idPrefix));
+        return true;
       } catch (err) {
-        console.warn('docs section render failed', err);
+        console.warn('markdown render failed', err);
       }
     }
-    body.innerHTML = '<p class="docs-result-render-note">התצוגה המעוצבת לא נטענה, ולכן מוצג המקור.</p>' +
-      '<pre class="docs-result-source" dir="auto">' + escapeHtml(markdown) + '</pre>';
+    body.innerHTML = '<p class="rendered-note">' + escapeHtml(RENDER_UNAVAILABLE_NOTE) + '</p>' +
+      '<pre class="rendered-source" dir="auto">' + escapeHtml(markdown) + '</pre>';
+    return false;
   }
 
-  // סעיף אחד בכרטיס, ואחריו הקיפול של סעיף ארוך.
-  async function renderDocsBody(body, markdown, index, renderer){
-    await renderDocsMarkdown(body, markdown, 'docs-result-' + index + '-', renderer);
-    const clip = body.closest('[data-docs-clip]');
-    const card = body.closest('.search-result-card--docs');
-    const expandBtn = card ? card.querySelector('[data-docs-expand]') : null;
+  // הקיפול של גוף שכבר מוצג: המדידה הראשונה, וכל תמונה שנטענת מודדת שוב. תמונה מקבלת גובה רק כשהיא נטענת — אחרי
+  // המדידה, ובטעינה עצלה (``lazyLoadImages`` ב-``live-preview.js``) אולי רק כשהכרטיס מתקרב למסך. לכן כל תמונה
+  // שנטענת, או שנכשלת ומוצג במקומה הסמל של תמונה שבורה, מודדת שוב — ובכרטיס של קובץ גם מזיזה את ההתאמה, ולכן
+  // החלון חוזר אליה (``placeClipAtHit``).
+  function watchClip(body){
+    const clip = body.closest('[data-rendered-clip]');
+    const card = body.closest('.search-result-card');
+    const expandBtn = card ? card.querySelector('[data-rendered-expand]') : null;
     if (!clip || !expandBtn) return;
-    settleDocsClip(clip, expandBtn);
-    // תמונה בסעיף מקבלת גובה רק כשהיא נטענת — אחרי המדידה שלמעלה, ובטעינה עצלה (``lazyLoadImages`` ב-
-    // ``live-preview.js``) אולי רק כשהכרטיס מתקרב למסך. לכן כל תמונה שנטענת, או שנכשלת ומוצג במקומה הסמל
-    // של תמונה שבורה, מודדת שוב.
+    settleClip(clip, expandBtn);
+    placeClipAtHit(clip);
     body.querySelectorAll('img').forEach(function(img){
       if (img.complete) return;
-      const remeasure = function(){ settleDocsClip(clip, expandBtn); };
+      const remeasure = function(){ settleClip(clip, expandBtn); placeClipAtHit(clip); };
       img.addEventListener('load', remeasure, { once: true });
       img.addEventListener('error', remeasure, { once: true });
     });
   }
 
-  // סעיף שגבוה מהחלון המקופל נשאר מקופל, עם כפתור ההרחבה; סעיף שנכנס בו נפתח, ואין כפתור. המדידה נעשית במצב
+  // תוכן שגבוה מהחלון המקופל נשאר מקופל, עם כפתור ההרחבה; תוכן שנכנס בו נפתח, ואין כפתור. המדידה נעשית במצב
   // המקופל, ולכן ``is-collapsed`` חוזר לפניה. אחרי שהכפתור הוצג המצב שייך לגולש, ותמונה שנטענת אחר כך לא
   // משנה אותו.
-  function settleDocsClip(clip, expandBtn){
+  function settleClip(clip, expandBtn){
     if (!expandBtn.hidden) return;
     clip.classList.add('is-collapsed');
     if (clip.scrollHeight > clip.clientHeight) {
-      syncDocsExpandButton(expandBtn, clip);
+      syncExpandButton(expandBtn, clip);
       expandBtn.hidden = false;
     } else {
       clip.classList.remove('is-collapsed');
     }
   }
 
-  // המצב של סעיף בכרטיס הוא ``is-collapsed`` על החלון שלו, וכל מה שכפתור ההרחבה מראה נגזר ממנו כאן,
-  // ביחד: הטקסט, האייקון ו-``aria-expanded``. כשהלחיצה עדכנה רק את הטקסט ואת ``aria-expanded``, האייקון
-  // נשאר "הרחב" גם אחרי שהסעיף נפתח — והאייקון הוא מה שרואים, כי ``.btn .btn-text`` ב-``base.html``
-  // מסתיר את הטקסט כשהאייקונים נטענו. שני האייקונים מוגדרים ב-``all.min.css`` של Font Awesome 6.4.0,
-  // שנטען ב-``base.html``.
-  function syncDocsExpandButton(button, clip){
+  // המצב של כרטיס הוא ``is-collapsed`` על החלון שלו, וכל מה שכפתור ההרחבה מראה נגזר ממנו כאן, ביחד: הטקסט,
+  // האייקון ו-``aria-expanded``. כשהלחיצה עדכנה רק את הטקסט ואת ``aria-expanded``, האייקון נשאר "הרחב" גם אחרי
+  // שהסעיף נפתח — והאייקון הוא מה שרואים, כי ``.btn .btn-text`` ב-``base.html`` מסתיר את הטקסט כשהאייקונים נטענו.
+  // שני האייקונים מוגדרים ב-``all.min.css`` של Font Awesome 6.4.0, שנטען ב-``base.html``. הנוסח — מהכפתור
+  // (``expandButtonHtml``): "הצג את כל הסעיף" בכרטיס של "תיעוד", ו"הצג הכל" בכרטיס של קובץ.
+  function syncExpandButton(button, clip){
     const expanded = !clip.classList.contains('is-collapsed');
+    const text = expanded ? button.dataset.collapseText : button.dataset.expandText;
     button.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-    button.innerHTML = expanded
-      ? '<i class="fas fa-down-left-and-up-right-to-center"></i><span class="btn-text"> כווץ את הסעיף</span>'
-      : '<i class="fas fa-up-right-and-down-left-from-center"></i><span class="btn-text"> הצג את כל הסעיף</span>';
+    button.innerHTML = (expanded
+      ? '<i class="fas fa-down-left-and-up-right-to-center"></i>'
+      : '<i class="fas fa-up-right-and-down-left-from-center"></i>') +
+      '<span class="btn-text"> ' + escapeHtml(text || '') + '</span>';
+  }
+
+  // **החלון המכווץ זז אל ההתאמה.** בכרטיס של "תיעוד" הוא תמיד מתחיל מלמעלה, וההצללה רק בתחתית. בכרטיס של קובץ,
+  // כשההתאמה הראשונה שמוצגת נמוכה מהחלון, הוא נגלל אליה — שליש מגובה החלון מעליה — ואז יש תוכן מוסתר גם מעליו, ולכן
+  // גם הצללה למעלה (``has-above``), ובתחתית רק כשיש עוד תוכן מתחת (``at-end``). ``scrollIntoViewWithin`` לא גולל
+  // בכוונה מכל שהוא ``overflow: hidden``, ולכן הגלילה כאן, ב-``scrollTop`` — ציר אנכי בלבד, שאינו תלוי בכיוון.
+  // בחלון פתוח (או בלי התאמה מסומנת) — אין גלילה ואין הצללה מלמעלה.
+  function placeClipAtHit(clip){
+    const hit = clip.querySelector('[data-excerpt-hit]');
+    if (!clip.classList.contains('is-collapsed') || !hit) {
+      clip.scrollTop = 0;
+      clip.classList.remove('has-above', 'at-end');
+      return;
+    }
+    const top = hit.getBoundingClientRect().top - clip.getBoundingClientRect().top + clip.scrollTop;
+    const room = clip.scrollHeight - clip.clientHeight;
+    const wanted = top + hit.getBoundingClientRect().height > clip.clientHeight ? top - clip.clientHeight / 3 : 0;
+    clip.scrollTop = Math.max(0, Math.min(wanted, room));
+    clip.classList.toggle('has-above', clip.scrollTop > 0);
+    clip.classList.toggle('at-end', clip.scrollTop >= room - 1);
   }
 
   // מזהים בתוך כרטיס מקבלים קידומת משלו. שני סעיפים עם אותה כותרת היו נותנים אותו ``id``, וקישור
   // ¶ או הערת שוליים בכרטיס אחד היו קופצים לכרטיס אחר. רץ לפני ``enhance``, כי התרשימים של
-  // Mermaid נשענים על המזהים שהם יוצרים בעצמם.
-  function scopeIds(root, prefix){
+  // Mermaid נשענים על המזהים שהם יוצרים בעצמם. ``explicit`` — המזהים של העוגנים המפורשים, שעוד אינם בעמוד
+  // (``explicitAnchorIds``): קישור אליהם מקבל את הקידומת כמו קישור לכותרת, והעוגן מקבל אותה ב-``scopedAnchors``.
+  function scopeIds(root, prefix, explicit){
     root.querySelectorAll('[id]').forEach(function(el){ el.id = prefix + el.id; });
     root.querySelectorAll('a[href^="#"]').forEach(function(a){
       const target = a.getAttribute('href').slice(1);
-      if (target && root.querySelector('[id="' + CSS.escape(prefix + target) + '"]')) {
+      if (target && (explicit.has(target) || root.querySelector('[id="' + CSS.escape(prefix + target) + '"]'))) {
         a.setAttribute('href', '#' + prefix + target);
       }
+    });
+  }
+
+  // העוגנים המפורשים (``## סעיף <a id="x"></a>``) נשלפים מהמקור לפני הרינדור (``MdAnchors.extractExplicitAnchors``),
+  // ו-``enhance`` מכניס אותם לעמוד אחריו — ובודק אז אם המזהה כבר תפוס **בכל העמוד** (``takenIds`` ב-``md-anchors.js``).
+  // בלי הקידומת, אותו עוגן בשני כרטיסים נכנס רק לראשון, והקישור אליו מהשני קופץ לכרטיס הראשון.
+  function explicitAnchorIds(anchors){
+    const ids = new Set();
+    (Array.isArray(anchors) ? anchors : []).forEach(function(entry){
+      (entry && Array.isArray(entry.ids) ? entry.ids : []).forEach(function(id){ if (id) ids.add(id); });
+    });
+    return ids;
+  }
+
+  function scopedAnchors(anchors, prefix){
+    return (Array.isArray(anchors) ? anchors : []).map(function(entry){
+      if (!entry || !Array.isArray(entry.ids)) return entry;
+      return Object.assign({}, entry, { ids: entry.ids.map(function(id){ return id ? prefix + id : id; }) });
     });
   }
 
@@ -864,10 +928,10 @@
     // הקטע מוצג לפני שהכפתור יורד, כדי שהשורה של הכפתור תתקפל והתשובה תעלה למקומו. הרינדור של המארקדאון אחר כך.
     const quote = placeDocsExtractFound(box, data);
     endDocsExtract(button, box, false);
-    const renderer = await loadDocsRenderer();
+    const renderer = await loadMarkdownRenderer();
     if (seq !== searchSeq) return;
     const body = box.querySelector('[data-docs-extract-body]');
-    if (body) await renderDocsMarkdown(body, quote, 'docs-extract-', renderer);
+    if (body) await renderMarkdownInto(body, quote, 'docs-extract-', renderer);
   }
 
   // מה קורה לכפתור כשהחילוץ נגמר. אחרי "נמצא" ו"לא נמצא" — וגם אחרי כשל שניסיון חוזר לא יתקן — הכפתור יורד, והוא
@@ -947,7 +1011,8 @@
     return Array.from(sel.selectedOptions || []).map(o => o.value);
   }
 
-  // ``context.languagesFiltered`` — האם החיפוש הזה נשלח עם סינון שפה (``payload.filters``).
+  // ``context.languagesFiltered`` — האם החיפוש הזה נשלח עם סינון שפה (``payload.filters``). ``context.seq`` — המספר של
+  // החיפוש (``searchSeq``): הקטעים המרונדרים נבנים אחרי ההמתנה לרינדור, ונעצרים כשחיפוש חדש כבר התחיל.
   function displayResults(data, context){
     context = context || {};
     const container = $('searchResultsContainer');
@@ -961,6 +1026,7 @@
 
     // ``innerHTML`` שלמטה מחליף את מה שהיה כאן, וההצעה של החיפוש הקודם יורדת איתו.
     wordsSearchOfferBox = null;
+    let cards = null;
     if (!data.results || data.results.length === 0){
       results.innerHTML = '<p class="text-muted">לא נמצאו תוצאות</p>';
       if (data.words_search_suggested) {
@@ -973,15 +1039,179 @@
       // השם נכנס אחרי השלד, דרך ``FileName.fill`` (``utils/file-name.js``) — לא כמחרוזת ב-``innerHTML``. כך שם עברי
       // שנגמר בחלק לטיני מוצג עם הסיומת בקצה השמאלי, וכל שם מבודד מהכרטיס, שהוא ``direction: ltr``
       // (``global_search.css``) — בלי הבידוד גם ``ערכות.md`` יצא שם עם הסיומת מימין. כרטיס אחד לכל תוצאה, באותו סדר.
-      const nameLinks = results.querySelectorAll('.search-result-card .file-name');
+      cards = results.querySelectorAll('.search-result-card');
       data.results.forEach(function (r, i) {
-        if (nameLinks[i]) window.FileName.fill(nameLinks[i], r.file_name || '');
+        const nameLink = cards[i] ? cards[i].querySelector('.file-name') : null;
+        if (nameLink) window.FileName.fill(nameLink, r.file_name || '');
       });
     }
 
     renderPagination(pagination, data);
     container.style.display = 'block';
+    // **הקטעים נכנסים רק אחרי שהמכל גלוי.** קטע של מקור ממולא מיד, ונמדד מיד: הקיפול (``settleClip``) משווה
+    // ``scrollHeight`` ל-``clientHeight``, והסימון בוחר את ההתאמה שמצוירת (``TextHighlight.isRendered``). במכל
+    // ``display: none`` — בחיפוש הראשון, ואחרי ניקוי — שניהם אפס ושום התאמה אינה מצוירת: הקטע היה נפתח כולו, בלי
+    // הצללה ובלי גלילה אל ההתאמה.
+    if (cards) {
+      fillExcerpts(cards, data.results, context.seq).catch(function(err){ console.error('search excerpts failed', err); });
+    }
     container.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  // ── הקטע בכרטיס של קובץ ────────────────────────────────────────────────────────────────────────
+
+  // ``excerpt`` מהשרת (``Excerpt.to_json`` ב-``services/search_excerpt.py``), או ``null`` כשהצורה לא מוכרת. השרת מחליט
+  // אם הקובץ הוא Markdown (``kind``), ולא הדפדפן.
+  function excerptOf(r){
+    const ex = r && r.excerpt;
+    if (!ex || typeof ex !== 'object' || typeof ex.text !== 'string') return null;
+    if (ex.kind !== 'markdown' && ex.kind !== 'code') return null;
+    return ex;
+  }
+
+  // מה לסמן ואיך — ``Mark`` מהשרת. ``words``: כל מונח כמילה שלמה, כמו ש"טקסט" מצא (``SearchTerms``); ``literal``: כל
+  // מופע, כמו "תוכן". בלי מודול המילים, ``words`` מסמן כמו ``literal`` — עדיף מילה מסומנת גם בתוך מילה אחרת על פני
+  // אף סימון — ונכתבת אזהרה.
+  function markOptions(mark){
+    const terms = mark && Array.isArray(mark.terms) ? mark.terms.filter(function(t){ return typeof t === 'string' && t; }) : [];
+    const opts = { className: 'global-search-highlight' };
+    if (mark && mark.mode === 'words') {
+      if (window.SearchTerms) opts.accept = window.SearchTerms.wholeWordAcceptor();
+      else console.warn('global_search: utils/search-terms.js did not load; words are marked inside other words too');
+    }
+    return { terms: (mark && (mark.mode === 'words' || mark.mode === 'literal')) ? terms : [], opts: opts };
+  }
+
+  // מסמן את ההתאמות שמתחת ל-``root``, ומחזיר אותן (העטיפה הראשונה של כל אחת). הראשונה שמצוירת מקבלת
+  // ``data-excerpt-hit`` — אליה החלון המכווץ זז (``placeClipAtHit``). בלי ``TextHighlight`` אין סימון, וזה נכתב.
+  function markHits(root, mark){
+    const plan = markOptions(mark);
+    if (!plan.terms.length) return [];
+    if (!window.TextHighlight) {
+      console.warn('global_search: utils/text-highlight.js did not load; matches are not marked');
+      return [];
+    }
+    const heads = window.TextHighlight.highlightWithin(root, plan.terms, plan.opts);
+    const shown = heads.find(function(h){ return window.TextHighlight.isRendered(h); });
+    if (shown) shown.setAttribute('data-excerpt-hit', '');
+    return heads;
+  }
+
+  // התאמה בתוך ``::: details`` סגור קיימת בעמוד ואינה נראית: הבלוק נפתח, ולא עוברים למקור.
+  function openAround(hit){
+    for (let el = hit.closest('details'); el; el = el.parentElement && el.parentElement.closest('details')) {
+      el.open = true;
+    }
+  }
+
+  // המקור של קטע בשורות שלמות, בתוך ``body``, עם ההתאמות מסומנות. ההגדרות של קישורים שנוספו לרינדור אינן כאן.
+  // ``note`` — הודעה שאומרת למה מוצג המקור, כשהרינדור לא זמין (``RENDER_UNAVAILABLE_NOTE``). היא נכנסת לשורה של
+  // הכרטיס שמעל המשטח (``[data-excerpt-note]``), מחוץ לחלון המכווץ: בתוך החלון היא הייתה בראש הגוף, והחלון — שנגלל
+  // אל ההתאמה (``placeClipAtHit``) — היה מסתיר אותה.
+  function showExcerptSource(body, excerpt, note){
+    const pre = document.createElement('pre');
+    pre.className = 'rendered-source';
+    pre.setAttribute('dir', 'auto');
+    pre.setAttribute('data-excerpt-source', '');
+    pre.textContent = excerpt.text;
+    body.replaceChildren(pre);
+    if (note) {
+      const card = body.closest('.search-result-card');
+      const slot = card ? card.querySelector('[data-excerpt-note]') : null;
+      if (slot) {
+        slot.textContent = note;
+        slot.hidden = false;
+      } else {
+        console.warn('global_search: no [data-excerpt-note] in the card; the source is shown without its note');
+      }
+    }
+    markHits(pre, excerpt.mark);
+  }
+
+  // קישור לעוגן בתוך המסמך שהיעד שלו אינו בקטע היה משנה את הכתובת של עמוד הקבצים. הוא מוביל למסמך עצמו —
+  // ``/md/<מזהה הקובץ>`` עם העוגן — ונפתח בלשונית חדשה, כמו כל קישור לעמוד (``md-link-target-plugin.js``). עוגן
+  // שהיעד שלו בקטע כבר קיבל את הקידומת של הכרטיס (``scopeIds``) ונשאר בעמוד.
+  function routeOuterAnchors(body, fileId){
+    body.querySelectorAll('a[href^="#"]').forEach(function(a){
+      const target = a.getAttribute('href').slice(1);
+      if (!target || body.querySelector('[id="' + CSS.escape(target) + '"]')) return;
+      a.setAttribute('href', '/md/' + encodeURIComponent(fileId) + '#' + target);
+      a.setAttribute('target', '_blank');
+      a.setAttribute('rel', 'noopener noreferrer');
+    });
+  }
+
+  // הכותרת של הסעיף, בלי סימני Markdown: היא מרונדרת כמו כותרת במסמך — כולל עוגן מפורש (``<a id>``) שהרינדור מסיר —
+  // ונלקח ממנה הטקסט, בלי סמל הקישור (``header-anchor``, ``markdown-it-anchor``). בלי הרינדור — כמו שהיא במקור.
+  async function headingText(renderer, raw){
+    if (!renderer) return raw;
+    try {
+      const rendered = await renderer.renderWithAnchors('# ' + raw);
+      const box = document.createElement('div');
+      box.innerHTML = rendered.html;
+      const heading = box.querySelector('h1');
+      if (!heading) return raw;
+      heading.querySelectorAll('.header-anchor').forEach(function(a){ a.remove(); });
+      return heading.textContent.trim() || raw;
+    } catch (err) {
+      console.warn('excerpt heading render failed', err);
+      return raw;
+    }
+  }
+
+  // ממלא את הקטעים בכרטיסים. כרטיס קוד ומקור — מיד. כרטיס מרונדר — אחרי שהרינדור נטען, בחיפוש הראשון שמחזיר
+  // תוצאה כזו, כרטיס אחרי כרטיס. אחרי כל המתנה נבדק ``searchSeq``: חיפוש חדש מחליף את הכרטיסים, והקטעים הישנים לא
+  // נכתבים לתוכם. הסדר: רינדור ו-``enhance`` (הדגשת התחביר ו-Mermaid מחליפים את התוכן), סימון, ורק אז הבדיקה אם
+  // ההתאמה נראית: בתוך ``details`` סגור — הבלוק נפתח; ואם היא לא נמצאה בעמוד בכלל — למשל בכתובת של קישור, בהגדרת
+  // קישור, בקוד של תרשים — מוצג המקור. כשהרינדור לא זמין, מוצג המקור עם ההודעה — מסומן, והחלון זז אל ההתאמה, כמו
+  // בכל קטע של מקור. נקרא רק כשהמכל גלוי (``displayResults``).
+  async function fillExcerpts(cards, items, seq){
+    const pending = [];
+    items.forEach(function(r, i){
+      const card = cards[i];
+      const ex = excerptOf(r);
+      if (!card || !ex) return;
+      if (ex.kind === 'code') {
+        const code = card.querySelector('[data-excerpt-code]');
+        if (code) { code.textContent = ex.text; markHits(code, ex.mark); }
+        return;
+      }
+      const body = card.querySelector('[data-rendered-body]');
+      if (!body) return;
+      if (!ex.render) {
+        showExcerptSource(body, ex);
+        watchClip(body);
+        return;
+      }
+      pending.push({ card: card, body: body, r: r, ex: ex, index: i });
+    });
+    if (!pending.length) return;
+    const renderer = await loadMarkdownRenderer();
+    if (seq !== searchSeq) return;
+    for (const item of pending) {
+      const ex = item.ex;
+      if (ex.heading) {
+        const text = await headingText(renderer, ex.heading);
+        if (seq !== searchSeq) return;
+        const slot = item.card.querySelector('[data-excerpt-heading]');
+        if (slot) { slot.textContent = text; slot.hidden = false; }
+      }
+      const markdown = ex.definitions ? ex.text + '\n\n' + ex.definitions : ex.text;
+      const rendered = await renderMarkdownInto(item.body, markdown, 'file-result-' + item.index + '-', renderer);
+      if (seq !== searchSeq) return;
+      if (!rendered) {
+        showExcerptSource(item.body, ex, RENDER_UNAVAILABLE_NOTE);
+      } else {
+        routeOuterAnchors(item.body, item.r.file_id || '');
+        let heads = markHits(item.body, ex.mark);
+        if (heads.length && !item.body.querySelector('[data-excerpt-hit]')) {
+          openAround(heads[0]);
+          heads = markHits(item.body, ex.mark);
+        }
+        if (!heads.length && markOptions(ex.mark).terms.length) showExcerptSource(item.body, ex);
+      }
+      watchClip(item.body);
+    }
   }
 
   // "תוכן" לא מצא את המחרוזת המדויקת, ו"טקסט" יחפש כל מילה בנפרד. השרת אומר מתי זה יחפש משהו אחר
@@ -1025,8 +1255,12 @@
     wordsSearchOfferBox = null;
   }
 
+  // הכרטיס של קובץ: הראש (שם הקובץ, השפה) והתחתית (ציון, גודל, תאריך) משותפים, ובאמצע הקטע — תצוגת קוד, או
+  // תצוגה מרונדרת כשהשרת אומר שהקובץ הוא Markdown. התוכן עצמו נכנס אחרי ה-``innerHTML`` (``fillExcerpts``). תוצאה
+  // בלי קטע — קובץ ריק, או "חיפוש חכם" שהתוכן שלו לא נקרא מהמסד (``api_semantic_search``) — מקבלת שורה שאומרת את
+  // זה, ולא תיבת קוד ריקה. מימין לשמאל: בכרטיס, שהוא ``direction: ltr``, הנקודה שבסוף המשפט הייתה עוברת לצד ימין.
   function renderCard(r) {
-    const highlighted = highlightSnippet(r.snippet, r.highlights);
+    const ex = excerptOf(r);
     const icon = fileIcon(r.language || '');
     const badgeMeta = languageBadgeMeta(r.language, r.file_name);
     const badgeHtml = '<span class="global-search-lang-badge badge ' + badgeMeta.className + '" title="שפת הקובץ">' + escapeHtml(badgeMeta.label.toUpperCase()) + '</span>';
@@ -1035,7 +1269,8 @@
     const updatedValue = formatDate(r.updated_at) || '—';
 
     return (
-      '<article class="search-result-card glass-card" role="listitem">' +
+      '<article class="search-result-card glass-card' + (ex && ex.kind === 'markdown' ? ' search-result-card--rendered' : '') +
+        '" role="listitem" data-testid="file-result">' +
         '<div class="result-card-header">' +
           '<div class="file-info">' +
             '<span class="file-icon" aria-hidden="true">' + icon + '</span>' +
@@ -1044,9 +1279,16 @@
           '</div>' +
           badgeHtml +
         '</div>' +
-        '<div class="result-card-snippet">' +
-          '<pre class="mb-0" dir="ltr"><code>' + highlighted + '</code></pre>' +
-        '</div>' +
+        (!ex
+          ? '<p class="rendered-note" dir="rtl" data-excerpt-none>אין קטע להצגה.</p>'
+          : ex.kind === 'markdown'
+          ? '<div class="excerpt-heading" data-excerpt-heading hidden></div>' +
+            '<p class="rendered-note" dir="rtl" data-excerpt-note hidden></p>' +
+            renderedSurfaceHtml('') +
+            '<div class="excerpt-actions">' + expandButtonHtml('הצג הכל', 'כווץ') + '</div>'
+          : '<div class="result-card-snippet">' +
+              '<pre class="mb-0" dir="ltr"><code data-excerpt-code></code></pre>' +
+            '</div>') +
         '<div class="result-card-footer">' +
           '<div class="meta-item">' + META_ICONS.score + '<span>ציון: ' + scoreValue + '</span></div>' +
           '<div class="meta-item">' + META_ICONS.size + '<span>' + escapeHtml(sizeValue) + '</span></div>' +
@@ -1054,21 +1296,6 @@
         '</div>' +
       '</article>'
     );
-  }
-
-  function highlightSnippet(text, ranges){
-    text = String(text || '');
-    if (!ranges || !ranges.length) return escapeHtml(text);
-    const items = ranges.slice().sort((a,b)=> (a[0]-b[0]));
-    let out = '', last = 0;
-    for (const [s,e] of items){
-      if (s < last) continue;
-      out += escapeHtml(text.slice(last, s));
-      out += '<span class="global-search-highlight">' + escapeHtml(text.slice(s, e)) + '</span>';
-      last = e;
-    }
-    out += escapeHtml(text.slice(last));
-    return out;
   }
 
   function renderPagination(container, data){

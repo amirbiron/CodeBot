@@ -12,12 +12,10 @@
 {% block extra_css %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/multi-select.css') }}?v={{ static_version }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/card-preview.css') }}?v={{ static_version }}">
-{% if user_is_admin %}
-{# כרטיסי החיפוש בתיעוד: אותה תצוגת Markdown כמו בדפדפן הריפו. האייקונים של Bootstrap משמשים
-   את כפתור ההעתקה שבבלוקי הקוד (live-preview.js), כמו ב-repo/base_repo.html. #}
+{# הכרטיסים המרונדרים בחיפוש הגלובלי — של קבצי Markdown, לכל משתמש, ושל "תיעוד", לאדמין: אותה תצוגת Markdown כמו
+   בדפדפן הריפו. האייקונים של Bootstrap משמשים את כפתור ההעתקה שבבלוקי הקוד (live-preview.js), כמו ב-repo/base_repo.html. #}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/markdown-preview.css') }}?v={{ static_version }}">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css">
-{% endif %}
 {# הפתקים הנעוצים בראש העמוד: הפתק הפתוח, הכרטיס והשורה. #}
 {# עיצוב ה-Markdown של הפתק — הזוג של ``sticky-md-render.js``. לפני ``sticky-notes.css``: קודם התוכן, ואחריו הפתק שמארח אותו. #}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/sticky-md-render.css') }}?v={{ static_version }}">
@@ -689,12 +687,14 @@
 {# **הפתקים הנעוצים: התלויות של ``sticky-notes.js``, באותו סדר ובלי ``defer`` — כמו בלוח ובארכיון**,
    ואז רכיב הכרטיס והדבק של העמוד. בלי ``defer`` הסדר בקובץ הוא סדר ההרצה, וזה מה ש-
    ``tests/sticky-notes-target.test.js`` ("חיווט") בודק בכל עמוד שמארח פתקים. הם בסוף ה-``body``,
-   כך שהעמוד שמעליהם כבר מצויר. ``admonition-icons.js`` ו-``rtl-code.js`` — לכל משתמש: הפתק שנפתח
-   מעל הכרטיסים קורא מהם (אלרטים ובלוקי קוד בעברית). אצל אדמין הם גם מה שכרטיסי התיעוד צריכים,
-   ו-``admonition-icons.js`` רץ לפני ``live-preview.js`` (שקורא ממנו בזמן הטעינה), שנטען בהמשך עם ``defer``. #}
+   כך שהעמוד שמעליהם כבר מצויר. ``admonition-icons.js`` ו-``rtl-code.js`` — הפתק שנפתח מעל הכרטיסים
+   קורא מהם (אלרטים ובלוקי קוד בעברית), והם גם מה שהכרטיסים המרונדרים בחיפוש צריכים. ``admonition-icons.js``
+   רץ לפני ``live-preview.js`` (שקורא ממנו בזמן הטעינה), שנטען בהמשך עם ``defer``. ``search-terms.js`` —
+   הסימון של תוצאה של "טקסט" כמילה שלמה בכרטיס (``global_search.js``). #}
 <script src="{{ url_for('static', filename='js/admonition-icons.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/utils/rtl-code.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/utils/text-highlight.js') }}?v={{ static_version }}"></script>
+<script src="{{ url_for('static', filename='js/utils/search-terms.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/toast.js') }}?v={{ static_version }}"></script>
 {# תקרות האורך של הפתק ושל תגובה בשרשור, מהשרת — לפני ``sticky-notes.js``, כמו בכל משטח שמארח פתקים:
    בלעדיהן הפתק שנפתח מעל הכרטיסים אינו מזהיר בזמן ההקלדה, והשרת הוא שמסרב בשמירה. #}
@@ -707,9 +707,8 @@
 <script src="{{ url_for('static', filename='js/sticky-notes.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/note-cards.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/files-page-notes.js') }}?v={{ static_version }}"></script>
-{% if user_is_admin %}
-{# הרינדור של כרטיסי התיעוד. ``markdown-deps.js`` טוען את הבאנדל רק בחיפוש הראשון בתיעוד, ממיקום
-   ועם ``?v=`` שנגזרים מהתגית שלו. #}
+{# הרינדור של הכרטיסים המרונדרים בחיפוש — לכל משתמש. ``markdown-deps.js`` טוען את הבאנדל הכבד רק כשצריך
+   אותו: בחיפוש הראשון שמחזיר תוצאת Markdown, או בחיפוש הראשון בתיעוד, ממיקום ועם ``?v=`` שנגזרים מהתגית שלו. #}
 <script src="{{ url_for('static', filename='js/utils/safe-highlight.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/md-anchors.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/md-mark-plugin.js') }}?v={{ static_version }}" defer></script>
@@ -719,7 +718,10 @@
 <script src="{{ url_for('static', filename='js/md-math-plugin.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/live-preview.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/markdown-deps.js') }}?v={{ static_version }}" defer></script>
-{% endif %}
+{# החיפוש הגלובלי — רק כאן, העמוד היחיד שיש בו את התיבה (``#globalSearchInput`` ו-``#searchBtn``). עד דצמבר 2026 הוא נטען
+   מ-``base.html`` בכל עמוד ויצא מיד בכל עמוד אחר. הוא צורך את ``text-highlight.js`` ואת ``search-terms.js``, שנטענים למעלה
+   בלי ``defer``, ואת ``agent-ui.js`` ו-``animations.js`` מ-``base.html``. #}
+<script src="{{ url_for('static', filename='js/global_search.js') }}?v={{ static_version }}" defer></script>
 <script>
     // ---- UI קטן לבחירת שפות לחיפוש ----
     (function languageFilterUI(){

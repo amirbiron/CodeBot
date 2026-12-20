@@ -39,7 +39,7 @@
  * (``RtlCode.fillInlineCode`` ב-``utils/rtl-code.js``), ו-``tests/sticky-notes-target.test.js`` משווה ביניהם.
  *
  * **למה קובץ משותף.** כל מקום שיוצר את markdown-it בוובאפ מתקין אותו — ``md_preview.html``, ``live-preview.js``
- * (``ensureRenderer``, שמשמש את התצוגה החיה, את הייצוא המעוצב, את דפדפן הריפו ואת כרטיסי החיפוש בתיעוד) ומסלול הגיבוי
+ * (``ensureRenderer``, שמשמש את התצוגה החיה, את הייצוא המעוצב, את דפדפן הריפו ואת הכרטיסים המרונדרים בחיפוש הגלובלי) ומסלול הגיבוי
  * ב-``repo-browser.js`` (``renderMarkdownFallback``) — ולכן ההחלטה וההסבר כתובים פעם אחת. ``tests/md-auto-dir-plugin.test.js``
  * בודק שכל מקום שיוצר את markdown-it מתקין אותו, ושכל תבנית שמארחת רנדרר טוענת אותו.
  *

@@ -38,7 +38,8 @@ PAGE = (
 
 EMPTY = {"success": True, "query": "user get", "total_results": 0, "page": 1, "per_page": 10, "results": []}
 FOUND = {"success": True, "query": "user get", "total_results": 1, "page": 1, "per_page": 10, "results": [
-    {"file_id": "f1", "file_name": "a.py", "language": "python", "snippet": "user = get()", "highlights": [],
+    {"file_id": "f1", "file_name": "a.py", "language": "python",
+     "excerpt": {"kind": "code", "text": "user = get()", "mark": {"mode": "words", "terms": ["user", "get"]}},
      "score": 2.0, "size": 12, "updated_at": "2026-12-18T10:00:00+00:00"},
 ]}
 

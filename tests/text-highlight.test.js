@@ -199,6 +199,20 @@ check('appendHighlighted: אפס מופעים — הטקסט מוצג, והספ�
   eq(r.box.textContent, 'תצוגה מקדימה', 'והטקסט שלם');
 });
 
+check('appendHighlighted: accept מסנן — מופע שנדחה נשאר טקסט, ומקבל את הטקסט כולו ואת המקום של המופע', () => {
+  // ``readOptions`` בודק את ``accept`` גם כאן; בלי הסינון, אפשרות שעברה את הבדיקה הייתה נבלעת בשקט, וכל מופע מסומן.
+  const seen = [];
+  const r = build('port report port', 'port', {
+    className: 'hit',
+    accept(text, start, end) { seen.push([text, start, end]); return start === 0 || text[start - 1] === ' '; },
+  });
+  eq(r.hits, 2, 'רק שני המופעים שמתחילים מילה');
+  eq(r.tags, ['MARK', '#text', '#text', '#text', 'MARK'], 'המופע שבתוך report אינו עטוף');
+  eq(r.box.textContent, 'port report port', 'הטקסט שלם');
+  eq(seen, [['port report port', 0, 4], ['port report port', 7, 11], ['port report port', 12, 16]],
+     'accept קיבל את הטקסט כולו ואת המקום של כל מופע');
+});
+
 // ── שם המחלקה הוא חובה, ונבדק לפני שנוגעים ב-DOM ──────────────────────────
 
 check('בלי שם מחלקה תקין — TypeError, ולא עטיפה שאי אפשר לנקות', () => {
