@@ -99,21 +99,28 @@
   /**
    * ההודעות של "שמור כפתק": הקודים של הנתיב שיוצר פתק על קובץ (``create_note`` ב-``webapp/sticky_notes_api.py``), וכשלים
    * של השמירה עצמה. ``content_too_long`` נבנה מה-``max`` שבתשובה (:func:`noteFailureMessage`), כדי שהמספר לא ייכתב פעם
-   * שנייה כאן. לפתקים על קובץ אין תקרה לקובץ, רק תקרת הפתקים של המשתמש (``check_note_quota`` באותו נתיב), ולכן
-   * ``note_quota_exceeded`` מדבר רק עליה. ``notes_unavailable`` — מנהל הפתקים לא נטען בעמוד.
+   * שנייה כאן. ``notes_unavailable`` — מנהל הפתקים לא נטען בעמוד.
+   *
+   * **ארבע הודעות אינן כאן, כי הן משותפות עם ➕** (:data:`SHARED_NOTE_CODES`): שתי התקרות, "אין חיבור" ו"לא התקבל
+   * אישור" כתובות פעם אחת, ב-``NOTE_CREATE_MESSAGES`` של ``sticky-notes.js``, ונקראות משם דרך ``window.StickyNotesCreateMessages`` — רק כשצריך
+   * אותן, כי הקובץ הזה נטען לפני ``sticky-notes.js``. כשהמנהל לא נטען, השמירה עוצרת קודם ב-``notes_unavailable``.
    */
   var NOTE_MESSAGES = {
     notes_unavailable: 'הפתקים לא נטענו בעמוד הזה. רעננו את העמוד ונסו שוב.',
     content_too_long: 'הסיכום ארוך מדי לפתק.',
-    note_quota_exceeded: 'אין מקום לפתק חדש: הגעתם לתקרת הפתקים.',
-    note_quota_unknown: 'לא הצלחתי לבדוק אם יש מקום לפתק חדש. נסו שוב.',
     invalid_content: 'תוכן הפתק לא תקין.',
     invalid_content_b64: 'תוכן הפתק לא תקין.',
     http_429: 'הגעתם למגבלת הבקשות. נסו שוב מאוחר יותר.',
     failed: 'השמירה כפתק נכשלה. נסו שוב.',
-    timeout: 'השמירה לא הסתיימה בזמן. נסו שוב.',
-    network: 'אין חיבור לשרת. בדקו את החיבור ונסו שוב.',
   };
+
+  /**
+   * הקודים ש"שמור כפתק" לוקח מההודעות של מנהל הפתקים (``window.StickyNotesCreateMessages``), ולא מ-:data:`NOTE_MESSAGES`.
+   * לתקרות הנוסח שלהן אינו תלוי במה שנשמר; ל"אין חיבור" — כי הוא אותו כשל. ו-``unconfirmed`` — תקרת הזמן, או ``ok`` בלי
+   * מזהה — כי בשניהם ייתכן שהשרת כן שמר: הודעה שאומרת "לא נשמר" מזמינה לחיצה נוספת מיד, ואין כאן הגנה מפני כפילות, אז
+   * נוצר פתק שני. הנוסח המשותף אומר לחכות רגע לפני שמנסים שוב.
+   */
+  var SHARED_NOTE_CODES = ['note_quota_exceeded', 'note_quota_unknown', 'network', 'unconfirmed'];
 
   /**
    * הבסיס של הקידומת שכל מזהה בסיכום מקבל (:func:`idPrefix`, :func:`renderSummary`). הסיכום מוצג באותו עמוד כמו המסמך,
@@ -540,7 +547,17 @@
       if (code === 'content_too_long' && data && typeof data.max === 'number') {
         return 'הסיכום ארוך מדי לפתק: עד ' + data.max.toLocaleString('he-IL') + ' תווים.';
       }
-      return NOTE_MESSAGES[code] || NOTE_MESSAGES.failed;
+      return NOTE_MESSAGES[code] || sharedNoteMessage(code) || NOTE_MESSAGES.failed;
+    }
+
+    /**
+     * הודעה של מנהל הפתקים לאחד מ-:data:`SHARED_NOTE_CODES`, או ``null``. נקראת בזמן הכשל ולא בטעינה, כי ``sticky-notes.js``
+     * נטען אחרי הקובץ הזה. ``null`` כשהמנהל לא הגדיר אותה — הקורא נופל ל-``failed``.
+     */
+    function sharedNoteMessage(code) {
+      if (SHARED_NOTE_CODES.indexOf(code) < 0) return null;
+      var shared = win.StickyNotesCreateMessages;
+      return shared && typeof shared[code] === 'string' ? shared[code] : null;
     }
 
     async function save() {
@@ -595,13 +612,16 @@
       if (!out || !out.res) {
         // לא הגיעה תשובה: התקרה, או ``TypeError`` — מה ש-``fetch`` נדחה בו בכשל רשת (MDN, ``Window.fetch``, Exceptions). כל
         // חריגה אחרת היא באג, והמנהל כבר רשם אותה בקונסול.
-        if (timedOut) return NOTE_MESSAGES.timeout;
-        return out && out.error && out.error.name === 'TypeError' ? NOTE_MESSAGES.network : NOTE_MESSAGES.failed;
+        if (timedOut) return sharedNoteMessage('unconfirmed') || NOTE_MESSAGES.failed;
+        return out && out.error && out.error.name === 'TypeError'
+          ? (sharedNoteMessage('network') || NOTE_MESSAGES.failed) : NOTE_MESSAGES.failed;
       }
       if (out.res.status === 401 || out.res.redirected) {
         goToLogin();
         return NOTE_MESSAGES.failed;
       }
+      // השרת ענה ``ok`` בלי מזהה — אולי שמר. כמו תקרת הזמן, ולא "נכשלה" (``createNote`` אינו מכניס פתק כזה למסך).
+      if (out.data && out.data.ok === true) return sharedNoteMessage('unconfirmed') || NOTE_MESSAGES.failed;
       return noteFailureMessage(failureCode(out.res, out.data), out.data);
     }
 
@@ -758,6 +778,7 @@
     EXAMPLES: EXAMPLES,
     MESSAGES: MESSAGES,
     NOTE_MESSAGES: NOTE_MESSAGES,
+    SHARED_NOTE_CODES: SHARED_NOTE_CODES,
     appendLine: appendLine,
     withLevel: withLevel,
     adjacentLevel: adjacentLevel,

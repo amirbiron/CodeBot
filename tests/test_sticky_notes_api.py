@@ -42,6 +42,29 @@ class TestNoteResponse(unittest.TestCase):
         self.assertEqual(note['size']['height'], 200)
 
 
+class TestCreateFailureMessages(unittest.TestCase):
+    """➕ ו"הוסיפו פתק ראשון" מציגים הודעה משלהן לשני קודים בלבד — ``note_quota_exceeded`` ו-``note_quota_unknown``
+    (``_createFailureMessage`` ב-``sticky-notes.js``); כל קוד אחר הוא "הפתק לא נוצר". ההודעות כתובות ב-
+    ``NOTE_CREATE_MESSAGES``, והקודים — בשלושת הנתיבים שיוצרים פתק. הבדיקה קוראת את שני הצדדים, כדי שקוד שישתנה בשרת,
+    או בנתיב אחד מהשלושה בלבד, ייפול כאן ולא יהפוך בשקט ל"הפתק לא נוצר. נסו שוב." על תקרה מלאה."""
+
+    QUOTA_CODES = {'note_quota_exceeded', 'note_quota_unknown'}
+
+    def test_every_create_route_answers_the_quota_codes_and_the_client_has_a_message_for_each(self):
+        import inspect
+
+        js = (ROOT / 'webapp' / 'static' / 'js' / 'sticky-notes.js').read_text(encoding='utf-8')
+        block = js.split('const NOTE_CREATE_MESSAGES = Object.freeze({', 1)[1].split('});', 1)[0]
+        messages = set(re.findall(r"^\s{4}([a-z_]+): '", block, flags=re.M))
+        mapper = js.split('_createFailureMessage(out, signal){', 1)[1].split('\n    }\n', 1)[0]
+        mapped = set(re.findall(r"code === '([a-z_]+)'", mapper))
+        self.assertEqual(mapped, self.QUOTA_CODES)
+        self.assertTrue(self.QUOTA_CODES <= messages, sorted(self.QUOTA_CODES - messages))
+        for route in (sticky_mod.create_note, sticky_mod.create_board_note, sticky_mod.create_repo_note):
+            returned = set(re.findall(r"'error': '([a-z_]+)'", inspect.getsource(route)))
+            self.assertTrue(self.QUOTA_CODES <= returned, (route.__name__, sorted(returned)))
+
+
 class TestSavedNoteIdRule(unittest.TestCase):
     """כפתור המזהה מעתיק רק מזהה ש-``SAVED_NOTE_ID_RE`` שב-``sticky-notes.js`` מקבל.
 

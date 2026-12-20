@@ -278,6 +278,26 @@
     descWordsOut: Object.freeze({ fade: 120, shrink: 200, shrinkEasing: 'ease-in', to: 0.8 }),
     descGlyphHide: Object.freeze({ fade: 100, shrink: 120, to: 0.5, hideAfter: 120 }),
     descGlyphShow: Object.freeze({ duration: 180, easing: 'ease-out' }),
+    // **פתק חדש יוצא מ-➕ או מ"הוסיפו פתק ראשון"** (``_growNoteFrom`` ב-``sticky-notes.js``, דרך ``springFromRect``): הפתק
+    // הקטן שבאייקון גדל ונוסע אל המקום של הפתק החדש. המספרים מהפתק "פתק חדש יוצא מהכפתור" ב-Ck (20.12.2026) — המשתמש השווה
+    // בהדגמה בין העקומה של ``morph-popover`` של finesse לבין זו, ובחר בזו ("יציאה מורגשת"), ולכן לא משנים אותם. ``morph``
+    // שלמעלה לא מתאים כאן: העקומה שלו עוברת 87% מהדרך ב-100 האלפיות הראשונות, וכשהפתק גדל פי 17 ונוסע לאורך המסך רואים
+    // אותו מגיע ולא רואים אותו יוצא.
+    //
+    // ``noteBirth`` — **עלייה** (``rise``) עד ``peakAt`` אלפיות, אל ``peak`` מהגודל הסופי, ואחריה **הירגעות** (``settle``)
+    // בחזרה ל-1 עד ``duration``. ``rise`` ו-``settle`` הן ארבע נקודות הבקרה של עקומת בזייה, כמו ב-``cubic-bezier()``.
+    // ``radiusFrom`` — הפינות מתחילות פי ``radiusFrom`` מהרדיוס הסופי, ויורדות יחד עם ההתקדמות; כשהקפיץ עובר את הגודל
+    // הסופי החישוב יוצא שלילי ונעצר באפס, ולכן הפתק מגיע עם פינות מרובעות לגמרי ורק אז הן מתעגלות. ``frames`` — כמה
+    // פריימים נדגמים מהעקומה (במרווח שווה, עם ``easing: 'linear'`` ביניהם). ``noteBirthContent`` — התוכן של הפתק מופיע
+    // בהדרגה; ה-``easing`` לא נקבע בפתק, ונלקח מ-``morphContent``, של ``morph-popover`` שהתנועה הזו נשענת עליו.
+    // ``noteBirthPress`` — הכפתור בלחיצה מתכווץ ל-``scale`` וחוזר, לפני שהשרת ענה.
+    noteBirth: Object.freeze({
+      duration: 650, peakAt: 380, peak: 1.041,
+      rise: Object.freeze([0.45, 0, 0.25, 1]), settle: Object.freeze([0.4, 0, 0.5, 1]),
+      radiusFrom: 55.5, frames: 81,
+    }),
+    noteBirthContent: Object.freeze({ duration: 300, delay: 330, easing: 'ease' }),
+    noteBirthPress: Object.freeze({ duration: 220, easing: 'ease-out', scale: 0.9 }),
   });
 
   /**
@@ -573,6 +593,93 @@
     ], { duration: t.duration, easing: t.easing });
   }
 
+  /**
+   * עקומת בזייה כפונקציה: מקבלת התקדמות בזמן ``x`` (0 עד 1) ומחזירה את ``y`` של העקומה באותו ``x`` — מה ש-``cubic-bezier()``
+   * עושה ב-CSS. נקודות הקצה קבועות ב-(0, 0) וב-(1, 1), ו-``x1``/``x2`` בטווח [0, 1], ולכן ``x`` של העקומה עולה כל הזמן ולכל
+   * ``x`` יש נקודה אחת (CSS Easing Functions 1, §2.2, https://www.w3.org/TR/css-easing-1/#cubic-bezier-easing-functions).
+   * ``y`` יכול לצאת מחוץ ל-[0, 1], וזה מה שעושה קפיץ.
+   *
+   * הפרמטר ``t`` של העקומה נמצא בשיטת ניוטון, ואם היא לא מתכנסת — בחצייה, שתמיד מתכנסת כי ``x`` עולה.
+   */
+  function cubicBezier(x1, y1, x2, y2) {
+    const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+    const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+    const curveX = (t) => ((ax * t + bx) * t + cx) * t;
+    const curveY = (t) => ((ay * t + by) * t + cy) * t;
+    const slopeX = (t) => (3 * ax * t + 2 * bx) * t + cx;
+    const EPS = 1e-7;
+    function solve(x) {
+      let t = x;
+      for (let i = 0; i < 8; i += 1) {
+        const err = curveX(t) - x;
+        if (Math.abs(err) < EPS) return t;
+        const d = slopeX(t);
+        if (Math.abs(d) < 1e-6) break;
+        t -= err / d;
+        if (t < 0 || t > 1) break;
+      }
+      let lo = 0, hi = 1;
+      t = x;
+      for (let i = 0; i < 60 && hi - lo > EPS; i += 1) {
+        const v = curveX(t);
+        if (Math.abs(v - x) < EPS) return t;
+        if (v < x) lo = t; else hi = t;
+        t = (lo + hi) / 2;
+      }
+      return t;
+    }
+    return (x) => (x <= 0 ? 0 : x >= 1 ? 1 : curveY(solve(x)));
+  }
+
+  /**
+   * ההתקדמות של ``springFromRect`` אחרי ``ms`` אלפיות: 0 בהתחלה, ``peak`` ב-``peakAt``, ו-1 ב-``duration``. עלייה בעקומה
+   * ``rise`` ואחריה הירגעות בעקומה ``settle`` (התזמונים — ``MOTION.noteBirth``). מעל 1 — הקפיץ עבר את הגודל הסופי.
+   */
+  function springProgress(timing, ms) {
+    const t = timing;
+    if (ms >= t.duration) return 1;
+    if (ms <= 0) return 0;
+    if (ms < t.peakAt) return t.peak * cubicBezier(...t.rise)(ms / t.peakAt);
+    return t.peak - (t.peak - 1) * cubicBezier(...t.settle)((ms - t.peakAt) / (t.duration - t.peakAt));
+  }
+
+  /**
+   * ``el`` יוצא מהמלבן ``fromRect`` אל המקום שבו הוא כבר נמצא, **בקפיץ ועם פינות שמתגמשות** — התנועה של פתק חדש שיוצא
+   * מהכפתור (``MOTION.noteBirth``). מחזיר את האנימציה, או ``null`` כשאין ממה לצאת או שאי אפשר להנפיש.
+   *
+   * **ולא ``morphFromRect``, משתי סיבות.** היא מקבלת עקומה אחת, וכאן יש שתיים — עלייה אל מעבר לגודל הסופי והירגעות בחזרה
+   * (``springProgress``). והיא מתחילה מהרדיוס של מה שהאלמנט יוצא ממנו, בזמן שכאן הפינות מתחילות מכפולה של הרדיוס הסופי
+   * (``radiusFrom``) ויורדות עם ההתקדמות עד אפס — רדיוס התחלה קטן, כמו של כפתור, היה מעלים את הרגע שבו הפינות מרובעות.
+   *
+   * **פריימים במרווח שווה, ו-``linear`` ביניהם** (``frames``): כל פריים הוא הזזה, הגדלה ורדיוס שנגזרים מאותה התקדמות. עם
+   * שתי מסגרות ו-``easing`` אחד הרדיוס והגודל היו זזים באותו קצב, והרגע שבו הקפיץ עובר את הגודל הסופי — שבו הפינות
+   * נעצרות באפס — לא היה קיים.
+   *
+   * **הרדיוס אינו מתוקן לפי ההגדלה**, בשונה מ-``morphFromRect``: כך נבנתה התנועה שהמשתמש בחר, והפינות הגדולות על אלמנט
+   * מוקטן הן מה שנותן לו את הצורה העגולה שבה הוא יוצא. הרדיוס הסופי נקרא מהפינה העליונה של ``el`` — כמו ב-``morphFromRect``,
+   * הפונקציה מניחה אלמנט שכל פינותיו שוות.
+   */
+  function springFromRect(el, fromRect, timing) {
+    const t = timing;
+    if (!t || !canAnimate(el) || !fromRect || !fromRect.width || !fromRect.height) return null;
+    const box = el.getBoundingClientRect();
+    if (!box.width || !box.height) return null;
+    const d = rectDelta(box, fromRect);
+    const finalRadius = parseFloat(window.getComputedStyle(el).borderTopLeftRadius) || 0;
+    const count = Math.max(2, Math.round(t.frames) || 2);
+    const frames = [];
+    for (let i = 0; i < count; i += 1) {
+      const p = springProgress(t, (i / (count - 1)) * t.duration);
+      const rest = 1 - p;
+      frames.push({
+        offset: i / (count - 1),
+        transform: `translate(${d.dx * rest}px, ${d.dy * rest}px) scale(${1 - (1 - d.sx) * rest}, ${1 - (1 - d.sy) * rest})`,
+        borderRadius: `${Math.max(0, finalRadius * (t.radiusFrom + (1 - t.radiusFrom) * p))}px`,
+      });
+    }
+    return el.animate(frames, { duration: t.duration, easing: 'linear' });
+  }
+
   window.AnimUtils = window.AnimUtils || {};
   window.AnimUtils.MOTION = MOTION;
   window.AnimUtils.prefersReducedMotion = prefersReducedMotion;
@@ -588,4 +695,7 @@
   window.AnimUtils.rotationOf = rotationOf;
   window.AnimUtils.rotateFrom = rotateFrom;
   window.AnimUtils.morphFromRect = morphFromRect;
+  window.AnimUtils.cubicBezier = cubicBezier;
+  window.AnimUtils.springProgress = springProgress;
+  window.AnimUtils.springFromRect = springFromRect;
 })();

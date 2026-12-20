@@ -776,13 +776,20 @@ dialog.sticky-confirm-modal::backdrop{ background: transparent; }
  * חתיכה שעפה שמאלה הייתה מרחיבה את הגלילה; ``overflow: hidden`` — היא נחתכת כמו שהפתק נחתך, ולא קופצת מעל סרגל
  * הלוח. **``z-index`` של 1200: מעל ``.note-overlay``** (``note-cards.css``), שבארכיון ובעמוד הקבצים מוסתר ברגע
  * שהפתק יורד, **ומתחת לטוסט** (``toast.css``), שעליו נכתבת הודעה על פעולה. ``tests/sticky-notes-target.test.js``
- * קורא את שלושת הערכים מה-CSS ומשווה. */
+ * קורא את שלושת הערכים מה-CSS ומשווה.
+ *
+ * **ובאותו כלל — השכבה שבה פתק חדש יוצא מהכפתור** (``.sticky-note-birth``, ``_growNoteFrom``): אותו מקום בערימה מאותה
+ * סיבה — מעל ➕, מעל הפתקים ומעל ``.note-overlay``, ומתחת לטוסט שמודיע כשפתק לא נוצר. ``fixed`` ו-``overflow: hidden``
+ * — ההעתק שיוצא מ-➕ (שיושב מחוץ למשטח של הלוח) אינו נחתך בגבול המשטח, ואינו מרחיב שום גלילה. היא על כל המסך
+ * (``inset: 0``, למטה), כי ההעתק נע מהכפתור אל הפתק, ובלי ``filter`` משלה. */
+.sticky-note-birth,
 .sticky-note-crumble{
   position: fixed;
   z-index: 1200;
   overflow: hidden;
   pointer-events: none;
 }
+.sticky-note-birth{ inset: 0; }
 
 /* ===== צבע שנבחר ב-🎨: נזרק מהחלון ונמשך במכחול — ``_throwPaint`` ו-``_coverForPaint`` =====
  *

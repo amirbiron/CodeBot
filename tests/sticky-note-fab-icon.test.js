@@ -125,6 +125,23 @@ function assertClassNameContract(js, css) {
   ok(/\.sticky-note-fab/.test(css), 'ה-CSS לא מעצב את .sticky-note-fab');
 }
 
+/**
+ * 7. **פתק חדש יוצא מהפתק הקדמי שבאייקון, ולא מכל הכפתור** — הפתק "פתק חדש יוצא מהכפתור" ב-Ck. בדיוק צורה אחת
+ * מסומנת ``data-note-origin``, והיא הפתק הקדמי (הצורה השנייה, עם הפינה המקופלת); ו-``_createFab`` מוסר אותה ל-
+ * ``createNoteFromButton`` דרך ``FAB_ORIGIN_SELECTOR``, שמחפש את אותו שם.
+ */
+function assertFrontNoteIsTheOrigin(js) {
+  const i = js.indexOf('const FAB_ICON_SHAPES');
+  const arr = js.slice(js.indexOf('[', i), js.indexOf('];', i));
+  const shapes = arr.split('\n').filter((l) => /^\s*\['(rect|path|circle)'/.test(l));
+  const marked = shapes.map((l, n) => (/'data-note-origin'/.test(l) ? n : -1)).filter((n) => n >= 0);
+  ok(marked.length === 1 && marked[0] === 1, `צריכה להיות מסומנת בדיוק הצורה השנייה, הפתק הקדמי — סומנו ${JSON.stringify(marked)}`);
+  ok(/const FAB_ORIGIN_SELECTOR = '\[data-note-origin\]';/.test(js), 'FAB_ORIGIN_SELECTOR אינו מחפש את data-note-origin');
+  const body = bodyOf(js, '_createFab(){');
+  ok(/createNoteFromButton\(btn,\s*btn\.querySelector\(FAB_ORIGIN_SELECTOR\)\)/.test(body),
+    '_createFab אינו מוסר ל-createNoteFromButton את הפתק הקדמי שבאייקון');
+}
+
 console.log('כפתור הפתק הצף — האייקון:');
 check('הכפתור מקבל אייקון ולא את התו "+"', () => assertIconNotPlusText(JS));
 check('לכפתור יש שם נגיש, ול-svg יש aria-hidden', () => assertAccessibleName(JS));
@@ -132,6 +149,7 @@ check('האייקון נבנה ב-createElementNS ולא ב-innerHTML', () => as
 check('שבע צורות, בלי בלוק המטא-דאטה', () => assertSevenShapesNoMetadata(JS));
 check('העיגול ירד והאייקון ממורכז', () => assertNoCircleAndCentered(CSS));
 check('שם המחלקה משותף ל-_createFab, ל-destroy ול-CSS', () => assertClassNameContract(JS, CSS));
+check('פתק חדש יוצא מהפתק הקדמי שבאייקון', () => assertFrontNoteIsTheOrigin(JS));
 
 // ---------------------------------------------------------------------------
 // מוטציות: כל טענה חייבת להיות מסוגלת ליפול. כל מוטציה מאמתת קודם
@@ -166,6 +184,15 @@ expectFails('מעבר ל-innerHTML מפיל את בדיקת מסלול הבני�
   mutate(JS, 'const shape = document.createElementNS(SVG_NS, tag);',
              'const shape = null; svg.innerHTML += tag;'),
   assertBuiltAsDom);
+
+expectFails('סימון הפתק האחורי במקום הקדמי מפיל את בדיקת המקור',
+  mutate(mutate(JS, ", fill: '#F7F2B8', 'data-note-origin': '' }]", ", fill: '#F7F2B8' }]"),
+         "rx: '2.5', fill: '#E5DB8C' }]", "rx: '2.5', fill: '#E5DB8C', 'data-note-origin': '' }]"),
+  assertFrontNoteIsTheOrigin);
+
+expectFails('כפתור שיוצר פתק בלי מקור מפיל את בדיקת המקור',
+  mutate(JS, 'this.createNoteFromButton(btn, btn.querySelector(FAB_ORIGIN_SELECTOR))', 'this.createNoteFromButton(btn)'),
+  assertFrontNoteIsTheOrigin);
 
 expectFails('הסרת צורה מפילה את בדיקת שבע הצורות',
   mutate(JS, "    ['circle', { cx: '18.4', cy: '18.4', r: '5.1', fill: '#2DD4BF' }],\n", ''),

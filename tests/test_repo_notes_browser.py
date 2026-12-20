@@ -239,7 +239,9 @@ def scroll_by_touch(page, touch, *, down_to=None, right_to=None, to_end=False):
 
 
 def settle(page):
-    """ממתין שגלילת התנופה תיעצר, ושאנימציית ההופעה של פתק (``noteAppear``) תיגמר.
+    """ממתין שגלילת התנופה תיעצר, ושהכניסה של פתק תיגמר — ``noteAppear``, או התנועה של פתק שיוצא מ-➕ (``_growNoteFrom``:
+    השכבה ``.sticky-note-birth``, והפתק עצמו שקוף עד שהיא נוחתת). **נדגם, ולא זמן קבוע:** עד דצמבר 2026 כאן חיכו 400
+    אלפיות, אורך ``noteAppear`` ועוד מרווח — והתנועה מהכפתור ארוכה ממנו.
 
     **התנופה נמדדת, ולא מנוחשת.** נגיעה בזמן שהתוכן עוד גולש מהחלקה קודמת
     עוצרת את הגלישה ואינה הופכת ללחיצה — כך בדפדפן, ולכן גם כאן. נמדד: בתצוגת
@@ -256,7 +258,9 @@ def settle(page):
         page.wait_for_timeout(150)
     else:
         raise AssertionError(f"הגלילה לא נעצרה תוך {WAIT_S} שניות")
-    page.wait_for_timeout(400)
+    poll(page, """() => !document.querySelector('.sticky-note-birth')
+                    && [...document.querySelectorAll('.sticky-note')].every((n) => n.getAnimations().length === 0)""",
+         "הכניסה של הפתקים הסתיימה")
 
 
 def tap_fab(page, touch):
@@ -332,6 +336,65 @@ def test_a_new_note_opens_in_view_when_the_code_is_scrolled_sideways(admin_live_
         poll(page, "() => document.querySelectorAll('#code-viewer-container .sticky-note').length === 1", "הפתק החדש נוצר")
         settle(page)
         assert_fully_in_view(page, note_box(page), "פתק חדש אחרי גלילה לרוחב")
+
+
+#: עוצר את התנועה של פתק חדש ברגע שהשכבה שלה נכנסת לעמוד, ומודד באותה משימה את הפתק הקדמי שבאייקון — אותו מלבן
+#: שהקוד מדד (הלחיצה של הכפתור עוד רצה; ההסבר ב-``HOOK_JS`` של ``tests/test_note_birth_browser.py``).
+BIRTH_HOOK_JS = """() => { window.__birth = null;
+  new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => {
+    if (!n.classList || !n.classList.contains('sticky-note-birth')) return;
+    const f = document.querySelector('.sticky-note-fab [data-note-origin]').getBoundingClientRect();
+    window.__front = { left: f.left, top: f.top, width: f.width, height: f.height };
+    document.getAnimations().forEach((a) => a.pause()); window.__birth = n;
+  }))).observe(document.body, { childList: true, subtree: true }); }"""
+
+#: הגלילה של הקונטיינר, של הגולל ושל העמוד — מה שתנועה שהייתה נחתכת בתוך המשטח, או מרחיבה אותו, הייתה משנה.
+SCROLL_DIMS_JS = f"""() => {{ const c = document.getElementById('code-viewer-container'), sc = ({SCROLLER_JS})();
+  const html = document.documentElement;
+  return [c.scrollWidth, c.scrollHeight, sc.scrollWidth, sc.scrollHeight, html.scrollWidth, html.scrollHeight]; }}"""
+
+#: מעביר את התנועה ל-``ms`` — רק את האנימציות של השכבה ושל הפתק, לא את הלחיצה של הכפתור — ומחזיר את ההעתק, את
+#: הפתק הקדמי שבאייקון כמו שהקוד מדד אותו, ואת הגלילה.
+BIRTH_AT_JS = f"""(ms) => {{ const note = document.querySelector('#code-viewer-container .sticky-note');
+  document.getAnimations().forEach((a) => {{ const el = a.effect && a.effect.target;
+    if (a.playState === 'paused' && el && (el === note || window.__birth.contains(el))) a.currentTime = ms; }});
+  const g = window.__birth.querySelector('.sticky-note').getBoundingClientRect();
+  return {{ ghost: {{ left: g.left, top: g.top, width: g.width, height: g.height }}, front: window.__front,
+    scroll: ({SCROLL_DIMS_JS})() }}; }}"""
+
+
+def test_a_new_note_grows_out_of_the_icon_above_the_code_and_opens_no_scrolling(admin_live_server, chromium_executable):
+    """הפתק החדש יוצא מהפתק הקדמי שבאייקון (``_growNoteFrom``): בתחילת התנועה ההעתק בדיוק עליו, ובמרכז שלו רואים את
+    הנייר — כלומר הוא מצויר מעל הכפתור ואינו נחתך בגבול של ``#code-viewer-container``. לאורך כל התנועה אף מידת גלילה —
+    של הקונטיינר, של הגולל ושל העמוד — אינה משתנה, ובסוף השכבה יורדת והפתק נראה. על הקוד שלפני השינוי אין שכבה כלל."""
+    import io
+
+    from PIL import Image  # מוצמד ב-requirements/base.txt
+
+    api = FakeRepoApi(CODE_PATH, code_file(300))
+    with repo_page(admin_live_server, chromium_executable, api, LANDSCAPE) as (page, touch):
+        settle(page)
+        page.evaluate(BIRTH_HOOK_JS)
+        before = page.evaluate(SCROLL_DIMS_JS)
+        tap_fab(page, touch)
+        poll(page, "() => !!window.__birth", "השכבה של התנועה נכנסה לעמוד")
+        first = page.evaluate(BIRTH_AT_JS, 0)
+        g, f = first["ghost"], first["front"]
+        assert all(abs(g[k] - f[k]) <= 1 for k in ("left", "top", "width", "height")), first
+        shot = Image.open(io.BytesIO(page.screenshot(scale="css"))).convert("RGB")
+        center = shot.getpixel((int(g["left"] + g["width"] / 2), int(g["top"] + g["height"] / 2)))
+        duration = page.evaluate("() => window.AnimUtils.MOTION.noteBirth.duration")
+        during = [page.evaluate(BIRTH_AT_JS, ms)["scroll"] for ms in range(0, duration, 50)]
+        assert all(d == before for d in during), (before, during)
+        page.evaluate("() => document.getAnimations().forEach((a) => { if (a.playState === 'paused') a.play(); })")
+        poll(page, """() => { const n = document.querySelector('#code-viewer-container .sticky-note');
+                              return !!n && !document.querySelector('.sticky-note-birth')
+                                && n.getAnimations().length === 0; }""",
+             "הפתק נח, והשכבה ירדה")
+        paper = page.evaluate(
+            "() => getComputedStyle(document.querySelector('#code-viewer-container .sticky-note')).backgroundColor")
+        paper_rgb = tuple(int(v) for v in paper[paper.index("(") + 1:paper.index(")")].split(",")[:3])
+        assert center == paper_rgb, (center, paper)
 
 
 def test_a_new_note_in_the_markdown_preview_opens_in_view(admin_live_server, chromium_executable):

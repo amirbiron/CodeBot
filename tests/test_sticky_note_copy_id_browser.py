@@ -46,16 +46,14 @@ DESKTOP = (1280, 800)
 PHONE = (390, 844)
 PHONE_CONTEXT = {"is_mobile": True, "has_touch": True, "device_scale_factor": 3}
 
-#: ``fetch`` שעונה על יצירת פתק כמו השרת — ``{"ok": true, "id": ...}`` — או בלי ``id`` בכלל,
-#: כשהמזהה הוא ``null``. כל השאר עובר ל-``fetch`` המדומה של העמוד.
+#: ``fetch`` שעונה על יצירת פתק כמו השרת — ``{"ok": true, "id": ...}``. כל השאר עובר ל-``fetch`` המדומה של העמוד.
 CREATE_ANSWER_JS = """(id) => {
   const inner = window.fetch;
   window.fetch = async (url, opts) => {
     const method = (opts && opts.method) || 'GET';
     if (method === 'POST' && /\\/api\\/sticky-notes\\/(board\\/[^/]+|file1)$/.test(String(url))) {
       window.__requests.push({ url: String(url), method, body: JSON.parse(String(opts.body)) });
-      const answer = id === null ? { ok: true } : { ok: true, id };
-      return { ok: true, status: 201, json: async () => answer };
+      return { ok: true, status: 201, json: async () => ({ ok: true, id }) };
     }
     return inner(url, opts);
   };
@@ -80,15 +78,14 @@ def copy_id_button(np, nid) -> dict:
 
 
 def create_note(np, answer_id):
-    """``createNote`` מול שרת שעונה ``answer_id`` (או ``None`` — בלי מזהה); מחזיר את מה שנשלח."""
+    """``createNote`` מול שרת שעונה ``answer_id``; מחזיר את מה שנשלח."""
     np.page.evaluate(CREATE_ANSWER_JS, answer_id)
     before = np.page.evaluate("() => document.querySelectorAll('.sticky-note').length")
     np.page.evaluate("() => window.__mgr.createNote()")
     np.page.wait_for_function("(n) => document.querySelectorAll('.sticky-note').length === n + 1", arg=before)
     sent = np.page.evaluate("() => window.__requests.filter(r => r.method === 'POST').pop().body")
-    nid = "undefined" if answer_id is None else answer_id
-    np.wait_settled(nid)
-    return sent, nid
+    np.wait_settled(answer_id)
+    return sent, answer_id
 
 
 # ---------------------------------------------------------------------------
@@ -142,11 +139,17 @@ def test_a_new_note_copies_the_id_the_server_gave_it(browser):  # noqa: F811
         np.close()
 
 
-def test_a_note_the_server_gave_no_id_says_not_saved_and_copies_nothing(browser):  # noqa: F811
-    """תשובת יצירה בלי ``id``: אין העתקה, והכפתור אומר "הפתק עוד לא נשמר" — ואחר כך חוזר להיות כפתור."""
-    np = open_page(browser, [])
+#: מזהה שאינו בצורה שהשרת נותן (``isSavedNoteId``). ``createNote`` אינו מכניס למשטח פתק בלי מזהה מהשרת, ולכן
+#: הבדיקות כאן מקבלות פתק כזה ברשימה שהעמוד טוען — כמו קאש פגום ב-``localStorage``.
+UNSAVED = "tmp-1"
+
+
+def test_a_note_without_a_saved_id_says_not_saved_and_copies_nothing(browser):  # noqa: F811
+    """פתק שהמזהה שלו אינו מזהה שהשרת נתן: אין העתקה, והכפתור אומר "הפתק עוד לא נשמר" — ואחר כך חוזר להיות כפתור."""
+    np = open_page(browser, [note(UNSAVED, "תוכן")])
     try:
-        _sent, nid = create_note(np, None)
+        nid = UNSAVED
+        np.wait_settled(nid)
         np.page.click(np.sel(nid, ".sticky-note-copy-id"))
         flashing = copy_id_button(np, nid)
         assert "is-copy-fail" in flashing["cls"] and flashing["title"] == "הפתק עוד לא נשמר", flashing
@@ -173,11 +176,12 @@ def test_two_quick_failures_leave_the_original_title(browser, button):  # noqa: 
     נמדד לפני התיקון, על ⧉ עם קליפבורד חסום: אחרי שתי לחיצות בהפרש 300 מילישניות הכפתור נשאר עם
     "ההעתקה נחסמה בדפדפן" גם אחרי שהחיווי ירד — כל לחיצה לכדה את ה-``title`` של אותו רגע.
     """
-    np = open_page(browser, [note(SAVED, "תוכן")])
+    unsaved = [note(UNSAVED, "בלי מזהה", y=420)] if button == "copy-id-not-saved" else []
+    np = open_page(browser, [note(SAVED, "תוכן")] + unsaved)
     try:
         if button == "copy-id-not-saved":
-            _sent, nid = create_note(np, None)
-            sel, original = np.sel(nid, ".sticky-note-copy-id"), "העתק את מזהה הפתק"
+            np.wait_settled(UNSAVED)
+            sel, original = np.sel(UNSAVED, ".sticky-note-copy-id"), "העתק את מזהה הפתק"
         else:
             np.page.evaluate(BLOCK_CLIPBOARD_JS)
             sel, original = np.sel(SAVED, ".sticky-note-copy"), "העתק את תוכן הפתק"
