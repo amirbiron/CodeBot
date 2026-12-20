@@ -42,13 +42,13 @@ ORIGIN = f"https://{HOST}"
 #: מה ``data-testid`` אומר — עוגן לפי המצב, כמו ב-``offline-notice.js``.
 SERVER, INTERNET, BACK = "offline-notice-server", "offline-notice-internet", "offline-notice-back"
 
-#: מצב ההודעה בעמוד: מוצגת או לא, המצב, הכותרת והשורה, המלבן, והגרסה.
+#: מצב ההודעה בעמוד: מוצגת או לא, המצב, הכותרת כפי שהעין רואה אותה (בלי ההכרזה לקורא מסך שבתוך אותו אזור), השורה, המלבן, והגרסה.
 STATE_JS = """() => {
   const e = document.querySelector('.ck-offline');
   if (!e) return { exists: false, shown: false };
   const r = e.getBoundingClientRect();
   return { exists: true, shown: !e.hidden && e.classList.contains('on'), hidden: e.hidden,
-           testid: e.getAttribute('data-testid'), title: e.querySelector('strong').textContent,
+           testid: e.getAttribute('data-testid'), title: e.querySelector('.ck-offline-title').textContent,
            line: e.querySelector('.ck-offline-line span').textContent,
            rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height },
            narrow: e.classList.contains('is-narrow'), row: e.classList.contains('is-row'),
@@ -126,10 +126,18 @@ def _component_html(theme):
 <style>body {{ margin: 0; }}</style>
 </head><body>
 <script src="/js/offline-notice.js"></script>
+<div id="obstacle" style="position:fixed; left:0; top:100px; width:400px; height:300px"></div>
 <script>
 window.__make = (surface, variant) => {{
   const at = {{ position: 'fixed', left: '40px', top: '40px', right: '', bottom: '' }};
   window.__notice = window.CkOfflineNotice.create({{ surface, variant, locate: () => ({{ style: at, bottom: false, key: 'x' }}) }});
+  return true;
+}};
+// בפינה של המסך, מול מלבן תפוס שמתחיל 100 פיקסלים מלמעלה (``#obstacle``).
+window.__makeInCorner = () => {{
+  const box = () => {{ const r = document.getElementById('obstacle').getBoundingClientRect();
+    return [{{ left: r.left, top: r.top, right: r.right, bottom: r.bottom }}]; }};
+  window.__notice = window.CkOfflineNotice.create({{ surface: 'note', variant: 'wide', locate: window.CkOfflineNotice.cornerLocator(box) }});
   return true;
 }};
 </script>
@@ -305,6 +313,51 @@ def test_with_reduced_motion_nothing_moves(browser):
         ctx.close()
 
 
+def test_a_screen_reader_hears_the_title_and_what_to_do_but_not_the_rotating_lines(browser):
+    """אזור הסטטוס מכריז על הכותרת ועל שורות הפתיחה (מה לעשות), ועל "מחובר שוב" עם מה שמתחתיו. השורה שמתחלפת — לא: הכרזה
+    כל 2.4 שניות הייתה מציפה. נבדק בעץ הנגישות של כרומיום (``aria_snapshot``), כמו שקורא מסך רואה אותו."""
+    ctx, page = _component_page(browser, clock=True)
+    try:
+        page.evaluate("() => window.__make('note', 'wide')")
+        page.evaluate("() => window.__notice.offline()")
+        page.clock.run_for(5 * 2400 + 10)
+        visible = _state(page)["line"]
+        assert visible not in ("מה שכתבת יישמר לבד תכף", "רק לא לסגור את העמוד בינתיים"), visible
+        tree = page.locator(".ck-offline").aria_snapshot()
+        assert "אין חיבור לשרת" in tree and "מה שכתבת יישמר לבד תכף" in tree and "רק לא לסגור את העמוד בינתיים" in tree, tree
+        assert visible not in tree, f"השורה שמתחלפת אינה מוכרזת: {tree}"
+        assert tree.count("אין חיבור לשרת") == 1, f"הכותרת פעם אחת, לא פעמיים: {tree}"
+        assert page.get_by_role("status").count() == 1
+        page.evaluate("() => window.__notice.reconnected()")
+        tree = page.locator(".ck-offline").aria_snapshot()
+        assert "מחובר שוב" in tree and "הפתק נשמר" in tree, tree
+        # והכותרת שנראית לא השתנתה: ההכרזה מוסתרת מהעין.
+        assert page.evaluate("() => document.querySelector('.ck-offline strong').getBoundingClientRect().height") < 30
+    finally:
+        ctx.close()
+
+
+def test_after_fonts_finish_loading_the_size_is_measured_again(browser):
+    """``maxSize`` נמדד פעם אחת; גופן שמגיע אחר כך (Heebo, ``display=swap``) משנה את המידות. ``loadingdone`` מבטל את המדידה, וההודעה
+    נבדקת שוב. כאן הטקסט מוגדל ב-CSS אחרי המדידה הראשונה, ו-``loadingdone`` נשלח כמו שהדפדפן שולח אותו: בגובה החדש ההודעה כבר
+    לא נכנסת מעל המלבן התפוס בשמאל למעלה, ועוברת לימין."""
+    ctx, page = _component_page(browser)
+    try:
+        page.evaluate("() => window.__makeInCorner()")
+        page.evaluate("() => window.__notice.offline()")
+        first = _wait_testid(page, SERVER, "ההודעה בשמאל למעלה")
+        assert first["rect"]["left"] == 12, first["rect"]
+        page.evaluate("""() => { const s = document.createElement('style');
+          s.textContent = '.ck-offline .ck-offline-line { font-size: 40px; line-height: 48px; height: auto !important; }';
+          document.head.appendChild(s); document.fonts.dispatchEvent(new Event('loadingdone')); }""")
+        moved = poll(page, f"() => {{ const s = ({STATE_JS})(); return s.rect.left > 600 ? {{ ok: true, ...s }} : s; }}",
+                     "הגודל נמדד מחדש, וההודעה עברה לפינה שבה היא נכנסת")
+        obstacle = page.evaluate(RECT_JS, "#obstacle")
+        assert not _intersects(moved["rect"], obstacle), (moved["rect"], obstacle)
+    finally:
+        ctx.close()
+
+
 # ---------------------------------------------------------------------------
 # פתקים בלוח
 # ---------------------------------------------------------------------------
@@ -377,8 +430,9 @@ class Board:
         return self.page.evaluate("(id) => document.querySelector(`.sticky-note[data-note-id=\"${id}\"]`).classList.contains('has-save-error')", nid)
 
     def close(self):
-        assert self.errors == [], self.errors
+        # ההקשר נסגר קודם, ורק אז שגיאות העמוד נבדקות: כשל כאן לא משאיר הקשר פתוח, והשגיאות עדיין בהודעה.
         self.ctx.close()
+        assert self.errors == [], self.errors
 
 
 def test_typing_while_disconnected_shows_the_notice_until_the_note_is_saved(browser):
@@ -542,14 +596,18 @@ def real_pages(browser):
         pages = {kind: _render(wa, kind) for kind in ("md", "edit", "upload")}
         client = wa.app.test_client()
 
-        def open_page(kind, *, notes=None, viewport=TABLET):
-            state = {"health": 200, "save": "up", "health_requests": 0}
+        def open_page(kind, *, notes=None, viewport=TABLET, hold=()):
+            """``hold`` — נתיבים שהבקשה שלהם נעצרת עד ``state["held"][path].fallback()`` (טעינה איטית של סקריפט)."""
+            state = {"health": 200, "save": "up", "health_requests": 0, "held": {}}
             ctx = browser.new_context(viewport=viewport, device_scale_factor=1)
 
             def handle(route):
                 u = urlsplit(route.request.url)
                 if u.hostname != HOST:
                     return route.abort()
+                if u.path in hold and u.path not in state["held"]:
+                    state["held"][u.path] = route
+                    return None
                 if u.path == f"/{kind}":
                     return route.fulfill(status=200, body=pages[kind], content_type="text/html; charset=utf-8")
                 if u.path == "/healthz":
@@ -574,7 +632,7 @@ def real_pages(browser):
 
             ctx.route("**/*", handle)
             page = ctx.new_page()
-            page.goto(f"{ORIGIN}/{kind}")
+            page.goto(f"{ORIGIN}/{kind}", wait_until="commit" if hold else "load")
             return ctx, page, state
 
         yield open_page
@@ -688,6 +746,29 @@ def test_edit_page_reverting_the_change_takes_the_notice_down(real_pages):
         _wait_testid(page, SERVER, "ההודעה מופיעה")
         page.keyboard.press("Backspace")
         _wait_gone(page, "השינוי בוטל — אין מה לשמור")
+        # והבדיקה מול השרת נעצרת, ולא רק ההודעה יורדת: בזמן ניתוק היא שואלת כל 3 שניות (``CHECK_OFFLINE_MS``).
+        asked = state["health_requests"]
+        page.wait_for_timeout(4000)
+        assert state["health_requests"] == asked, f"ממשיכה לשאול אחרי שהשינוי בוטל: {asked} ← {state['health_requests']}"
+    finally:
+        ctx.close()
+
+
+def test_edit_page_typing_before_the_page_finished_loading_is_a_change(real_pages):
+    """הבסיס של "כמו בשרת" הוא מה שהתבנית רינדרה (``loadedFormState``), ולא מה שבטופס כשהעמוד סיים לעלות. כאן מנהל הטופס נטען
+    לאט (הבקשה שלו מוחזקת), והמשתמש מקליד בעורך הפשוט בינתיים — עד התיקון מה שהקליד נבלע בבסיס, ושום הודעה לא הופיעה."""
+    ff = "/static/js/file-form-manager.js"
+    ctx, page, state = real_pages("edit", hold=(ff,))
+    try:
+        poll(page, "() => !!document.querySelector('#codeTextarea') ? true : 'עוד אין שדה קוד'", "שדה הקוד נבנה")
+        page.wait_for_timeout(300)
+        assert ff in state["held"], "מנהל הטופס עוד לא נטען"
+        page.evaluate("""() => { const t = document.querySelector('#codeTextarea'); t.focus();
+          t.value = t.value + '\\nהוקלד לפני שהעמוד עלה'; }""")
+        state["health"] = "down"
+        state["held"][ff].fallback()
+        s = _wait_testid(page, SERVER, "מה שהוקלד לפני העלייה הוא שינוי — ההודעה מופיעה")
+        assert s["row"]
     finally:
         ctx.close()
 
@@ -847,6 +928,26 @@ def test_upload_page_editor_row_next_to_the_temporary_message_and_the_file_area(
         cx, cy = (s["rect"]["left"] + s["rect"]["right"]) / 2, (s["rect"]["top"] + s["rect"]["bottom"]) / 2
         hit = page.evaluate("([x, y]) => { const e = document.elementFromPoint(x, y); return e && (e.name || e.tagName); }", [cx, cy])
         assert hit == "code_file", f"ההודעה חוסמת את שדה הקובץ: {hit}"
+    finally:
+        ctx.close()
+
+
+def test_upload_page_a_chosen_file_is_a_change_and_removing_it_takes_the_notice_down(real_pages, tmp_path):
+    """בהעלאה קובץ שנבחר ב"או העלה קובץ" הוא שינוי — השרת יקרא ממנו את התוכן — גם כשכל השדות ריקים. בגובה של טאבלט ובלי
+    גלילה: כשנבחר קובץ, כל השדה נחשב תפוס (אורך השם אינו ידוע), ולכן ההודעה יושבת במקום אחר — ובמסך נמוך שנגלל אל השדה
+    אין מקום אחר שנראה כולו, וההודעה בצדק אינה מופיעה."""
+    upload = tmp_path / "snippet.py"
+    upload.write_text("print(1)\n", encoding="utf-8")
+    ctx, page, state = real_pages("upload")
+    try:
+        page.wait_for_selector(".editor-switcher-row", timeout=30000)
+        page.wait_for_timeout(2700)
+        state["health"] = "down"
+        page.set_input_files('input[name="code_file"]', str(upload))
+        s = _wait_testid(page, SERVER, "קובץ שנבחר — ההודעה מופיעה")
+        assert s["row"]
+        page.set_input_files('input[name="code_file"]', [])
+        _wait_gone(page, "הבחירה בוטלה, והטופס ריק — אין מה לשמור")
     finally:
         ctx.close()
 

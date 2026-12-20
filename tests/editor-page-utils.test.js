@@ -32,7 +32,7 @@ const CONSUMERS = ['edit-draft.js', 'upload-page.js', 'file-form-manager.js', 'e
   'markdown-editor-export.js'];
 /** הפונקציות שהיו מועתקות; צרכן שמגדיר אחת מהן מחדש הוא עותק חדש. */
 const SHARED_NAMES = ['sleep', 'waitFor', 'debounce', 'formatTime', 'getEditorContent', 'setEditorContent', 'formFields',
-  'collectFormState', 'hasFormContent', 'downloadBlob'];
+  'collectFormState', 'loadedFormState', 'hasFormContent', 'downloadBlob'];
 /**
  * **הבוררים של שדות הטופס** — עד דצמבר 2026 ``edit-draft.js`` ו-``upload-page.js`` החזיקו כל אחד את הרשימה ואת הקריאה שלה
  * (``collectState``), והצרכן השלישי (ההודעה "אין חיבור לשרת") היה עותק שלישי. צרכן שמחפש שדה בעצמו הוא עותק חדש.
@@ -176,6 +176,23 @@ check('collectFormState קורא את כל השדות, ואת הקוד דרך ge
   sandbox.window.editorManager = null;
   eq(JSON.stringify(utils.collectFormState({ fileName: null, description: null, tags: null, language: null, code: null, sourceUrl: null })),
     JSON.stringify({ fileName: '', description: '', tags: '', language: '', code: '', sourceUrl: '' }));
+});
+
+check('loadedFormState — מה שהתבנית רינדרה, גם אחרי שהמשתמש הקליד', () => {
+  const { utils } = load();
+  const field = (defaultValue, value) => ({ defaultValue, value });
+  const option = (value, defaultSelected) => ({ value, defaultSelected });
+  const fields = {
+    fileName: field('a.md', 'b.md'), description: field('', 'הוקלד'), tags: field('#x', '#x'),
+    language: { value: 'python', options: [option('markdown', false), option('python', false)] },
+    code: field('שורה', 'שורה ועוד'), sourceUrl: null,
+  };
+  eq(JSON.stringify(utils.loadedFormState(fields)), JSON.stringify({
+    fileName: 'a.md', description: '', tags: '#x', language: 'markdown', code: 'שורה', sourceUrl: '',
+  }), 'בלי אפשרות מסומנת — הראשונה, כמו בדפדפן');
+  fields.language.options[1].defaultSelected = true;
+  eq(utils.loadedFormState(fields).language, 'python', 'אפשרות שמסומנת בתבנית');
+  eq(utils.loadedFormState({ fileName: null, description: null, tags: null, language: null, code: null, sourceUrl: null }).language, '');
 });
 
 check('hasFormContent — כל תוכן נחשב, רווחים לא, והשפה לא', () => {

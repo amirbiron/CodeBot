@@ -24,6 +24,9 @@
 .ck-offline.ck-offline.is-narrow{width:220px;padding:9px 10px}
 .ck-offline.ck-offline.on{opacity:1;transform:none}
 .ck-offline strong{display:block;font-size:14px;font-weight:500;line-height:1.4}
+/* ההכרזה לקורא מסך (``spokenFor`` ב-``offline-notice.js``): בתוך אזור הסטטוס, ומוסתרת מהעין. כלל משלה ולא ``.sr-only``: זה
+   אינו גלובלי — הוא מוגדר רק בקבצים של עמודים מסוימים — והרכיב עומד בפני עצמו בכל עמוד שטוען אותו, כמו ``toast.css``. */
+.ck-offline .ck-offline-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .ck-offline .ck-offline-line{display:block;height:20px;line-height:20px;font-size:13px;overflow:hidden;color:#97a5c6;transition:height .35s ease-out}
 .ck-offline-line span{display:block;text-wrap:balance}
 .ck-offline-line span.in{animation:ck-offline-in .35s ease-out}

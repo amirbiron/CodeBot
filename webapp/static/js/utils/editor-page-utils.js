@@ -121,6 +121,30 @@
     };
   }
 
+  /**
+   * **הטופס כמו שהשרת רינדר אותו** — אותה צורה של ``collectFormState``, מהערכים שבתבנית: ``defaultValue`` של כל שדה, והאפשרות
+   * שמסומנת בתבנית (או הראשונה, כשאף אחת אינה מסומנת — כך דפדפן בוחר ב-``select`` רגיל). הקלדה אינה משנה אותם, ולכן הם
+   * הבסיס של "כמו בשרת" גם כשהמשתמש מתחיל להקליד לפני שהעמוד סיים לעלות. הקוד — ה-``defaultValue`` של ה-textarea, שממנו
+   * CodeMirror נבנה.
+   */
+  function loadedFormState(fields) {
+    const select = fields.language;
+    let language = '';
+    if (select && select.options && select.options.length) {
+      const chosen = Array.from(select.options).find((o) => o.defaultSelected) || select.options[0];
+      language = chosen.value || '';
+    }
+    const loaded = (el) => (el && el.defaultValue) || '';
+    return {
+      fileName: loaded(fields.fileName),
+      description: loaded(fields.description),
+      tags: loaded(fields.tags),
+      language,
+      code: loaded(fields.code),
+      sourceUrl: loaded(fields.sourceUrl),
+    };
+  }
+
   /** האם יש בטופס תוכן כלשהו — השפה לא נחשבת: יש לה תמיד ערך. בעמוד ההעלאה כל תוכן הוא שינוי שעוד לא בשרת. */
   function hasFormContent(state) {
     return ['fileName', 'description', 'tags', 'code', 'sourceUrl'].some((key) => (state[key] || '').trim().length > 0);
@@ -175,6 +199,7 @@
       setEditorContent,
       formFields,
       collectFormState,
+      loadedFormState,
       hasFormContent,
       storageAvailable,
       downloadBlob,

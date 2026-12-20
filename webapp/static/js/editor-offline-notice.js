@@ -11,7 +11,7 @@
  * חריגה שיוצאת מ-``run``, היא מכפילה את ההמתנה בכל פעם, וזה היה דוחה את הגילוי שהשרת חזר. לכן ``run`` תופס את הבקשה שלא
  * הושלמה בעצמו, ומחזיר המתנה קצרה וקבועה בזמן ניתוק.
  *
- * - בקשה שלא הושלמה, או 502/503/504 — ניתוק (``CkOfflineNotice.isDisconnectStatus``).
+ * - בקשה שלא הושלמה, או סטטוס ש-``CkOfflineNotice.isDisconnectStatus`` מכיר — ניתוק.
  * - 2xx — יש חיבור: אחרי ניתוק, "מחובר שוב · אפשר לשמור".
  * - כל סטטוס אחר — השרת ענה, ולכן "אין חיבור לשרת" אינו נכון: ההודעה יורדת, בלי "אפשר לשמור".
  *
@@ -86,13 +86,22 @@
     }
     const editing = form.id === 'editForm';
     const fields = utils.formFields();
-    // **מתי הטופס "כמו בשרת"** — אחרי שמנהל הטופס עלה, בדיוק כמו הבסיס של הטיוטה (``edit-draft.js``): הוא יכול לשנות שדות
-    // בעלייה (למשל השפה), ושינוי שלו אינו של המשתמש.
+    // **"כמו בשרת" — מה שהתבנית רינדרה** (``loadedFormState``), ולא מה שבטופס אחרי שהעמוד עלה: עד שמנהל הטופס עולה
+    // (``waitFor`` שמתחת) המשתמש כבר יכול להקליד, ומה שהקליד היה נבלע בבסיס — ושינוי לא היה נחשב שינוי. **חוץ מהשפה:** מנהל הטופס
+    // מזהה אותה מהשם כשהוא עולה (``LanguageDetector.autoDetect('initial')`` ב-``file-form-manager.js``) — שינוי של המערכת ולא
+    // של המשתמש — ולכן היא נלקחת אחריו.
+    const loaded = editing ? utils.loadedFormState(fields) : null;
     await utils.waitFor(() => window.fileFormManager, { timeoutMs: 2500, intervalMs: 100 });
-    const baseline = editing ? JSON.stringify(utils.collectFormState(fields)) : null;
+    const baseline = editing
+      ? JSON.stringify(Object.assign(loaded, { language: utils.collectFormState(fields).language }))
+      : null;
+    // **בהעלאה גם קובץ שנבחר ב"או העלה קובץ" הוא שינוי** — השרת יקרא ממנו את התוכן בשמירה. (תמונות שצורפו אינן נספרות —
+    // הכרעת המשתמש.)
+    const codeFile = editing ? null : form.querySelector('input[name="code_file"]');
     const isDirty = () => {
       const state = utils.collectFormState(fields);
-      return editing ? JSON.stringify(state) !== baseline : utils.hasFormContent(state);
+      if (editing) return JSON.stringify(state) !== baseline;
+      return utils.hasFormContent(state) || !!(codeFile && codeFile.files && codeFile.files.length);
     };
 
     const fileCache = {};
@@ -148,6 +157,8 @@
         status = 0;
       }
       if (!ctx.isCurrent()) return ctx.stale();
+      // **גם ניתוק הוא ניסיון שהצליח** מבחינת השרשרת: הוא ענה על השאלה. ``ctx.fail`` היה מכפיל את ההמתנה, וגילוי שהשרת חזר
+      // היה נדחה — ההמתנה כאן קבועה (``CHECK_OFFLINE_MS``), ו-``succeeded`` מאפס מונה שרק באג (חריגה מ-``run``) מקדם.
       ctx.succeeded();
       if (status === 0 || api.isDisconnectStatus(status)) {
         notice.offline();

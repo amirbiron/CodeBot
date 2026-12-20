@@ -186,7 +186,7 @@ check('הרוחב של כל גרסה כתוב רק ב-CSS — ה-JS מודד א�
   const css = fs.readFileSync(path.join(__dirname, '..', 'webapp', 'static', 'css', 'offline-notice.css'), 'utf8');
   const js = fs.readFileSync(MODULE_PATH, 'utf8');
   // רק הרוחב של ההודעה עצמה בכל גרסה — הכללים של ``.ck-offline.ck-offline`` — ולא של התקע שבתוכה.
-  const widths = [...css.matchAll(/\.ck-offline\.ck-offline(?:\.[a-z-]+)*\{[^}]*?\bwidth:(\d+)px/g)].map((m) => m[1]);
+  const widths = [...css.matchAll(/\.ck-offline\.ck-offline(?:\.[a-z-]+)*\s*\{[^}]*?\bwidth\s*:\s*(\d+)px/g)].map((m) => m[1]);
   eq(widths.length, 3, `הרוחבים של שלוש הגרסאות ב-CSS: ${widths}`);
   widths.forEach((w) => eq(new RegExp(`\\b${w}\\b`).test(js), false, `${w} כתוב גם ב-offline-notice.js`));
 });

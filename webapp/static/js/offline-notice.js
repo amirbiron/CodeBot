@@ -26,6 +26,10 @@
  * הקבועים (``offline-notice.css``). ``hidden`` אחרי היציאה, ולא רק שקיפות — קורא מסך מצא הודעה שקופה. ההודעה נבנית בפעם
  * הראשונה שצריך אותה, ומתפרסמת (``el``) רק כשהיא שלמה (K15).
  *
+ * **מה קורא מסך שומע** (``spokenFor``): אזור הסטטוס (``role="status"`` על הכותרת) מכריז על הכותרת **ועל מה לעשות** — שורות
+ * הפתיחה (``LEAD``), או מה שמתחת ל"מחובר שוב" — בטקסט שמוסתר מהעין בתוך הכותרת עצמה. השורה שמתחלפת נשארת ``aria-hidden``:
+ * הכרזה בכל החלפת שורה, על השורות של הדיפלוי, הייתה מציפה. ההכרזה מתעדכנת רק כשהמצב משתנה (ניתוק, סוג, חזרה).
+ *
  * **הבדיקה החוזרת של המקום** רצה בפריים אחד לכל היותר, וכל עוד ההודעה פעילה בלבד: גלילה (של העמוד ושל כל גולל — ``scroll``
  * בשלב הלכידה), שינוי גודל, ``visualViewport`` (מקלדת, זום), מסך מלא, ``online``/``offline``, ושינוי ב-DOM של העמוד (פתק שנגרר,
  * שינה גודל, נוסף או ירד; שורה שנשברה). שינויים בתוך ההודעה עצמה אינם מעירים אותה.
@@ -333,6 +337,11 @@
 
   // ── הרכיב ─────────────────────────────────────────────────────────────────
 
+  /** האם גופנים עוד נטענים בעמוד — אז מדידה של טקסט אינה סופית (``maxSize``). */
+  function fontsLoading() {
+    return typeof document !== 'undefined' && !!document.fonts && document.fonts.status === 'loading';
+  }
+
   function now() {
     return (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
   }
@@ -368,6 +377,18 @@
     line.classList.add('in');
   }
 
+  /** מה קורא מסך שומע במצב הזה — הכותרת ומה לעשות, בלי השורות של הדיפלוי. */
+  function spokenFor(surface, state) {
+    if (state === 'back') return `${TITLE.back}. ${BACK_LINE[surface]}.`;
+    return `${TITLE[state]}. ${LEAD[surface].join('. ')}.`;
+  }
+
+  /** הכותרת שנראית, וההכרזה שבתוכה (מוסתרת מהעין). מקום אחד, כדי שהשתיים לא ייפרדו. */
+  function setTitle(root, surface, state) {
+    root.querySelector('.ck-offline-title').textContent = TITLE[state];
+    root.querySelector('.ck-offline-sr').textContent = ` ${spokenFor(surface, state)}`;
+  }
+
   function build(variant) {
     const root = document.createElement('div');
     root.className = 'ck-offline';
@@ -383,6 +404,12 @@
     text.className = 'ck-offline-text';
     const title = document.createElement('strong');
     title.setAttribute('role', 'status');
+    const visibleTitle = document.createElement('span');
+    visibleTitle.className = 'ck-offline-title';
+    visibleTitle.setAttribute('aria-hidden', 'true');
+    const spoken = document.createElement('span');
+    spoken.className = 'ck-offline-sr';
+    title.append(visibleTitle, spoken);
     const lineBox = document.createElement('span');
     lineBox.className = 'ck-offline-line';
     lineBox.setAttribute('aria-hidden', 'true');
@@ -435,11 +462,16 @@
     }
 
     /**
-     * **הגודל הכי גדול** של ההודעה, בגרסה שלה, עם כל הכותרות וכל השורות — מעתק שקוף שנמדד פעם אחת. הרוחב בא מה-CSS,
-     * והגובה מהשורה הגבוהה ביותר (בגרסה הצרה שורה ארוכה יורדת לשתיים). כך אין בקוד מספרים שחוזרים על ה-CSS (H7).
+     * **הגודל הכי גדול** של ההודעה, בגרסה שלה, עם כל הכותרות וכל השורות — מעתק שקוף שנמדד. הרוחב בא מה-CSS, והגובה מהשורה
+     * הגבוהה ביותר (בגרסה הצרה שורה ארוכה יורדת לשתיים). כך אין בקוד מספרים שחוזרים על ה-CSS (H7).
+     *
+     * **והמדידה תלויה בגופן.** Heebo נטען עם ``display=swap`` (``base.html``), כלומר הטקסט מצויר קודם בגופן החלופי — והמשקל
+     * של הכותרת אולי נטען רק כשההודעה מופיעה בפעם הראשונה. מדידה שנעשתה בזמן שגופנים עוד נטענים (``document.fonts.status``)
+     * נשמרת כ"לא סופית": משתמשים בה עד ש-``loadingdone`` מבטל אותה ומודדים מחדש (``onFontsLoaded``), ואם ההודעה לא הייתה
+     * פעילה כשהגופן הגיע — בפעם הבאה שהיא צריכה את הגודל.
      */
     function maxSize(host) {
-      if (sizeCache) return sizeCache;
+      if (sizeCache && (sizeCache.final || fontsLoading())) return sizeCache;
       const probe = element().cloneNode(true);
       probe.hidden = false;
       probe.removeAttribute('data-testid');
@@ -448,8 +480,8 @@
       Object.assign(probe.style, {
         position: 'fixed', left: '0px', top: '0px', right: '', bottom: '', visibility: 'hidden', transition: 'none',
       });
-      const strong = probe.querySelector('strong');
-      strong.removeAttribute('role');
+      probe.querySelector('strong').removeAttribute('role');
+      const visibleTitle = probe.querySelector('.ck-offline-title');
       const lineBox = probe.querySelector('.ck-offline-line');
       const line = lineBox.firstElementChild;
       lineBox.style.height = 'auto';
@@ -462,7 +494,7 @@
         for (const line0 of linesFor(surface, 'internet')) cases.push([TITLE.internet, line0]);
         cases.push([TITLE.back, BACK_LINE[surface]]);
         for (const [title, text] of cases) {
-          strong.textContent = title;
+          visibleTitle.textContent = title;
           line.textContent = text;
           width = Math.max(width, probe.offsetWidth);
           height = Math.max(height, probe.offsetHeight);
@@ -470,7 +502,7 @@
       } finally {
         probe.remove();
       }
-      sizeCache = { width, height };
+      sizeCache = { width, height, final: !fontsLoading() };
       return sizeCache;
     }
 
@@ -526,7 +558,7 @@
       if (!placed) {
         placed = true;
         node.hidden = false;
-        node.querySelector('strong').textContent = phase === 'back' ? TITLE.back : TITLE[kind];
+        setTitle(node, surface, phase === 'back' ? 'back' : kind);
         setTestId();
         if (phase === 'offline') showLine();
         else if (phase === 'back') say(node.querySelector('.ck-offline-line span'), BACK_LINE[surface]);
@@ -550,6 +582,11 @@
       startEpisode(next);
     }
 
+    function onFontsLoaded() {
+      sizeCache = null;
+      schedule();
+    }
+
     function onMutations(records) {
       for (const record of records) {
         if (!el || !el.contains(record.target)) { schedule(); return; }
@@ -566,6 +603,9 @@
       window[method]('online', onNetChange);
       window[method]('offline', onNetChange);
       document[method]('fullscreenchange', schedule);
+      if (document.fonts && typeof document.fonts.addEventListener === 'function') {
+        document.fonts[method]('loadingdone', onFontsLoaded);
+      }
       if (window.visualViewport) {
         window.visualViewport[method]('resize', schedule);
         window.visualViewport[method]('scroll', schedule);
@@ -594,7 +634,7 @@
       shownIndex = -1;
       if (el) {
         el.classList.remove('back');
-        el.querySelector('strong').textContent = TITLE[kind];
+        setTitle(el, surface, kind);
         setTestId();
       }
       if (placed) showLine();
@@ -647,7 +687,7 @@
         if (!placed || !el) { finish(); return; }
         phase = 'back';
         el.classList.add('back');
-        el.querySelector('strong').textContent = TITLE.back;
+        setTitle(el, surface, 'back');
         setTestId();
         say(el.querySelector('.ck-offline-line span'), BACK_LINE[surface]);
         backTimer = setTimeout(leave, BACK_MS);
