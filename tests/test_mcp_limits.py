@@ -30,6 +30,7 @@ pytest.importorskip("mcp")
 from mcp import types as mcp_types  # noqa: E402
 from mcp.server.fastmcp import Context  # noqa: E402
 from mcp.server.lowlevel.server import request_ctx  # noqa: E402
+from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE  # noqa: E402
 from mcp.shared.context import RequestContext  # noqa: E402
 from starlette.requests import ClientDisconnect, Request  # noqa: E402
 from starlette.responses import PlainTextResponse  # noqa: E402
@@ -42,7 +43,7 @@ from mcp_server.server import _READ_ONLY_TOOL, build_app, build_mcp  # noqa: E40
 from rate_limiter import RateLimiter  # noqa: E402
 
 # ‏``tests`` אינו חבילה — ראה את ה-docstring של ``tests/conftest.py``.
-from _mcp_apps import oauth_app  # noqa: E402
+from _mcp_apps import PatTokens, app_in_mode, oauth_app  # noqa: E402
 
 _REPO = Path(__file__).resolve().parent.parent
 
@@ -463,6 +464,39 @@ async def test_a_spoofed_length_on_the_health_check_is_still_a_200_in_both_modes
     sent = await _drive(app, _scope(path="/healthz", method="GET", headers=[("content-length", "99999999")]), [])
 
     assert _status(sent) == 200
+
+
+@pytest.mark.parametrize("mode", ["pat", "oauth"])
+def test_a_body_our_cap_allows_is_not_refused_by_the_sdks_own_cap_in_both_modes(mode):
+    """מ-``mcp 1.29.0`` ל-SDK יש תקרה משלו על גוף הבקשה ל-``/mcp``, בתוך מנהל הסשנים.
+
+    היא נבנית מ-``max_request_body_size`` של ``FastMCP``, וברירת המחדל שלה היא
+    ``DEFAULT_MAX_REQUEST_BODY_SIZE`` (``mcp/server/transport_security.py``, נקרא ב-mcp 1.30.0).
+    ‏``MCP_MAX_REQUEST_BYTES`` ו-``MAX_CODE_SIZE`` מעלים את התקרה שלנו גם מעל המספר הזה, ואז
+    בקשה ש-``BodySizeLimitMiddleware`` מתיר הייתה נדחית בפנים, ב-413 של טקסט פשוט ובלי
+    ``body_too_large``. ‏``build_app`` מעביר את אותו מספר לשתי השכבות, וזה מה שנבדק כאן: תקרה
+    מעל ברירת המחדל של ה-SDK, ובקשה מאומתת שגדולה מברירת המחדל ומגיעה לכלי ועונה.
+    """
+    cap = DEFAULT_MAX_REQUEST_BODY_SIZE + 2 * 1024 * 1024
+    token = "ckmcp_large_body"
+    app = app_in_mode(mode, _Backend(), tokens=PatTokens({token: {"user_id": 7, "scopes": ["read"]}}),
+                      max_request_bytes=cap)
+    message = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                          "params": {"name": "codekeeper_get_file", "arguments": {"file_name": "a.py"}}})
+    # רווח לבן בין האסימונים של JSON אינו משנה את הערך (RFC 8259 §2), ולכן הגוף גדל
+    # והבקשה נשארת אותה קריאה בדיוק, בלי ארגומנט חדש שכלי היה צריך לבדוק.
+    body = (message[:-1] + " " * (DEFAULT_MAX_REQUEST_BODY_SIZE + 1024 * 1024) + "}").encode()
+    assert DEFAULT_MAX_REQUEST_BODY_SIZE < len(body) < cap
+
+    with TestClient(app) as client:
+        response = client.post("/mcp", content=body, headers={
+            "content-type": "application/json", "accept": "application/json, text/event-stream",
+            "authorization": f"Bearer {token}"})
+
+    assert response.status_code == 200, (response.status_code, response.text[:200])
+    data = next(line[len("data: "):] for line in response.text.splitlines() if line.startswith("data: "))
+    answer = json.loads(data)
+    assert answer["id"] == 1 and "result" in answer, answer
 
 
 # ---------------------------------------------------------------------------

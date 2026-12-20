@@ -288,19 +288,32 @@ def test_the_ai_step_counts_a_personal_token_until_it_is_revoked(db):
     assert _states(_card(db))[first_steps.STEP_AI] is False
 
 
+#: מה ש-``_issue`` (``mcp_server/oauth_provider.py``) כותב על כל טוקן OAuth שהוא מנפיק.
+BOUND = {"resource": "https://mcp.test/"}
+
+
 def test_the_ai_step_counts_an_oauth_connection_until_it_is_revoked(db):
     store = OAuthStore(db)
     token = new_secret(ACCESS_PREFIX)
-    store.save_token(token, kind="access", data={"client_id": "c1", "subject": str(USER_ID)})
+    store.save_token(token, kind="access", data={"client_id": "c1", "subject": str(USER_ID), **BOUND})
     assert _states(_card(db))[first_steps.STEP_AI] is True
 
     assert store.revoke_token(token) is True
     assert _states(_card(db))[first_steps.STEP_AI] is False
 
 
+def test_an_oauth_token_from_before_the_binding_is_not_a_connection_but_a_personal_token_is(db):
+    """טוקן OAuth בלי ``resource`` — הספק מסרב לו והלקוח מתחבר מחדש — אינו מסמן את הצעד. טוקן אישי כן."""
+    OAuthStore(db).save_token(new_secret(REFRESH_PREFIX), kind="refresh", data={"client_id": "c1", "subject": str(USER_ID)})
+    assert _states(_card(db))[first_steps.STEP_AI] is False
+
+    MCPTokenStore(db).issue(USER_ID)
+    assert _states(_card(db))[first_steps.STEP_AI] is True
+
+
 def test_an_expired_token_does_not_count(db, monkeypatch):
     MCPTokenStore(db).issue(USER_ID, ttl_days=1)
-    OAuthStore(db).save_token(new_secret(REFRESH_PREFIX), kind="refresh", data={"subject": str(USER_ID)})
+    OAuthStore(db).save_token(new_secret(REFRESH_PREFIX), kind="refresh", data={"subject": str(USER_ID), **BOUND})
     assert _states(_card(db))[first_steps.STEP_AI] is True
 
     later = datetime.now(UTC) + timedelta(days=60)
@@ -339,19 +352,21 @@ def test_the_personal_token_rule_agrees_with_verify(case, monkeypatch):
 
 
 @pytest.mark.parametrize("kind", ["access", "refresh"])
-@pytest.mark.parametrize("case", ["live", "revoked", "expired", "expires_this_instant"])
+@pytest.mark.parametrize("case", ["live", "revoked", "expired", "expires_this_instant", "unbound"])
 def test_the_oauth_rule_agrees_with_get_token(kind, case, monkeypatch):
-    """``subject_has_live_token`` מול ``get_token``, כולל הרגע עצמו של ``expires_at``.
+    """``subject_has_live_token`` מול ``get_token`` והקשירה לשרת, כולל הרגע עצמו של ``expires_at``.
 
     ``expires_at >= now`` בשאילתה ו-``_expired`` (``<``) צריכים להסכים בדיוק ברגע הזה — עם ``>``
-    בשאילתה הטוקן היה עובד בשרת ולא נספר כאן.
+    בשאילתה הטוקן היה עובד בשרת ולא נספר כאן. ``unbound`` הוא טוקן מלפני הקשירה, בלי ``resource``:
+    ``get_token`` עוד מחזיר אותו, אבל הספק מסרב לו (``_bound_to_this_server``), ולכן הוא לא נספר.
     """
     frozen = datetime(2026, 10, 19, 12, 0, tzinfo=UTC)
     monkeypatch.setattr(oauth_store, "_now", lambda: frozen)
     db = FakeDB()
     store = OAuthStore(db)
     raw = new_secret(ACCESS_PREFIX if kind == "access" else REFRESH_PREFIX)
-    store.save_token(raw, kind=kind, data={"client_id": "c1", "subject": str(USER_ID)})
+    bound = {} if case == "unbound" else BOUND
+    store.save_token(raw, kind=kind, data={"client_id": "c1", "subject": str(USER_ID), **bound})
     doc = _raw(db, oauth_store.TOKENS_COLLECTION).docs[0]
     if case == "revoked":
         assert store.revoke_token(raw) is True
@@ -360,8 +375,10 @@ def test_the_oauth_rule_agrees_with_get_token(kind, case, monkeypatch):
     elif case == "expires_this_instant":
         doc["expires_at"] = frozen
 
-    works = store.get_token(raw, kind=kind) is not None
+    returned = store.get_token(raw, kind=kind) is not None
+    works = returned and case != "unbound"
     assert oauth_store.subject_has_live_token(db, str(USER_ID)) is works
+    assert returned is (case in {"live", "expires_this_instant", "unbound"})
     assert works is (case in {"live", "expires_this_instant"})
 
 
@@ -377,7 +394,8 @@ def test_the_oauth_answer_is_the_token_that_expires_last(monkeypatch):
     db = FakeDB()
     store = OAuthStore(db)
     for _ in range(2):
-        store.save_token(new_secret(ACCESS_PREFIX), kind="access", data={"client_id": "c1", "subject": str(USER_ID)})
+        store.save_token(new_secret(ACCESS_PREFIX), kind="access",
+                         data={"client_id": "c1", "subject": str(USER_ID), **BOUND})
     first, second = _raw(db, oauth_store.TOKENS_COLLECTION).docs
     first["expires_at"] = t0 + timedelta(milliseconds=500)
 
@@ -528,7 +546,7 @@ def test_a_database_error_that_is_not_an_outage_surfaces(db):
 
 
 def test_a_live_oauth_connection_answers_even_when_the_token_check_failed(db):
-    OAuthStore(db).save_token(new_secret(ACCESS_PREFIX), kind="access", data={"subject": str(USER_ID)})
+    OAuthStore(db).save_token(new_secret(ACCESS_PREFIX), kind="access", data={"subject": str(USER_ID), **BOUND})
     _failing(db, "mcp_tokens", "find_one", AutoReconnect("connection reset"))
     assert _states(_card(db))[first_steps.STEP_AI] is True
 
