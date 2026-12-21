@@ -1,0 +1,67 @@
+{#- חלון השיתוף — אחד לשלושת העמודים: עמוד הקובץ (``view='code'``), תצוגת ה-Markdown (``'md'``) ותצוגת הדפדפן של קובץ
+    HTML (``'html'``). ``view`` הוא התצוגה שהקישור פותח: ``share-link.js`` מוסיף ``?view=`` לכתובת שהשרת מחזיר, כמו
+    ש-``public_share`` מצפה. ההתנהגות — בראש ``webapp/static/js/share-link.js``; המשטח — בבוררים המקובצים של חלון
+    התזכורות ב-``base.html``; הפריסה — ``webapp/static/css/share-link.css``.
+
+    מיובא ``with context``: ``public_share_ttl_label`` ו-``static_version`` מגיעים מ-``inject_globals``. עמוד שמציג את
+    "שתף בטלגרם" טוען גם את ``toast.js`` — שם מוצג כשל של יצירת הקישור.
+
+    ``<div>`` ולא ``<p>`` או כותרת: ``dark-mode.css`` צובע כל ``p`` בערכה כהה ובמיובאת ב-``--text-secondary`` (כמו
+    ``.desc-dialog-text`` ב-``collections.css``).
+
+    ``file`` — אובייקט הקובץ של העמוד (``file.id``, ``file.file_name``), ולא השם עצמו כפרמטר: השם מוצג כאן, דרך
+    ``|file_name``, וקריאה שמעבירה את ``file.file_name`` כמו שהוא נראית בתבנית כמו שם שמוצג בלי הפילטר
+    (``tests/test_file_name_display.py``). -#}
+{% macro share_link_modal(file, view) -%}
+{%- set view_labels = {'code': 'הקישור פותח את הקוד של הקובץ', 'md': 'הקישור פותח את תצוגת ה-Markdown', 'html': 'הקישור פותח את תצוגת הדפדפן'} -%}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/share-link.css') }}?v={{ static_version }}">
+<dialog id="shareLinkModal"
+        class="share-link-modal"
+        role="dialog"
+        dir="rtl"
+        aria-labelledby="shareLinkTitle"
+        aria-describedby="shareLinkText"
+        data-share-file-id="{{ file.id }}"
+        data-share-view="{{ view }}">
+    <div class="share-link-backdrop" data-share-close></div>
+    <div class="share-link-card">
+        <div class="share-link-title">
+            <span class="share-link-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            </span>
+            <span id="shareLinkTitle" class="share-link-title-text">שיתוף קישור</span>
+            <button type="button" class="share-link-close" data-share-close aria-label="סגור">✕</button>
+        </div>
+        <div class="share-link-file">
+            <span class="share-link-file-name file-name-text">{{ file.file_name|file_name }}</span>
+            <span class="share-link-file-view" data-testid="share-link-view">{{ view_labels.get(view, view_labels['code']) }}</span>
+        </div>
+        <div id="shareLinkText" class="share-link-text">אפשר ליצור קישור זמני ({% if public_share_ttl_label %}פג תוקף אחרי {{ public_share_ttl_label }}{% else %}פג תוקף אוטומטית{% endif %}) או קישור קבוע ללא תפוגה.</div>
+        <div class="share-link-actions">
+            {#- שני הכפתורים ``btn-secondary``, כמו בשאר החלונות שעל המשטח הזה (חלון המחיקה של פתק, חלון התיאור באוספים):
+                ``btn-primary`` מקבל מערכה מיובאת את ``button.background`` ו-``button.foreground`` של VS Code, וב-Cobalt Next
+                זה לבן על ``#5fb3b3`` — 2.45:1 (נמדד, ``test_the_share_dialog_takes_the_theme_colours``). -#}
+            <button type="button" class="btn btn-secondary share-link-choice" data-share-permanent="false" data-testid="share-link-temporary">
+                <span class="share-link-ghost" aria-hidden="true"></span>
+                <span class="share-link-choice-icon" aria-hidden="true"><i class="fas fa-clock"></i><svg class="share-link-check" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg></span>
+                <span class="share-link-choice-label">קישור זמני{% if public_share_ttl_label %} ({{ public_share_ttl_label }}){% endif %}</span>
+            </button>
+            <button type="button" class="btn btn-secondary share-link-choice" data-share-permanent="true" data-testid="share-link-permanent">
+                <span class="share-link-ghost" aria-hidden="true"></span>
+                <span class="share-link-choice-icon" aria-hidden="true"><i class="fas fa-infinity"></i><svg class="share-link-check" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg></span>
+                <span class="share-link-choice-label">קישור קבוע</span>
+            </button>
+        </div>
+        <div class="share-link-status" data-share-status role="status" aria-live="polite" hidden></div>
+        <div class="share-link-fallback" data-share-fallback hidden>
+            <input type="text" class="share-link-fallback-input" data-share-fallback-input dir="ltr" readonly aria-label="הקישור שנוצר">
+            <button type="button" class="btn btn-secondary share-link-choice share-link-fallback-copy" data-share-fallback-copy>
+                <span class="share-link-ghost" aria-hidden="true"></span>
+                <span class="share-link-choice-icon" aria-hidden="true"><i class="fas fa-copy"></i><svg class="share-link-check" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg></span>
+                <span class="share-link-choice-label">העתק</span>
+            </button>
+        </div>
+    </div>
+</dialog>
+<script src="{{ url_for('static', filename='js/share-link.js') }}?v={{ static_version }}"></script>
+{%- endmacro %}

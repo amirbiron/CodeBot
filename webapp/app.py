@@ -4551,7 +4551,7 @@ def _get_builtin_share_doc(share_id: str) -> Optional[Dict[str, Any]]:
     }
 
 
-def get_internal_share(share_id: str) -> Optional[Dict[str, Any]]:
+def get_internal_share(share_id: str, *, count_view: bool = True) -> Optional[Dict[str, Any]]:
     """שליפת שיתוף פנימי מה-DB (internal_shares) עם בדיקת תוקף — המסמך המלא, כולל ``code``.
 
     **שיתוף הוא תצוגה של קובץ בודד, ולכן התוכן המלא נמשך תמיד.** זה המקרה
@@ -4559,6 +4559,10 @@ def get_internal_share(share_id: str) -> Optional[Dict[str, Any]]:
     עבור צפייה או עריכה של קובץ בודד"). מ-#2235 ועד התיקון הזה העמוד הציבורי
     קרא את המסמך בלי ``code`` והציג רק את תחילת הקובץ, ושיתוף שנוצר בבוט —
     שנשמר בלי תצוגה מקדימה — הוצג ריק.
+
+    ``count_view=False`` — בלי ``$inc`` על ``views``: לבקשה שהיא חלק מצפייה שכבר נספרה. המסגרת של תצוגת הדפדפן
+    הציבורית (``public_share_raw_html``) נטענת מתוך ``/share/<id>?view=html``, שכבר ספר את הכניסה, ונטענת שוב בכל
+    הדלקה וכיבוי של "אפשר JS".
     """
     builtin_doc = _get_builtin_share_doc(share_id)
     if builtin_doc:
@@ -4584,10 +4588,12 @@ def get_internal_share(share_id: str) -> Optional[Dict[str, Any]]:
                     return None
             except Exception:
                 pass
-        try:
-            coll.update_one({"_id": doc["_id"]}, {"$inc": {"views": 1}})
-        except Exception:
-            pass
+        if count_view:
+            try:
+                coll.update_one({"_id": doc["_id"]}, {"$inc": {"views": 1}})
+            except Exception:
+                # מונה הצפיות אינו מוצג בשום מסך, ואינו שווה עמוד שיתוף שנכשל: כשל בכתיבה שלו אינו משנה דבר שמישהו רואה.
+                pass
         return doc
     except Exception as e:
         logger.exception("Error fetching internal share")
@@ -11967,9 +11973,13 @@ app.jinja_env.globals['md_doc_theme_ui_condition'] = MD_DOC_THEME_UI_CONDITION
 
 
 def resolve_file_language(language: Optional[str], file_name: str = "") -> str:
-    """מחליט על שפה לתצוגה לפי שדה השפה והסיומת בפועל"""
-    lang = (language or '').strip().lower()
-    if (not lang or lang == 'text') and file_name:
+    """מחליט על שפה לתצוגה לפי שדה השפה והסיומת בפועל.
+
+    שני הערכים מגיעים בדרך כלל מהמסד (קובץ, או מסמך שיתוף ב-``internal_shares``), ולכן ערך שאינו מחרוזת נחשב חסר —
+    בלי ``isinstance``, שפה שנשמרה כמספר הייתה מפילה את העמוד הציבורי ב-``AttributeError`` (500) במקום להציג אותו.
+    """
+    lang = language.strip().lower() if isinstance(language, str) else ''
+    if (not lang or lang == 'text') and isinstance(file_name, str) and file_name:
         try:
             detected = detect_language_from_filename(file_name)
         except Exception:
@@ -17703,7 +17713,7 @@ def html_preview(file_id):
     db = get_db()
     user_id = session['user_id']
     try:
-        file, _kind = _get_user_any_file_by_id(db, user_id, file_id)
+        file, kind = _get_user_any_file_by_id(db, user_id, file_id)
     except Exception:
         abort(404)
     if not file:
@@ -17719,6 +17729,8 @@ def html_preview(file_id):
         'id': str(file.get('_id')),
         'file_name': file_name,
         'language': language or 'html',
+        # קובץ גדול (``large_files``) — בלי כפתור השיתוף: ``create_public_share`` משתף רק מ-``code_snippets``.
+        'is_large': kind == 'large',
     }
     frame = {
         'src': url_for('raw_html', file_id=file_data['id'], **{html_preview_frame.REPORT_SCROLL_PARAM: '1'}),
@@ -17745,8 +17757,7 @@ def raw_html(file_id):
 
     code = (file.get('code') or file.get('content') or '')
     # קביעת מצב הרצה: ברירת מחדל ללא סקריפטים
-    allow = (request.args.get('allow') or request.args.get('mode') or '').strip().lower()
-    scripts_enabled = allow in {'1', 'true', 'yes', 'scripts', 'js'}
+    scripts_enabled = html_preview_frame.scripts_requested(request.args)
     # מדווח הגלילה — רק למסגרת של ``/html/<id>``, שהפתקים שמעליה נעים לפיו. "חלון חדש" אינו שולח את הפרמטר
     # ומקבל את הקובץ כמו שהוא. שלושת המצבים וה-CSP של כל אחד: ``webapp/html_preview_frame.py``.
     # שים לב: בכל המצבים ה-iframe נשאר בסנדבוקס ללא allow-forms/allow-popups/allow-same-origin.
@@ -18071,6 +18082,8 @@ def md_preview(file_id):
         'id': str(file.get('_id')),
         'file_name': file_name or 'README.md',
         'language': 'markdown',
+        # קובץ גדול (``large_files``) — בלי כפתורי השיתוף: ``create_public_share`` משתף רק מ-``code_snippets``.
+        'is_large': _kind == 'large',
     }
     # העבר את התוכן ללקוח בתור JSON כדי למנוע בעיות escaping
     # בדיקת הרשאת אדמין כדי לאפשר פיצ'רים ייעודיים בצד לקוח (ללא שינוי תוכן)
@@ -22848,7 +22861,9 @@ def api_uptime():
 def public_share(share_id):
     """הצגת שיתוף פנימי בצורה ציבורית ללא התחברות.
 
-    תומך בפרמטר view=md כדי להציג קבצי Markdown בעמוד התצוגה הייעודי (עם כפתורי שיתוף).
+    תומך בפרמטר view=md כדי להציג קבצי Markdown בעמוד התצוגה הייעודי (עם כפתורי שיתוף), וב-``view=html`` כדי להציג
+    קובץ HTML בתצוגת דפדפן (``html_preview.html``, והמסגרת נטענת מ-:func:`public_share_raw_html`). ``view`` שאינו
+    מתאים לקובץ מוביל לתצוגת הקוד, כמו ``view=md`` על קובץ שאינו Markdown.
     """
     doc = get_internal_share(share_id)
     if not doc:
@@ -22888,6 +22903,25 @@ def public_share(share_id):
             # נשענים על משתנה חסר.
             file_ask_shown=False,
             file_summary_shown=False,
+        )
+
+    # ``is_html_file`` — הכלל האחד ל"יש לקובץ תצוגת דפדפן" (``webapp/html_preview_frame.py``), גם לכפתור 🌐 בתצוגת הקוד.
+    is_html = _is_html_file(language, file_name)
+    if view == 'html' and is_html:
+        raw_src = url_for('public_share_raw_html', share_id=share_id)
+        return render_template(
+            'html_preview.html',
+            user=user_context,
+            # ``file_name`` מגיע מהמסד: שם שאינו מחרוזת, או ריק, מוצג כמו בתצוגה של הבעלים (``html_preview``).
+            file={
+                'id': share_id,
+                'file_name': file_name if isinstance(file_name, str) and file_name.strip() else 'index.html',
+                'language': language or 'html',
+            },
+            # בלי מדווח הגלילה: בשיתוף אין פתקים, ולכן גם "חלון חדש" וגם המסגרת טוענים את אותה כתובת.
+            frame={'src': raw_src, 'new_window_src': raw_src},
+            bot_username=BOT_USERNAME_CLEAN,
+            is_public=True,
         )
 
     # ברירת מחדל: תצוגת קוד (כמו קודם)
@@ -22957,6 +22991,7 @@ def public_share(share_id):
         raw_code=code,
         is_public=True,
         share_is_markdown=is_markdown,
+        share_is_html=is_html,
     )
 
 
@@ -22989,6 +23024,46 @@ def public_reader_mode(share_id):
     )
     resp = Response(html, mimetype='text/html; charset=utf-8')
     resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
+@app.route('/share/<share_id>/raw_html')
+def public_share_raw_html(share_id: str):
+    """ה-HTML של שיתוף ציבורי, למסגרת של ``/share/<id>?view=html`` ול"חלון חדש" שלה — המקבילה הציבורית של
+    :func:`raw_html`.
+
+    **אותה מדיניות כמו אצל הבעלים** (:func:`webapp.html_preview_frame.raw_html_csp`): ``sandbox`` בלי
+    ``allow-same-origin``, בלי טפסים, בלי חיבורים החוצה. בלי מדווח הגלילה — בשיתוף אין פתקים. **הסקריפטים של הקובץ רצים
+    רק בתוך המסגרת**, כשהמבקר סימן "אפשר JS" (:func:`webapp.html_preview_frame.public_share_scripts_enabled`).
+
+    רק שיתוף של קובץ HTML (``is_html_file``): טקסט אחר היה מוגש כ-``text/html`` ומרונדר כדף, בכתובת של האתר. הכניסה
+    אינה נספרת (``count_view=False``) — העמוד שמסביב כבר ספר אותה. ``noindex``: הכתובת הזו אינה עמוד שאמור להופיע
+    בחיפוש, וזה מה שמונע ממנה להיראות כמו עמוד של האתר בתוצאות.
+    """
+    doc = get_internal_share(share_id, count_view=False)
+    if not doc:
+        return render_template('404.html'), 404
+    code = _shared_code_or_none(doc)
+    if code is None:
+        return render_template('404.html'), 404
+    file_name = doc.get('file_name')
+    language = resolve_file_language(doc.get('language'), file_name)
+    if not _is_html_file(language, file_name):
+        return render_template('404.html'), 404
+
+    scripts_enabled = html_preview_frame.public_share_scripts_enabled(
+        requested=html_preview_frame.scripts_requested(request.args),
+        fetch_dest=request.headers.get('Sec-Fetch-Dest'),
+    )
+    resp = Response(code, mimetype='text/html; charset=utf-8')
+    resp.headers['Content-Security-Policy'] = html_preview_frame.raw_html_csp(
+        scripts_enabled=scripts_enabled, reporter_nonce=None)
+    resp.headers['X-Content-Type-Options'] = 'nosniff'
+    resp.headers['Referrer-Policy'] = 'no-referrer'
+    # ``no-store`` כמו ``raw_html``: התשובה תלויה ב-``Sec-Fetch-Dest``, ושום מטמון לא ישמור גרסה עם סקריפטים
+    # ויגיש אותה לניווט ישיר.
+    resp.headers['Cache-Control'] = 'no-store'
+    resp.headers['X-Robots-Tag'] = 'noindex, nofollow'
     return resp
 
 

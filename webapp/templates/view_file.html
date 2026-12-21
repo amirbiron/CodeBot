@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/share_link_modal.html" import share_link_modal with context %}
 
 {% block title %}{{ file.file_name }} - CodeKeeper{% endblock %}
 
@@ -911,6 +912,15 @@ body.telegram-mini-app .file-title { font-size: 1.125rem; }
                 📖 מצב קריאה
             </a>
             {% endif %}
+            {# ``share_is_html`` — אותו ``is_html_file`` שלפיו ``public_share`` מחליט אם ``?view=html`` מציג תצוגת דפדפן. #}
+            {% if share_is_html %}
+            <a href="{{ url_for('public_share', share_id=file.id, view='html') }}" class="btn btn-secondary btn-icon"
+               data-overflow-id="html"
+               data-overflow-priority="5"
+               data-menu-label="🌐 תצוגת דפדפן">
+                🌐 תצוגת דפדפן
+            </a>
+            {% endif %}
             {% else %}
             {# הכלל "יש לקובץ תצוגת דפדפן" — ``is_html_file`` ב-``webapp/html_preview_frame.py``, האחד לראוט, לכפתור ולקישור הקבוע של פתק. #}
             {% if is_html_file(file.language, file.file_name) %}
@@ -1016,9 +1026,12 @@ body.telegram-mini-app .file-title { font-size: 1.125rem; }
                         <span id="pinMenuLabel">{{ '📌 הסר מהדשבורד' if file.is_pinned else '📌 נעץ לדשבורד' }}</span>
                     </button>
                     {% endif %}
+                    {# לא בקובץ גדול: ``create_public_share`` משתף רק מ-``code_snippets``, וקובץ גדול יושב ב-``large_files``. #}
+                    {% if not file.is_large %}
                     <button type="button" class="file-actions__menu-item" data-menu-action="share">
                         <span>📤 שתף קובץ</span>
                     </button>
+                    {% endif %}
                     {% endif %}
                     {% if file.source_url %}
                     <button type="button"
@@ -1184,42 +1197,30 @@ body.telegram-mini-app .file-title { font-size: 1.125rem; }
 {# אזור השיתוף והמודאלים שאחריו (קישור שיתוף, תיאור, היסטוריה, סל) הם פעולות
    של בעלי הקובץ, דרך ``/api/share/<file_id>`` ו-``/api/file/<file_id>/...``. #}
 {% if not is_public %}
+{# השיתוף — לא בקובץ גדול: ``create_public_share`` משתף רק מ-``code_snippets``. שלושת הכפתורים (כאן, ו"📤 שתף קובץ" בתפריט
+   ⋮) יוצרים ``/share/<id>``, ושם לקובץ HTML יש "🌐 תצוגת דפדפן". החלון — ``share_link_modal``, והקוד שלו ב-``share-link.js``. #}
+{% if not file.is_large %}
 <div class="glass-card" style="margin-top: 2rem;">
     <h2 class="section-title">
         <i class="fas fa-share-alt"></i>
         שיתוף
     </h2>
     <div style="display: flex; gap: 1rem; flex-wrap: wrap;">
-        <button onclick="shareToTelegram()" class="btn btn-secondary btn-icon">
+        <button type="button" class="btn btn-secondary btn-icon" data-share-telegram="בדוק את הקובץ {{ file.file_name }} ב-Code Keeper:">
             <i class="fab fa-telegram"></i>
             שתף בטלגרם
         </button>
-        <button onclick="openShareLinkModal()" class="btn btn-secondary btn-icon">
+        <button type="button" class="btn btn-secondary btn-icon" data-share-open>
             <i class="fas fa-link"></i>
             העתק קישור
         </button>
     </div>
 </div>
-
-<div id="shareLinkModal" class="share-link-modal" role="dialog" aria-modal="true" aria-labelledby="shareLinkTitle" hidden>
-    <div class="share-link-modal__content" role="document">
-        <h3 id="shareLinkTitle" class="share-link-modal__title">בחרו סוג קישור</h3>
-        <p class="share-link-modal__subtitle">אפשר ליצור קישור זמני ({% if public_share_ttl_label %}פג תוקף אחרי {{ public_share_ttl_label }}{% else %}פג תוקף אוטומטית{% endif %}) או קישור קבוע ללא תפוגה.</p>
-        <div class="share-link-modal__actions">
-            <button type="button" class="btn btn-primary" onclick="copyShareLink(false)" data-testid="share-link-temporary">
-                <i class="fas fa-clock"></i>
-                קישור זמני{% if public_share_ttl_label %} ({{ public_share_ttl_label }}){% endif %}
-            </button>
-            <button type="button" class="btn btn-secondary" onclick="copyShareLink(true)">
-                <i class="fas fa-infinity"></i>
-                קישור קבוע
-            </button>
-        </div>
-        <button type="button" class="share-link-modal__close" onclick="closeShareLinkModal()" aria-label="סגור">
-            ✕
-        </button>
-    </div>
-</div>
+{# ``toast.css``/``toast.js`` — שם מוצג כשל של "שתף בטלגרם" (``shareToTelegram`` ב-``share-link.js``). #}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/toast.css') }}?v={{ static_version }}">
+<script src="{{ url_for('static', filename='js/toast.js') }}?v={{ static_version }}"></script>
+{{ share_link_modal(file, 'code') }}
+{% endif %}
 
 {# מודאל עריכת תיאור — קיצור דרך לשדה התיאור בלי להיכנס לעריכת קובץ מלאה #}
 <div id="editDescriptionModal" class="desc-modal" role="dialog" aria-modal="true" aria-labelledby="descModalTitle" hidden>
@@ -1286,60 +1287,7 @@ body.telegram-mini-app .file-title { font-size: 1.125rem; }
 {% endif %}
 
 <style>
-.share-link-modal {
-    position: fixed;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(0, 0, 0, 0.55);
-    z-index: 9999;
-}
-.share-link-modal[hidden] {
-    display: none;
-}
-.share-link-modal__content {
-    background: #1f2a44;
-    border-radius: 16px;
-    padding: 1.5rem;
-    max-width: 420px;
-    width: calc(100% - 2rem);
-    color: #fff;
-    position: relative;
-    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
-}
-.share-link-modal__title {
-    margin: 0 0 0.5rem;
-    font-size: 1.3rem;
-}
-.share-link-modal__subtitle {
-    margin: 0 0 1.25rem;
-    color: rgba(255, 255, 255, 0.8);
-}
-.share-link-modal__actions {
-    display: flex;
-    gap: 1rem;
-    flex-wrap: wrap;
-}
-.share-link-modal__actions .btn {
-    flex: 1 1 150px;
-}
-.share-link-modal__close {
-    position: absolute;
-    top: 0.75rem;
-    left: 0.75rem;
-    background: transparent;
-    border: none;
-    color: rgba(255, 255, 255, 0.7);
-    font-size: 1.1rem;
-    cursor: pointer;
-}
-.share-link-modal__close:hover,
-.share-link-modal__close:focus {
-    color: #fff;
-}
-
-/* מודאל עריכת תיאור — כמו מודאל השיתוף אך על טוקני ערכה (theming_and_css.rst: בלי צבעים קשיחים) */
+/* מודאל עריכת תיאור — על טוקני ערכה (theming_and_css.rst: בלי צבעים קשיחים) */
 .desc-modal {
     position: fixed;
     inset: 0;
@@ -1662,59 +1610,6 @@ function copyCode() {
     }
 }
 
-let shareLinkModalKeyHandler = null;
-
-function openShareLinkModal() {
-    const modal = document.getElementById('shareLinkModal');
-    if (!modal) {
-        copyShareLink(false);
-        return;
-    }
-    modal.hidden = false;
-    if (!modal.dataset.boundBackdrop) {
-        modal.addEventListener('click', function(ev) {
-            if (ev.target === modal) {
-                closeShareLinkModal();
-            }
-        });
-        modal.dataset.boundBackdrop = '1';
-    }
-    if (shareLinkModalKeyHandler) {
-        try {
-            document.removeEventListener('keydown', shareLinkModalKeyHandler);
-        } catch (_) {}
-    }
-    shareLinkModalKeyHandler = function(ev) {
-        try {
-            if (ev.key === 'Escape') {
-                ev.preventDefault();
-                closeShareLinkModal();
-            }
-        } catch (_) {}
-    };
-    document.addEventListener('keydown', shareLinkModalKeyHandler);
-    setTimeout(() => {
-        try {
-            const firstButton = modal.querySelector('.share-link-modal__actions button');
-            if (firstButton) {
-                firstButton.focus();
-            }
-        } catch (_) {}
-    }, 0);
-}
-
-function closeShareLinkModal() {
-    const modal = document.getElementById('shareLinkModal');
-    if (!modal) {
-        return;
-    }
-    modal.hidden = true;
-    if (shareLinkModalKeyHandler) {
-        document.removeEventListener('keydown', shareLinkModalKeyHandler);
-        shareLinkModalKeyHandler = null;
-    }
-}
-
 // -- מודאלים של עדכון מהיר (תיאור, תגיות): קיצור דרך ל-quick-update בלי עריכת קובץ מלאה --
 // הפתיחה והסגירה — רקע, Escape ופוקוס — משותפות לשני המודאלים. רק אחד מהם
 // פתוח בכל רגע (שניהם נפתחים מתפריט ⋮), ולכן מאזין Escape אחד מספיק.
@@ -1901,51 +1796,6 @@ async function saveTags() {
     } finally {
         if (btn) { btn.disabled = false; }
     }
-}
-
-async function requestShareLink(permanent) {
-    try {
-        const resp = await fetch(`/api/share/{{ file.id }}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                type: permanent ? 'permanent' : 'temporary',
-                permanent: !!permanent
-            })
-        });
-        const data = await resp.json();
-        if (data && data.ok && data.url) {
-            return data.url;
-        }
-    } catch (e) {
-        console.error('share create failed', e);
-    }
-    return window.location.href;
-}
-
-async function copyShareLink(permanent) {
-    try {
-        closeShareLinkModal();
-    } catch (_) {}
-    const url = await requestShareLink(!!permanent);
-    const successMessage = permanent ? 'הקישור הקבוע הועתק!' : 'הקישור הזמני הועתק!';
-    const failureMessage = 'לא הצלחנו להעתיק את הקישור';
-    try {
-        await navigator.clipboard.writeText(url);
-        alert(successMessage);
-    } catch (err) {
-        console.error('Failed to copy:', err);
-        alert(failureMessage);
-    }
-}
-
-async function shareToTelegram() {
-    const metaDiv = document.getElementById('fileMeta');
-    const fileName = metaDiv ? metaDiv.getAttribute('data-file-name') : '';
-    const url = await requestShareLink(false);
-    const text = `בדוק את הקובץ ${fileName} ב-Code Keeper:`;
-    const telegramUrl = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
-    window.open(telegramUrl, '_blank');
 }
 
 (function initMarkdownAttachments(){
@@ -2785,7 +2635,8 @@ function goBack(ev){
                 return;
             }
             if (action === 'share') {
-                openShareLinkModal();
+                // התפריט כבר נסגר, ולכן המיקוד חוזר בסגירת החלון לכפתור ⋮ שפתח אותו.
+                window.ShareLink.open(document.getElementById('fileActionsMenuButton'));
                 return;
             }
             if (action === 'history' && typeof window.openHistoryModal === 'function') {

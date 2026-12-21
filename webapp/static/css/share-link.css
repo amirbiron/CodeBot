@@ -1,0 +1,132 @@
+/* ===== חלון השיתוף — ``share_link_modal`` (``components/share_link_modal.html``) ו-``share-link.js`` =====
+ * **המשטח שלו הוא של הערכה**: הכרטיס, הכותרת עם העיגול, שורת הקובץ, הקווים והכפתורים — בבוררים מקובצים עם חלון
+ * התזכורות של הבועה ב-``base.html`` (וגם בדריסה של Classic וב-``high-contrast.css``). כאן רק המיקום, הפריסה, ומה שקיים
+ * רק בחלון הזה. עד דצמבר 2026 הרקע שלו היה ``#1f2a44`` קבוע והטקסט לבן, בכל ערכה.
+ *
+ * **שתי שכבות בתוך ה-``<dialog>``**, כמו חלון אישור המחיקה של פתק: ה-``<dialog>`` עצמו שקוף ועל כל המסך, ובתוכו הרקע
+ * המעומעם (``.share-link-backdrop`` — נגיעה בו סוגרת) והכרטיס. **המרכוז ב-flex ולא ב-``left: 50%`` עם ``translate``**:
+ * ``inset-inline-start: 50%`` בעמוד מימין לשמאל הוא ``right``, ו-``translateX(-50%)`` היה מזיז את הכרטיס החוצה (H7). */
+dialog.share-link-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 12001; /* רק בדפדפן בלי ``showModal``; בשכבה העליונה ``z-index`` אינו חל */
+  inline-size: auto;
+  block-size: auto;
+  max-inline-size: none;
+  max-block-size: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
+}
+dialog.share-link-modal[open] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+dialog.share-link-modal:not([open]) { display: none; }
+dialog.share-link-modal::backdrop { background: transparent; }
+.share-link-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+/* **``overflow-y: auto`` ולא ``hidden``**: במסך נמוך (טלפון לרוחב, מקלדת פתוחה) הכרטיס גבוה מהמקום, ואז הוא נגלל —
+   ``hidden`` היה חותך את הכפתורים בלי דרך להגיע אליהם (H7). */
+.share-link-card {
+  position: relative;
+  box-sizing: border-box;
+  inline-size: min(420px, calc(100% - 2rem));
+  max-block-size: calc(100% - 2rem);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+.share-link-icon svg { inline-size: 16px; block-size: 16px; }
+.share-link-title-text { flex: 1 1 auto; min-inline-size: 0; }
+/* ✕ — שטח לחיצה של 44×44, כמו ה-✕ בחלון התזכורות. שקוף, בצבע של החלון. */
+.share-link-close {
+  flex: none;
+  inline-size: 44px;
+  block-size: 44px;
+  margin-block: -8px;
+  margin-inline-end: -6px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: inherit;
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.share-link-file {
+  flex: none;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  min-block-size: 44px;
+  box-sizing: border-box;
+  padding: 8px 12px;
+}
+.share-link-file-name { min-inline-size: 0; font-weight: 600; overflow-wrap: anywhere; }
+/* קטן מהשם ובאותו צבע — שקיפות הייתה מורידה אותו מתחת ל-4.5:1 בחלק מהערכות, כמו הזמן בחלון התזכורות. */
+.share-link-file-view { font-size: .85rem; }
+.share-link-text { line-height: 1.5; padding-inline: 4px; }
+.share-link-actions .btn { flex: 1 1 150px; }
+
+/* ── "הועתק ללוח" (``.fx-copied`` ממילון התנועה; ``markCopied`` ב-``share-link.js``) ──────────────────────────────
+   המצב — ``is-copied``: מסגרת בצבע ההצלחה של הערכה, ✓ במקום האייקון. התנועה — השכבה ``.share-link-ghost``, שקופה
+   כאן, ו-``AnimUtils.play`` מעלה ומעלים אותה; כשהתנועה נגמרת חוזרים לשקיפות 0, ולא נשאר כלום. */
+.share-link-choice { position: relative; gap: .5rem; }
+.share-link-ghost {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 2px solid var(--primary);
+  opacity: 0;
+  pointer-events: none;
+}
+.share-link-choice-icon { display: inline-flex; align-items: center; }
+.share-link-check {
+  display: none;
+  inline-size: 1.1em;
+  block-size: 1.1em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.share-link-choice.is-copied { box-shadow: inset 0 0 0 2px var(--success); }
+.share-link-choice.is-copied .share-link-choice-icon > i { display: none; }
+.share-link-choice.is-copied .share-link-check { display: inline-block; }
+.share-link-choice:disabled { opacity: .6; cursor: default; }
+
+.share-link-status { font-size: .9rem; font-weight: 600; padding-inline: 4px; overflow-wrap: anywhere; }
+/* ``hidden`` על אלמנט ש-CSS קובע לו ``display`` — הכלל של הדפדפן נדרס בלעדיו. */
+.share-link-modal [hidden] { display: none; }
+
+.share-link-fallback { display: flex; gap: .5rem; align-items: stretch; }
+.share-link-fallback-input {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  box-sizing: border-box;
+  padding: 0 .6rem;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: .9rem;
+}
+.share-link-fallback-copy { flex: none; min-block-size: 44px; padding: 0 16px; }

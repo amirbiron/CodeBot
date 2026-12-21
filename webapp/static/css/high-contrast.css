@@ -49,6 +49,7 @@
 [data-theme="high-contrast"] .notif-popover,
 [data-theme="high-contrast"] .sticky-confirm-card,
 [data-theme="high-contrast"] .desc-dialog-card,
+[data-theme="high-contrast"] .share-link-card,
 [data-theme="high-contrast"] .recent-files-modal .modal-content,
 [data-theme="high-contrast"] .filter-select,
 [data-theme="high-contrast"] .source,
@@ -70,15 +71,18 @@
   color: #ffff00 !important;
 }
 
-/* חלון התזכורות של הבועה (base.html), וחלון אישור המחיקה של פתק וחלון התיאור בעמוד האוספים, שחולקים איתו את
-   המשטח (``sticky-notes.css``, ``collections.css``). החלונית עצמה בכלל שמעל; כאן מה שבתוכה נצבע בשקיפות של צבע
-   הטקסט — הקווים, רקע השורה והעיגול של הפעמון, הפח או ה-i — ובערכה הזו הוא לבן מלא, בלי שקיפות. */
+/* חלון התזכורות של הבועה (base.html), וחלון אישור המחיקה של פתק, חלון התיאור בעמוד האוספים וחלון השיתוף, שחולקים
+   איתו את המשטח (``sticky-notes.css``, ``collections.css``, ``share-link.css``). החלונית עצמה בכלל שמעל; כאן מה שבתוכה
+   נצבע בשקיפות של צבע הטקסט — הקווים, רקע השורה והעיגול של הפעמון, הפח, ה-i או השרשרת — ובערכה הזו הוא לבן מלא, בלי
+   שקיפות. */
 [data-theme="high-contrast"] .notif-popover--reminders .notif-popover__title,
 [data-theme="high-contrast"] .notif-popover--reminders .notif-popover__actions,
 [data-theme="high-contrast"] .sticky-confirm-title,
 [data-theme="high-contrast"] .sticky-confirm-actions,
 [data-theme="high-contrast"] .desc-dialog-title,
-[data-theme="high-contrast"] .desc-dialog-actions {
+[data-theme="high-contrast"] .desc-dialog-actions,
+[data-theme="high-contrast"] .share-link-title,
+[data-theme="high-contrast"] .share-link-actions {
   border-color: #ffffff;
 }
 [data-theme="high-contrast"] .notif-popover--reminders .reminder-item,
@@ -86,7 +90,9 @@
 [data-theme="high-contrast"] .sticky-confirm-note,
 [data-theme="high-contrast"] .sticky-confirm-icon,
 [data-theme="high-contrast"] .desc-dialog-file,
-[data-theme="high-contrast"] .desc-dialog-icon {
+[data-theme="high-contrast"] .desc-dialog-icon,
+[data-theme="high-contrast"] .share-link-file,
+[data-theme="high-contrast"] .share-link-icon {
   background: transparent;
   box-shadow: inset 0 0 0 1px #ffffff;
 }

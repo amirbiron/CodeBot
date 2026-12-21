@@ -211,7 +211,9 @@ def test_an_empty_file_is_shared_as_empty_not_as_missing(db):
 # משך הקישור הזמני במודאל השיתוף
 # --------------------------------------------------------------------------
 
-TEMPORARY_BUTTON = re.compile(r'data-testid="share-link-temporary">\s*<i[^>]*></i>\s*([^<]*?)\s*</button>')
+#: התווית של כפתור הקישור הזמני בחלון השיתוף (``share_link_modal`` ב-``components/share_link_modal.html``).
+TEMPORARY_BUTTON = re.compile(
+    r'data-testid="share-link-temporary">.*?<span class="share-link-choice-label">([^<]*?)</span>', re.DOTALL)
 
 
 @pytest.mark.parametrize(

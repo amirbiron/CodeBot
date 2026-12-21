@@ -1366,7 +1366,10 @@
            המשטח הזה** — בבורר מקובץ ולא בעותק, וגם בדריסה של Classic ובכלל של ``high-contrast.css``: שני עותקים של אותו
            משטח היו נסחפים בשינוי הבא. מה שאינו משטח — המיקום, הרוחב והפריסה — נשאר אצל כל אחד מהם.
            **וכך גם חלון התיאור בעמוד האוספים** (``.desc-dialog-card``, ``openDescriptionModal`` ב-``collections.js``), באותם
-           בוררים מקובצים — המשטח, הדריסה של Classic, הכותרת, העיגול, השורה, הקווים והכפתורים. */
+           בוררים מקובצים — המשטח, הדריסה של Classic, הכותרת, העיגול, השורה, הקווים והכפתורים. **וחלון השיתוף**
+           (``.share-link-card``, ``share-link.js``, בעמוד הקובץ, בתצוגת ה-Markdown ובתצוגת הדפדפן) — באותם בוררים, מאז
+           דצמבר 2026; עד אז הוא היה ``#1f2a44`` קבוע, בכל ערכה. */
+        .share-link-card,
         .desc-dialog-card,
         .sticky-confirm-card,
         .notif-popover {
@@ -1390,12 +1393,15 @@
             display: none;
         }
         .notif-popover[data-open="true"] { display: block; }
+        .share-link-title,
         .desc-dialog-title,
         .sticky-confirm-title,
         .notif-popover__title { font-weight: 700; margin-bottom: 6px; }
+        .share-link-actions,
         .desc-dialog-actions,
         .sticky-confirm-actions,
         .notif-popover__actions { display: flex; gap: .5rem; justify-content: flex-end; margin-top: .5rem; }
+        .share-link-actions .btn,
         .desc-dialog-actions .btn,
         .sticky-confirm-actions .btn,
         .notif-popover .btn { padding: 0.4rem 0.75rem; font-size: 0.9rem; }
@@ -1416,7 +1422,8 @@
         /* Classic: לבן על הסגול שלה יוצא בניגודיות 3.6 בלבד, ולכן החלונית בהירה — אותו שמנת של חלון בחירת הערכה
            (``.theme-picker__dialog`` למטה). הטוקנים נדרסים על החלונית עצמה, כמו שם, ולא צבעים על כל רכיב: הכפתורים
            שבתוכה קוראים אותם בעצמם. הכפתור הראשי ב-``--primary-dark``, כי לבן על ``--primary`` הוא 3.7 בלבד. חלון
-           אישור המחיקה של פתק, וחלון התיאור בעמוד האוספים, מקבלים אותה דריסה, כי הם אותו משטח (למעלה). */
+           אישור המחיקה של פתק, חלון התיאור בעמוד האוספים וחלון השיתוף מקבלים אותה דריסה, כי הם אותו משטח (למעלה). */
+        :root[data-theme="classic"] .share-link-card,
         :root[data-theme="classic"] .desc-dialog-card,
         :root[data-theme="classic"] .sticky-confirm-card,
         :root[data-theme="classic"] .notif-popover {
@@ -1441,20 +1448,24 @@
            ה-44 — בבוררים מקובצים, כמו המשטח (``.sticky-confirm-*``, ``_openDeleteConfirm`` ב-``sticky-notes.js``): שני
            עותקים של אותה פריסה היו נסחפים. הצבע של העיגול של כל אחד, ומה שקיים רק באחד מהם, נשאר אצלו. **וכך גם חלון
            התיאור בעמוד האוספים** (``.desc-dialog-*``, ``openDescriptionModal`` ב-``collections.js``): השורה שלו היא שם
-           הקובץ, והעיגול שלו בצבע של הפעמון. */
+           הקובץ, והעיגול שלו בצבע של הפעמון. **וחלון השיתוף** (``.share-link-*``, ``share-link.js``): השורה שלו היא שם
+           הקובץ והתצוגה שהקישור פותח, והעיגול שלו בצבע של הפעמון. */
         .notif-popover--reminders[data-open="true"] { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
+        .share-link-title,
         .desc-dialog-title,
         .sticky-confirm-title,
         .notif-popover--reminders .notif-popover__title {
             flex: none; display: flex; align-items: center; gap: 10px; margin: 0; padding-bottom: 10px;
             border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); overflow-wrap: anywhere;
         }
+        .share-link-icon,
         .desc-dialog-icon,
         .sticky-confirm-icon,
         .notif-popover--reminders .notif-popover__title-icon {
             flex: none; inline-size: 30px; block-size: 30px; border-radius: 999px;
             display: inline-flex; align-items: center; justify-content: center;
         }
+        .share-link-icon,
         .desc-dialog-icon,
         .notif-popover--reminders .notif-popover__title-icon {
             background: color-mix(in srgb, var(--primary, currentColor) 28%, transparent);
@@ -1466,6 +1477,7 @@
             list-style: none; margin: 0; padding: 0; min-height: 0; flex: 1 1 auto; overflow-y: auto;
             display: flex; flex-direction: column; gap: 6px;
         }
+        .share-link-actions,
         .desc-dialog-actions,
         .sticky-confirm-actions,
         .notif-popover--reminders .notif-popover__actions {
@@ -1476,6 +1488,7 @@
            רשימה ריקה. */
         .notif-popover--reminders .reminder-list:empty ~ .notif-popover__actions { margin-top: 0; padding-top: 0; border-top: 0; }
         /* שטח לחיצה של 44 פיקסלים לכפתורים, כמו לשורות ול-✕ — בטאבלט האצבע היא העכבר. */
+        .share-link-actions .btn,
         .desc-dialog-actions .btn,
         .sticky-confirm-actions .btn,
         .notif-popover[data-kind="reminder"] .notif-popover__actions .btn { min-height: 44px; padding: 0 16px; }
@@ -1483,6 +1496,7 @@
         .notif-popover[data-kind="reminder"] .btn:disabled { opacity: .6; cursor: default; }
         .notif-popover--reminders .reminder-status { margin: .6rem 0 0; font-size: .9rem; font-weight: 600; }
         .notif-popover--reminders .reminder-status:empty { margin: 0; }
+        .share-link-file,
         .desc-dialog-file,
         .sticky-confirm-note,
         .notif-popover--reminders .reminder-item {
