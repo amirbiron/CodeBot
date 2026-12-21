@@ -274,7 +274,9 @@ MAX_LINE = "const MAX_POLL_MS = 30 * 60 * 1000;"
 ESCALATION = "minMs * 2 ** (consecutiveFailures - 1)"
 RESET_ON_SUCCESS = "ctx.succeeded();\n    if (!j.has_due) {"
 STOP_ON_401 = "if (r.status === 401) { removeDot(); return ctx.sessionEnded(); }"
-SIGNAL_LINE = "o.signal = AbortSignal.timeout(fetchTimeoutMs);"
+#: הסיגנל של כל דגימה. ``deadlineSignal`` (באותו קובץ) הוא שבונה אותו — ``AbortSignal.timeout``, ובדפדפן ישן
+#: ``AbortController`` (``ABORT_FALLBACK``).
+SIGNAL_LINE = "o.signal = deadlineSignal(fetchTimeoutMs);"
 #: הגארד כולו — כולל זכירת החידוש שהגיע כשהשרשרת עצורה (``renewalRequested``), שחי בתוכו.
 INFLIGHT_GUARD = "if (inFlight) {\n        if (stopped) { renewalRequested = true; }\n        return;\n      }"
 STAMP_THEN_FETCH = "lastPollAt = Date.now();\n        return await run(makeCtx(gen));"

@@ -298,6 +298,11 @@
     }),
     noteBirthContent: Object.freeze({ duration: 300, delay: 330, easing: 'ease' }),
     noteBirthPress: Object.freeze({ duration: 220, easing: 'ease-out', scale: 0.9 }),
+    // **"הועתק ללוח" בחלון השיתוף** (``markCopied`` ב-``share-link.js``): ``.fx-copied`` ממילון התנועה של המשתמש — שכבה
+    // בצורת הכפתור קופצת ממנו ונעלמת: ``@keyframes fx-copied-lift`` שם, ``opacity: .9`` ← ``0`` ו-``translate(0,0)`` ←
+    // ``translate(-7px,-7px)``, ‏``.55s ease-out`` (נקרא ב-21.12.2026 מ-``מילון_התנועה.html`` ב-Ck). ``lift`` — הפיקסלים
+    // בכל ציר, למעלה ושמאלה; ``fromOpacity`` — השקיפות שבה השכבה מתחילה.
+    shareCopied: Object.freeze({ duration: 550, easing: 'ease-out', lift: 7, fromOpacity: 0.9 }),
   });
 
   /**

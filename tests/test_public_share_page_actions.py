@@ -44,18 +44,22 @@ FILE_OID = ObjectId("0123456789abcdef0123ab02")
 SHARED_CODE = {
     "md": "# מדריך\n\nif a < b && c > d:\n\t\"quoted\" & 'single'\n",
     "py": "\ndef f(a, b):\n\treturn a < b and \"x\" != '&'\n# שורה בעברית\n",
+    "html": "<!doctype html>\n<p dir=\"rtl\">שלום &amp; \"ברוכים\" < הבאים</p>\n",
 }
-FILE_NAMES = {"md": "guide.md", "py": "values.py"}
-LANGUAGES = {"md": "markdown", "py": "python"}
+FILE_NAMES = {"md": "guide.md", "py": "values.py", "html": "page.html"}
+LANGUAGES = {"md": "markdown", "py": "python", "html": "html"}
 
-#: הפעולות שיש להן נתיב ציבורי — ``data-overflow-id`` בסרגל של ``view_file.html``.
+#: הפעולות שיש להן נתיב ציבורי — ``data-overflow-id`` בסרגל של ``view_file.html``. ``html`` — "🌐 תצוגת דפדפן"
+#: (``/share/<id>?view=html``).
 PUBLIC_ACTIONS = {
     "md": {"copy", "markdown", "reader", "download"},
     "py": {"copy", "download"},
+    "html": {"copy", "html", "download"},
 }
 
-#: הנתיבים הציבוריים של שיתוף: ``public_share``, ``public_reader_mode``, ``public_share_download``.
-PUBLIC_ROUTE = r"^/(?:share/{sid}(?:/download)?|read/share/{sid})$"
+#: הנתיבים הציבוריים של שיתוף: ``public_share``, ``public_reader_mode``, ``public_share_download``,
+#: ``public_share_raw_html``.
+PUBLIC_ROUTE = r"^/(?:share/{sid}(?:/download|/raw_html)?|read/share/{sid})$"
 
 
 class _Page(HTMLParser):
@@ -139,7 +143,7 @@ def _public_page(client, share_id: str) -> _Page:
 
 
 VISITORS = pytest.mark.parametrize("visitor", [None, VISITOR_ID], ids=["guest", "member"])
-KINDS = pytest.mark.parametrize("kind", ["md", "py"])
+KINDS = pytest.mark.parametrize("kind", ["md", "py", "html"])
 
 
 @VISITORS
@@ -180,6 +184,8 @@ def test_every_link_that_carries_the_share_id_leads_to_a_public_route_that_answe
     expected = {f"/share/{share_id}/download"}
     if kind == "md":
         expected |= {f"/share/{share_id}?view=md", f"/read/share/{share_id}"}
+    if kind == "html":
+        expected |= {f"/share/{share_id}?view=html"}
     assert set(links) == expected
     for link in links:
         assert public_route.match(urlparse(link).path), link

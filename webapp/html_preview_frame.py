@@ -143,6 +143,41 @@ _REPORTER_JS = (
 )
 
 
+#: הערכים של ``?allow=`` (או ``?mode=``) שמבקשים להריץ את הסקריפטים של הקובץ — "אפשר JS" בתצוגה, שכותב ``scripts``.
+_SCRIPTS_REQUEST_VALUES = frozenset(("1", "true", "yes", "scripts", "js"))
+
+
+def scripts_requested(args: Any) -> bool:
+    """האם הבקשה ביקשה להריץ את הסקריפטים של הקובץ (``?allow=scripts``) — הכלל האחד ל-``/raw_html/<id>`` ולשיתוף
+    הציבורי ``/share/<id>/raw_html``.
+
+    ``args`` הוא ``request.args`` של Flask, או כל מיפוי עם ``get``. ערך שאינו מחרוזת נחשב "לא ביקשו".
+    """
+    raw = args.get("allow") or args.get("mode") or ""
+    return isinstance(raw, str) and raw.strip().lower() in _SCRIPTS_REQUEST_VALUES
+
+
+#: הערך של ``Sec-Fetch-Dest`` כשהדפדפן טוען מסמך לתוך ``<iframe>`` (MDN, ``Sec-Fetch-Dest``: "The destination is an
+#: iframe"). בניווט של חלון שלם הערך ``document``.
+FETCH_DEST_IFRAME = "iframe"
+
+
+def public_share_scripts_enabled(*, requested: bool, fetch_dest: Optional[str]) -> bool:
+    """האם ``/share/<id>/raw_html`` — ה-HTML של שיתוף ציבורי — מריץ את הסקריפטים של הקובץ.
+
+    **רק בתוך המסגרת של עמוד השיתוף** (הכרעת המשתמש, דצמבר 2026). קובץ HTML משותף הוא עמוד שכל מי שיש לו את הקישור
+    פותח בכתובת של האתר. בלי סקריפטים הוא אינו יכול להוציא דבר שהמבקר מקליד: ``form-action 'none'`` ו-``connect-src
+    'none'`` ב-:func:`raw_html_csp`. עם סקריפטים נשארת דרך אחת — הסקריפט מעביר את המסמך שלו לכתובת זרה, עם מה שהוקלד
+    בכתובת. לכן הם רצים רק כשהדפדפן אומר שהמסמך נטען ל-``<iframe>`` (``Sec-Fetch-Dest: iframe``), כלומר בתוך עמוד
+    השיתוף, עם המסגרת של האתר סביבו, ואחרי שהמבקר סימן "אפשר JS". קישור ישיר לכתובת הגולמית — גם עם ``?allow=scripts``
+    — נטען כחלון שלם (``document``), ומוגש בלי סקריפטים.
+
+    **כותרת שחסרה = בלי סקריפטים.** הדפדפן שולח את ``Sec-Fetch-Dest`` רק לכתובת "potentially trustworthy" (MDN) — HTTPS
+    או ``localhost`` — ודפדפן ישן אינו שולח אותה בכלל. הכיוון הבטוח הוא לא להריץ.
+    """
+    return bool(requested) and fetch_dest == FETCH_DEST_IFRAME
+
+
 def new_reporter_nonce() -> str:
     """``nonce`` חד-פעמי לתשובה אחת של ``/raw_html``."""
     return secrets.token_urlsafe(_NONCE_BYTES)

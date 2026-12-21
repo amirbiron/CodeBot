@@ -1,11 +1,17 @@
 {% extends "base.html" %}
+{% from "components/share_link_modal.html" import share_link_modal with context %}
+{#- ``is_public`` — שיתוף ציבורי (``/share/<share_id>?view=html``, ``public_share``): ``file.id`` הוא מזהה השיתוף, המסגרת
+    נטענת מ-``public_share_raw_html``, ואין פתקים, סימניות או כפתור שיתוף — כמו בתצוגת ה-Markdown של שיתוף. התצוגה של
+    הבעלים (``html_preview``) אינה מעבירה אותו, ולכן הוא לא מוגדר שם — ו-``not is_public`` נכון. -#}
 
 {% block title %}תצוגת דפדפן - {{ file.file_name }}{% endblock %}
 
 {% block extra_head %}
+{% if not is_public %}
 {# גופן הפתקים. פתק על קובץ HTML הוא פתק על קובץ, ולכן ההגדרה שלו היא של המשטח ``md`` — "בקבצים" בעמוד ההגדרות. #}
 {% set note_font_surface = 'md' %}
 {% include "_note_fonts_head.html" with context %}
+{% endif %}
 {% endblock %}
 
 {% block extra_css %}
@@ -165,6 +171,18 @@
     </div>
 
     <div class="preview-actions">
+        {% if is_public %}
+        {# בשיתוף — רק נתיבים ציבוריים: תצוגת הקוד של השיתוף וההורדה שלו. בלי "חזור": אורח שפתח את הקישור ישירות היה
+           מגיע ל-``/files``, כלומר להתחברות — כמו ב-``view_file.html`` הציבורי. #}
+        <a href="{{ url_for('public_share', share_id=file.id) }}" class="btn btn-secondary btn-icon" title="צפה בקוד">
+            <i class="fas fa-code" aria-hidden="true"></i>
+            <span class="btn-text">קוד</span>
+        </a>
+        <a href="{{ url_for('public_share_download', share_id=file.id) }}" class="btn btn-secondary btn-icon" title="הורד">
+            <i class="fas fa-download" aria-hidden="true"></i>
+            <span class="btn-text">הורד</span>
+        </a>
+        {% else %}
         <a href="/file/{{ file.id }}" class="btn btn-secondary btn-icon" title="צפה בקוד">
             <i class="fas fa-code" aria-hidden="true"></i>
             <span class="btn-text">קוד</span>
@@ -173,10 +191,19 @@
             <i class="fas fa-download" aria-hidden="true"></i>
             <span class="btn-text">הורד</span>
         </a>
+        {# שיתוף — הקישור פותח את תצוגת הדפדפן (``?view=html``). לא בקובץ גדול: ``create_public_share`` משתף רק מ-
+           ``code_snippets``. החלון — ``share_link_modal`` בסוף העמוד. #}
+        {% if not file.is_large %}
+        <button type="button" class="btn btn-secondary btn-icon" data-share-open title="שתף קישור">
+            <span aria-hidden="true">📤</span>
+            <span class="btn-text">שתף</span>
+        </button>
+        {% endif %}
         <a href="#" onclick="return goBack(event)" class="btn btn-secondary btn-icon" title="חזור למסך קודם">
             <i class="fas fa-arrow-right" aria-hidden="true"></i>
             <span class="btn-text">חזור</span>
         </a>
+        {% endif %}
     </div>
 </div>
 
@@ -198,13 +225,16 @@
             </a>
         </div>
     </div>
-    {# המשטח של הפתקים — ``html-preview-notes.js``. ה-``type`` של הודעות המדווח מגיע מהשרת. #}
+    {# המשטח של הפתקים — ``html-preview-notes.js``. ה-``type`` של הודעות המדווח מגיע מהשרת. בשיתוף אין פתקים ואין
+       מדווח, ולכן גם לא המאפיינים שהם קוראים — ``file.id`` שם הוא מזהה השיתוף. #}
     <div id="htmlPreviewSurface"
          class="html-preview-surface"
+         {% if not is_public %}
          data-file-id="{{ file.id }}"
          data-scroll-message="{{ frame.scroll_message_type }}"
          data-scroll-request="{{ frame.scroll_request_type }}"
-         data-scroll-command="{{ frame.scroll_command_type }}">
+         data-scroll-command="{{ frame.scroll_command_type }}"
+         {% endif %}>
         {# ``allow-scripts`` בשני המצבים: בלעדיו גם המדווח לא רץ. בלי "אפשר JS" ה-CSP של התשובה מתיר רק אותו, לפי
            ``nonce``, והסקריפטים של הקובץ נחסמים. #}
         <iframe
@@ -283,11 +313,14 @@ function goBack(ev){
   return false;
 }
 </script>
+{% if not is_public %}
+{# חלון השיתוף של הבעלים — הכפתור "📤 שתף" בראש העמוד. הקישור פותח את תצוגת הדפדפן. #}
+{% if not file.is_large %}{{ share_link_modal(file.id, 'html', file.file_name) }}{% endif %}
 {# ---- פתקים על תצוגת ה-HTML ----
    אותן תלויות ובאותו סדר כמו ב-``md_preview.html``, שהבדיקות ב-``tests/sticky-notes-target.test.js`` אוכפות בכל
    תבנית שטוענת את ``sticky-notes.js``: מפת האלרטים, זיהוי העברית ומנוע התצוגה לפני המודול ובלי ``defer``, ותקרות
    האורך מהשרת. ``text-highlight.js`` — החיפוש בתוך פתק; בלעדיו הכפתור מושבת. ``file-name.js``, ``visible-poll.js``
-   ו-``animations.js`` נטענים ב-``base.html``. #}
+   ו-``animations.js`` נטענים ב-``base.html``. בשיתוף ציבורי אין פתקים, ואין סימניות. #}
 <script src="{{ url_for('static', filename='js/admonition-icons.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/utils/rtl-code.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/utils/text-highlight.js') }}?v={{ static_version }}"></script>
@@ -302,5 +335,6 @@ function goBack(ev){
 <script src="{{ url_for('static', filename='js/sticky-notes.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/html-preview-notes.js') }}?v={{ static_version }}"></script>
 {% include 'bookmarks_snippet.html' %}
+{% endif %}
 {% endblock %}
 

@@ -48,6 +48,26 @@
   }
 
   /**
+   * סיגנל שמבטל בקשה אחרי ``ms`` מילישניות — התקרה של כל דגימה כאן (``fetchOptions``), **ומיוצא** (``deadlineSignal``)
+   * לבקשה חד-פעמית שמחזיקה מצב בזמן ההמתנה: מודאל השיתוף (``share-link.js``) מכבה את הכפתורים שלו עד שהקישור חוזר.
+   * הקובץ נטען ב-head של ``base.html``, ולכן הוא זמין בכל עמוד, וזה המקום היחיד שבו העותק הזה נכתב.
+   *
+   * ``AbortSignal.timeout`` נדחה עם ``TimeoutError`` (MDN, ``AbortSignal.timeout()``: "The signal aborts with a
+   * TimeoutError DOMException on timeout"). דפדפן שאינו מכיר אותו מקבל את אותה תקרה מ-``AbortController`` —
+   * נפילה-לאחור על היעדר יכולת סטטי, לא על כשל בזמן ריצה. בלי שניהם — ``undefined``, כלומר בקשה בלי תקרה, כמו שהייתה.
+   */
+  function deadlineSignal(ms) {
+    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+      return AbortSignal.timeout(ms);
+    } else if (typeof AbortController === 'function') {
+      const c = new AbortController();
+      setTimeout(() => c.abort(), ms);
+      return c.signal;
+    }
+    return undefined;
+  }
+
+  /**
    * שרשרת חדשה. ``opts``:
    *
    * - ``name`` — הקידומת של שורות הקונסול (``[name] poll failed …``).
@@ -95,16 +115,9 @@
 
     function fetchOptions() {
       const o = { cache: 'no-store', credentials: 'same-origin' };
-      // דפדפן שאינו מכיר AbortSignal.timeout מקבל את אותה תקרה מ-AbortController — נפילה-לאחור על
-      // היעדר יכולת סטטי, לא על כשל בזמן ריצה, ובלי מסלול גרוע יותר. בלי סיגנל בכלל, בקשה תקועה
-      // השאירה את inFlight דלוק לנצח והפוקוס לא הציל: הגארד אינו יכול לחיות יותר מהבקשה שהוא שומר.
-      if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-        o.signal = AbortSignal.timeout(fetchTimeoutMs);
-      } else if (typeof AbortController === 'function') {
-        const c = new AbortController();
-        setTimeout(() => c.abort(), fetchTimeoutMs);
-        o.signal = c.signal;
-      }
+      // בלי סיגנל בכלל, בקשה תקועה השאירה את inFlight דלוק לנצח והפוקוס לא הציל: הגארד אינו יכול לחיות
+      // יותר מהבקשה שהוא שומר. הנפילה ל-AbortController בדפדפן ישן — ``deadlineSignal`` למעלה.
+      o.signal = deadlineSignal(fetchTimeoutMs);
       return o;
     }
 
@@ -280,5 +293,5 @@
     return chain;
   }
 
-  window.VisiblePoll = Object.freeze({ create, STOP });
+  window.VisiblePoll = Object.freeze({ create, STOP, deadlineSignal });
 })();
