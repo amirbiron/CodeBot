@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -46,13 +47,14 @@ PAGE_HTML = ("<!doctype html><html><body><p id=\"hello\">שלום</p>"
              "<script>document.body.dataset.ran = '1';</script></body></html>")
 
 #: ``navigator.clipboard.writeText`` בשליטת הבדיקה: נרשם ב-``__copied``. ``__clipDeny`` — כמה קריאות הבאות נדחות ב-
-#: ``NotAllowedError``, כמו שהדפדפן דוחה העתקה שאינה מותרת (MDN, ``Clipboard.writeText``). ``window.open`` נרשם ואינו
-#: פותח חלון.
+#: ``NotAllowedError``, כמו שהדפדפן דוחה העתקה שאינה מותרת (MDN, ``Clipboard.writeText``). ``__clipHold`` — ההעתקה
+#: הבאה אינה נגמרת עד ``__clipRelease()``, כדי שלחיצה תגיע באמצע ההעתקה. ``window.open`` נרשם ואינו פותח חלון.
 CLIPBOARD_STUB = """
-window.__copied = []; window.__clipDeny = 0; window.__opened = [];
+window.__copied = []; window.__clipDeny = 0; window.__clipHold = false; window.__clipRelease = null; window.__opened = [];
 Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (t) => {
   window.__copied.push(String(t));
   if (window.__clipDeny > 0) { window.__clipDeny -= 1; return Promise.reject(new DOMException('blocked', 'NotAllowedError')); }
+  if (window.__clipHold) { window.__clipHold = false; return new Promise((r) => { window.__clipRelease = r; }); }
   return Promise.resolve();
 } } });
 window.open = (url) => { window.__opened.push(String(url)); return null; };
@@ -174,6 +176,10 @@ def _guest_frame_ran(guest, server, share_id):
     assert frame["ok"]
     el = guest.wait_for_selector("#previewFrame")
     content = el.content_frame()
+    # **המסמך החדש, ולא זה שלפני "אפשר JS".** ``src`` כבר השתנה, אבל המסגרת עוד יכולה להחזיק את המסמך הקודם — וגם בו
+    # יש ``#hello``, כך ש-``wait_for_selector`` לבדו היה עונה ממנו, והבדיקה הייתה קוראת ``data-ran`` מהמסמך בלי
+    # הסקריפטים. ``wait_for_url`` מחכה לניווט של המסגרת עצמה ולטעינה שלו (Playwright 1.49.0, ``Frame.wait_for_url``).
+    content.wait_for_url(re.compile(r"[?&]allow=scripts(?:&|$)"))
     content.wait_for_selector("#hello")
     return content.evaluate("document.body.dataset.ran || null")
 
@@ -273,7 +279,7 @@ def test_a_share_that_never_answers_gives_the_buttons_back(owner, admin_live_ser
 
 #: שתי השורות שמונעות לחיצה שנייה בזמן ההמתנה — ריצת הבקרה מסירה את שתיהן.
 BUSY_GUARD = "if (!t || state.busy) return;"
-BUSY_DISABLES = "p.choices.forEach((b) => { b.disabled = busy; });"
+BUSY_DISABLES = "p.choices.concat(p.fallbackCopy ? [p.fallbackCopy] : []).forEach((b) => { b.disabled = busy; });"
 
 
 def _second_click_during_the_request(page, server, file_id, *, script=None):
@@ -312,6 +318,56 @@ def test_without_the_busy_guard_a_second_click_creates_a_second_share(owner, adm
     held = _second_click_during_the_request(owner, admin_live_server, seeded["html"], script=mutated)
 
     assert len(held) == 2
+
+
+#: כמה כפתורים בחלון כבויים עכשיו — שני הקישורים ו"העתק".
+_DISABLED_JS = """() => Array.from(document.querySelectorAll('[data-share-permanent], [data-share-fallback-copy]'))
+  .filter((b) => b.disabled).length"""
+
+
+def test_a_click_while_the_link_is_being_copied_starts_nothing(owner, admin_live_server, seeded, wired_mongo):
+    """הפעולה נעולה עד שההעתקה נגמרה, ולא רק עד שהשרת ענה. עד שזה תוקן הכפתורים חזרו מיד אחרי התשובה: לחיצה על הקישור
+    הקבוע בזמן שהזמני עוד הועתק התחילה פעולה שנייה, וההעתקה של הראשון דרכה טיימר שסגר את החלון באמצע השנייה."""
+    page = owner
+    page.goto(f"{admin_live_server.base_url}/html/{seeded['html']}", wait_until="domcontentloaded")
+    _open_dialog_from(page, "[data-share-open]")
+    page.evaluate("window.__clipHold = true")
+    requests = []
+    page.on("request", lambda r: requests.append(r.url) if "/api/share/" in r.url else None)
+    page.click("[data-share-permanent='false']")
+
+    poll(page, "() => typeof window.__clipRelease === 'function'", "ההעתקה התחילה ומחכה")
+    assert page.evaluate(_DISABLED_JS) == 3, "בזמן ההעתקה כל הכפתורים כבויים"
+    page.click("[data-share-permanent='true']", force=True)
+    page.wait_for_timeout(200)
+    assert len(requests) == 1
+
+    page.evaluate("window.__clipRelease()")
+    poll(page, "() => document.querySelector('[data-share-permanent=\"false\"]').classList.contains('is-copied')",
+         "הקישור הזמני הועתק")
+    assert page.evaluate("window.__copied.length") == 1
+    assert wired_mongo.get_db().internal_shares.count_documents({}) == 1
+
+
+def test_copy_of_the_shown_link_is_locked_while_it_copies(owner, admin_live_server, seeded):
+    """"העתק" ליד קישור שמוצג — אותה נעילה: לחיצה נוספת בזמן ההעתקה אינה מעתיקה שוב, וכשל משחרר את הכפתורים."""
+    page = owner
+    page.goto(f"{admin_live_server.base_url}/html/{seeded['html']}", wait_until="domcontentloaded")
+    _open_dialog_from(page, "[data-share-open]")
+    page.evaluate("window.__clipDeny = 1")
+    page.click("[data-share-permanent='false']")
+    poll(page, "() => !document.querySelector('[data-share-fallback]').hidden", "הקישור מוצג בחלון")
+    assert page.evaluate(_DISABLED_JS) == 0, "אחרי העתקה שנחסמה הכפתורים חוזרים — אפשר להעתיק ידנית או לנסות שוב"
+
+    page.evaluate("window.__clipHold = true")
+    page.click("[data-share-fallback-copy]")
+    poll(page, "() => typeof window.__clipRelease === 'function'", "ההעתקה הידנית התחילה ומחכה")
+    page.click("[data-share-fallback-copy]", force=True)
+    page.wait_for_timeout(200)
+    assert page.evaluate("window.__copied.length") == 2, "לחיצה בזמן ההעתקה אינה מעתיקה שוב"
+
+    page.evaluate("window.__clipRelease()")
+    poll(page, "() => document.querySelector('[data-share-fallback-copy]').classList.contains('is-copied')", "הועתק")
 
 
 def test_a_blocked_clipboard_shows_the_link_with_a_copy_button(owner, admin_live_server, seeded):
@@ -381,7 +437,8 @@ def _dialog_markup():
     with webapp_app.app.test_request_context():
         return render_template_string(
             '{% from "components/share_link_modal.html" import share_link_modal with context %}'
-            "{{ share_link_modal('0123456789abcdef0123ab41', 'html', 'עמוד הנחיתה.html') }}",
+            "{{ share_link_modal(dialog_file, 'html') }}",
+            dialog_file={"id": "0123456789abcdef0123ab41", "file_name": "עמוד הנחיתה.html"},
             static_version="t", public_share_ttl_label="7 ימים")
 
 

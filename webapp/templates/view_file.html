@@ -1219,7 +1219,7 @@ body.telegram-mini-app .file-title { font-size: 1.125rem; }
 {# ``toast.css``/``toast.js`` — שם מוצג כשל של "שתף בטלגרם" (``shareToTelegram`` ב-``share-link.js``). #}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/toast.css') }}?v={{ static_version }}">
 <script src="{{ url_for('static', filename='js/toast.js') }}?v={{ static_version }}"></script>
-{{ share_link_modal(file.id, 'code', file.file_name) }}
+{{ share_link_modal(file, 'code') }}
 {% endif %}
 
 {# מודאל עריכת תיאור — קיצור דרך לשדה התיאור בלי להיכנס לעריכת קובץ מלאה #}

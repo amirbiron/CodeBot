@@ -315,7 +315,7 @@ function goBack(ev){
 </script>
 {% if not is_public %}
 {# חלון השיתוף של הבעלים — הכפתור "📤 שתף" בראש העמוד. הקישור פותח את תצוגת הדפדפן. #}
-{% if not file.is_large %}{{ share_link_modal(file.id, 'html', file.file_name) }}{% endif %}
+{% if not file.is_large %}{{ share_link_modal(file, 'html') }}{% endif %}
 {# ---- פתקים על תצוגת ה-HTML ----
    אותן תלויות ובאותו סדר כמו ב-``md_preview.html``, שהבדיקות ב-``tests/sticky-notes-target.test.js`` אוכפות בכל
    תבנית שטוענת את ``sticky-notes.js``: מפת האלרטים, זיהוי העברית ומנוע התצוגה לפני המודול ובלי ``defer``, ותקרות

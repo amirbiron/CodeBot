@@ -107,7 +107,13 @@
 
   // ── החלון ─────────────────────────────────────────────────────────────────
 
-  /** המצב של החלון. ``gen`` עולה בכל פתיחה וסגירה, ותשובה של פתיחה קודמת נזרקת. ``isOpen`` — פתחנו ועוד לא ניקינו. */
+  /**
+   * המצב של החלון. ``gen`` הוא המזהה של הפעולה הנוכחית: הוא עולה בכל פתיחה, בכל סגירה **ובכל פעולה** — בחירת קישור
+   * (``choose``) או "העתק" (``copyShown``). כל המשך של פעולה — תשובת השרת, ההעתקה, הטיימר שסוגר את החלון — בודק שהמזהה
+   * שלו עדיין הנוכחי, ואחרת אינו נוגע בחלון. עד שזה תוקן ``choose`` לא קיבל מזהה משלו: לחיצה על הכפתור השני בזמן שההעתקה
+   * של הראשון עוד רצה התחילה פעולה חדשה, וההעתקה של הראשון סימנה ✓ ודרכה טיימר שסגר את החלון באמצע השנייה — והקישור
+   * שלה הלך לאיבוד. ``isOpen`` — פתחנו ועוד לא ניקינו.
+   */
   const state = { gen: 0, isOpen: false, busy: false, closeTimer: null, returnFocus: null };
 
   function parts(dialog) {
@@ -127,9 +133,20 @@
     p.status.hidden = !text;
   }
 
+  /** הנעילה: בזמן פעולה כל הכפתורים שמתחילים פעולה כבויים — שני הקישורים, ו"העתק" כשהוא מוצג. */
   function setBusy(p, busy) {
     state.busy = busy;
-    p.choices.forEach((b) => { b.disabled = busy; });
+    p.choices.concat(p.fallbackCopy ? [p.fallbackCopy] : []).forEach((b) => { b.disabled = busy; });
+  }
+
+  function clearCloseTimer() {
+    if (state.closeTimer) { clearTimeout(state.closeTimer); state.closeTimer = null; }
+  }
+
+  /** אחרי האישור "הועתק" החלון נסגר — רק אם הפעולה ``op`` עדיין הנוכחית. */
+  function closeLater(dialog, op) {
+    clearCloseTimer();
+    state.closeTimer = setTimeout(() => { if (op === state.gen) close(dialog); }, COPIED_HOLD_MS);
   }
 
   /** מחזיר את החלון למצב של פתיחה רגילה: בלי הודעה, בלי קישור מוצג, בלי ✓. */
@@ -140,7 +157,7 @@
     p.choices.concat(p.fallbackCopy ? [p.fallbackCopy] : []).forEach((b) => b.classList.remove('is-copied'));
     if (p.fallback) p.fallback.hidden = true;
     if (p.fallbackInput) p.fallbackInput.value = '';
-    if (state.closeTimer) { clearTimeout(state.closeTimer); state.closeTimer = null; }
+    clearCloseTimer();
   }
 
   /**
@@ -170,64 +187,77 @@
     return true;
   }
 
+  /**
+   * בחירה בקישור זמני או קבוע: יצירה, ואז העתקה. **הפעולה נעולה עד שההעתקה נגמרה** — לא רק עד שהשרת ענה — כדי שלחיצה
+   * שנייה לא תתחיל פעולה בזמן שההעתקה של הראשונה עוד רצה. הנעילה משתחררת ב-``finally`` בכל מסלול: אחרי כשל ביצירה
+   * (אפשר לנסות שוב), אחרי העתקה שנחסמה ("העתק" ליד הקישור צריך להיות לחיץ), ואחרי הצלחה. חלון שנסגר באמצע כבר שחרר
+   * אותה בעצמו (``reset`` של ``close``), ולכן פעולה שכבר אינה הנוכחית אינה נוגעת בה.
+   */
   async function choose(dialog, btn) {
     const t = target(dialog);
     if (!t || state.busy) return;
-    const gen = state.gen;
+    const op = ++state.gen;
     const permanent = btn.getAttribute('data-share-permanent') === 'true';
     const p = parts(dialog);
     reset(dialog);
     setBusy(p, true);
     setStatus(p, 'יוצר קישור…', 'busy');
-    let url;
     try {
-      url = await requestLink(t, permanent);
-    } catch (err) {
-      console.warn('[share-link] create failed:', err && err.cause ? err.cause : err);
-      if (gen !== state.gen) return;
-      setStatus(p, (err && err.userMessage) || 'לא הצלחנו ליצור קישור. נסו שוב.', 'error');
-      return;
-    } finally {
-      // הכפתורים חוזרים בכל מסלול — גם אחרי כשל, וגם כשהחלון נסגר בינתיים (``reset`` של הסגירה כבר עשה את זה).
-      if (gen === state.gen) setBusy(p, false);
-    }
-    if (gen !== state.gen) return; // החלון נסגר בזמן ההמתנה: הקישור נוצר, ואין למי להעתיק אותו.
-    try {
-      await navigator.clipboard.writeText(url);
-    } catch (err) {
-      console.warn('[share-link] clipboard write failed:', err);
-      if (gen !== state.gen) return;
-      if (showFallback(p, url)) {
-        setStatus(p, 'ההעתקה האוטומטית נחסמה. הקישור כאן:', 'info');
-      } else {
-        setStatus(p, url, 'info');
+      let url;
+      try {
+        url = await requestLink(t, permanent);
+      } catch (err) {
+        console.warn('[share-link] create failed:', err && err.cause ? err.cause : err);
+        if (op !== state.gen) return;
+        setStatus(p, (err && err.userMessage) || 'לא הצלחנו ליצור קישור. נסו שוב.', 'error');
+        return;
       }
-      return;
+      if (op !== state.gen) return; // החלון נסגר בזמן ההמתנה: הקישור נוצר, ואין למי להעתיק אותו.
+      try {
+        await navigator.clipboard.writeText(url);
+      } catch (err) {
+        console.warn('[share-link] clipboard write failed:', err);
+        if (op !== state.gen) return;
+        if (showFallback(p, url)) {
+          setStatus(p, 'ההעתקה האוטומטית נחסמה. הקישור כאן:', 'info');
+        } else {
+          setStatus(p, url, 'info');
+        }
+        return;
+      }
+      if (op !== state.gen) return;
+      markCopied(btn);
+      setStatus(p, permanent ? 'הקישור הקבוע הועתק ללוח ✓' : 'הקישור הזמני הועתק ללוח ✓', 'success');
+      closeLater(dialog, op);
+    } finally {
+      if (op === state.gen) setBusy(p, false);
     }
-    if (gen !== state.gen) return;
-    markCopied(btn);
-    setStatus(p, permanent ? 'הקישור הקבוע הועתק ללוח ✓' : 'הקישור הזמני הועתק ללוח ✓', 'success');
-    state.closeTimer = setTimeout(() => { if (gen === state.gen) close(dialog); }, COPIED_HOLD_MS);
   }
 
-  /** "העתק" ליד הקישור שמוצג — לחיצה חדשה של המשתמש, ולכן ההעתקה מותרת שוב. */
+  /** "העתק" ליד הקישור שמוצג — לחיצה חדשה של המשתמש, ולכן ההעתקה מותרת שוב. פעולה משלה, עם אותה נעילה ואותו מזהה. */
   async function copyShown(dialog) {
     const p = parts(dialog);
-    if (!p.fallbackInput || !p.fallbackInput.value) return;
-    const gen = state.gen;
+    if (state.busy || !p.fallbackInput || !p.fallbackInput.value) return;
+    const op = ++state.gen;
+    clearCloseTimer();
+    setBusy(p, true);
     try {
-      await navigator.clipboard.writeText(p.fallbackInput.value);
-    } catch (err) {
-      console.warn('[share-link] clipboard write failed again:', err);
-      if (gen !== state.gen) return;
-      try { p.fallbackInput.select(); } catch (_) { /* בחירה היא נוחות בלבד */ }
-      setStatus(p, 'ההעתקה נחסמה. סמנו את הקישור והעתיקו אותו ידנית.', 'error');
-      return;
+      try {
+        await navigator.clipboard.writeText(p.fallbackInput.value);
+      } catch (err) {
+        console.warn('[share-link] clipboard write failed again:', err);
+        if (op !== state.gen) return;
+        try { p.fallbackInput.select(); } catch (_) { /* בחירה היא נוחות בלבד */ }
+        setStatus(p, 'ההעתקה נחסמה. סמנו את הקישור והעתיקו אותו ידנית.', 'error');
+        return;
+      }
+      if (op !== state.gen) return;
+      markCopied(p.fallbackCopy);
+      setStatus(p, 'הקישור הועתק ללוח ✓', 'success');
+      closeLater(dialog, op);
+    } finally {
+      if (op === state.gen) setBusy(p, false);
     }
-    if (gen !== state.gen) return;
-    markCopied(p.fallbackCopy);
-    setStatus(p, 'הקישור הועתק ללוח ✓', 'success');
-    state.closeTimer = setTimeout(() => { if (gen === state.gen) close(dialog); }, COPIED_HOLD_MS);
   }
 
   function close(dialog) {
