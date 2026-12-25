@@ -1,0 +1,260 @@
+/* עמוד האודות (/about, webapp/templates/about.html).
+ *
+ * העמוד עצמאי ואינו יורש מ-base.html, ולכן הקובץ נטען רק בו והבוררים כאן קצרים. למה כך, מאיפה מגיעים הצבעים ומה יש בכל גופן: docs/webapp/about-page.rst.
+ * משתני הערכה (--bg-primary, --link-color וכו') מגיעים מהראוט, בבלוק <style> שלפני הקובץ הזה: כללי ההדפסה שבסוף דורסים אותם רק אם הם נטענים אחריו.
+ */
+
+@font-face {
+  font-family: "Frank Ruhl Libre"; font-weight: 900; font-display: swap;
+  src: url("../fonts/about/frank-ruhl-libre-900-hebrew-b281fd24.woff2") format("woff2");
+  unicode-range: U+0020-0040, U+0590-05FF;
+}
+@font-face {
+  font-family: "Frank Ruhl Libre"; font-weight: 900; font-display: swap;
+  src: url("../fonts/about/frank-ruhl-libre-900-latin-273ecefc.woff2") format("woff2");
+  unicode-range: U+0041-007A, U+201D-201E;
+}
+@font-face {
+  font-family: "Gveret Levin"; font-weight: 400; font-display: swap;
+  src: url("../fonts/about/gveret-levin-400-hebrew-7c0cc54f.woff2") format("woff2");
+  unicode-range: U+0020-0040, U+0590-05FF;
+}
+@font-face {
+  font-family: "Gveret Levin"; font-weight: 400; font-display: swap;
+  src: url("../fonts/about/gveret-levin-400-latin-6bff9ebe.woff2") format("woff2");
+  unicode-range: U+0041-007A;
+}
+@font-face {
+  font-family: "Heebo Slogan"; font-weight: 400; font-display: swap;
+  src: url("../fonts/about/heebo-400-slogan-c072c840.woff2") format("woff2");
+  unicode-range: U+0020-0040, U+0590-05FF;
+}
+
+:root {
+  --input-border: #4f585e;            /* input.border בקובץ הערכה. היחיד שאינו ב-EXPORT_PRESETS */
+  /* התפקידים של העמוד, מתוך משתני הערכה */
+  --paper: var(--bg-primary); --text: var(--text-primary); --ink: var(--text-primary);
+  --head: var(--primary); --live: var(--primary); --green: var(--link-color); --line: var(--primary-hover);
+  --mute: #9aa79d;                    /* foreground בקובץ הערכה. --text-muted נותן רק 3.84:1, חלש מדי לטקסט קטן */
+  --rule: #6b777c;                    /* הנקודות של תוכן העניינים: --input-border, בהיר יותר כדי שהן ייראו */
+  --display: "Frank Ruhl Libre", "David Libre", serif;
+  --hand: "Gveret Levin", "Segoe Print", cursive;
+  --space: clamp(96px, 13vw, 168px);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0; background: var(--paper); color: var(--text);
+  font: 400 19px/1.8 Heebo, system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+  overflow-x: clip; -webkit-font-smoothing: antialiased;
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
+}
+::selection { background: var(--input-border); }
+bdi { unicode-bidi: isolate; white-space: nowrap; }
+p { margin: 0; text-wrap: pretty; }
+h1, h2, h3, h4 { margin: 0; color: var(--ink); text-wrap: balance; }
+h2 { font: 900 clamp(34px, 5vw, 46px)/1.15 var(--display); color: var(--head); }
+h3 { color: var(--primary); font-weight: 700; font-size: 24px; line-height: 1.4; }
+h4 { font-weight: 700; font-size: 20px; line-height: 1.4; }
+a { color: var(--green); text-decoration: underline; text-decoration-color: var(--line); text-decoration-thickness: 2px; text-underline-offset: 6px; }
+a:hover { text-decoration-thickness: 4px; }
+a:focus-visible, button:focus-visible { outline: 3px solid var(--link-color); outline-offset: 4px; border-radius: 2px; }
+
+.wrap { max-width: 1112px; margin: 0 auto; padding-inline: clamp(22px, 5vw, 56px); }
+section { scroll-margin-top: calc(120px - var(--space)); padding-top: var(--space); }
+/* כותרת בשוליים הימניים, תוכן לשמאלה */
+.split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px clamp(40px, 7vw, 100px); }
+@media (min-width: 760px) { .split { grid-template-columns: clamp(190px, 25vw, 270px) minmax(0, 620px); } }
+
+/* ---------- ניווט ---------- */
+.nav { position: sticky; top: 0; z-index: 20; background: var(--paper); }
+.nav .wrap { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 64px; }
+.nav a { display: inline-flex; align-items: center; min-height: 48px; color: var(--text); font-size: 17px; text-decoration-color: transparent; white-space: nowrap; }
+.nav a:hover { text-decoration-color: var(--live); text-decoration-thickness: 2px; }
+.nav .brand { font-weight: 700; color: var(--green); }
+.nav-links { display: flex; gap: clamp(18px, 3vw, 34px); }
+
+/* ---------- פתיח ---------- */
+.hero { padding-top: clamp(56px, 9vw, 112px); }
+h1 { font: 900 clamp(min(54px, 15vw), 11vw, 104px)/1 var(--display); }
+h1 span { display: block; font-size: .36em; line-height: 1.3; color: var(--live); }
+.lede {
+  margin: clamp(32px, 5vw, 52px) 0 0; padding: 4px 26px 4px 0; max-width: 34em;
+  border-inline-start: 5px solid var(--live);
+  font-size: clamp(20px, 2.6vw, 25px); line-height: 1.7;
+}
+
+/* ---------- מי אני ---------- */
+.about p { font-size: clamp(20px, 2.3vw, 22px); }
+.about-links { display: flex; flex-wrap: wrap; gap: 8px 36px; margin-top: 32px; }
+.about-links a { display: inline-block; padding-block: 8px; font-weight: 500; }
+
+/* ---------- פרטיות: החריגה בעמוד. כותרת מעל עם קו, ותיבה במקום כותרת צדדית ---------- */
+#privacy h2 { padding-bottom: 14px; border-bottom: 3px solid var(--head); }
+.privacy-box {
+  margin-top: 24px; padding: clamp(26px, 4vw, 44px); border-radius: 10px; border-inline-start: 5px solid var(--success);
+  background: color-mix(in srgb, var(--success) 15%, var(--bg-primary)); box-shadow: 0 4px 15px var(--shadow-color);
+}
+.answers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 36px clamp(32px, 5vw, 56px); }
+.answers h3 { color: var(--success); font-size: 20px; margin-bottom: 6px; }
+.privacy-box > a { display: inline-block; margin-top: 26px; padding-block: 8px; font-weight: 700; }
+
+/* ---------- הסיפור: הפתק מודבק לצד הטקסט ---------- */
+.story { display: grid; grid-template-columns: minmax(0, 1fr); gap: 56px clamp(44px, 9vw, 128px); }
+.story-text { max-width: 34em; }
+.story-text p { margin-top: 24px; }
+.sticky-note {
+  position: relative; margin: 0; width: min(295px, 80%); padding: 38px 26px 23px;
+  background: #ffffcc; color: #3d3a1e; border-radius: 2px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.3), 0 16px 28px -10px rgba(0,0,0,.65);
+  font: 400 22px/1.45 var(--hand); transform: rotate(-2.5deg);
+}
+.sticky-note::before {
+  content: ""; position: absolute; top: -11px; left: 50%; width: 89px; height: 23px;
+  background: rgba(233,221,172,.86); transform: translateX(-50%) rotate(-2deg);
+}
+.sticky-note blockquote { margin: 0; }
+.sticky-note figcaption { margin-top: 15px; text-align: end; }
+@media (min-width: 760px) {
+  .story { grid-template-columns: minmax(0, 1fr) clamp(230px, 28%, 295px); }
+  .sticky-note { width: 100%; align-self: start; margin-top: 22px; }
+}
+
+/* ---------- במה השקעתי: כל נושא מודגם במקום להיות מתואר ---------- */
+.special-head p { margin-top: 20px; color: var(--mute); font-size: 18px; }
+@media (min-width: 760px) { .special-head { position: sticky; top: 104px; align-self: start; } }
+.topics { display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(88px, 11vw, 128px); }
+.topics h3 + p { margin-top: 12px; }
+
+.bidi { margin-top: 36px; border: 1px solid var(--code-border); border-radius: 10px; box-shadow: 0 4px 15px var(--shadow-color); }
+.bidi-stage { padding: 30px 24px; background: var(--code-bg); border-radius: 0 0 9px 9px; }
+.bidi-fit { container-type: inline-size; }
+.bidi-line {
+  display: flex; width: fit-content; white-space: nowrap;
+  font-weight: 500; font-size: clamp(12px, 5.25cqi, 31px); line-height: 1.5; color: var(--code-text);
+}
+.bidi-line span { white-space: pre; }
+.bidi-line .latin { color: var(--link-color); }
+.bidi-switch { display: flex; flex-wrap: wrap; gap: 0 28px; padding: 0 24px; background: var(--card-bg); border-bottom: 1px solid var(--code-border); border-radius: 9px 9px 0 0; }
+.bidi-switch button {
+  min-height: 48px; padding: 0; border: 0; border-block: 3px solid transparent; background: none; cursor: pointer;
+  font: inherit; font-size: 17px; color: var(--text);
+}
+.bidi-switch button:hover { color: var(--link-color); }
+.bidi-switch button[aria-pressed="true"] { color: var(--link-color); font-weight: 700; border-bottom-color: var(--link-color); }
+
+.search { margin-top: 36px; }
+.search-q {
+  display: flex; align-items: center; gap: 14px; padding-bottom: 10px; border-bottom: 2px solid var(--live);
+  font-size: clamp(20px, 3.6vw, 26px); font-weight: 500; line-height: 1.5; color: var(--ink);
+}
+.search-q svg { flex: none; width: 24px; height: 24px; color: var(--live); }
+.search-a { margin-top: 20px; padding-inline-start: 38px; }
+.search-a a { font-size: 20px; }
+.search-a span { display: block; margin-top: 8px; color: var(--mute); font-size: 17px; }
+
+.aspects { margin-top: 40px; border-radius: 10px; background: var(--card-bg); box-shadow: 0 4px 15px var(--shadow-color); }
+.aspect { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 0 32px; align-items: center; padding: 34px 30px; }
+.aspect + .aspect { border-top: 1px solid var(--border-color); }
+.aspect svg { width: 104px; height: 96px; overflow: visible; }
+.aspect p { margin-top: 6px; }
+.i-line { fill: var(--input-border); } .i-back { fill: var(--border-color); } .i-cut { fill: var(--bg-primary); }
+.i-main { fill: var(--primary); } .i-link { fill: var(--link-color); } .i-note { fill: #ffffcc; } .i-pen { fill: #8c8544; }
+.i-edge { stroke: var(--card-bg); stroke-width: 3; }
+.i-frame { fill: none; stroke: var(--link-color); stroke-width: 2; stroke-dasharray: 6 5; }
+.doc-link { margin-top: 48px; }
+.doc-link a { font-weight: 700; font-size: 20px; display: inline-block; padding-block: 6px; }
+.doc-link span { display: block; color: var(--mute); font-size: 17px; }
+
+/* ---------- קישורים: כמו תוכן עניינים ---------- */
+.index-box { container-type: inline-size; }
+.index { list-style: none; margin: 40px 0 0; padding: 0; }
+.index a { display: flex; align-items: baseline; gap: 14px; padding-block: 13px; text-decoration-color: transparent; }
+.index a:hover { text-decoration-color: transparent; }
+.index a:hover .name { text-decoration: underline; text-decoration-color: var(--line); text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.index .name { font-weight: 700; font-size: 20px; white-space: nowrap; }
+.index .lead { flex: 1; min-width: 24px; border-bottom: 2px dotted var(--rule); }
+.index .url { direction: ltr; unicode-bidi: isolate; font-size: 17px; color: var(--mute); }
+
+@container (max-width: 519px) {
+  .index a { flex-wrap: wrap; gap: 0; }
+  .index .lead { display: none; }
+  .index .name { flex-basis: 100%; }
+}
+
+@media (max-width: 599px) {
+  body { font-size: 18px; }
+  .nav .brand { display: none; }
+  .nav .wrap { padding-inline: 12px; }
+  .nav-links { width: 100%; justify-content: space-between; gap: 6px; }
+  .nav a { font-size: clamp(12px, 3.9vw, 15.5px); }
+  .lede { padding-inline-start: 18px; }
+  .aspect { grid-template-columns: 1fr; gap: 18px; padding: 28px 22px; }
+  .search-a { padding-inline-start: 0; }
+}
+
+/* ---------- סלוגן ----------
+   "ידע שנשאר" כבד ולא זז. "גם אחרי שהחיבור נגמר" דק, ומעליו חיבור שמתנתק.
+   מצב ברירת המחדל הוא אחרי הניתוק, ולכן הסלוגן שלם גם בלי JS ועם הפחתת תנועה. */
+footer { padding-block: calc(var(--space) * 1.15) clamp(80px, 10vw, 128px); }
+.slogan {
+  width: fit-content; margin: 0 auto;
+  font-size: clamp(50px, 16.6vw, 116px);
+  --live: var(--success); --cut: #6b777c; --gap: .42em; --prong: .1em;
+}
+.slogan blockquote { margin: 0; }
+.s-keep, .s-gone { display: block; position: relative; width: fit-content; white-space: nowrap; }
+.s-keep { font: 900 1em/1 var(--display); color: var(--link-color); }
+.s-gone { font: 400 .4568em/1.2 "Heebo Slogan", Heebo, system-ui, sans-serif; color: var(--text-muted); }
+.q { position: absolute; font: 900 1em/1 var(--display); color: var(--live); }
+.q-open { inset-inline-end: 100%; inset-block-start: 0; margin-inline-end: .02em; }
+.q-close { inset-inline-start: 100%; inset-block-start: .02em; margin-inline-start: .02em; font-size: 2.19em; }
+
+.wire { display: block; position: relative; height: .2em; margin: .1em 0 .15em; }
+.half {
+  --tip: 0em; position: absolute; inset-block: 0; width: calc(50% - var(--gap) / 2 + var(--tip));
+  color: var(--cut); display: flex; align-items: center;
+}
+.half::before { content: ""; flex: 1; height: .034em; margin-inline: 0 -.02em; border-radius: 1em; background: currentColor; }
+.half svg { flex: none; height: 100%; width: auto; overflow: visible; }
+.half-a { --tip: var(--prong); inset-inline-start: 0; transform-origin: 100% 50%; transform: rotate(-2.4deg); }
+.half-b { inset-inline-end: 0; flex-direction: row-reverse; transform-origin: 0 50%; transform: rotate(2.4deg); }
+.pulse {
+  position: absolute; inset-inline-start: 0; top: 50%; width: .1em; height: .1em; margin: -.05em; opacity: 0;
+  border-radius: 50%; background: #fffbe6; box-shadow: 0 0 0 .05em color-mix(in srgb, var(--link-color) 55%, transparent);
+}
+/* הדרך חזרה לאתר: מי שמגיע לעמוד מגוגל לא עבר בעמוד הבית, ובטלפון השם שבסרגל מוסתר */
+.back-links { margin-top: 64px; text-align: center; color: var(--mute); font-size: 17px; }
+.back-links a { display: inline-block; padding-block: 8px; }
+
+.slogan figcaption {
+  margin-top: 22px; text-align: end;
+  font-size: clamp(19px, 3.4vw, 24px); font-weight: 750; color: var(--link-color);
+}
+
+/* מחובר: לפני שהסלוגן נכנס למסך */
+.slogan.linked .half { width: calc(50% + var(--tip)); color: var(--live); transform: none; }
+.slogan.linked .s-gone { color: var(--text-primary); }
+/* מתנתק, פעם אחת */
+.slogan.linked.play .pulse { animation: s-pulse .75s .15s cubic-bezier(.45,.05,.55,.95) 2; }
+.slogan.linked.play .half { animation: s-cut .75s 1.7s cubic-bezier(.3,1.7,.45,1) forwards, s-cool .5s 1.7s ease-out forwards; }
+.slogan.linked.play .half-a { --turn: -2.4deg; }
+.slogan.linked.play .half-b { --turn: 2.4deg; }
+.slogan.linked.play .s-gone { animation: s-fade .7s 1.75s ease-out forwards; }
+@keyframes s-pulse { 0% { opacity: 1; inset-inline-start: 0; } 92% { opacity: 1; } 100% { opacity: 0; inset-inline-start: 100%; } }
+@keyframes s-cut { to { width: calc(50% - var(--gap) / 2 + var(--tip)); transform: rotate(var(--turn)); } }
+@keyframes s-cool { to { color: var(--cut); } }
+@keyframes s-fade { to { color: var(--text-muted); } }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+
+@media print {
+  :root {
+    --bg-primary: #fff; --card-bg: #fff; --code-bg: #fff; --text-primary: #1a1a1a; --code-text: #1a1a1a; --text-muted: #555; --mute: #555;
+    --primary: #1f5f58; --primary-hover: #14532d; --link-color: #14532d; --success: #1d7a4a; --shadow-color: transparent;
+  }
+  .nav, .back-links { display: none; }
+}

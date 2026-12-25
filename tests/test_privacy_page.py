@@ -365,3 +365,41 @@ def test_the_connector_has_no_tool_that_deletes(monkeypatch):
     deleting = {name for name in names if re.search(r"delete|remove|purge|trash|destroy|erase|drop", name)}
     assert deleting == set(), deleting
     assert "The connector has no way to delete your files, notes or collections." in _mcp_section()
+
+
+def _ai_section() -> str:
+    match = re.search(r'<section id="ai-processing">(.*?)</section>', _privacy_text(), re.S)
+    assert match, "the AI processing section is missing"
+    return " ".join(re.sub(r"<[^>]+>", "", match.group(1)).split())
+
+
+def test_the_ai_section_states_what_each_feature_sends():
+    """מה שהסעיף אומר שנשלח הוא מה שהקוד בונה: טקסט ההטמעה, והודעות "סכם" ו"שאל".
+
+    הספק של "סכם" ושל "שאל" נקבע במשתני הסביבה, ולכן הוא לא נבדק כאן; הספק של ההטמעה כתוב בקוד.
+    """
+    from services import embedding_service, file_ask_service, file_summary_service
+    from services.chunking_service import create_embedding_text
+
+    section = _ai_section()
+
+    embedded = create_embedding_text("BODY", title="NAME", description="ABOUT", tags=["TAG"])
+    assert all(part in embedded for part in ("BODY", "NAME", "ABOUT", "TAG")), embedded
+    assert "content of your saved files, with their name, description and tags" in section
+    assert embedding_service.GEMINI_API_HOST == "https://generativelanguage.googleapis.com"
+    assert "Google Gemini API. This happens automatically." in section
+
+    summary = file_summary_service.build_messages("BODY", "WISH")[-1]["content"]
+    assert "BODY" in summary and "WISH" in summary
+    assert "the document and your instructions are sent" in section
+
+    ask = file_ask_service.build_messages("WISH", ["BODY"])[-1]["content"]
+    assert "BODY" in ask and "WISH" in ask
+    assert "the document and your question are sent" in section
+
+
+def test_the_sharing_list_names_the_ai_providers():
+    sharing = re.search(r"other than the providers named on this page.*?</p>", _privacy_text(), re.S)
+    assert sharing
+    for provider in ("MongoDB Atlas", "Render", "PostHog", "Google (the Gemini API)", "Anthropic"):
+        assert provider in sharing.group(0), provider

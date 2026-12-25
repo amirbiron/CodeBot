@@ -16,11 +16,23 @@
 <div class="privacy-policy-container">
 <article class="glass-card privacy-policy" lang="en" dir="ltr">
     <h1 class="page-title">Privacy Policy — CodeKeeper</h1>
-    <p class="privacy-policy__updated">Last updated: November 15, 2026</p>
+    <p class="privacy-policy__updated">Last updated: December 25, 2026</p>
 
     <section id="who-we-are">
         <h2>Who we are</h2>
         <p>CodeKeeper is a code and document manager, available as a Telegram bot, as a web app, and as a connector that AI assistants such as Claude can use (see <a href="#mcp">The CodeKeeper connector for AI assistants</a>). It is operated by Amir Biron. Contact: <a href="mailto:amirbiron@gmail.com">amirbiron@gmail.com</a></p>
+    </section>
+
+    {# מה נשלח לכל ספק מוצמד לקוד ב-``tests/test_privacy_page.py``. הספק של "סכם" ושל "שאל" נקבע במשתני הסביבה (``FILE_SUMMARY_BASE_URL``, ``FILE_ASK_BASE_URL``) ולא בקוד: מי שמחליף שם ספק מעדכן כאן. התנאים שהפסקה האחרונה נשענת עליהם, כפי שנקראו ב-25.12.2026: Gemini API Additional Terms בתוקף מ-23.3.2026 (https://aistudio.google.com/docs/terms, "Paid Services" — תלוי בחיוב פעיל בפרויקט של ``GEMINI_API_KEY``), ו-Anthropic Commercial Terms בתוקף מ-17.6.2025, סעיף B (https://www.anthropic.com/legal/commercial-terms). #}
+    <section id="ai-processing">
+        <h2>AI processing of your content</h2>
+        <p>Some features send your content to an AI provider that processes it for us:</p>
+        <ul>
+            <li><strong>Semantic search:</strong> the content of your saved files, with their name, description and tags, and the text you search for, are sent to the Google Gemini API. This happens automatically.</li>
+            <li><strong>Summarize the document:</strong> when you ask for a summary, the document and your instructions are sent to the Google Gemini API.</li>
+            <li><strong>Ask the document:</strong> when you ask a question, the document and your question are sent to the Anthropic API.</li>
+        </ul>
+        <p>We use both as a paying API customer. Under their terms, Google does not use this content to improve its products, and Anthropic may not train models on it. Google keeps logs of it for a limited time to detect abuse.</p>
     </section>
 
     <section>
@@ -90,7 +102,7 @@
         <p>If you turned on browser notifications in the web app, you get a notification when the assistant saves a file or comments on a sticky note through the connector.</p>
 
         <h3>Sharing</h3>
-        <p>We do not sell your data, and we do not share it with third parties other than the providers named on this page, which store or process it for us: MongoDB Atlas (the database), Render (servers and logs) and PostHog (usage analytics, without your content). We do not use your data for advertising, and we do not use it to train AI or machine learning models.</p>
+        <p>We do not sell your data, and we do not share it with third parties other than the providers named on this page, which store or process it for us: MongoDB Atlas (the database), Render (servers and logs), PostHog (usage analytics, without your content), and Google (the Gemini API) and Anthropic, for the features described in <a href="#ai-processing">AI processing of your content</a>. We do not use your data for advertising, and we do not use it to train AI or machine learning models.</p>
 
         <h3>Disconnecting and deletion</h3>
         <p>You can remove the connector in your AI assistant's settings at any time. The tokens that the assistant's app held stop working when they expire (1 hour for an access token, 30 days for a refresh token), or sooner if the app revokes them. A personal access token from the bot does not expire on its own; to revoke one, contact us.</p>
@@ -103,6 +115,7 @@
     </section>
 </article>
 </div>
+{% include "_legal_footer.html" %}
 
 <style>
 .privacy-policy-container {

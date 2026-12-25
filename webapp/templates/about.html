@@ -1,0 +1,248 @@
+{#
+  עמוד האודות — עמוד ציבורי (``/about``, ``about`` ב-``webapp/app.py``). התיעוד: ``docs/webapp/about-page.rst``.
+
+  - **עצמאי, לא יורש מ-``base.html``.** הכללים הגלובליים של האתר צובעים מחדש את הכותרות והפסקאות, ומוסיפים סרגל שני. העיצוב כולו ב-``static/css/about.css``, והתנועה ב-``static/js/about.js``.
+  - **הצבעים** הם משתני הערכה שהראוט מעביר ב-``theme_css``, מהקוד ולא מהמסד. הבלוק שלהם לפני ``about.css``, כי כללי ההדפסה שם דורסים אותם.
+  - **בלי סקריפט inline ובלי מאפייני ``style``.** ה-CSP של העמוד (``_ABOUT_PAGE_CSP``) מריץ רק סקריפטים מהאתר. ה-JSON-LD הוא נתונים, ולא רץ.
+#}
+{%- set about_title = 'אודות CodeKeeper' -%}
+{%- set about_description = 'אני המפתח של הפרויקט, כאן אפשר להכיר אותי, את הגישה שלי, ולקבל מידע על מה קורה עם המידע שאתם שומרים ב־CodeKeeper.' -%}
+{%- set about_url = base_url ~ url_for('about') -%}
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>{{ about_title }}</title>
+<meta name="description" content="{{ about_description }}">
+<link rel="canonical" href="{{ about_url }}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="CodeKeeper">
+<meta property="og:locale" content="he_IL">
+<meta property="og:title" content="{{ about_title }}">
+<meta property="og:description" content="{{ about_description }}">
+<meta property="og:url" content="{{ about_url }}">
+{% include "_og_site_image.html" %}
+{# נתונים מובנים (schema.org): ``AboutPage`` יורש מ-``CreativeWork`` את ``about``, ``author`` ו-``inLanguage``, ו-``alternateName`` ו-``sameAs`` הם של ``Thing`` (https://schema.org/AboutPage). בעמוד הבית ה-``author`` הוא "אמיר בירון", ולכן הוא כאן השם הנוסף של אותו אדם. #}
+<script type="application/ld+json">
+{{ {
+    "@context": "https://schema.org",
+    "@type": "AboutPage",
+    "name": about_title,
+    "url": about_url,
+    "description": about_description,
+    "inLanguage": "he",
+    "about": {"@type": "WebApplication", "name": "CodeKeeper", "url": base_url ~ url_for('index')},
+    "author": {
+        "@type": "Person",
+        "name": "אמיר חיים בירון",
+        "alternateName": "אמיר בירון",
+        "url": "https://amirbiron.com",
+        "sameAs": ["https://github.com/amirbiron"]
+    }
+} | tojson }}
+</script>
+<link rel="icon" type="image/x-icon" href="{{ url_for('favicon') }}?v={{ static_version }}">
+{# Heebo מאותה כתובת כמו ב-``base.html``, כדי שמי שכבר ביקר באתר יקבל אותו מהמטמון #}
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Heebo:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+{{ theme_css | safe }}
+}
+</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/about.css') }}?v={{ static_version }}">
+<script src="{{ url_for('static', filename='js/about.js') }}?v={{ static_version }}" defer></script>
+</head>
+<body>
+
+<nav class="nav" aria-label="ניווט בעמוד">
+  <div class="wrap">
+    <a class="brand" href="{{ url_for('index') }}"><bdi>CodeKeeper</bdi></a>
+    <div class="nav-links">
+      <a href="#about">מי אני</a>
+      <a href="#privacy">פרטיות</a>
+      <a href="#story">הסיפור</a>
+      <a href="#special">במה השקעתי</a>
+      <a href="#links">קישורים</a>
+    </div>
+  </div>
+</nav>
+
+<main id="top">
+
+  <!-- 1. פתיחה -->
+  <header class="hero wrap">
+    <h1><span>אודות</span> <bdi>CodeKeeper</bdi></h1>
+    <blockquote class="lede">אני המפתח של הפרויקט, כאן אפשר להכיר אותי, את הגישה שלי, ולקבל מידע על מה קורה עם המידע שאתם שומרים ב־<bdi>CodeKeeper</bdi>.</blockquote>
+  </header>
+
+  <!-- 2. מי אני -->
+  <section class="wrap" id="about">
+    <div class="split about">
+      <h2>מי אני</h2>
+      <div>
+        <p>אני <strong>אמיר חיים בירון</strong>, מפתח עצמאי מתל אביב. את דרכי בעולם הפיתוח התחלתי בבניית בוטים לטלגרם, תוך למידה עצמאית והתנסות מעשית. מאז בניתי עשרות בוטים, אפליקציות ווב ומערכות אוטומציה. אני עוסק גם בפיתוח כלים שמשלבים בינה מלאכותית וסוכני <bdi>AI</bdi>.</p>
+        <div class="about-links">
+          <a href="https://amirbiron.com">הפרויקטים שלי</a>
+          <a href="https://github.com/amirbiron">פרופיל ה־<bdi>GitHub</bdi> שלי</a>
+          <a href="mailto:amirbiron@gmail.com">לכתוב לי</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. פרטיות ושקיפות -->
+  <section class="wrap" id="privacy">
+      <h2>פרטיות ושקיפות</h2>
+      <div class="privacy-box">
+        <div class="answers">
+          <div>
+            <h3>איפה התוכן שלך נשמר</h3>
+            <p>תוכן הקבצים והפתקים שלך נשמר במסד נתונים של <bdi>MongoDB Atlas</bdi> בפרנקפורט, גרמניה. האתר והבוט מתארחים על שרתים של <bdi>Render</bdi>.</p>
+          </div>
+          <div>
+            <h3>מי יכול לראות אותו</h3>
+            <p>התוכן שלך פרטי ואינו חשוף למשתמשים אחרים, אלא אם בחרת לשתף או לפרסם אותו.</p>
+          </div>
+          <div>
+            <h3>גישה טכנית</h3>
+            <p>כמפתח וכמפעיל של <bdi>CodeKeeper</bdi>, רק לי יש גישה ישירה למסד הנתונים מטעם הפרויקט. אני לא מעיין בתוכן של משתמשים אלא לבקשתם המפורשת לצורך תמיכה.</p>
+          </div>
+          <div>
+            <h3>חיפוש סמנטי</h3>
+            <p>לצורך הפעלת החיפוש הסמנטי, תוכן הקבצים עובר עיבוד באמצעות <bdi>Gemini</bdi> של <bdi>Google</bdi>.</p>
+          </div>
+        </div>
+        <a href="{{ url_for('privacy_policy') }}">מדיניות הפרטיות</a>
+      </div>
+  </section>
+
+  <!-- 4. סיפור ההקמה -->
+  <section class="wrap" id="story">
+    <div class="story">
+      <div class="story-text">
+        <h2>איך <bdi>CodeKeeper</bdi> התחיל</h2>
+        <p>לפני כשנתיים התחלתי לבנות לעצמי בוט קטן בטלגרם, שיאפשר לי לשמור ולנהל את קטעי הקוד שצברתי במהלך העבודה.</p>
+        <p>עם הזמן הצרכים שלי התרחבו, ואיתם גם <bdi>CodeKeeper</bdi>. נוספו ממשק ווב, ניהול מסמכים ופתקים, ובהמשך גם שרת <bdi>MCP</bdi> שמאפשר לסוכני <bdi>AI</bdi> לעבוד ישירות עם הידע ששמרתי.</p>
+      </div>
+      <figure class="sticky-note">
+        <blockquote>התחיל כבוט קטן בטלגרם. היום זה מקום אחד לקוד, למסמכים ולפתקים, וחיבור לסוכני <bdi>AI</bdi> לקרוא ולכתוב בהם.</blockquote>
+        <figcaption>- אמיר חיים</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- 5. דברים שהשקעתי בהם במיוחד -->
+  <section class="wrap" id="special">
+    <div class="split">
+      <div class="special-head">
+        <h2>דברים שהשקעתי בהם במיוחד</h2>
+        <p>במהלך הפיתוח של <bdi>CodeKeeper</bdi> היו כמה תחומים שבהם היה לי חשוב במיוחד לרדת לפרטים הקטנים.</p>
+      </div>
+      <div class="topics">
+
+        <article>
+          <h3>עברית וכיווניות במסמכי <bdi>Markdown</bdi></h3>
+          <p>תמיכה מקיפה ב־<bdi>RTL</bdi>, תוך התייחסות מיוחדת לשילוב של עברית, אנגלית, קוד וסימני פיסוק באותו מסמך.</p>
+          <!-- אותו משפט בשני כיוונים. "בלי" הוא בדיוק הסדר שדפדפן מציג בפסקה שכיוונה dir="ltr" -->
+          <div class="bidi" id="bidi">
+            <div class="bidi-switch" role="group" aria-label="הצגת המשפט">
+              <button type="button" data-dir="ltr" aria-pressed="false">בלי טיפול בכיווניות</button>
+              <button type="button" data-dir="rtl" aria-pressed="true">ב־<bdi>CodeKeeper</bdi></button>
+            </div>
+            <div class="bidi-stage"><div class="bidi-fit">
+              <div class="bidi-line" dir="rtl"><span>הקובץ </span><span class="latin">README.md </span><span>נשמר ב־</span><span class="latin">CodeKeeper</span><span>.</span></div>
+            </div></div>
+          </div>
+        </article>
+
+        <article>
+          <h3>חיפוש סמנטי בקבצים</h3>
+          <p>האפשרות למצוא מידע לפי המשמעות שלו, גם כשלא זוכרים את המילים המדויקות שבהן הוא נכתב.</p>
+          <div class="search">
+            <div class="search-q"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><circle cx="14" cy="10" r="7"/><path d="m9 15-6 6"/></svg>הקוד שלי גלוי לכולם?</div>
+            <div class="search-a"><a href="#privacy">התוכן שלך פרטי ואינו חשוף למשתמשים אחרים</a><span>דוגמה מהעמוד הזה: אין אף מילה משותפת לשאלה ולתשובה.</span></div>
+          </div>
+        </article>
+
+        <article>
+          <h3>עבודה עם סוכני <bdi>AI</bdi> באמצעות <bdi>MCP</bdi></h3>
+          {# המספר נבדק מול הכלים שהשרת רושם: ``tests/test_about_page.py`` נכשל כשמתווסף כלי, ואז מעדכנים כאן #}
+          <p>פיתחתי חיבור מקיף הכולל כיום 29 כלים הזמינים למשתמשים, עם דגש מיוחד על שלושה היבטים:</p>
+          <div class="aspects">
+            <div class="aspect">
+              <!-- מסמך ארוך, ורק הקטע שצריך מסומן -->
+              <svg viewBox="0 0 104 96" aria-hidden="true"><g class="i-line"><rect x="30" y="0" width="66" height="6" rx="3"/><rect x="44" y="13" width="52" height="6" rx="3"/><rect x="22" y="26" width="74" height="6" rx="3"/><rect x="38" y="77" width="58" height="6" rx="3"/><rect x="26" y="90" width="70" height="6" rx="3"/></g><g class="i-main"><rect x="20" y="45" width="76" height="6" rx="3"/><rect x="46" y="58" width="50" height="6" rx="3"/></g><rect x="9" y="37" width="95" height="35" rx="5" class="i-frame"/></svg>
+              <div>
+                <h4>קריאה חסכונית וממוקדת</h4>
+                <p>ניווט במסמכים ארוכים, קריאת סעיפים וטווחי שורות ואיתור מידע רלוונטי, בלי לטעון את המסמך כולו לחלון ההקשר של המודל.</p>
+              </div>
+            </div>
+            <div class="aspect">
+              <!-- גרסאות קודמות מאחור, והשינוי בגרסה שלפנים -->
+              <svg viewBox="0 0 104 96" aria-hidden="true"><rect x="4" y="2" width="66" height="74" rx="4" class="i-back"/><rect x="17" y="10" width="66" height="76" rx="4" class="i-line i-edge"/><rect x="30" y="18" width="72" height="78" rx="4" class="i-main i-edge"/><g class="i-cut"><rect x="48" y="34" width="42" height="6" rx="3"/><rect x="42" y="47" width="48" height="6" rx="3"/><rect x="56" y="74" width="34" height="6" rx="3"/></g><rect x="40" y="59" width="50" height="8" rx="4" class="i-note"/></svg>
+              <div>
+                <h4>עריכה מבוקרת</h4>
+                <p>מנגנוני הגנה מפני דריסת מידע וטעויות עריכה, זיהוי התאמות לא חד־משמעיות, ביצוע סדרת שינויים בשיטת הכול או כלום ושמירת היסטוריית גרסאות.</p>
+              </div>
+            </div>
+            <div class="aspect">
+              <!-- פתק עם שרשור תגובות -->
+              <svg viewBox="0 0 104 96" aria-hidden="true"><g transform="rotate(4 68 36)"><rect x="34" y="4" width="68" height="64" rx="2" class="i-note"/><g class="i-pen"><rect x="48" y="17" width="42" height="5" rx="2.5"/><rect x="58" y="29" width="32" height="5" rx="2.5"/></g></g><path d="M10 38h44a8 8 0 0 1 8 8v12a8 8 0 0 1-8 8H24l-10 9v-9h-4a8 8 0 0 1-8-8V46a8 8 0 0 1 8-8z" class="i-link i-edge"/><path d="M50 62h36a8 8 0 0 1 8 8v8a8 8 0 0 1-8 8h-4v9l-10-9H50a8 8 0 0 1-8-8v-8a8 8 0 0 1 8-8z" class="i-main i-edge"/><g class="i-cut"><rect x="14" y="49" width="36" height="5" rx="2.5"/><rect x="54" y="72" width="28" height="5" rx="2.5"/></g></svg>
+              <div>
+                <h4>עבודה משותפת</h4>
+                <p>פתקים, שרשורי תגובות ותזכורות, המאפשרים לסוכני <bdi>AI</bdi> לתעד החלטות, להשאיר שאלות ולהמשיך עבודה בין שיחות שונות.</p>
+              </div>
+            </div>
+          </div>
+          <div class="doc-link">
+            <a href="https://amirbiron.github.io/CodeBot/mcp-server.html">לתיעוד המלא של שרת ה־<bdi>MCP</bdi></a>
+            <span>חיבור והרשאות · קבצים ופתקים · קריאה וחיפוש · <bdi>MCP Apps</bdi></span>
+          </div>
+        </article>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- 6. פתוח לבדיקה -->
+  <section class="wrap" id="links">
+    <div class="split">
+      <h2>פתוח לבדיקה</h2>
+      <div>
+        <p>הקוד, התיעוד ומדיניות הפרטיות פתוחים לקריאה. אפשר גם להכיר פרויקטים נוספים שפיתחתי או פשוט לכתוב לי.</p>
+        <div class="index-box"><ul class="index">
+          <li><a href="https://github.com/amirbiron/CodeBot"><span class="name"><bdi>GitHub</bdi> של הפרויקט</span><span class="lead"></span><span class="url">github.com/amirbiron/CodeBot</span></a></li>
+          <li><a href="https://amirbiron.github.io/CodeBot"><span class="name">תיעוד טכני</span><span class="lead"></span><span class="url">amirbiron.github.io/CodeBot</span></a></li>
+          <li><a href="{{ url_for('privacy_policy') }}"><span class="name">מדיניות פרטיות</span><span class="lead"></span><span class="url">codekeeper.dev/privacy</span></a></li>
+          <li><a href="https://github.com/amirbiron"><span class="name">פרופיל ה־<bdi>GitHub</bdi> שלי</span><span class="lead"></span><span class="url">github.com/amirbiron</span></a></li>
+          <li><a href="https://amirbiron.com"><span class="name">הפרויקטים שלי</span><span class="lead"></span><span class="url">amirbiron.com</span></a></li>
+          <li><a href="mailto:amirbiron@gmail.com"><span class="name">לכתוב לי בדוא״ל</span><span class="lead"></span><span class="url">amirbiron@gmail.com</span></a></li>
+        </ul></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7. סלוגן -->
+  <footer class="wrap">
+    <figure class="slogan" id="slogan">
+      <blockquote>
+        <span class="s-keep"><span class="q q-open">„</span>ידע שנשאר</span>
+        <span class="wire" aria-hidden="true">
+          <span class="half half-a"><svg viewBox="0 0 28 20" fill="currentColor"><path d="M10 1h9a9 9 0 0 1 0 18h-9zM1.8 4.2H11v3.6H1.8a1.8 1.8 0 0 1 0-3.6zM1.8 12.2H11v3.6H1.8a1.8 1.8 0 0 1 0-3.6z"/></svg></span>
+          <span class="half half-b"><svg viewBox="0 0 18 20" fill="currentColor"><path fill-rule="evenodd" d="M18 1H9a9 9 0 0 0 0 18h9v-3.5H9.8a1.5 1.5 0 0 1 0-3H18v-5H9.8a1.5 1.5 0 0 1 0-3H18z"/></svg></span>
+          <span class="pulse"></span>
+        </span>
+        <span class="s-gone">גם אחרי שהחיבור נגמר<span class="q q-close">”</span></span>
+      </blockquote>
+      <figcaption>- <bdi>CodeKeeper</bdi></figcaption>
+    </figure>
+    <p class="back-links"><a href="{{ url_for('index') }}">לעמוד הבית</a> · <a href="{{ url_for('markdown_editor') }}">לעורך ה־<bdi>Markdown</bdi></a></p>
+  </footer>
+
+</main>
+</body>
+</html>
