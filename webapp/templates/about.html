@@ -83,7 +83,10 @@
   <!-- 2. מי אני -->
   <section class="wrap" id="about">
     <div class="split about">
-      <h2>מי אני</h2>
+      <div>
+        <h2>מי אני</h2>
+        <a class="portrait" id="portrait" href="{{ static_url_by_content('images/about-amir.png') }}" aria-haspopup="dialog"><img src="{{ static_url_by_content('images/about-amir-640.webp') }}" width="640" height="641" alt="דיוקן של אמיר, מצויר בעט כחול"></a>
+      </div>
       <div>
         <p>אני <strong>אמיר חיים בירון</strong>, מפתח עצמאי מתל אביב. את דרכי בעולם הפיתוח התחלתי בבניית בוטים לטלגרם, תוך למידה עצמאית והתנסות מעשית. מאז בניתי עשרות בוטים, אפליקציות ווב ומערכות אוטומציה. אני עוסק גם בפיתוח כלים שמשלבים בינה מלאכותית וסוכני <bdi>AI</bdi>.</p>
         <div class="about-links">
@@ -245,5 +248,11 @@
   </footer>
 
 </main>
+
+<!-- הציור בגודל מלא. נפתח מהעיגול שב"מי אני" -->
+<dialog class="portrait-full" id="portrait-full" aria-label="הציור בגודל מלא">
+  <img src="{{ static_url_by_content('images/about-amir-640.webp') }}" width="1024" height="1025" alt="דיוקן של אמיר, מצויר בעט כחול">
+  <button type="button" class="portrait-close" aria-label="סגירה"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+</dialog>
 </body>
 </html>
