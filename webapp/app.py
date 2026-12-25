@@ -329,6 +329,7 @@ from services.styled_export_service import (  # noqa: E402
     COPY_CODE_SCRIPT_CSP_HASH,
     EDITOR_EXPORT_CONTENT_MARKER_TEXT,
     export_mermaid_theme,
+    generate_css_variables,
     get_export_theme,
     list_export_presets,
     markdown_to_html,
@@ -2417,9 +2418,30 @@ def _request_user_doc(user_id: Any) -> Optional[Dict[str, Any]]:
     return doc
 
 
+#: עמודים שנראים אותו דבר לכל מבקר, ולכן הבקשה אליהם לא נוגעת במסד — גם כשהמבקר מחובר, כשיש לו cookie של "זכור אותי", או כשבחר ערכה ציבורית. :func:`inject_globals` נותן לתבנית שלהם רק את ``static_version``, ו-:func:`try_persistent_login` לא משחזר בהם התחברות (היא תשוחזר בעמוד הבא). לפי שם ה-endpoint.
+VISITOR_INDEPENDENT_ENDPOINTS = frozenset({'about'})
+
+
+def _request_static_version() -> str:
+    """ה-``static_version`` של התבניות: של הדיפלוי, ועם ``?nc=1`` / ``?no_cache=1`` — חדש בכל בקשה, לרענון בכוח."""
+    try:
+        no_cache_param = (request.args.get('no_cache') or request.args.get('nc') or '').strip().lower()
+        force_bust = no_cache_param in ('1', 'true', 'yes')
+    except Exception:
+        force_bust = False
+
+    try:
+        return _STATIC_VERSION + ('.' + str(int(_time.time())) if force_bust else '')
+    except Exception:
+        return _STATIC_VERSION
+
+
 @app.context_processor
 def inject_globals():
     """הזרקת משתנים גלובליים לכל התבניות"""
+    if request.endpoint in VISITOR_INDEPENDENT_ENDPOINTS:
+        return {'static_version': _request_static_version()}
+
     user_id = session.get('user_id')
     user_doc: Dict[str, Any] = {}
     db_ref = None
@@ -2591,17 +2613,7 @@ def inject_globals():
     except Exception:
         sri_map = {}
 
-    # Bust static cache optionally per-request (for debugging/force-refresh)
-    try:
-        no_cache_param = (request.args.get('no_cache') or request.args.get('nc') or '').strip().lower()
-        force_bust = no_cache_param in ('1', 'true', 'yes')
-    except Exception:
-        force_bust = False
-
-    try:
-        static_ver = _STATIC_VERSION + ('.' + str(int(_time.time())) if force_bust else '')
-    except Exception:
-        static_ver = _STATIC_VERSION
+    static_ver = _request_static_version()
 
     ui_theme_custom_id = custom_theme_id if theme == "custom" else ""
 
@@ -4916,6 +4928,8 @@ app.register_blueprint(compare_bp)
 # before_request: אם אין סשן אבל יש cookie "remember_me" תקף — נבצע התחברות שקופה
 @app.before_request
 def try_persistent_login():
+    if request.endpoint in VISITOR_INDEPENDENT_ENDPOINTS:
+        return
     try:
         if 'user_id' in session:
             return
@@ -12121,6 +12135,38 @@ def privacy_policy():
     return render_template('privacy.html')
 
 
+#: הערכה של עמוד האודות, מתוך ``EXPORT_PRESETS`` — ערכה שבקוד, ולא הערכה הציבורית שבמסד (``MARKDOWN_EDITOR_THEME_ID``): העיצוב של העמוד נבנה עליה, וכשהמסד לא זמין הוא היה עולה בצבעים אחרים.
+ABOUT_THEME_ID = 'everforest-dark'
+
+#: ה-CSP של עמוד האודות, מחמיר מהמדיניות הגורפת (``_add_default_csp``, שלא דורסת כותרת קיימת). בעמוד אין סקריפט inline, טופס, מסגרת או קריאה לשרת, והוא טוען רק קבצים מהאתר ואת Heebo מ-Google Fonts. ``'unsafe-inline'`` ב-``style-src`` הוא בשביל בלוק משתני הערכה. עמוד שיוסיף טופס, תמונה מאתר אחר או ``fetch`` — ההיתר נכתב כאן, אחרת הדפדפן חוסם בלי שום עקבה בשרת.
+_ABOUT_PAGE_CSP = (
+    "default-src 'none'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com; "
+    "img-src 'self'; "
+    "base-uri 'none'; "
+    "form-action 'none'; "
+    "frame-ancestors 'self'"
+)
+
+
+@app.route('/about', methods=['GET'])
+@_limiter_exempt()
+def about():
+    """עמוד האודות — מי בונה את CodeKeeper, ומה קורה עם המידע ששומרים בו. ציבורי, בלי התחברות ובלי מסד (:data:`VISITOR_INDEPENDENT_ENDPOINTS`).
+
+    רשום כאן ולא ב-Blueprint, מאותה סיבה כמו :func:`privacy_policy`. פטור ממגבלת הקצב הגורפת כמו ``/gallery``. העובדות שהעמוד מצהיר עליהן מוצמדות ב-``tests/test_about_page.py``; התיעוד ב-``docs/webapp/about-page.rst``.
+    """
+    response = make_response(render_template(
+        'about.html',
+        base_url=_webapp_base_url(),
+        theme_css=generate_css_variables(get_export_theme(ABOUT_THEME_ID)['variables']),
+    ))
+    response.headers['Content-Security-Policy'] = _ABOUT_PAGE_CSP
+    return response
+
+
 @lru_cache(maxsize=None)
 def _static_content_version(filename: str) -> str:
     """שמונה התווים הראשונים של SHA-256 של התוכן של קובץ תחת ``static/`` — ה-``?v=`` של :func:`static_url_by_content`.
@@ -12477,7 +12523,7 @@ def admin_delete_styled_share():
 
 
 #: הדפים הציבוריים שמופיעים ב-``sitemap.xml``, לפי שם ה-endpoint.
-SITEMAP_ENDPOINTS = ('index', 'markdown_editor', 'gallery')
+SITEMAP_ENDPOINTS = ('index', 'markdown_editor', 'gallery', 'about')
 
 
 @app.route('/robots.txt', methods=['GET'])
