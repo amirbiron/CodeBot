@@ -1,6 +1,6 @@
 """עמוד האודות בדפדפן, מול האפליקציה האמיתית ותחת ה-CSP שלה (``_ABOUT_PAGE_CSP``).
 
-מה שרק דפדפן רואה: שה-CSP לא חוסם דבר שהעמוד צריך, שהגופנים נטענים, שאין גלישה לרוחב, הניגודיות, שתי התנועות והמצב שלהן בהפחתת תנועה, וההדפסה. מדולג כשאין Chromium (``chromium_executable`` ב-``tests/conftest.py``), ולכן אינו רץ ב-CI. הרקע: ``docs/webapp/about-page.rst``.
+מה שרק דפדפן רואה: שה-CSP לא חוסם דבר שהעמוד צריך, שהגופנים נטענים, שאין גלישה לרוחב, הניגודיות, התנועה בהדגמת הכיווניות, בסלוגן ובציור והמצב שלה בהפחתת תנועה, וההדפסה. מדולג כשאין Chromium (``chromium_executable`` ב-``tests/conftest.py``), ולכן אינו רץ ב-CI. הרקע: ``docs/webapp/about-page.rst``.
 """
 
 from __future__ import annotations
@@ -64,16 +64,18 @@ def open_about(browser, admin_live_server):
     """פותח את העמוד כמבקר בלי סשן. בקשות לכל מארח אחר נקטעות (אחרי שה-CSP כבר בדק אותן), ונאספות ב-``page.external``."""
     contexts = []
 
-    def _open(width: int, *, reduced: bool = True):
+    def _open(width: int, *, reduced: bool = True, broken: str | None = None):
         context = browser.new_context(viewport={"width": width, "height": 800}, locale="he-IL",
                                       reduced_motion="reduce" if reduced else "no-preference")
         contexts.append(context)
         page = context.new_page()
-        page.external, page.errors = [], []
+        page.external, page.errors, page.paths = [], [], []
 
         def route(r):
             if urlsplit(r.request.url).hostname == "127.0.0.1":
-                return r.continue_()
+                path = urlsplit(r.request.url).path
+                page.paths.append(path)
+                return r.abort() if broken and path.endswith(broken) else r.continue_()
             page.external.append(urlsplit(r.request.url).hostname)
             return r.abort()
 
@@ -163,6 +165,149 @@ def test_with_reduced_motion_both_demos_show_their_final_state(open_about):
     assert page.get_attribute(".bidi-line", "dir") == "rtl"
     assert page.get_attribute("#slogan", "class") == "slogan"
     assert page.evaluate("() => document.getAnimations().length") == 0
+
+
+# ---------------------------------------------------------------------------
+# הציור: עיגול שגדל לתמונה המלאה
+# ---------------------------------------------------------------------------
+
+ORIGINAL = "/static/images/about-amir.png"
+
+#: מצב החלון: פתוח, איזה קובץ מוצג בו ובאיזה רוחב טבעי, ואיפה הפוקוס
+_VIEWER = """() => {
+  const v = document.getElementById('portrait-full'), img = v.querySelector('img');
+  return { open: v.open, file: new URL(img.src).pathname, natural: img.naturalWidth, focusOnCircle: document.activeElement.id === 'portrait',
+    circleShown: getComputedStyle(document.getElementById('portrait')).opacity === '1' };
+}"""
+
+
+def _original_size() -> tuple[int, int]:
+    from pathlib import Path
+
+    from PIL import Image
+
+    with Image.open(Path(__file__).resolve().parents[1] / "webapp" / ORIGINAL.lstrip("/")) as image:
+        return image.size
+
+
+def test_the_original_drawing_loads_only_on_demand_and_is_shown_untouched(open_about):
+    page = open_about(1280, reduced=False)
+    page.mouse.move(5, 5)
+    page.locator("#portrait").scroll_into_view_if_needed()
+    page.wait_for_timeout(300)
+    assert ORIGINAL not in page.paths
+
+    page.click("#portrait")
+    poll(page, f"() => (({_VIEWER})()).file === '{ORIGINAL}'", "המקור מוצג")
+    state = page.evaluate(_VIEWER)
+    width, height = _original_size()
+    assert state["open"] and state["natural"] == width
+    # המידות שבתבנית וב-CSS הן של הקובץ: ציור שהוחלף באחר בגודל אחר נתפס כאן
+    img = page.locator("#portrait-full img")
+    assert (img.get_attribute("width"), img.get_attribute("height")) == (str(width), str(height))
+    assert page.evaluate("window.__csp") == [] and page.errors == []
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_the_drawing_grows_out_of_the_circle_itself(open_about, width):
+    """המצב הראשון של ההגדלה הוא מה שהעיגול מראה: הציור באותו מקום ובאותו גודל, והחלון העגול שלו הוא העיגול."""
+    page = open_about(width, reduced=False)
+    page.locator("#portrait").scroll_into_view_if_needed()
+    gap = page.evaluate("""() => {
+      const link = document.getElementById('portrait'), full = document.querySelector('#portrait-full img');
+      link.click();
+      const grow = full.getAnimations()[0];
+      grow.pause();
+      grow.currentTime = 0;
+      const circle = link.getBoundingClientRect(), small = link.querySelector('img').getBoundingClientRect(), now = full.getBoundingClientRect();
+      const scale = now.width / full.offsetWidth;
+      const [top, right, bottom, left, round] = getComputedStyle(full).clipPath.match(/-?[\\d.]+(?=px)/g).map((n) => parseFloat(n) * scale);
+      return { image: Math.max(Math.abs(now.left - small.left), Math.abs(now.top - small.top), Math.abs(now.width - small.width), Math.abs(now.height - small.height)),
+        hole: Math.max(Math.abs(now.left + left - circle.left), Math.abs(now.top + top - circle.top), Math.abs(now.right - right - circle.right), Math.abs(now.bottom - bottom - circle.bottom)),
+        round: Math.abs(round - circle.width / 2) };
+    }""")
+    assert all(px < 0.75 for px in gap.values()), gap
+
+
+@pytest.mark.parametrize("how", ["image", "outside", "escape", "button"])
+def test_the_drawing_closes_back_into_the_circle(open_about, how):
+    page = open_about(1280, reduced=False)
+    page.focus("#portrait")
+    page.keyboard.press("Enter")
+    poll(page, "() => document.querySelector('#portrait-full img').getAnimations().length === 0", "ההגדלה הסתיימה")
+    assert page.evaluate(_VIEWER)["open"] and not page.evaluate(_VIEWER)["circleShown"]
+
+    if how == "escape":
+        page.keyboard.press("Escape")
+    elif how == "outside":
+        page.mouse.click(1200, 400)
+    else:
+        page.click("#portrait-full img" if how == "image" else ".portrait-close")
+    # הסגירה היא תנועה חזרה, ולא היעלמות
+    assert page.evaluate(_VIEWER)["open"]
+    poll(page, "() => !document.getElementById('portrait-full').open", "החלון נסגר")
+    poll(page, f"() => {{ const s = ({_VIEWER})(); return s.focusOnCircle && s.circleShown; }}", "העיגול חזר, עם הפוקוס")
+
+
+def test_the_circle_is_back_in_the_same_frame_the_drawing_leaves(open_about):
+    """פריים שבו גם העיגול וגם התמונה מוסתרים הוא הבהוב. נדגם בכל פריים של הסגירה."""
+    page = open_about(1280, reduced=False)
+    page.click("#portrait")
+    poll(page, "() => document.querySelector('#portrait-full img').getAnimations().length === 0", "ההגדלה הסתיימה")
+    frames = page.evaluate("""() => new Promise((done) => {
+      const viewer = document.getElementById('portrait-full'), seen = { closing: 0, empty: 0, after: 0 };
+      viewer.click();
+      (function sample() {
+        const circle = getComputedStyle(document.getElementById('portrait')).opacity === '1';
+        if (viewer.open) seen.closing += 1; else seen.after += 1;
+        if (!viewer.open && !circle) seen.empty += 1;
+        return seen.after > 5 || seen.closing > 600 ? done(seen) : requestAnimationFrame(sample);
+      })();
+    })""")
+    assert frames["closing"] > 3 and frames["after"] > 5, frames
+    assert frames["empty"] == 0, frames
+
+
+def test_a_click_in_the_middle_of_the_growth_turns_it_back(open_about):
+    page = open_about(1280, reduced=False)
+    page.evaluate("""() => { document.getElementById('portrait').click(); document.getElementById('portrait-full').click(); }""")
+    poll(page, "() => !document.getElementById('portrait-full').open", "החלון נסגר")
+    # ואפשר לפתוח שוב
+    page.click("#portrait")
+    assert page.evaluate(_VIEWER)["open"]
+
+
+def test_without_the_original_the_small_version_stays_and_the_viewer_closes(open_about):
+    page = open_about(1280, reduced=False, broken="about-amir.png")
+    page.click("#portrait")
+    poll(page, "() => document.querySelector('#portrait-full img').getAnimations().length === 0", "ההגדלה הסתיימה")
+    state = page.evaluate(_VIEWER)
+    assert ORIGINAL in page.paths
+    assert state["file"].endswith("about-amir-640.webp") and state["natural"] == 640
+
+    page.keyboard.press("Escape")
+    poll(page, "() => !document.getElementById('portrait-full').open", "החלון נסגר")
+
+
+def test_with_reduced_motion_the_drawing_opens_and_closes_without_animation(open_about):
+    page = open_about(1280)
+    page.click("#portrait")
+    assert page.evaluate(_VIEWER)["open"] and page.evaluate("() => document.getAnimations().length") == 0
+
+    page.click(".portrait-close")
+    state = page.evaluate(_VIEWER)
+    assert not state["open"] and state["focusOnCircle"] and state["circleShown"]
+
+
+@pytest.mark.parametrize("size", [(320, 640), (800, 1280), (1280, 800)])
+def test_the_full_drawing_fits_the_screen(open_about, size):
+    page = open_about(size[0])
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    page.click("#portrait")
+    box = page.locator("#portrait-full img").bounding_box()
+
+    assert box["x"] >= 0 and box["y"] >= 0, box
+    assert box["x"] + box["width"] <= size[0] and box["y"] + box["height"] <= size[1], box
 
 
 def test_the_shared_footer_is_visible_under_the_public_editor(browser, admin_live_server):
