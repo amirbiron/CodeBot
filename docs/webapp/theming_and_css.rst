@@ -162,7 +162,7 @@
      - ``webapp/templates/dashboard.html`` (בלוק ה-``<style>`` של הדשבורד: ``:root`` ו-``:root[data-theme="high-contrast"]``)
    * - ``--agent-dialog-ink`` / ``--agent-dialog-paper`` / ``--agent-dialog-soft`` / ``--agent-dialog-line`` / ``--agent-dialog-muted``
      - Level 3
-     - החלון של הסוכן (:ref:`agent-dialog`) — "סכם את המסמך" ו"תעשה סדר": הדיו, הנייר, רקע של שבב, קווים וטקסט משני. כולם נגזרים מ-``--md-paper-bg`` ומ-``--md-paper-text`` (``color-mix``), כי הסיכום הוא Markdown שנקרא על הנייר של המסמך, ולכן הם עוקבים אחרי כל ערכה ו**לא** ברשימה הלבנה. ``test_the_text_on_the_paper_reads_in_every_theme`` מודד את הניגודיות בכל ערכה של ``BUILTIN_THEMES`` (``services/shared_theme_service.py``)
+     - החלון של הסוכן (:ref:`agent-dialog`) — "סכם את המסמך" ו"תעשה סדר": הדיו, הנייר, רקע של שבב, קווים וטקסט משני. כולם נגזרים מ-``--md-paper-bg`` ומ-``--md-paper-text`` (``color-mix``), כי שני החלונות נפתחים מעל מסמך Markdown ונראים כמו הנייר שלו, ולכן הם עוקבים אחרי כל ערכה ו**לא** ברשימה הלבנה. ``test_the_text_on_the_paper_reads_in_every_theme`` מודד את הניגודיות של "סכם" בכל ערכה של ``BUILTIN_THEMES`` (``services/shared_theme_service.py``); "תעשה סדר" מוצג רק בערכה של העורך הציבורי, ונמדד בה (``test_every_text_is_readable_on_its_background``)
      - ``webapp/static/css/agent-dialog.css`` (על ``.agent-dialog``)
    * - ``--repo-md-code-block-bg-override`` / ``--repo-md-code-block-border-override``
      - Level 3

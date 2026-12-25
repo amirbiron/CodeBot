@@ -243,7 +243,7 @@ def parse_summary(answer: llm_call.ModelAnswer) -> str:
         raise FileSummaryError("summary_incomplete", 502, detail=f"finish_reason {answer.finish_reason}")
     content = answer.content
     text = content.strip() if isinstance(content, str) else ""
-    summary = llm_document.unwrapped(text)
+    summary = llm_document.unwrapped(text).strip()
     if summary != text:
         logger.info("%s: the answer was wrapped in a code fence, which was removed", LOG_LABEL)
     if not summary:

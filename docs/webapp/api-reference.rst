@@ -29,16 +29,16 @@ Endpoints
      - HTML
    * - ``/auth/telegram``
      - GET, POST
-     - אימות Telegram (hash verify). ב-GET, הפרמטרים שהווידג'ט מוסיף לכתובת
+     - אימות Telegram (hash verify). הווידג'ט של האתר מגיע ב-GET
      - ❌
-     - ``{id, first_name, ...}``
+     - GET: ``?id=…&first_name=…&auth_date=…&hash=…``, ולפניהם ``next``. ‏POST: אותם שדות כ-JSON, ו-``next`` בכתובת
      - Redirect ל-``next`` שבכתובת, או לדשבורד
    * - ``/api/markdown-editor/tidy``
      - POST
      - "תעשה סדר" בעורך הציבורי (:ref:`webapp-markdown-editor-tidy`)
      - ❌
      - ``{text}``
-     - ``{ok, unchanged, text}``
+     - ``{ok, unchanged: false, text}``; כשאין מה לשנות — ``{ok, unchanged: true}``, בלי ``text``
    * - ``/api/markdown-editor/ai-use``
      - POST
      - ספירה של שימוש אחד, אחרי שהטקסט הוחלף בעורך
@@ -283,14 +283,13 @@ Authentication Flow
        participant U as User
        participant W as WebApp
        participant T as Telegram
-       U->>W: GET /login
+       U->>W: GET /login?next=/page
        W-->>U: Login page with Telegram Widget
        U->>T: Click "Login"
-       T->>W: POST /auth/telegram (user data + hash)
+       T-->>U: Redirect to /auth/telegram?next=/page
+       U->>W: GET /auth/telegram (next, user data, hash)
        W->>W: Verify hash with BOT_TOKEN
-       W-->>U: Set session cookie
-       U->>W: GET /dashboard
-       W-->>U: Dashboard (authenticated)
+       W-->>U: Set session cookie, redirect to /page (or /dashboard)
 
 Response Schema Example
 -----------------------

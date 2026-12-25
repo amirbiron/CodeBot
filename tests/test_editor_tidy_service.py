@@ -35,8 +35,9 @@ ENV = {
 TEXT = "פגישה עם דנה ויוסי דיברנו על תקציב ועל עיצוב"
 TIDIED = "# פגישה\n\n- **דנה** — תקציב\n- **יוסי** — עיצוב"
 
-#: טביעת האצבע של הפרומפט כמו שהוא בפתק ``6b2d2e0a579e6d1b54938ec2`` ב-CodeKeeper (25.12.2026).
-APPROVED_PROMPT_SHA256 = "956384a078f1b32c0dc6922d45274342f6ace451052cd611f9d20af4d082d44f"
+#: טביעת האצבע של הפרומפט כמו שהוא בפתק ``6b2d2e0a579e6d1b54938ec2`` ב-CodeKeeper (25.12.2026), בלי הרווח היחיד שהיה שם בסוף
+#: שורה: ה-hook ``trailing-whitespace`` ב-``.pre-commit-config.yaml`` מוחק רווח כזה, ואז הנוסח היה משתנה מאליו.
+APPROVED_PROMPT_SHA256 = "f3e003091c1553632733d588c23d7b801dd5f714994ff32eb60b541ae92719a3"
 
 
 class World:
@@ -214,6 +215,26 @@ def test_a_wrapper_the_model_added_is_removed_and_logged(world, wrapped, caplog)
     assert "wrapped in a code fence" in caplog.text and "דנה" not in caplog.text
 
 
+@pytest.mark.parametrize("wrapped, document", [
+    ("```markdown\n    x = 1\n\n    y = 2\n```", "    x = 1\n\n    y = 2"),
+    ("```\n\n\n    npm ci\n\nטקסט\n\n```", "    npm ci\n\nטקסט"),
+    ("  ```markdown\n# כותרת\n```", "# כותרת"),
+    ("  ```markdown\n  # כותרת\n\n    - פריט\n  ```", "# כותרת\n\n  - פריט"),
+    ("```markdown\n- פריט\n\n    ```python\n    x = 1\n    ```\n```", "- פריט\n\n    ```python\n    x = 1\n    ```"),
+], ids=["indented-code", "blank-lines-around", "indented-fence", "indented-wrapper", "fence-inside-a-list"])
+def test_removing_the_wrapper_does_not_change_what_was_inside(world, wrapped, document):
+    world.answer = llm_call.ModelAnswer(wrapped, "stop")
+    assert world.tidy() == document
+
+
+@pytest.mark.parametrize("answer", [
+    "```\nא\n```\n\nטקסט\n\n```\nב\n```", "```markdown\nא\n   ```\nב\n```",
+], ids=["two-blocks", "closed-in-the-middle"])
+def test_blocks_at_both_ends_are_not_a_wrapper(world, answer):
+    world.answer = llm_call.ModelAnswer(answer, "stop")
+    assert world.tidy() == answer
+
+
 def test_an_indented_first_line_keeps_its_indentation(world):
     """ארבעה רווחים בתחילת המסמך הם בלוק קוד. ``strip`` היה הופך אותו לפסקה."""
     world.answer = llm_call.ModelAnswer("\n    npm ci\n\nטקסט\n", "stop")
@@ -296,6 +317,19 @@ def test_a_temperature_that_is_not_a_number_in_range_is_a_settings_error(world, 
     assert error.code == "tidy_misconfigured" and world.calls == []
     # שם המשתנה נרשם בלוג, ולא נשלח לגולש
     assert "EDITOR_TIDY_TEMPERATURE" in caplog.text and error.payload() == {"ok": False, "error": "tidy_misconfigured"}
+
+
+@pytest.mark.parametrize("effort", ["low", "medium", "", None], ids=["low", "medium", "blank", "missing"])
+def test_a_temperature_without_reasoning_none_is_a_settings_error(world, effort, caplog):
+    """OpenAI עלול לדחות את הצירוף, ואז כל לחיצה נכשלת. עדיף שהלוג יגיד מה לא בסדר בהגדרות."""
+    environ = {k: v for k, v in ENV.items() if k != "EDITOR_TIDY_REASONING_EFFORT"}
+    if effort is not None:
+        environ["EDITOR_TIDY_REASONING_EFFORT"] = effort
+    assert _failed(world, environ=environ).code == "tidy_misconfigured" and world.calls == []
+    assert "EDITOR_TIDY_REASONING_EFFORT=none" in caplog.text
+    # ובלי ``temperature`` כל רמה עוברת
+    world.tidy(environ={k: v for k, v in environ.items() if k != "EDITOR_TIDY_TEMPERATURE"})
+    assert len(world.calls) == 1
 
 
 @pytest.mark.parametrize("environ, offered", [

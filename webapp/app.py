@@ -291,7 +291,7 @@ from webapp import html_preview_frame  # noqa: E402
 # והרישום של בחירת ערכה "רק במכשיר הזה".
 from webapp import first_steps  # noqa: E402
 from webapp.gallery import GALLERY_SLIDES, share_image as gallery_share_image  # noqa: E402
-from webapp.sentry_privacy import hide_stack_variables  # noqa: E402
+from webapp.sentry_privacy import hide_request_text, unwanted_integrations, without_visitor_details  # noqa: E402
 from webapp.visitor_ip import visitor_network  # noqa: E402
 from webapp.legacy_host_redirect import (  # noqa: E402
     legacy_redirect_config,
@@ -2108,15 +2108,15 @@ try:
         except Exception:
             pass
         def _sentry_before_send(event, hint):
-            """מנקה טוקני בוט מכל אירוע לפני שהוא נשלח ל-Sentry.
+            """מה שיוצא ל-Sentry מכל אירוע, של שגיאה ושל דגימת ביצועים: בלי הפרטים של הגולש ובלי סודות.
 
-            הלוגיקה המשותפת (ניקוי עמוק + fail-closed) חיה
-            ב-telegram_api.scrub_sentry_event — אותה נקודה שגם הבוט משתמש בה.
+            פרטי הבקשה יורדים ב-``without_visitor_details``. את הסודות מנקה telegram_api.scrub_sentry_event
+            (ניקוי עמוק + fail-closed), אותה נקודה שגם הבוט משתמש בה.
             """
             try:
                 from telegram_api import scrub_sentry_event  # type: ignore
 
-                event = scrub_sentry_event(event)
+                event = scrub_sentry_event(without_visitor_details(event))
             except Exception:
                 event = None
             if event is None:
@@ -2127,11 +2127,14 @@ try:
                 return None
             return event
 
+        from observability import sentry_environment
+
         sentry_sdk.init(
             dsn=getattr(__import__('config'), 'config').SENTRY_DSN,
             integrations=[FlaskIntegration()],
+            disabled_integrations=unwanted_integrations(),
             traces_sample_rate=0.05,
-            environment=getattr(__import__('config'), 'config').ENVIRONMENT,
+            environment=sentry_environment(),
             before_send=_sentry_before_send,
             # ה-spans של transactions נושאים כתובות HTTP מלאות (כולל טוקן ב-URL)
             # ואינם עוברים דרך before_send — מנקים אותם באותו מסלול fail-closed
@@ -2139,9 +2142,12 @@ try:
             # גוף הבקשה לא יוצא מאף נתיב. ברירת המחדל (``medium``) מצרפת גוף JSON של עד 10KB לכל אירוע, וגם לדגימת
             # הביצועים של בקשה שהצליחה — והמנקה מוחק טוקנים, לא את הטקסט של המשתמש. ``docs/security.rst``.
             max_request_body_size="never",
+            # ערכי המשתנים של ה-stack הם גם התוכן של הקבצים של המשתמשים. סוג השגיאה, ההודעה והשורות בקוד נשארים.
+            include_local_variables=False,
         )
 except Exception:
-    pass
+    # האתר עולה גם בלי Sentry, אבל לא בשקט: כשהשגיאה נבלעה כאן, הוא היה כבוי ואיש לא ידע
+    logger.exception("sentry init failed", extra={"event": "sentry_init_failed"})
 
 """Rate limiting backend setup
 
@@ -12548,7 +12554,7 @@ def markdown_editor_tidy():
 
     המגבלה הגורפת של Flask-Limiter חלה גם כאן. היא מה שעוצר משתמש מחובר שעוקף את הדפדפן ולא מדווח על שימוש.
     """
-    hide_stack_variables()
+    hide_request_text()
     if not request.is_json:
         return _public_editor_refusal('json_required', 415)
     request.max_content_length = editor_tidy.MAX_BODY_BYTES

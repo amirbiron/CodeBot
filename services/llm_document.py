@@ -37,7 +37,7 @@ def boundary_id(text: str) -> str:
 #: וגדר סוגרת בשורה האחרונה; בלוק ריק, בלי שורת גוף, הוא גם כזה. בלי ההסרה, הטקסט כולו היה מוצג כקוד. שתי הגדרות נתפסות
 #: כאן כל אחת לחוד, וההתאמה ביניהן נבדקת ב-:func:`unwrapped`.
 _WRAPPING_FENCE_RE = re.compile(
-    r"\A(?P<fence>`{3,}|~{3,})[ \t]*(?:markdown|md)?[ \t]*\n(?:(?P<body>.*?)\n)? {0,3}(?P<close>`{3,}|~{3,})[ \t]*\Z",
+    r"\A(?P<indent> {0,3})(?P<fence>`{3,}|~{3,})[ \t]*(?:markdown|md)?[ \t]*\n(?:(?P<body>.*?)\n)? {0,3}(?P<close>`{3,}|~{3,})[ \t]*\Z",
     re.DOTALL | re.IGNORECASE)
 
 #: גדר פותחת בשורה הראשונה שיש בה משהו, עם עד שלושה רווחים לפניה (CommonMark 0.31.2, "Fenced code blocks").
@@ -58,13 +58,18 @@ def _closes(fence: str, close: str) -> bool:
 def unwrapped(text: str) -> str:
     """``text`` בלי גדר הקוד שעוטפת אותו כולו (:data:`_WRAPPING_FENCE_RE`), או ``text`` כמו שהוא. רק כשהגדר בשורה
     האחרונה סוגרת את הפותחת (:func:`_closes`), ובתוך הגוף אין שורה שפותחת או סוגרת גדר באותו תו ובאורך הזה לפחות —
-    אחרת זה לא בלוק אחד שעוטף הכול, אלא טקסט שמתחיל ונגמר בבלוקים."""
+    אחרת זה לא בלוק אחד שעוטף הכול, אלא טקסט שמתחיל ונגמר בבלוקים. שורה עם ארבעה רווחים לפניה אינה גדר.
+
+    **הגוף חוזר כמו שהוא**, עם ההזחה של השורה הראשונה ועם שורות ריקות בקצוות, ומי שקורא מחליט מה להוריד: ארבעה רווחים
+    בתחילת מסמך הם בלוק קוד. גדר פותחת עם הזחה מורידה עד אותו מספר רווחים מכל שורה (CommonMark 0.31.2, "Fenced code
+    blocks": *"up to N spaces of indentation are removed from each line of the content"*)."""
     match = _WRAPPING_FENCE_RE.match(text)
     if not match or not _closes(match.group("fence"), match.group("close")):
         return text
     fence = match.group("fence")
     body = match.group("body") or ""
-    inner_fence = re.compile(rf"^[ \t]*{re.escape(fence[0])}{{{len(fence)},}}", re.MULTILINE)
+    inner_fence = re.compile(rf"^ {{0,3}}{re.escape(fence[0])}{{{len(fence)},}}", re.MULTILINE)
     if inner_fence.search(body):
         return text
-    return body.strip()
+    indent = len(match.group("indent"))
+    return re.sub(rf"^ {{1,{indent}}}", "", body, flags=re.MULTILINE) if indent else body

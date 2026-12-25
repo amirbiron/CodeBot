@@ -409,7 +409,7 @@ def test_the_ai_section_states_what_each_feature_sends():
 def test_the_sharing_list_names_the_ai_providers():
     sharing = re.search(r"other than the providers named on this page.*?</p>", _privacy_text(), re.S)
     assert sharing
-    for provider in ("MongoDB Atlas", "Render", "PostHog", "Google (the Gemini API)", "Anthropic", "OpenAI"):
+    for provider in ("MongoDB Atlas", "Render", "PostHog", "Sentry", "Google (the Gemini API)", "Anthropic", "OpenAI"):
         assert provider in sharing.group(0), provider
 
 
@@ -447,6 +447,35 @@ def test_the_public_editor_section_states_what_is_kept_about_a_use():
     assert ttl["keys"] == [("created_at", 1)] and ttl["expire_after_seconds"] == USAGE_RETENTION_DAYS * 86400
     assert all("created_at" in doc for doc in db[USAGE_COLLECTION].docs)
     assert f"deleted automatically after {USAGE_RETENTION_DAYS} days" in section
+
+
+def test_the_public_editor_section_says_an_image_from_another_site_is_loaded():
+    """תמונה מכתובת חיצונית נטענת בתצוגה החיה בלי לחיצה. ה-CSP של העמוד הוא מה שמתיר את זה."""
+    policy = _anonymous_client().get("/markdown-editor").headers["Content-Security-Policy"]
+    images = re.search(r"img-src ([^;]*)", policy).group(1).split()
+    assert "https:" in images, policy
+    assert "the live preview loads it from that website without a click" in _section("public-editor")
+
+
+def test_the_error_reports_section_matches_what_each_service_sends(monkeypatch):
+    """מה שהסעיף אומר על הוובאפ — ``tests/test_webapp_sentry.py`` מריץ אותו ומחפש כל אחד מהדברים באירועים. כאן נבדק מה
+    שהסעיף אומר על הבוט: ערכי המשתנים כן יוצאים ממנו, כל עוד ``init_sentry`` לא מכבה אותם."""
+    pytest.importorskip("sentry_sdk")
+    import observability
+
+    seen = {}
+    monkeypatch.setenv("SENTRY_DSN", "https://public@sentry.invalid/1")
+    monkeypatch.setattr(observability, "_SENTRY_INIT_DONE", False)
+    monkeypatch.setattr(observability, "_SENTRY_DSN_USED", None)
+    monkeypatch.setattr("sentry_sdk.init", lambda **kwargs: seen.update(kwargs))
+    observability.init_sentry()
+    assert "include_local_variables" not in seen
+
+    section = _section("error-reports")
+    assert "Reports from the bot can also include the values our code was working on" in section
+    for kept_in in ("what you typed or sent", "the content of your files", "what you searched for", "your cookies", "your IP address"):
+        assert kept_in in section
+    assert "do not include" in section
 
 
 def test_the_public_editor_section_says_a_share_link_keeps_the_text():

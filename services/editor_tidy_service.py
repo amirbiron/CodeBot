@@ -45,11 +45,14 @@ ENV_PREFIX = "EDITOR_TIDY_"
 #: רמת החשיבה של המודל, שנשלחת כ-``reasoning_effort``, באותם כללים כמו ``FILE_SUMMARY_REASONING_EFFORT``: ריק — לא נשלח.
 REASONING_EFFORT_ENV = f"{ENV_PREFIX}REASONING_EFFORT"
 
-#: ``temperature``, מספר בטווח :data:`TEMPERATURE_RANGE`; ריק — לא נשלח. **הולך יחד עם רמת חשיבה** ``none``: במדריך של
-#: OpenAI, בקשה עם רמת חשיבה אחרת צריכה להישלח בלי ``temperature`` (*"remove both sampling fields"*,
-#: https://developers.openai.com/api/docs/guides/reasoning, נקרא 25.12.2026).
+#: ``temperature``, מספר בטווח :data:`TEMPERATURE_RANGE`; ריק — לא נשלח. **רק יחד עם רמת חשיבה** :data:`NO_REASONING`, וכל
+#: צירוף אחר הוא שגיאת הגדרה: במדריך של OpenAI, השארת הפרמטר ברמת חשיבה אחרת *"can cause another HTTP 400 error"* (הדוגמה שם
+#: היא על gpt-5.4), כלומר כשל בכל לחיצה. גם רמה ריקה היא צירוף כזה, כי ברירת המחדל של gpt-6-luna היא ``medium``
+#: (https://developers.openai.com/api/docs/guides/reasoning ו-/docs/models/gpt-6-luna, נקראו 25.12.2026).
 TEMPERATURE_ENV = f"{ENV_PREFIX}TEMPERATURE"
 
+#: רמת החשיבה שאומרת "בלי חשיבה".
+NO_REASONING = "none"
 #: *"What sampling temperature to use, between 0 and 2"* — ``Completions.create`` ב-openai 3.36.1.
 TEMPERATURE_RANGE = (0.0, 2.0)
 
@@ -111,7 +114,7 @@ class EditorTidyError(Exception):
 
 
 #: ההנחיה למודל — הנוסח שהמשתמש בחר, חוץ מהסעיף "פלט", שמתאר את העורך (24.12.2026). ``tests/test_editor_tidy_service.py``
-#: מצמיד אותו לטביעת האצבע של הנוסח המאושר.
+#: מצמיד אותו לטביעת האצבע של הנוסח המאושר, בלי רווח אחד שהיה שם בסוף שורה.
 SYSTEM_PROMPT = f"""אתה עורך Markdown ומארגן טקסט חכם.
 
 המשימה שלך היא להפוך טקסט מבולגן, לא מובנה או מעוצב בצורה גרועה למסמך Markdown נקי, קריא ומאורגן היטב, תוך שמירה על התוכן, המשמעות והקול המקוריים.
@@ -184,7 +187,7 @@ SYSTEM_PROMPT = f"""אתה עורך Markdown ומארגן טקסט חכם.
 
 התשובה שלך נכנסת ישירות לעורך במקום הטקסט המקורי. לכן החזר **רק** את מסמך ה-Markdown הסופי: בלי הסברים, הקדמות, הערות או סיכום שינויים, בלי התגיות, ובלי לעטוף את הפלט כולו בבלוק קוד (code fence). אם הטקסט שקיבלת הוא בעצמו בלוק קוד, הבלוק הוא חלק מהתוכן ונשאר כמו שהוא.
 
-יש מקרה אחד שבו לא מחזירים מסמך: כשהטקסט כבר מאורגן היטב ואין מה לשנות בו. במקרה כזה אל תעתיק את הטקסט, והחזר רק את המילה {NO_CHANGES}, לבדה ובלי שום תוספת. המערכת מזהה אותה, משאירה את הטקסט של המשתמש בדיוק כמו שהוא, ומודיעה לו שלא היה צורך בשינויים. 
+יש מקרה אחד שבו לא מחזירים מסמך: כשהטקסט כבר מאורגן היטב ואין מה לשנות בו. במקרה כזה אל תעתיק את הטקסט, והחזר רק את המילה {NO_CHANGES}, לבדה ובלי שום תוספת. המערכת מזהה אותה, משאירה את הטקסט של המשתמש בדיוק כמו שהוא, ומודיעה לו שלא היה צורך בשינויים.
 
 אל תוסיף תגי HTML: העורך לא תומך בהם, והם יוצגו כטקסט גלוי. עוגנים שכבר נמצאים בטקסט, כמו <a id="intro"></a>, נשארים במקומם."""
 
@@ -227,6 +230,8 @@ def load_settings(environ: Mapping[str, str] = os.environ) -> Tuple[Optional[Tid
     if temperature_error:
         return None, [temperature_error]
     effort = environ.get(REASONING_EFFORT_ENV, "").strip()
+    if temperature is not None and effort != NO_REASONING:
+        return None, [f"{TEMPERATURE_ENV} מוגדר רק יחד עם {REASONING_EFFORT_ENV}={NO_REASONING}"]
     return TidySettings(endpoint=endpoint, reasoning_effort=effort or None, temperature=temperature), []
 
 
@@ -308,7 +313,7 @@ def parse_document(answer: llm_call.ModelAnswer, source: str) -> Optional[str]:
     if answer.finish_reason != llm_call.FINISH_REASON_STOP and not (answer.finish_reason is None and not content):
         raise EditorTidyError("tidy_incomplete", 502, detail=f"finish_reason {answer.finish_reason}")
     document = _without_outer_blank_lines(content)
-    unwrapped = llm_document.unwrapped(document)
+    unwrapped = _without_outer_blank_lines(llm_document.unwrapped(document))
     if _says_no_changes(unwrapped):
         return None
     if unwrapped != document and not llm_document.opens_with_fence(source):

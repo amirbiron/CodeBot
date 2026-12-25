@@ -177,7 +177,7 @@
 - `docs/alerts.rst` — **התראות (Alerts)**: מערכת ההתראות: חוקי ברירת המחדל, איך מתאימים אותם, מדדי Health ו-Startup ל-Prometheus, קונפיגורציית alert_manager, ובדיקת הזרימה מקצה לקצה.
 - `docs/observability/log_based_alerts.rst` — **התראות מבוססות לוגים (Log‑based Alerts)**: התראות שנגזרות מזרם הלוגים של האפליקציה: סיווג שגיאות לפי חתימות, Allowlist, קיבוץ אירועים ו-Cooldown, עם קבצי הקונפיג ומשתני הסביבה שמפעילים אותן.
 - `docs/observability/log-aggregator.rst` — **מנוע ניתוח לוגים (Log Event Aggregator)**: הארכיטקטורה, קבצי הקונפיג, הרצה מקומית ב-CLI, השילוב במערכת, וניפוי התקלות הנפוצות.
-- `docs/sentry.rst` — **Sentry**: ברירת מחדל: Sentry מציג Issues בממשק ושולח מיילים, אבל לא מזרים את זה אוטומטית למערכת ההתראות הפנימית שלנו (Telegram + Observability).
+- `docs/sentry.rst` — **Sentry**: איך מפעילים Sentry בבוט ובוובאפ, מה כל אחד מהם שולח, ואיך ההתראות מגיעות לטלגרם. ברירת מחדל: Sentry מציג Issues בממשק ושולח מיילים, אבל לא מזרים את זה אוטומטית למערכת ההתראות הפנימית שלנו (Telegram + Observability).
 - `docs/runbooks/incident-checklist.rst` — **Incident Checklist (On‑Call)**: צ'קליסט לתורן בעת פתיחת Incident, וסטטוסי המעקב האחידים שבהם מדווחים עליו.
 - `docs/runbooks/logging-levels.rst` — **שינוי רמות לוגים**: איך משנים רמות לוג בזמן ריצה, ומתי כדאי להעלות ל-DEBUG.
 - `docs/runbooks/github_backup_restore.rst` — **GitHub Backup & Restore Runbook**: מדריך צעד‑אחר‑צעד לגיבוי ושחזור מאגר GitHub, כולל יצירת נקודת בדיקה (Checkpoint Tag) ושחזור בטוח.

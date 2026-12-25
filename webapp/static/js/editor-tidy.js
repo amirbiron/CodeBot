@@ -325,6 +325,13 @@
         showOutcome(outcome);
         return;
       }
+      // החלון מודאלי, ולכן הטקסט לא אמור להשתנות בזמן ההמתנה; בדפדפן בלי ``showModal`` הוא יכול. התשובה היא על הטקסט שנשלח,
+      // ולא דורסת טקסט אחר.
+      if (getText() !== text) {
+        console.warn('[editor-tidy] the text changed while waiting; the answer was dropped');
+        showAndFocus('failed');
+        return;
+      }
       let replaced = false;
       try {
         restore.replace(outcome.text);

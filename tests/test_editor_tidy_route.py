@@ -424,6 +424,28 @@ def test_without_any_setting_the_tool_is_not_on_the_page(world, monkeypatch):
     assert _button(html) is None
     for part in ("editorTidyDialog", "data-editor-restore", "editor-tidy.js", "editor-tidy.css", "agent-dialog.js"):
         assert part not in html
+    # וגם לא הסבר על כפתור שאינו בעמוד, ולא אזכור בתיאור ובנתונים המובנים
+    for words in ("תעשה סדר", "כלי AI", "בינה מלאכותית", "עריכת AI", "מסודר עם AI"):
+        assert words not in html and words not in repr(_structured_data(html)), words
+
+
+def _structured_data(html):
+    """הנתונים המובנים, מפוענחים: ``tojson`` כותב עברית כ-``\\u05d0``, ולכן חיפוש ב-HTML עצמו לא היה מוצא בהם כלום."""
+    return json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', html, re.S).group(1))
+
+
+def test_with_the_tool_the_page_describes_it_everywhere(world):
+    html = _page(world).get_data(as_text=True)
+    data = _structured_data(html)
+    description = re.search(r'<meta name="description" content="([^"]*)">', html).group(1)
+    assert data["description"] == description and "כולל כלי AI לארגון וסידור התוכן. ללא צורך בהרשמה" in description
+    assert data["featureList"][2:6] == [
+        "תמיכה בטקסט משולב בעברית, באנגלית ובקוד",
+        "ארגון טקסט חופשי למסמך Markdown באמצעות בינה מלאכותית",
+        "שחזור הטקסט המקורי לאחר עריכת AI",
+        "הדגשת תחביר בקוד",
+    ]
+    assert "מטקסט מבולגן למסמך מסודר עם AI" in html
 
 
 def test_the_tool_is_only_on_the_public_editor():

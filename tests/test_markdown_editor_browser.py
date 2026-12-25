@@ -756,11 +756,13 @@ def test_the_toggle_says_what_it_does(session):
     assert off["pressed"] is None, off
 
 
-def test_the_text_below_the_editor_is_open_and_scrolling_past_the_end_moves_the_page(session):
+def test_the_text_below_the_editor_is_open_and_scrolling_past_the_end_moves_the_page(session, monkeypatch):
     """מה שמתחת לעורך גלוי, חוץ מהפרטים של ה-RTL, שבבלוק מתקפל סגור (עד 25.12.2026 כולו היה מקופל). וגלילה בעורך או בתצוגה, כשהם כבר בסוף, ממשיכה לגלול את
     העמוד — כמו בעמודי העריכה וההעלאה. מאוקטובר 2026 עד נובמבר 2026 היה כאן ``overscroll-behavior: contain``, שעצר
     את הגלילה בסוף, ובקשת המשתמש הייתה לבטל אותו. הבדיקה גוללת בגלגלת אמיתית, ולא בודקת את ה-CSS: מי שנגלל באתר
     הוא ה-``body`` (``overflow-y: auto`` שם), ולא החלון."""
+    # עם הכלי, כמו באתר: בלעדיו אין בעמוד את החלק על ה-AI (``tests/test_editor_tidy_route.py``)
+    monkeypatch.setenv("EDITOR_TIDY_MODEL", "m")
     session.open()
     page = session.page
     state = page.evaluate(
@@ -772,7 +774,9 @@ def test_the_text_below_the_editor_is_open_and_scrolling_past_the_end_moves_the_
               folded: folded.map((d) => [d.querySelector('summary').textContent, d.open])};
     }"""
     )
-    assert [shown for _text, shown in state["headings"]] == [True] * 5, state
+    assert state["headings"] == [[title, True] for title in (
+        "מה אפשר לכתוב כאן", "ה-RTL מטופל ביסודיות, כולל מקרי קצה", "✨ מטקסט מבולגן למסמך מסודר עם AI",
+        "איפה הטקסט שלכם נשמר", "לשמור את המסמכים לאורך זמן")], state
     assert state["folded"] == [["מה זה אומר בפועל?", False]], state
 
     for selector in (".split-preview-canvas", ".cm-scroller"):

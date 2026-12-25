@@ -2515,14 +2515,14 @@ class ConfigService:
         ),
         "SENTRY_TRACES_SAMPLE_RATE": ConfigDefinition(
             key="SENTRY_TRACES_SAMPLE_RATE",
-            services=("webapp", "bot", "mcp", "webserver"),
+            services=("bot", "webserver"),
             default="0.1",
             description="שיעור דגימת Traces ב-Sentry",
             category="monitoring",
         ),
         "SENTRY_PROFILES_SAMPLE_RATE": ConfigDefinition(
             key="SENTRY_PROFILES_SAMPLE_RATE",
-            services=("webapp", "bot", "mcp", "webserver"),
+            services=("bot", "webserver"),
             default="0.1",
             description="שיעור דגימת Profiles ב-Sentry",
             category="monitoring",

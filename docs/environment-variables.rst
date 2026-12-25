@@ -1242,17 +1242,17 @@
      - ``https://xxx@o1234.ingest.sentry.io/5678``
      - Bot/WebApp
    * - ``SENTRY_TRACES_SAMPLE_RATE``
-     - דגימת Traces (0.0–1.0)
+     - דגימת Traces (0.0–1.0). הוובאפ לא קורא אותו, ודוגם בערך קבוע (:doc:`sentry`)
      - לא
-     - ``0.0``
      - ``0.1``
-     - Bot/WebApp
+     - ``0.1``
+     - Bot
    * - ``SENTRY_PROFILES_SAMPLE_RATE``
-     - דגימת Profiles (0.0–1.0)
+     - דגימת Profiles (0.0–1.0). הוובאפ לא קורא אותו (:doc:`sentry`)
      - לא
-     - ``0.0``
      - ``0.1``
-     - Bot/WebApp
+     - ``0.1``
+     - Bot
    * - ``EMBEDDING_MIN_INTERVAL_SECONDS``
      - מרווח מינימלי (שניות) בשער הגלובלי של Gemini Embeddings, למניעת 429. בקשה רגילה תופסת מרווח אחד, ואצווה של ה‑embedding worker תופסת מרווח לכל צ'אנק, כך שהקצב הממוצע של צ'אנקים לא תלוי בגודל האצווה. קובע גם את גודל האצווה של ה‑worker: ``PACED_BATCH_WINDOW_SECONDS`` של מרווחים, עד ``GEMINI_MAX_BATCH_REQUESTS`` (``paced_batch_size`` ב‑``services/embedding_service.py``).
      - לא
@@ -1477,13 +1477,13 @@
      - ``my-model-name`` (שם להמחשה, לא המודל שמוגדר בפריסה)
      - WebApp
    * - ``EDITOR_TIDY_REASONING_EFFORT``
-     - רמת החשיבה של המודל של "תעשה סדר", באותם כללים כמו ``FILE_ASK_REASONING_EFFORT``: נשלחת כ-``reasoning_effort``, ריק — לא נשלחת. **הולכת יחד עם** ``EDITOR_TIDY_TEMPERATURE``: במדריך של OpenAI, בקשה עם רמת חשיבה שאינה ``none`` נשלחת בלי ``temperature``, ולכן מי שמעלה את הרמה מוחק את המשתנה השני
+     - רמת החשיבה של המודל של "תעשה סדר", באותם כללים כמו ``FILE_ASK_REASONING_EFFORT``: נשלחת כ-``reasoning_effort``, ריק — לא נשלחת. **הולכת יחד עם** ``EDITOR_TIDY_TEMPERATURE``: OpenAI עלול לדחות ``temperature`` ברמת חשיבה שאינה ``none``, ולכן מי שמעלה את הרמה מוחק את המשתנה השני
      - לא
      - ריק
      - ``none``
      - WebApp
    * - ``EDITOR_TIDY_TEMPERATURE``
-     - ה-``temperature`` של המודל של "תעשה סדר", מספר בין 0 ל-2; ריק — לא נשלח, וערך אחר הוא שגיאת הגדרה. מוגדר רק יחד עם ``EDITOR_TIDY_REASONING_EFFORT=none``
+     - ה-``temperature`` של המודל של "תעשה סדר", מספר בין 0 ל-2; ריק — לא נשלח, וערך אחר הוא שגיאת הגדרה. מוגדר רק יחד עם ``EDITOR_TIDY_REASONING_EFFORT=none``; בלעדיו, או עם רמה אחרת, הכלי מסרב לכל בקשה (``tidy_misconfigured``), והסיבה כתובה בלוג
      - לא
      - ריק
      - ``0.3``

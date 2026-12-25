@@ -5,7 +5,7 @@
 
   הכתובת רשומה כקישור למדיניות הפרטיות בפרויקט ה-Google Cloud של חיבור ה-Drive, ונמסרת גם בהגשה של שרת ה-MCP לספריית המחברים של Anthropic, ולכן הנתיב לא משתנה והעמוד לא דורש התחברות.
 
-  כל משפט כאן הוא עובדה על הקוד, ולכן ``tests/test_privacy_page.py`` מצמיד את העובדות שהעמוד נשען עליהן: ה-scope שהוא נוקב בו מול כל מקום בקוד שמגדיר אותו, ושאין בקוד הורדה מ-Drive; ובסעיף של המחבר (``#mcp``) — אורך החיים של טוקנים והעלאות, שנשמר רק hash, מה ש-PostHog מקבל, שהמקום היחיד שבו המחבר מבקש מהסוכן לתאר את המשימה הוא ``working_on`` של תגובה על פתק, ושאין כלי מחיקה; ובסעיף של העורך הציבורי (``#public-editor``) — מה יש בעוגייה של אורח, שהכתובת נשמרת רק כ-HMAC, ומתי הספירה נמחקת. מי שמשנה אחת מהן מפיל את הטסט, ומשם מגיע לכאן. הרקע: הסעיף ``drive-privacy-page`` ב-``docs/services/google_drive_service.rst``, ולסעיף המחבר ``mcp-privacy-page`` ב-``docs/mcp-server.rst``.
+  כל משפט כאן הוא עובדה על הקוד, ולכן ``tests/test_privacy_page.py`` מצמיד את העובדות שהעמוד נשען עליהן: ה-scope שהוא נוקב בו מול כל מקום בקוד שמגדיר אותו, ושאין בקוד הורדה מ-Drive; ובסעיף של המחבר (``#mcp``) — אורך החיים של טוקנים והעלאות, שנשמר רק hash, מה ש-PostHog מקבל, שהמקום היחיד שבו המחבר מבקש מהסוכן לתאר את המשימה הוא ``working_on`` של תגובה על פתק, ושאין כלי מחיקה; ובסעיף של העורך הציבורי (``#public-editor``) — מה יש בעוגייה של אורח, שהכתובת נשמרת רק כ-HMAC, ומתי הספירה נמחקת; ובסעיף על דיווחי השגיאות (``#error-reports``) — מה לא יוצא מהוובאפ ל-Sentry (``tests/test_webapp_sentry.py`` מריץ את האתר ובודק). מי שמשנה אחת מהן מפיל את הטסט, ומשם מגיע לכאן. הרקע: הסעיף ``drive-privacy-page`` ב-``docs/services/google_drive_service.rst``, ולסעיף המחבר ``mcp-privacy-page`` ב-``docs/mcp-server.rst``.
 
   העמוד באנגלית בתוך אתר בעברית: ``lang``/``dir`` על ה-``article`` בלבד. הצבעים לא נקבעים כאן — הכרטיס (``glass-card``) והטקסט יורשים מערכת הנושא, וקישור מקבל ``color: inherit`` — צבע הטקסט שסביבו. בלעדיו, ב-Classic וב-Rose Pine Dawn הוא כחול-דפדפן (``rgb(0, 0, 238)``), כי שם אין כלל שצובע קישורים. ב-High Contrast הצהוב של ``high-contrast.css`` גובר, כי הוא ``!important``. שלושתם נמדדו ב-Chromium. כך אין כאן צבע שצריך override באף ערכה. הרוחב והמרכוז על עוטף ולא על הכרטיס, כמו ב-``login.html``: ``.main-content .glass-card`` ב-``base.html`` קובע לכרטיס שוליים ורוחב, והוא ספציפי יותר ממחלקה אחת.
 #}
@@ -31,19 +31,26 @@
             <li><strong>Semantic search:</strong> the content of your saved files, with their name, description and tags, and the text you search for, are sent to the Google Gemini API. This happens automatically.</li>
             <li><strong>Summarize the document:</strong> when you ask for a summary, the document and your instructions are sent to the Google Gemini API.</li>
             <li><strong>Ask the document:</strong> when you ask a question, the document and your question are sent to the Anthropic API.</li>
-        <li><strong>Tidy up (“תעשה סדר”) in the public Markdown editor:</strong> when you press the button that tidies up your text, the text in the editor is sent to the OpenAI API. This works without signing in too. We do not store the text or the result.</li>
+            <li><strong>Tidy up (“תעשה סדר”) in the public Markdown editor:</strong> when you press the button that tidies up your text, the text in the editor is sent to the OpenAI API. This works without signing in too. We do not store the text or the result.</li>
         </ul>
-        <p>We use all three as a paying API customer. Under their terms, Google does not use this content to improve its products, Anthropic may not train models on it, and OpenAI does not use it to train its models. Google keeps logs of it for a limited time to detect abuse, and OpenAI may keep it in abuse monitoring logs for up to 30 days.</p>
+        <p>We use all three as a paying API customer. Under their terms, Google does not use this content to improve its products, Anthropic may not train models on it, and OpenAI does not use it to train its models unless we opt in to that. Google keeps logs of it for a limited time to detect abuse, and OpenAI may keep it in abuse monitoring logs for up to 30 days.</p>
     </section>
 
     <section id="public-editor">
         <h2>The public Markdown editor</h2>
-        <p>The <a href="{{ url_for('markdown_editor') }}">public Markdown editor</a> works without an account. Your draft, and the previous version of your text that is kept so you can restore it after a tidy up, are stored only in your browser. The text leaves your browser in two cases only, each when you press the button for it:</p>
+        <p>The <a href="{{ url_for('markdown_editor') }}">public Markdown editor</a> works without an account. Your draft, and the previous version of your text that is kept so you can restore it after a tidy up, are stored only in your browser. The text is sent to us in two cases only, each when you press the button for it:</p>
         <ul>
-          <li><strong>Tidy up:</strong> the text is sent to an AI provider, as described in <a href="#ai-processing">AI processing of your content</a>.</li>
-          <li><strong>Creating a share link:</strong> the text is stored in our database, and anyone who has the link can read it. It has no expiry date: it stays there until it is deleted, and you can delete it yourself with the delete link you get together with the share link.</li>
+            <li><strong>Tidy up:</strong> the text is sent to an AI provider, as described in <a href="#ai-processing">AI processing of your content</a>.</li>
+            <li><strong>Creating a share link:</strong> the text is stored in our database, and anyone who has the link can read it. It has no expiry date: it stays there until it is deleted, and you can delete it yourself with the delete link you get together with the share link.</li>
         </ul>
+        <p>If your text includes an image from another website, the live preview loads it from that website without a click, as any web page does. That website receives the image's address exactly as you wrote it, together with your IP address.</p>
         <p>The number of tidy ups per day is limited, so we count them. If you are signed in, the count is stored in our database under your CodeKeeper user ID. If you are not, it is stored in a cookie in your browser (<code>editor_ai_uses</code>) that holds only the date and the number of uses and expires after 1 day. For guests we also count requests per network address; that counter does not store your IP address, only a keyed hash (HMAC) made from it. The counters in our database are deleted automatically after 2 days.</p>
+    </section>
+
+    <section id="error-reports">
+        <h2>Error reports</h2>
+        <p>When something goes wrong in the web app or in the Telegram bot, a report is sent to Sentry, the service we use to find and fix problems. It says which operation failed, the error message, where in our code it happened, and the technical log lines that came before it. We also send timing measurements of a small share of the requests. A report is tagged with a code derived from your user ID, so that we can see how many people a problem affects.</p>
+        <p>Reports from the web app do not include what you typed or sent, the content of your files, what you searched for, your cookies or your IP address. An error message or a log line can still contain your CodeKeeper user ID, or quote a small part of the data that caused the error. Reports from the bot can also include the values our code was working on when the error happened, such as the text of a message or a file.</p>
     </section>
 
     <section>
@@ -113,7 +120,7 @@
         <p>If you turned on browser notifications in the web app, you get a notification when the assistant saves a file or comments on a sticky note through the connector.</p>
 
         <h3>Sharing</h3>
-        <p>We do not sell your data, and we do not share it with third parties other than the providers named on this page, which store or process it for us: MongoDB Atlas (the database), Render (servers and logs), PostHog (usage analytics, without your content), and Google (the Gemini API), Anthropic and OpenAI, for the features described in <a href="#ai-processing">AI processing of your content</a>. We do not use your data for advertising, and we do not use it to train AI or machine learning models.</p>
+        <p>We do not sell your data, and we do not share it with third parties other than the providers named on this page, which store or process it for us: MongoDB Atlas (the database), Render (servers and logs), PostHog (usage analytics, without your content), Sentry (<a href="#error-reports">error reports</a>), and Google (the Gemini API), Anthropic and OpenAI, for the features described in <a href="#ai-processing">AI processing of your content</a>. We do not use your data for advertising, and we do not use it to train AI or machine learning models.</p>
 
         <h3>Disconnecting and deletion</h3>
         <p>You can remove the connector in your AI assistant's settings at any time. The tokens that the assistant's app held stop working when they expire (1 hour for an access token, 30 days for a refresh token), or sooner if the app revokes them. A personal access token from the bot does not expire on its own; to revoke one, contact us.</p>

@@ -479,6 +479,22 @@ def test_an_answer_that_was_already_on_its_way_when_the_window_closed_replaces_n
     assert "/api/markdown-editor/ai-use" not in v.posts()
 
 
+def test_a_text_that_changed_while_waiting_is_not_overwritten(visit):
+    """החלון מודאלי, ולכן בדפדפן של היום זה לא קורה בהקלדה. כאן הטקסט משתנה מהקוד, כמו בדפדפן בלי ``showModal``."""
+    v = visit()
+    v.site.model.gate.clear()
+    v.open()
+    v.press()
+    poll_calls(v.site.model)
+    v.page.keyboard.type("הקלדה")
+    assert v.text() == MESSY, "מאחורי החלון אי אפשר להקליד"
+    v.write("טקסט חדש שנכתב בינתיים")
+    v.site.model.gate.set()
+    v.wait_dialog("לא הצלחנו לסדר כרגע")
+    assert v.text() == "טקסט חדש שנכתב בינתיים" and not v.notice()
+    assert "/api/markdown-editor/ai-use" not in v.posts()
+
+
 def poll_calls(model):
     deadline = datetime.now(timezone.utc).timestamp() + 10
     while not model.calls:
