@@ -303,6 +303,11 @@
     // ``translate(-7px,-7px)``, ‏``.55s ease-out`` (נקרא ב-21.12.2026 מ-``מילון_התנועה.html`` ב-Ck). ``lift`` — הפיקסלים
     // בכל ציר, למעלה ושמאלה; ``fromOpacity`` — השקיפות שבה השכבה מתחילה.
     shareCopied: Object.freeze({ duration: 550, easing: 'ease-out', lift: 7, fromOpacity: 0.9 }),
+    // **"הטקסט הקודם שמור כאן" בעורך הציבורי** (``createRestore`` ב-``editor-tidy.js``): "הודעה קופצת עם ביטול" מ-
+    // ``motion-gallery.html`` ב-Ck (נקרא ב-25.12.2026) — העלייה ב-``--t-med`` וב-``--ease-spring`` שם, והשקיפות ב-
+    // ``--t-fast`` וב-``--ease-out``. בלי פס הזמן שמתרוקן: ההודעה הזו לא נעלמת לפי זמן.
+    restoreRise: Object.freeze({ duration: 380, easing: 'cubic-bezier(.34, 1.45, .64, 1)' }),
+    restoreFade: Object.freeze({ duration: 180, easing: 'cubic-bezier(.22, 1, .36, 1)' }),
   });
 
   /**

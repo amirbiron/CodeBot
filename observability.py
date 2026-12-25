@@ -1061,6 +1061,8 @@ def init_sentry() -> None:
             # שלהם נושאים את כתובות ה-HTTP המלאות — כולל טוקן הבוט שבתוך ה-URL.
             # אותו ניקוי fail-closed חל גם עליהם.
             before_send_transaction=_before_send,
+            # גוף של בקשה לא יוצא, כמו בוובאפ (``webapp/app.py``): המנקה מוחק טוקנים, לא טקסט של משתמש.
+            max_request_body_size="never",
         )
         _SENTRY_INIT_DONE = True
         _SENTRY_DSN_USED = dsn

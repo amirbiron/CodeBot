@@ -339,10 +339,10 @@ def test_the_summary_is_shown_as_markdown_after_mesakem(site):
     assert output.evaluate("o => [...o.querySelectorAll('[id]')].map((e) => e.id)") == ["md-summary-עיקרי-המסמך"]
     assert output.locator("[tabindex]").count() == 0
     assert output.locator("[data-source-line]").count() == 0
-    # התגיות נושאות את המזהה שנגזר מהמסמך (``boundary_id`` ב-``services/file_summary_service.py``).
-    from services import file_summary_service as svc
+    # התגיות נושאות את המזהה שנגזר מהמסמך (``boundary_id`` ב-``services/llm_document.py``).
+    from services import llm_document
 
-    tag = svc.boundary_id(DOCUMENT)
+    tag = llm_document.boundary_id(DOCUMENT)
     assert site.sent[0].endswith(f"<instructions-{tag}>\n{BALANCED}\n</instructions-{tag}>")
 
 
@@ -403,11 +403,11 @@ def test_footnotes_in_the_summary_lead_inside_the_summary(site):
 
     page.click(".md-summary-output .footnote-ref a")
     landed = page.evaluate("""() => { const el = document.activeElement;
-      const body = document.querySelector('.md-summary-body').getBoundingClientRect();
+      const body = document.querySelector('.agent-dialog-body').getBoundingClientRect();
       const r = el.getBoundingClientRect();
       // פיקסל אחד של סובלנות: היישור לקצה (``block: 'nearest'``) נוחת על שבר של פיקסל.
       return {id: el.id, visible: r.top >= body.top - 1 && r.bottom <= body.bottom + 1,
-              scrolled: document.querySelector('.md-summary-body').scrollTop > 0}; }""")
+              scrolled: document.querySelector('.agent-dialog-body').scrollTop > 0}; }""")
     assert landed == {"id": "md-summary-fn1", "visible": True, "scrolled": True}
 
     page.click(".md-summary-output .footnote-backref")
@@ -503,7 +503,7 @@ def note_on_page(page, note_id):
 
 
 def close_dialog(page):
-    page.click("[data-summary-close]")
+    page.click("[data-agent-dialog-close]")
     poll(page, "() => !document.getElementById('mdSummaryDialog').open", "החלון נסגר")
 
 
@@ -661,7 +661,7 @@ def test_closing_while_it_runs_cancels_and_reopening_starts_empty(site):
     run(page)
     poll(page, "() => document.querySelector('.md-summary-status').classList.contains('is-thinking')", "מסכם")
 
-    page.click(".md-summary-close")
+    page.click(".agent-dialog-close")
     assert page.evaluate("() => document.getElementById('mdSummaryDialog').open") is False
     assert page.evaluate("() => document.activeElement.id") == "mdSummaryBtn"
     site.hold = False
@@ -733,13 +733,13 @@ def test_the_dialog_fits_the_screen_and_scrolls_inside(site, width):
     summarized(page)
 
     box = page.evaluate("""() => { const r = document.getElementById('mdSummaryDialog').getBoundingClientRect();
-      const b = document.querySelector('.md-summary-body');
+      const b = document.querySelector('.agent-dialog-body');
       return {left: r.left, right: r.right, top: r.top, bottom: r.bottom, vw: innerWidth, vh: innerHeight,
               scrolls: b.scrollHeight > b.clientHeight, overflowY: getComputedStyle(b).overflowY}; }""")
     assert 0 <= box["left"] and box["right"] <= box["vw"] and 0 <= box["top"] and box["bottom"] <= box["vh"], box
     assert box["scrolls"] and box["overflowY"] == "auto"
-    page.evaluate("() => { const b = document.querySelector('.md-summary-body'); b.scrollTop = b.scrollHeight; }")
-    last_visible = page.evaluate("""() => { const b = document.querySelector('.md-summary-body').getBoundingClientRect();
+    page.evaluate("() => { const b = document.querySelector('.agent-dialog-body'); b.scrollTop = b.scrollHeight; }")
+    last_visible = page.evaluate("""() => { const b = document.querySelector('.agent-dialog-body').getBoundingClientRect();
       const a = document.querySelector("[data-summary-action='copy']").getBoundingClientRect();
       return a.top >= b.top && a.bottom <= b.bottom; }""")
     assert last_visible is True

@@ -24,7 +24,7 @@ function loadWindow(...files) {
   return sandbox.window;
 }
 
-const { MdSummary } = loadWindow('md-summary.js');
+const { MdSummary } = loadWindow('utils/agent-dialog.js', 'md-summary.js');
 
 /**
  * **ההודעות המשותפות עם ➕, מהמקור** — ``NOTE_CREATE_MESSAGES`` ב-``sticky-notes.js``, שהדפדפן חושף כ-

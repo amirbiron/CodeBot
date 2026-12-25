@@ -2,8 +2,8 @@
  * עזרים לעמודים שיש בהם עורך קוד וטיוטה מקומית — מקור אחד במקום עותק בכל עמוד.
  *
  * הצרכנים: ``edit-draft.js`` (עמוד העריכה ועמוד הצפייה), ``upload-page.js`` (עמוד ההעלאה),
- * ``file-form-manager.js`` ו-``editor-offline-notice.js`` (העריכה וההעלאה), ו-``markdown-editor.js`` ו-
- * ``markdown-editor-export.js`` (העורך הציבורי, ``/markdown-editor``). עד העורך הציבורי לכל אחד מהם היה עותק משלו: ``edit-draft.js``
+ * ``file-form-manager.js`` ו-``editor-offline-notice.js`` (העריכה וההעלאה), ו-``markdown-editor.js``,
+ * ``markdown-editor-export.js`` ו-``editor-tidy.js`` (העורך הציבורי, ``/markdown-editor``). עד העורך הציבורי לכל אחד מהם היה עותק משלו: ``edit-draft.js``
  * ו-``upload-page.js`` החזיקו את אותו בלוק בדיוק, ו-``file-form-manager.js`` את ``sleep`` ואת
  * ``waitFor``.
  *
@@ -76,12 +76,16 @@
    * בלי ``catch`` סביב CodeMirror: עד המעבר לכאן כשל שם נבלע, וה-textarea התעדכן לבד — כלומר העורך
    * הציג טקסט אחד, ו-``getEditorContent`` (שקורא מ-CodeMirror) החזיר אותו טקסט ישן לטיוטה. עכשיו החריגה
    * עולה לפני שמשהו השתנה.
+   *
+   * **צעד אחד ונפרד ב"בטל".** ההיסטוריה של CodeMirror מצרפת שני שינויים צמודים שהגיעו בתוך 500ms לצעד אחד, חוץ מפעולה עם
+   * ``userEvent`` שאינו הקלדה או מחיקה (``joinableUserEvent`` ב-``@codemirror/commands``). בלי התווית, "שחזר" מיד אחרי "תעשה
+   * סדר" היה נבלע בצעד של ההחלפה, ו"בטל" לא היה מחזיר את הגרסה המסודרת.
    */
   function setEditorContent(nextValue, fallbackTextarea) {
     const value = typeof nextValue === 'string' ? nextValue : '';
     if (window.editorManager && window.editorManager.cmInstance && window.editorManager.cmInstance.state) {
       const view = window.editorManager.cmInstance;
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } });
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value }, userEvent: 'input.replace' });
     }
     const target = (window.editorManager && window.editorManager.textarea) || fallbackTextarea;
     if (target) {

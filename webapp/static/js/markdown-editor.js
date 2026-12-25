@@ -114,11 +114,17 @@
   });
   window.addEventListener('pagehide', saveDraft);
 
+  /** הגולש אישר שהטקסט יימחק. "תעשה סדר" (``editor-tidy.js``) מוחק גם את העותק של "שחזר", שאחרת היה סותר את האישור. */
+  function announceDiscarded() {
+    document.dispatchEvent(new CustomEvent('md-editor:text-discarded'));
+  }
+
   function clearText() {
     if (!getEditorContent(textarea)) return;
     if (!window.confirm('למחוק את כל הטקסט שבעורך?')) return;
     setEditorContent('', textarea);
     saveDraft();
+    announceDiscarded();
   }
 
   function loadDemo() {
@@ -127,6 +133,7 @@
     if (current.trim() && !window.confirm('להחליף את הטקסט שבעורך בטקסט ההדגמה? הטקסט הנוכחי יימחק.')) return;
     setEditorContent(demoText, textarea);
     saveDraft();
+    announceDiscarded();
   }
 
   function downloadText() {

@@ -14,7 +14,9 @@
   הטקסט — ההסבר בראש החלק על השלד ב-``services/styled_export_service.py``.
 - **הקישור הציבורי** ("צור קישור") — המגבלות שלו כאן (:data:`PUBLIC_SHARE_RATE_LIMIT`, :data:`PUBLIC_SHARE_DAILY_LIMIT`,
   :data:`PUBLIC_SHARE_MAX_BODY_BYTES`); הראוטים ``markdown_editor_create_share`` ו-``markdown_editor_delete_share``
-  ב-``webapp/app.py``, והמסמך ב-``styled_shares.py``. זו הפעולה היחידה בעמוד ששולחת את הטקסט לשרת, ורק בלחיצה.
+  ב-``webapp/app.py``, והמסמך ב-``styled_shares.py``. זו הפעולה היחידה בעמוד ששומרת את הטקסט בשרת, ורק בלחיצה.
+- **"תעשה סדר"** — ``services/editor_tidy_service.py``, והמכסות ב-``services/editor_ai_quota.py``. גם הוא שולח את הטקסט רק
+  בלחיצה, והטקסט לא נשמר.
 
 התיעוד: ``docs/webapp/markdown-editor.rst``.
 """

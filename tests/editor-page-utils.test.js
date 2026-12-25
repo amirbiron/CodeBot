@@ -155,7 +155,7 @@ check('setEditorContent מחליף את כל התוכן ומודיע ב-input', 
   const { utils, sandbox } = load();
   sandbox.window.editorManager = { cmInstance: view, textarea };
   utils.setEditorContent('new', textarea);
-  eq(JSON.stringify(dispatched), JSON.stringify([{ changes: { from: 0, to: 3, insert: 'new' } }]));
+  eq(JSON.stringify(dispatched), JSON.stringify([{ changes: { from: 0, to: 3, insert: 'new' }, userEvent: 'input.replace' }]));
   eq(textarea.value, 'new');
   eq(events.length, 1);
   eq(events[0].type, 'input');

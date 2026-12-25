@@ -29,6 +29,7 @@ DB
 - ``db_save_code_snippet_error`` — שגיאה בשמירת קטע קוד.
 - ``db_delete_file_error`` — שגיאה במחיקה.
 - ``db_mcp_uploads_index_missing`` — אינדקס של התנהגות על ``mcp_uploads`` — ה-TTL על ``expires_at`` או הייחודי על ``upload_id``, לפי ``index_name`` — אינו במצב המבוקש. בלי ה-TTL העלאות שלא נצרכו אינן נמחקות לעולם, ולכן שער המוכנות של שירות ה-MCP עונה ``503 upload_storage_unavailable`` על כל העלאה עד שהוא מאומת. נשלח מ-``DatabaseManager._create_mcp_uploads_indexes`` בכל עלייה ובכל ניסיון בנייה של השער; הסיבה הטכנית נרשמת לפניו באירוע של ``safe_create_index``. ראו :ref:`mcp-uploads`.
+- ``db_editor_ai_index_missing`` — אינדקס ה-TTL של המכסות היומיות של כלי ה-AI בעורך הציבורי אינו במצב המבוקש, באוסף שב-``collection`` (``editor_ai_daily_usage``), לפי ``index_name``. בלי ה-TTL המונים של כתובות (כ-HMAC) לא נמחקים אחרי יומיים, בניגוד למה שמדיניות הפרטיות אומרת; הספירה עצמה לא נפגעת. נשלח מ-``DatabaseManager._create_editor_ai_indexes`` בכל עלייה; הסיבה הטכנית נרשמת לפניו באירוע של ``safe_create_index``. ראו :ref:`webapp-markdown-editor-ai-quota`.
 - ``db_advisor_index_missing`` — אינדקס TTL של מצב היועץ אינו במצב המבוקש באוסף שב-``collection`` (``advisor_history`` או ``advisor_daily_usage``), לפי ``index_name``. בלי ה-TTL של ``advisor_history`` זיכרון השיחה לא נמחק, בניגוד למה שהפתיחה של היועץ מבטיחה לגולש. נשלח מ-``DatabaseManager._create_advisor_indexes`` בכל עלייה; הסיבה הטכנית נרשמת לפניו באירוע של ``safe_create_index``. ראו :ref:`advisor`.
 - ``db_styled_shares_index_missing`` — אינדקס של התנהגות על ``styled_shares`` — ה-TTL על ``expires_at`` או הייחודי על ``token``, לפי ``index_name`` — אינו במצב המבוקש. בלי ה-TTL קישורי שיתוף מעוצבים שפקעו נשארים במסד לצמיתות, אף שהם כבר עונים 404; בלי הייחודי ``token`` אינו מובטח למסמך אחד. נשלח מ-``DatabaseManager._create_styled_shares_indexes`` בכל עלייה; הסיבה הטכנית נרשמת לפניו באירוע של ``safe_create_index``. המפרט ב-``styled_shares.py``.
 - ``db_recycle_bin_ttl_index_missing`` — אינדקס ה-TTL שמרוקן את סל המיחזור אינו במצב המבוקש בקולקציה שב-``collection``. בלעדיו פריטים בסל אינם נמחקים לעולם, והעמוד ``/trash`` ממשיך להציג "נמחק סופית ב-" על תאריכים שעברו. נשלח מ-``DatabaseManager._create_recycle_bin_ttl_indexes`` בכל עלייה ובפקודה ``/recycle_backfill``; הסיבה הטכנית נרשמת לפניו באירוע של ``safe_create_index``. המצב הנוכחי נראה בעמוד ``/admin/verify-indexes``, בסעיף ``recycle_bin_ttl``.
@@ -292,6 +293,19 @@ Google Drive
 .. code-block:: json
 
    {"event":"file_summary","severity":"info","outcome":"summarized","code":null,"model":"my-model-name","duration_ms":53400,"detail_level":"balanced"}
+
+.. _events-editor-tidy:
+
+תעשה סדר
+--------
+
+הסידור של הטקסט בעורך הציבורי (``services/editor_tidy_service.py``, ראו :ref:`webapp-markdown-editor-tidy`).
+
+- ``editor_tidy`` — בקשה לסידור הסתיימה בתוצאה צפויה: טקסט מסודר, "אין מה לשנות", או כשל שממופה ל-``EditorTidyError``, כולל סירוב בגלל מכסה (``daily_quota_reached``, ``guest_ceiling_reached``, ``quota_unavailable``). חריגה לא צפויה עולה בלי אירוע, וגם מה שהנתיב דוחה לפני השירות — ``json_required``, גוף גדול מדי או בצורה אחרת, ו-429 של מגבלת הקצב. השדות של ``outcome_event_fields`` ב-``services/llm_call.py``, כמו ``file_summary``: ``outcome`` — ``tidied`` או ``failed``; ``code`` — הקוד של הכשל, או ``null``; ``model``; ``duration_ms``. ובנוסף ``unchanged`` — האם התשובה הייתה שאין מה לשנות, או ``null`` בכשל. שיעור גבוה של ``true`` על טקסטים מבולגנים אומר שהמודל מקצר לעצמו את הדרך. כשל נשלח ברמת ``warning``. הטקסט, התשובה וההנחיה אינם נכנסים לאירוע, וגם לא המזהה או הכתובת של הגולש.
+
+.. code-block:: json
+
+   {"event":"editor_tidy","severity":"info","outcome":"tidied","code":null,"model":"my-model-name","duration_ms":8200,"unchanged":false}
 
 .. _events-sticky-notes:
 

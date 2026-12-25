@@ -23,16 +23,28 @@ Endpoints
      - HTML
    * - ``/login``
      - GET
-     - דף התחברות (Telegram Widget)
+     - דף התחברות (Telegram Widget). ``next`` — נתיב בתוך האתר שחוזרים אליו אחרי ההתחברות; כל ערך אחר מתעלמים ממנו
      - ❌
      - -
      - HTML
    * - ``/auth/telegram``
-     - POST
-     - אימות Telegram (hash verify)
+     - GET, POST
+     - אימות Telegram (hash verify). ב-GET, הפרמטרים שהווידג'ט מוסיף לכתובת
      - ❌
      - ``{id, first_name, ...}``
-     - ``{"success": true}``
+     - Redirect ל-``next`` שבכתובת, או לדשבורד
+   * - ``/api/markdown-editor/tidy``
+     - POST
+     - "תעשה סדר" בעורך הציבורי (:ref:`webapp-markdown-editor-tidy`)
+     - ❌
+     - ``{text}``
+     - ``{ok, unchanged, text}``
+   * - ``/api/markdown-editor/ai-use``
+     - POST
+     - ספירה של שימוש אחד, אחרי שהטקסט הוחלף בעורך
+     - ❌
+     - ``{}``
+     - ``{ok, quota}``
    * - ``/logout``
      - GET
      - התנתקות

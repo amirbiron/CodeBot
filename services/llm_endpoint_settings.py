@@ -1,8 +1,9 @@
 """הגדרות של נקודת קצה למודל שפה תואם OpenAI — מפתח, כתובת ומודל — מתוך משתני סביבה עם קידומת.
 
-ארבעה צרכנים, וכל אחד עם קידומת משלו: היועץ בבוט (``ADVISOR_``, ``services/advisor_service.py``), החילוץ
-בחיפוש בתיעוד (``DOCS_EXTRACT_``, ``services/docs_extract_service.py``), ו"שאל את המסמך" ו"סכם את המסמך" בתצוגת
-ה-Markdown (``FILE_ASK_``, ``services/file_ask_service.py``; ``FILE_SUMMARY_``, ``services/file_summary_service.py``). ההגדרות נפרדות בכוונה, כדי שהחלפת מודל באחד לא תשנה את האחרים
+לכל צרכן קידומת משלו: היועץ בבוט (``ADVISOR_``, ``services/advisor_service.py``), החילוץ בחיפוש בתיעוד
+(``DOCS_EXTRACT_``, ``services/docs_extract_service.py``), "שאל את המסמך" ו"סכם את המסמך" בתצוגת ה-Markdown
+(``FILE_ASK_``, ``services/file_ask_service.py``; ``FILE_SUMMARY_``, ``services/file_summary_service.py``), ו"תעשה סדר"
+בעורך הציבורי (``EDITOR_TIDY_``, ``services/editor_tidy_service.py``). ההגדרות נפרדות בכוונה, כדי שהחלפת מודל באחד לא תשנה את האחרים
 וכדי שהצריכה של כל אחד תיספר לחוד. הכללים על הערכים משותפים, ולכן הם כתובים כאן פעם אחת: כמה עותקים שלהם היו
 מתרחקים זה מזה עם הזמן (R6).
 """
@@ -87,7 +88,7 @@ def load_endpoint(prefix: str, environ: Mapping[str, str]) -> Tuple[Optional[Llm
 
 def endpoint_offered(prefix: str, environ: Mapping[str, str]) -> bool:
     """האם להציג את הכפתור של פיצ'ר בוובאפ שנשען על ההגדרות של ``prefix``: כן כשהן תקינות, וגם כשהן חלקיות או
-    פגומות — אז הלחיצה אומרת מה חסר. כשאף אחת מהן לא מוגדרת, לא. הכלל של "חלץ", של "שאל את המסמך" ושל "סכם את
-    המסמך"."""
+    פגומות — אז הלחיצה אומרת מה חסר. כשאף אחת מהן לא מוגדרת, לא. הכלל של "חלץ", של "שאל את המסמך", של "סכם את
+    המסמך" ושל "תעשה סדר"."""
     endpoint, errors = load_endpoint(prefix, environ)
     return endpoint is not None or bool(errors)

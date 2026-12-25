@@ -294,21 +294,41 @@ def _carries_secret(requests):
 
 
 # ---------------------------------------------------------------------------
-# בלי לחיצה, הטקסט לא יוצא
+# בלי לחיצה על "צור קישור" או על "סדר את הטקסט", הטקסט לא יוצא
 # ---------------------------------------------------------------------------
 
 
-def test_the_text_leaves_the_browser_only_on_the_click(session, tmp_path):
-    s = session(draft=SECRET_DOC)
+def test_the_text_leaves_the_browser_only_on_the_click(session, tmp_path, monkeypatch):
+    from services import editor_tidy_service as tidy_service
+    from services.llm_call import ModelAnswer
+
+    for name in ("API_KEY", "BASE_URL", "MODEL"):
+        monkeypatch.setenv(f"EDITOR_TIDY_{name}", "https://llm.example.test/v1" if name == "BASE_URL" else "x")
+    monkeypatch.setattr(tidy_service, "deadline_enforceable", lambda: True)
+    monkeypatch.setattr(tidy_service.llm_call, "call_model_answer", lambda *a, **k: ModelAnswer("NO_CHANGES", "stop"))
+    s = session(draft=SECRET_DOC, user_id=1)  # אדמין: בלי מכסה, ולכן בלי המונה שבמסד
+    monkeypatch.setattr("webapp.app.is_admin", lambda _uid: True)
     s.open_editor()
-    # כל מה שגולש עושה בעמוד חוץ מ"צור קישור": כתיבה, פתיחת השורה, בחירת ערכה, וייצוא שירד
+    # כל מה שגולש עושה בעמוד חוץ משתי הפעולות ששולחות: כתיבה, פתיחת השורה, בחירת ערכה, ייצוא שירד, והחלון של "תעשה סדר"
     s.page.click(".cm-content")
     s.page.keyboard.type(" עוד טקסט")
     s.choose("pen-paper-coffee")
     s.download("pen-paper-coffee", tmp_path)
+    s.page.click("[data-tidy-open]")
+    s.page.keyboard.press("Escape")
+    s.page.click("[data-tidy-open]")
     s.page.wait_for_timeout(500)
     assert _carries_secret(s.requests) == [], _carries_secret(s.requests)
     assert all(method == "GET" for method, _t, _b in s.requests), s.requests
+
+    before = len(s.requests)
+    s.page.click("[data-tidy-primary]")
+    poll(s.page, "document.querySelector('[data-tidy-lead]').textContent.startsWith('הטקסט כבר מסודר')", "הסידור נגמר")
+    s.page.keyboard.press("Escape")
+    posts = [(t, json.loads(b)) for m, t, b in s.requests[before:] if m == "POST"]
+    # הלחיצה היא ששלחה, בקשה אחת, עם הטקסט ובלי שום דבר אחר
+    assert [t for t, _ in posts] == ["/api/markdown-editor/tidy"], posts
+    assert list(posts[0][1]) == ["text"] and SECRET_WORD in posts[0][1]["text"]
 
     before = len(s.requests)
     s.create_share("pen-paper-coffee")

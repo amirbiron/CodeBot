@@ -291,6 +291,8 @@ from webapp import html_preview_frame  # noqa: E402
 # והרישום של בחירת ערכה "רק במכשיר הזה".
 from webapp import first_steps  # noqa: E402
 from webapp.gallery import GALLERY_SLIDES, share_image as gallery_share_image  # noqa: E402
+from webapp.sentry_privacy import hide_stack_variables  # noqa: E402
+from webapp.visitor_ip import visitor_network  # noqa: E402
 from webapp.legacy_host_redirect import (  # noqa: E402
     legacy_redirect_config,
     legacy_redirect_for,
@@ -307,6 +309,8 @@ from webapp.markdown_editor import (  # noqa: E402
     export_themes as markdown_editor_export_themes,
     katex_inline_css as markdown_editor_katex_css,
 )
+from services import editor_ai_quota  # noqa: E402
+from services import editor_tidy_service as editor_tidy  # noqa: E402
 from services import observability_dashboard as observability_service  # noqa: E402
 from services.diff_service import get_diff_service, DiffMode  # noqa: E402
 from services.db_health_service import (  # noqa: E402
@@ -2132,6 +2136,9 @@ try:
             # ה-spans של transactions נושאים כתובות HTTP מלאות (כולל טוקן ב-URL)
             # ואינם עוברים דרך before_send — מנקים אותם באותו מסלול fail-closed
             before_send_transaction=_sentry_before_send,
+            # גוף הבקשה לא יוצא מאף נתיב. ברירת המחדל (``medium``) מצרפת גוף JSON של עד 10KB לכל אירוע, וגם לדגימת
+            # הביצועים של בקשה שהצליחה — והמנקה מוחק טוקנים, לא את הטקסט של המשתמש. ``docs/security.rst``.
+            max_request_body_size="never",
         )
 except Exception:
     pass
@@ -12242,6 +12249,7 @@ def markdown_editor():
         export_content_marker=EDITOR_EXPORT_CONTENT_MARKER_TEXT,
         # "צור קישור" בודק את הגודל בדפדפן לפני השליחה, מול אותה תקרה שהשרת אוכף (``markdown_editor_create_share``)
         share_max_bytes=STYLED_SHARE_MAX_MARKDOWN_BYTES,
+        tidy=_editor_tidy_page_context(),
         **theme_context,
     )
 
@@ -12296,9 +12304,10 @@ def markdown_editor_export_skeleton(theme_id: str):
     return response.make_conditional(request)
 
 
-def _public_share_refusal(code: str, status: int):
-    """סירוב של ראוטי הקישור הציבורי: ``{"ok": false, "error": <קוד>}``. ``markdown-editor-export.js`` מתרגם את הקוד
-    להודעה בעברית, וכל סיבה מקבלת קוד משלה — כדי שהגולש ידע אם לקצר את המסמך, לחכות או לבחור ערכה."""
+def _public_editor_refusal(code: str, status: int):
+    """סירוב של ראוטי העורך הציבורי — הקישור הציבורי וכלי ה-AI: ``{"ok": false, "error": <קוד>}``. הדפדפן מתרגם את הקוד
+    להודעה בעברית (``markdown-editor-export.js``, ‏``editor-tidy.js``), וכל סיבה מקבלת קוד משלה — כדי שהגולש ידע אם לקצר את
+    המסמך, לחכות או לבחור ערכה."""
     return jsonify({'ok': False, 'error': code}), status
 
 
@@ -12308,7 +12317,8 @@ def _public_share_refusal(code: str, status: int):
 def markdown_editor_create_share():
     """"צור קישור" בעורך הציבורי: שומר את הטקסט ונותן קישור קבוע לעמוד מעוצב, בלי התחברות.
 
-    זו הפעולה היחידה בעמוד ששולחת את הטקסט לשרת, ורק בלחיצה. נשמר הטקסט ולא HTML: ה-HTML היה מגיע מהדפדפן, ואפשר
+    זו הפעולה היחידה בעמוד ששומרת את הטקסט בשרת, ורק בלחיצה ("תעשה סדר", ``markdown_editor_tidy``, שולח אותו בלי לשמור).
+    נשמר הטקסט ולא HTML: ה-HTML היה מגיע מהדפדפן, ואפשר
     לשלוח לשרת כל דבר. מי שפותח את הקישור מקבל את השלד של הערכה, והרינדור נעשה אצלו, באותו מנוע ועם אותן הגנות של
     העורך (``public_shared_styled``, ``render_public_editor_share_page``). המסמך באוסף ``styled_shares``, עם ``origin`` =
     ``STYLED_SHARE_ORIGIN_PUBLIC_EDITOR`` (``styled_shares.py``).
@@ -12325,7 +12335,7 @@ def markdown_editor_create_share():
     לא נשלח לשרת כשפותחים את הקישור, ולכן המפתח לא מגיע ללוגים. במסד רק ה-hash שלו. ``no-store``, כי בתשובה המפתח.
     """
     if not request.is_json:
-        return _public_share_refusal('json_required', 415)
+        return _public_editor_refusal('json_required', 415)
     # התקרה על הבקשה הזו בלבד (Flask 3.1: ``Request.max_content_length`` אפשר לקבוע לבקשה). Werkzeug 3.1.9 בודק אותה
     # מול ``Content-Length`` לפני הקריאה, ועוצר גוף בלי ``Content-Length`` כשהוא עובר אותה (``get_input_stream``
     # ב-``werkzeug/wsgi.py``). החריגה אינה ``ValueError``, ולכן ``silent=True`` לא בולע אותה.
@@ -12333,25 +12343,25 @@ def markdown_editor_create_share():
     try:
         body = request.get_json(silent=True)
     except RequestEntityTooLarge:
-        return _public_share_refusal('document_too_large', 413)
+        return _public_editor_refusal('document_too_large', 413)
     if not isinstance(body, dict):
-        return _public_share_refusal('invalid_request', 400)
+        return _public_editor_refusal('invalid_request', 400)
     markdown_text = body.get('markdown')
     theme_id = body.get('theme')
     if not isinstance(markdown_text, str) or not isinstance(theme_id, str):
-        return _public_share_refusal('invalid_request', 400)
+        return _public_editor_refusal('invalid_request', 400)
     if theme_id not in MARKDOWN_EDITOR_EXPORT_THEME_IDS:
-        return _public_share_refusal('unknown_theme', 400)
+        return _public_editor_refusal('unknown_theme', 400)
     if not markdown_text.strip():
-        return _public_share_refusal('empty_document', 400)
+        return _public_editor_refusal('empty_document', 400)
     try:
         markdown_bytes = len(markdown_text.encode('utf-8'))
     except UnicodeEncodeError:
         # surrogate בודד (``"\ud800"`` ב-JSON): אינו טקסט, ולא היה נשמר במסד
-        return _public_share_refusal('invalid_request', 400)
+        return _public_editor_refusal('invalid_request', 400)
     # בבתים ולא בתווים: התקרה היא על הנפח שנשמר ושנשלח למי שפותח, ועברית היא שני בתים לאות
     if markdown_bytes > STYLED_SHARE_MAX_MARKDOWN_BYTES:
-        return _public_share_refusal('document_too_large', 413)
+        return _public_editor_refusal('document_too_large', 413)
 
     now = datetime.now(timezone.utc)
     try:
@@ -12363,10 +12373,10 @@ def markdown_editor_create_share():
     except Exception:
         # בלי הספירה אין תקרה, ולכן לא יוצרים (fail-closed)
         logger.exception("markdown_editor_create_share: counting recent public shares failed")
-        return _public_share_refusal('server_error', 500)
+        return _public_editor_refusal('server_error', 500)
     if recent >= MARKDOWN_EDITOR_PUBLIC_SHARE_DAILY_LIMIT:
         emit_event('public_editor_share_rejected', severity='warning', reason='daily_limit', recent=recent)
-        return _public_share_refusal('daily_limit_reached', 429)
+        return _public_editor_refusal('daily_limit_reached', 429)
 
     token = new_styled_share_secret()
     delete_key = new_styled_share_secret()
@@ -12387,10 +12397,10 @@ def markdown_editor_create_share():
         stored = collection.find_one({'_id': result.inserted_id}, {'_id': 0, 'token': 1})
     except Exception:
         logger.exception("markdown_editor_create_share: storing the public share failed")
-        return _public_share_refusal('server_error', 500)
+        return _public_editor_refusal('server_error', 500)
     if not stored or stored.get('token') != token:
         logger.error("markdown_editor_create_share: the stored public share could not be read back")
-        return _public_share_refusal('server_error', 500)
+        return _public_editor_refusal('server_error', 500)
 
     # בלי ``token`` ובלי המפתח: שניהם פותחים את הקישור או מוחקים אותו
     emit_event('public_editor_share_created', severity='info', theme_id=theme_id, markdown_bytes=markdown_bytes)
@@ -12413,22 +12423,22 @@ _PUBLIC_SHARE_DELETE_MAX_BODY_BYTES = 4096
 def markdown_editor_delete_share():
     """מחיקה של קישור מהעורך הציבורי במפתח המחיקה שהיוצר קיבל (``delete_url`` של ``markdown_editor_create_share``).
 
-    ``token`` בגוף, והמפתח בכותרת ``Authorization: Bearer <מפתח>`` — לא בכתובת ולא בגוף. Sentry מצרף לכל אירוע שקורה
-    בזמן הבקשה את גוף ה-JSON שלה (עד ``max_request_body_size`` = ``"medium"``, ברירת המחדל), והמנקה שלנו
-    (``scrub_sentry_event``) מזהה סוד לפי צורה, ולא לפי שם של שדה ב-JSON; ואת ``Authorization`` Sentry מסיר בעצמו כש-
-    ``send_default_pii`` כבוי (``SENSITIVE_ENV_KEYS`` ו-``_filter_headers`` ב-``integrations/_wsgi_common.py``, נקרא
-    ב-sentry-sdk 2.42.1). כך כשל במסד באמצע מחיקה לא שולח את המפתח ל-Sentry. המחיקה מסננת לפי המזהה, ה-``origin``
+    ``token`` בגוף, והמפתח בכותרת ``Authorization: Bearer <מפתח>`` — לא בכתובת ולא בגוף. את ``Authorization`` Sentry מסיר
+    בעצמו כש-``send_default_pii`` כבוי (``SENSITIVE_ENV_KEYS`` ו-``_filter_headers`` ב-``integrations/_wsgi_common.py``, נקרא
+    ב-sentry-sdk 2.42.1), והמנקה שלנו (``scrub_sentry_event``) מזהה סוד לפי צורה, ולא לפי שם של שדה ב-JSON. כך כשל במסד
+    באמצע מחיקה לא שולח את המפתח ל-Sentry. מאז 25.12.2026 גם גוף הבקשה לא יוצא (``max_request_body_size`` ב-
+    ``sentry_sdk.init``), והכותרת נשארה: היא לא תלויה בהגדרה של ספרייה אחרת. המחיקה מסננת לפי המזהה, ה-``origin``
     וה-hash של המפתח יחד, ובודקת ב-``deleted_count`` שבאמת נמחק מסמך; מפתח שגוי וקישור שכבר נמחק נענים אותו דבר
     (404). ``POST`` עם ``Content-Type`` של JSON, מאותה סיבה כמו ``api_revoke_styled_share``. מגבלת הקצב היא הגורפת:
     ניחוש של מפתח בן 256 ביט אינו אפשרי, והמגבלה רק שומרת על המסד.
     """
     if not request.is_json:
-        return _public_share_refusal('json_required', 415)
+        return _public_editor_refusal('json_required', 415)
     request.max_content_length = _PUBLIC_SHARE_DELETE_MAX_BODY_BYTES
     try:
         body = request.get_json(silent=True)
     except RequestEntityTooLarge:
-        return _public_share_refusal('invalid_request', 400)
+        return _public_editor_refusal('invalid_request', 400)
     token = body.get('token') if isinstance(body, dict) else None
     scheme, _space, key = (request.headers.get('Authorization') or '').partition(' ')
     if scheme != 'Bearer':
@@ -12437,7 +12447,7 @@ def markdown_editor_delete_share():
         isinstance(token, str) and isinstance(key, str)
         and STYLED_SHARE_TOKEN_RE.fullmatch(token) and STYLED_SHARE_TOKEN_RE.fullmatch(key)
     ):
-        return _public_share_refusal('invalid_request', 400)
+        return _public_editor_refusal('invalid_request', 400)
     try:
         result = get_db()[STYLED_SHARES_COLLECTION].delete_one({
             'token': token,
@@ -12446,12 +12456,150 @@ def markdown_editor_delete_share():
         })
     except Exception:
         logger.exception("markdown_editor_delete_share: delete failed")
-        return _public_share_refusal('server_error', 500)
+        return _public_editor_refusal('server_error', 500)
     # ``delete_one`` אינו זורק כשלא נמצא מסמך — ``deleted_count`` הוא שאומר אם משהו נמחק
     if result.deleted_count != 1:
-        return _public_share_refusal('not_found', 404)
+        return _public_editor_refusal('not_found', 404)
     emit_event('public_editor_share_deleted', severity='info')
     return jsonify({'ok': True})
+
+
+# --- כלי ה-AI בעורך הציבורי -----------------------------------------------------------------------------------------
+# פתוחים לכל גולש, גם בלי התחברות. מי שיש לו ``user_id`` ב-session נספר כמשתמש מחובר, וכל השאר — גם מי שהסשן שלו פג —
+# כאורח. הכללים של הספירה ב-``services/editor_ai_quota.py``.
+
+
+def _editor_ai_user_id() -> Optional[int]:
+    user_id = session.get('user_id')
+    return None if user_id is None else int(user_id)
+
+
+def _editor_ai_db():
+    """המסד לספירת המכסות, או ``None`` כשהוא לא זמין — גם כש-``get_db`` זורק על חיבור שנכשל, וגם כשאין מסד מוגדר."""
+    if not MONGODB_URL:
+        return None
+    try:
+        return get_db()
+    except PyMongoError as exc:
+        logger.warning("editor ai: the database is unreachable (%s)", type(exc).__name__)
+        return None
+
+
+def _editor_ai_quota(now: datetime) -> editor_ai_quota.Quota:
+    """המכסה האישית של מי ששלח את הבקשה, בלי לספור. ``QuotaUnavailable`` — של משתמש מחובר בלבד: של אורח היא בעוגייה."""
+    user_id = _editor_ai_user_id()
+    if user_id is not None:
+        return editor_ai_quota.user_quota(_editor_ai_db(), user_id, now)
+    return editor_ai_quota.guest_quota(request.cookies.get(editor_ai_quota.GUEST_COOKIE_NAME), app.secret_key, now)
+
+
+def _editor_tidy_page_context() -> Optional[Dict[str, Any]]:
+    """מה שהתבנית של העורך צריכה ל"תעשה סדר", או ``None`` כשהכלי לא מוגדר בשרת והכפתור לא מוצג.
+
+    ``quota`` הוא ``None`` לאדמין, שאין לו מכסה, וכשהמסד לא זמין — אז העמוד עולה כרגיל, והחלון מוצג בלי המספר."""
+    if not editor_tidy.is_offered():
+        return None
+    quota = None
+    if not _is_rate_limit_exempt_user():
+        now = datetime.now(timezone.utc)
+        try:
+            quota = _editor_ai_quota(now).as_json(now)
+        except editor_ai_quota.QuotaUnavailable:
+            logger.warning("markdown_editor: the AI quota is unavailable; the page is rendered without it")
+    return {
+        'max_chars': editor_tidy.MAX_TEXT_CHARS,
+        'user_limit': editor_ai_quota.USER_DAILY_LIMIT,
+        'quota': quota,
+    }
+
+
+def _admit_editor_ai_call() -> None:
+    """המכסות, רגע לפני קריאה למודל: ``EditorTidyError`` כשאין לקרוא לו. אדמין פטור, כמו מכל מגבלה באתר.
+
+    המכסה האישית רק נקראת כאן — היא נספרת אחרי שהטקסט הוחלף, ב-``markdown_editor_count_ai_use``. התקרות של האורחים נספרות
+    כאן, לכל קריאה. כשהמסד לא זמין מסרבים: אי אפשר לדעת כמה נשאר."""
+    if _is_rate_limit_exempt_user():
+        return
+    now = datetime.now(timezone.utc)
+    try:
+        quota = _editor_ai_quota(now)
+        if quota.remaining <= 0:
+            raise editor_tidy.EditorTidyError('daily_quota_reached', 429, extra={'quota': quota.as_json(now)})
+        if not quota.guest:
+            return
+        ceiling = editor_ai_quota.take_guest_call(
+            _editor_ai_db(), visitor_network(request.headers), app.secret_key, now
+        )
+    except editor_ai_quota.QuotaUnavailable as exc:
+        raise editor_tidy.EditorTidyError('quota_unavailable', 503) from exc
+    if ceiling is not None:
+        raise editor_tidy.EditorTidyError('guest_ceiling_reached', 429, detail=ceiling)
+
+
+@app.route('/api/markdown-editor/tidy', methods=['POST'])
+@traced("markdown_editor.tidy")
+def markdown_editor_tidy():
+    """"תעשה סדר" בעורך הציבורי: גוף ``{"text": ...}``, ותשובה עם אותו טקסט מסודר כמסמך Markdown, או ``unchanged`` כשאין מה
+    לשנות. בלי התחברות, ובלי לשמור דבר.
+
+    הלוגיקה, הקודים, האירוע והסדר של הבדיקות ב-``services/editor_tidy_service.py``; כאן רק מה שתלוי בבקשה. ``Content-Type``
+    של JSON הוא חובה: טופס מאתר אחר לא יכול לשלוח אותו, ובקשת JSON מאתר אחר נעצרת ב-preflight — בלי זה אתר זר היה מבזבז
+    את המכסות מהדפדפן של הגולש. ואחריו התקרה על הגוף, לפני שהוא נקרא.
+
+    המגבלה הגורפת של Flask-Limiter חלה גם כאן. היא מה שעוצר משתמש מחובר שעוקף את הדפדפן ולא מדווח על שימוש.
+    """
+    hide_stack_variables()
+    if not request.is_json:
+        return _public_editor_refusal('json_required', 415)
+    request.max_content_length = editor_tidy.MAX_BODY_BYTES
+    try:
+        body = request.get_json(silent=True)
+    except RequestEntityTooLarge:
+        return _public_editor_refusal('text_too_long', 413)
+    if not isinstance(body, dict):
+        return _public_editor_refusal('invalid_request', 400)
+    try:
+        document = editor_tidy.tidy(body.get('text'), _admit_editor_ai_call)
+    except editor_tidy.EditorTidyError as exc:
+        return jsonify(exc.payload()), exc.http_status
+    response = jsonify({'ok': True, 'unchanged': True} if document is None
+                       else {'ok': True, 'unchanged': False, 'text': document})
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@app.route('/api/markdown-editor/ai-use', methods=['POST'])
+@traced("markdown_editor.ai_use")
+def markdown_editor_count_ai_use():
+    """סופר שימוש אחד בכלי AI של העורך, ומחזיר את המכסה אחריו. הדפדפן קורא לו מיד אחרי שהטקסט הוחלף בעורך, בלי הטקסט.
+
+    למשתמש מחובר — במסד; לאורח — בעוגייה חתומה, שנוצרת כאן בפעם הראשונה ולא בכניסה לעמוד. לאדמין אין מכסה (``null``).
+    כשל של המסד הוא סירוב, והשימוש לא נספר. ``Content-Type`` של JSON הוא חובה, מאותה סיבה כמו ב-``markdown_editor_tidy``;
+    הגוף עצמו לא נקרא."""
+    if not request.is_json:
+        return _public_editor_refusal('json_required', 415)
+    if _is_rate_limit_exempt_user():
+        return jsonify({'ok': True, 'quota': None})
+    now = datetime.now(timezone.utc)
+    user_id = _editor_ai_user_id()
+    if user_id is not None:
+        try:
+            quota = editor_ai_quota.count_user_use(_editor_ai_db(), user_id, now)
+        except editor_ai_quota.QuotaUnavailable:
+            logger.warning("markdown_editor_count_ai_use: the use was not counted", exc_info=True)
+            return _public_editor_refusal('quota_unavailable', 503)
+        return jsonify({'ok': True, 'quota': quota.as_json(now)})
+    quota = editor_ai_quota.count_guest_use(_editor_ai_quota(now))
+    response = jsonify({'ok': True, 'quota': quota.as_json(now)})
+    response.set_cookie(
+        editor_ai_quota.GUEST_COOKIE_NAME,
+        editor_ai_quota.dump_guest_cookie(quota, app.secret_key, now),
+        max_age=editor_ai_quota.GUEST_COOKIE_MAX_AGE_SECONDS,
+        secure=True,
+        httponly=True,
+        samesite='Lax',
+    )
+    return response
 
 
 def _styled_share_token_from_link(value: str) -> str | None:
@@ -12496,25 +12644,25 @@ def admin_delete_styled_share():
     לאירוע הביקורת. ``Content-Type`` של JSON הוא חובה, כמו בשאר המחיקות.
     """
     if not request.is_json:
-        return _public_share_refusal('json_required', 415)
+        return _public_editor_refusal('json_required', 415)
     request.max_content_length = _PUBLIC_SHARE_DELETE_MAX_BODY_BYTES
     try:
         body = request.get_json(silent=True)
     except RequestEntityTooLarge:
-        return _public_share_refusal('invalid_link', 400)
+        return _public_editor_refusal('invalid_link', 400)
     link = body.get('link') if isinstance(body, dict) else None
     token = _styled_share_token_from_link(link) if isinstance(link, str) else None
     if token is None:
-        return _public_share_refusal('invalid_link', 400)
+        return _public_editor_refusal('invalid_link', 400)
     try:
         deleted = get_db()[STYLED_SHARES_COLLECTION].find_one_and_delete(
             {'token': token}, projection={'_id': 0, STYLED_SHARE_ORIGIN_FIELD: 1},
         )
     except Exception:
         logger.exception("admin_delete_styled_share: delete failed")
-        return _public_share_refusal('server_error', 500)
+        return _public_editor_refusal('server_error', 500)
     if deleted is None:
-        return _public_share_refusal('not_found', 404)
+        return _public_editor_refusal('not_found', 404)
     origin = deleted.get(STYLED_SHARE_ORIGIN_FIELD)
     origin = origin if origin == STYLED_SHARE_ORIGIN_PUBLIC_EDITOR else 'file'
     # מי מחק — ה-``user_id`` המטושטש שכל שורה בבקשה נושאת (``bind_user_context``). מזהה מפורש כאן היה נרשם כמו שהוא
