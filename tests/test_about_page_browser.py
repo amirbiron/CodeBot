@@ -277,6 +277,41 @@ def test_a_click_in_the_middle_of_the_growth_turns_it_back(open_about):
     assert page.evaluate(_VIEWER)["open"]
 
 
+@pytest.mark.parametrize("then", ["stay", "close"])
+def test_opening_again_before_the_close_event_arrives_starts_clean(open_about, then):
+    """אירוע ``close`` נשלח אחרי הסגירה. פתיחה שהקדימה אותו לא מקבלת ממנו ניקוי, ולא נשארת עם תנועת הסגירה הקודמת.
+
+    ה-``MutationObserver`` רץ מיד כשהחלון נסגר, לפני האירוע, ולכן התזמון קבוע ולא תלוי במהירות הלחיצה.
+    """
+    page = open_about(1280, reduced=False)
+    page.click("#portrait")
+    poll(page, "() => document.querySelector('#portrait-full img').getAnimations().length === 0", "ההגדלה הסתיימה")
+    page.evaluate("""(then) => {
+      const viewer = document.getElementById('portrait-full');
+      window.__closeEvents = 0;
+      viewer.addEventListener('close', () => { window.__closeEvents += 1; });
+      new MutationObserver((_records, observer) => {
+        if (viewer.open) return;
+        observer.disconnect();
+        window.__eventsBeforeReopening = window.__closeEvents;
+        document.getElementById('portrait').click();
+        if (then === 'close') viewer.click();
+      }).observe(viewer, { attributes: true, attributeFilter: ['open'] });
+      viewer.click();
+    }""", then)
+    poll(page, "() => window.__closeEvents > 0", "האירוע של הסגירה הראשונה הגיע")
+    assert page.evaluate("window.__eventsBeforeReopening") == 0
+
+    if then == "stay":
+        poll(page, "() => document.querySelector('#portrait-full img').getAnimations().length === 0", "ההגדלה השנייה הסתיימה")
+        state = page.evaluate(_VIEWER)
+        assert state["open"] and not state["circleShown"]
+        assert page.evaluate("() => { const i = document.querySelector('#portrait-full img'); return i.getBoundingClientRect().width === i.offsetWidth; }")
+    else:
+        poll(page, "() => !document.getElementById('portrait-full').open", "החלון נסגר")
+        assert page.evaluate(_VIEWER)["circleShown"]
+
+
 def test_without_the_original_the_small_version_stays_and_the_viewer_closes(open_about):
     page = open_about(1280, reduced=False, broken="about-amir.png")
     page.click("#portrait")

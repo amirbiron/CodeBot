@@ -75,6 +75,11 @@
     fade = viewer.animate([{ backgroundColor: 'transparent' }, {}], { duration: 300, easing: 'ease-out' });
     link.classList.add('grown');
   }
+  function reset() {
+    [grow, fade].forEach(function (a) { if (a) a.cancel(); });
+    grow = fade = null;
+    link.classList.remove('grown');
+  }
   function shrink() {
     if (closing) return;
     closing = true;
@@ -85,8 +90,8 @@
       grow = full.animate(frames().reverse(), back);
       fade = viewer.animate([{}, { backgroundColor: 'transparent' }], back);
     }
-    // העיגול חוזר כאן ולא רק באירוע close: הוא נשלח אחרי שהפריים כבר צויר, ובפריים הזה גם העיגול וגם התמונה היו מוסתרים
-    grow.onfinish = function () { link.classList.remove('grown'); viewer.close(); };
+    // הניקוי כאן ולא באירוע close, שנשלח אחרי שהפריים כבר צויר: בפריים הזה גם העיגול וגם התמונה היו מוסתרים, ופתיחה חדשה לפניו הייתה מתחילה עם שאריות של הסגירה
+    grow.onfinish = function () { viewer.close(); reset(); };
   }
   if (viewer.showModal) {
     link.addEventListener('pointerenter', loadFull);
@@ -98,10 +103,7 @@
     viewer.addEventListener('click', shrink);   // כל לחיצה: על התמונה, מסביבה או על ה-✕
     viewer.addEventListener('wheel', function (e) { if (!e.ctrlKey) e.preventDefault(); }, { passive: false });   // העמוד שמאחור לא נגלל בעכבר
     viewer.addEventListener('cancel', function (e) { if (e.cancelable) { e.preventDefault(); shrink(); } });
-    viewer.addEventListener('close', function () {
-      [grow, fade].forEach(function (a) { if (a) a.cancel(); });
-      grow = fade = null;
-      link.classList.remove('grown');
-    });
+    // לסגירה שהדפדפן עשה בעצמו. אם החלון כבר נפתח שוב, האירוע הוא של הסגירה הקודמת, ואסור לו לגעת בתנועה החדשה
+    viewer.addEventListener('close', function () { if (!viewer.open) reset(); });
   }
 })();
