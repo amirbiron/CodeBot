@@ -2418,9 +2418,30 @@ def _request_user_doc(user_id: Any) -> Optional[Dict[str, Any]]:
     return doc
 
 
+#: עמודים שנראים אותו דבר לכל מבקר, ולכן הבקשה אליהם לא נוגעת במסד — גם כשהמבקר מחובר, כשיש לו cookie של "זכור אותי", או כשבחר ערכה ציבורית. :func:`inject_globals` נותן לתבנית שלהם רק את ``static_version``, ו-:func:`try_persistent_login` לא משחזר בהם התחברות (היא תשוחזר בעמוד הבא). לפי שם ה-endpoint.
+VISITOR_INDEPENDENT_ENDPOINTS = frozenset({'about'})
+
+
+def _request_static_version() -> str:
+    """ה-``static_version`` של התבניות: של הדיפלוי, ועם ``?nc=1`` / ``?no_cache=1`` — חדש בכל בקשה, לרענון בכוח."""
+    try:
+        no_cache_param = (request.args.get('no_cache') or request.args.get('nc') or '').strip().lower()
+        force_bust = no_cache_param in ('1', 'true', 'yes')
+    except Exception:
+        force_bust = False
+
+    try:
+        return _STATIC_VERSION + ('.' + str(int(_time.time())) if force_bust else '')
+    except Exception:
+        return _STATIC_VERSION
+
+
 @app.context_processor
 def inject_globals():
     """הזרקת משתנים גלובליים לכל התבניות"""
+    if request.endpoint in VISITOR_INDEPENDENT_ENDPOINTS:
+        return {'static_version': _request_static_version()}
+
     user_id = session.get('user_id')
     user_doc: Dict[str, Any] = {}
     db_ref = None
@@ -2592,17 +2613,7 @@ def inject_globals():
     except Exception:
         sri_map = {}
 
-    # Bust static cache optionally per-request (for debugging/force-refresh)
-    try:
-        no_cache_param = (request.args.get('no_cache') or request.args.get('nc') or '').strip().lower()
-        force_bust = no_cache_param in ('1', 'true', 'yes')
-    except Exception:
-        force_bust = False
-
-    try:
-        static_ver = _STATIC_VERSION + ('.' + str(int(_time.time())) if force_bust else '')
-    except Exception:
-        static_ver = _STATIC_VERSION
+    static_ver = _request_static_version()
 
     ui_theme_custom_id = custom_theme_id if theme == "custom" else ""
 
@@ -4917,6 +4928,8 @@ app.register_blueprint(compare_bp)
 # before_request: אם אין סשן אבל יש cookie "remember_me" תקף — נבצע התחברות שקופה
 @app.before_request
 def try_persistent_login():
+    if request.endpoint in VISITOR_INDEPENDENT_ENDPOINTS:
+        return
     try:
         if 'user_id' in session:
             return
@@ -12141,7 +12154,7 @@ _ABOUT_PAGE_CSP = (
 @app.route('/about', methods=['GET'])
 @_limiter_exempt()
 def about():
-    """עמוד האודות — מי בונה את CodeKeeper, ומה קורה עם המידע ששומרים בו. ציבורי, בלי התחברות ובלי מסד.
+    """עמוד האודות — מי בונה את CodeKeeper, ומה קורה עם המידע ששומרים בו. ציבורי, בלי התחברות ובלי מסד (:data:`VISITOR_INDEPENDENT_ENDPOINTS`).
 
     רשום כאן ולא ב-Blueprint, מאותה סיבה כמו :func:`privacy_policy`. פטור ממגבלת הקצב הגורפת כמו ``/gallery``. העובדות שהעמוד מצהיר עליהן מוצמדות ב-``tests/test_about_page.py``; התיעוד ב-``docs/webapp/about-page.rst``.
     """

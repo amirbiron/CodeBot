@@ -80,16 +80,59 @@ def _parse(resp) -> _Page:
     return parser
 
 
-def test_the_page_answers_without_login_and_without_the_database(wa, monkeypatch):
-    def no_db(*_a, **_k):
-        raise AssertionError("עמוד האודות לא אמור לקרוא למסד")
-
-    monkeypatch.setattr(wa, "get_db", no_db)
+def test_the_page_answers_without_login(wa):
     resp = _get(wa)
 
     assert resp.status_code == 200, resp.status_code
     assert resp.mimetype == "text/html"
     assert "אמיר חיים בירון" in _parse(resp).visible
+
+
+@pytest.fixture
+def database_calls(wa, monkeypatch):
+    """כל פנייה למסד בזמן הבקשה, **נספרת** ולא רק נחסמת: ``inject_globals`` ו-``try_persistent_login`` בולעים חריגות, ולכן ``get_db`` שרק זורק היה משאיר את הטסט ירוק."""
+    calls: list[str] = []
+
+    def get_db():
+        calls.append("get_db")
+        raise RuntimeError("no database in this test")
+
+    def load_shared_theme(*_a, **_k):
+        # מוחלף לפני הקאש של הערכה, כדי שערכה שכבר נשמרה בו לא תסתיר את הפנייה. כמו המקור, מחזיר ``None`` בכשל ולא זורק
+        calls.append("shared theme")
+        return None
+
+    monkeypatch.setattr(wa, "get_db", get_db)
+    monkeypatch.setattr(wa, "_load_shared_theme_for_request", load_shared_theme)
+    return calls
+
+
+def _visitor(wa, kind):
+    client = wa.app.test_client()
+    if kind == "logged in":
+        with client.session_transaction() as session:
+            session["user_id"] = 7
+            session["user_data"] = {"id": 7}
+    elif kind == "remember me":
+        client.set_cookie(wa.REMEMBER_COOKIE_NAME, "token")
+    elif kind == "public theme":
+        client.set_cookie("ui_theme", "shared:everforest_dark")
+        client.set_cookie("ui_theme_scope", "device")
+    return client
+
+
+@pytest.mark.parametrize("kind", ["guest", "logged in", "remember me", "public theme"])
+def test_the_request_never_touches_the_database(wa, database_calls, kind):
+    resp = _visitor(wa, kind).get("/about")
+
+    assert resp.status_code == 200, resp.status_code
+    assert database_calls == []
+    # המשתנה הגלובלי היחיד שהתבנית צריכה עדיין מגיע
+    assert f"css/about.css?v={wa._STATIC_VERSION}\"" in resp.get_data(as_text=True)
+
+    # בקרה: אותו מבקר, בעמוד רגיל, כן מגיע למסד — כלומר הספירה עובדת
+    _visitor(wa, kind).get("/gallery")
+    assert bool(database_calls) is (kind != "guest"), database_calls
 
 
 def test_the_page_is_exempt_from_the_default_rate_limit(wa):
