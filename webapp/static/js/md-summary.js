@@ -627,40 +627,20 @@
 
     // ------------------------------------------------------------------ החלון
 
-    function isOpen() { return dialog.open; }
-
-    /**
-     * פותח את החלון — ``showModal()``, שמכניס אותו לשכבה העליונה של הדפדפן: מעל "מסך מלא" (Fullscreen API על
-     * ``#mdCard``), עם הפוקוס כלוא בתוכו ושאר העמוד אינרטי, ו-Escape שולח ``cancel`` (למטה). הוא "צומח" מהכפתור אל מקומו
-     * (``AnimUtils.morphFromRect`` וה-``MOTION.morph*``, כמו "קבצים אחרונים" ב-``base.html``) — FLIP Dialog של finesse,
-     * שהמשתמש בחר. בלי ``AnimUtils``, או כשביקשו פחות תנועה (``canAnimate``), הוא נפתח בלי תנועה. הסגירה מיידית.
-     * דפדפן בלי ``showModal`` (הכרעה סטטית על יכולת) פותח אותו כ-``open`` רגיל.
-     */
-    function open() {
-      if (isOpen()) return;
-      var fromRect = button.getBoundingClientRect();
-      if (typeof dialog.showModal === 'function') dialog.showModal();
-      else dialog.setAttribute('open', '');
-      var AU = opts.animUtils || win.AnimUtils || null;
-      if (AU && typeof AU.canAnimate === 'function' && AU.canAnimate(dialog) && fromRect.width && fromRect.height) {
-        var radius = parseFloat(win.getComputedStyle(button).borderTopLeftRadius) || 0;
-        AU.morphFromRect(dialog, fromRect, radius, AU.MOTION.morph);
-        AU.play(Array.from(dialog.children), [{ opacity: 0 }, { opacity: 1 }], AU.MOTION.morphContent);
-      }
-      textarea.focus();
-    }
-
-    /** סוגר. באמצע ריצה — מבטל אותה ומאפס את הטופס (החלטת המשתמש); אחרי סיכום — הכול נשאר לפתיחה הבאה. */
-    function close() {
-      if (!isOpen()) return;
-      if (running()) {
+    // הפתיחה, הצמיחה מהכפתור, ✕, Escape והלחיצה על הרקע — במעטפת המשותפת (``utils/agent-dialog.js``).
+    var shell = root.AgentDialog.create({
+      win: win,
+      dialog: dialog,
+      button: button,
+      animUtils: opts.animUtils,
+      focusTarget: function () { return textarea; },
+      // סגירה באמצע ריצה מבטלת אותה ומאפסת את הטופס (החלטת המשתמש); אחרי סיכום הכול נשאר לפתיחה הבאה.
+      beforeClose: function () {
+        if (!running()) return;
         cancelRun();
         resetForm();
-      }
-      if (typeof dialog.close === 'function') dialog.close();
-      else dialog.removeAttribute('open');
-      button.focus();
-    }
+      },
+    });
 
     function build() {
       for (var e = 0; e < EXAMPLES.length; e += 1) {
@@ -708,10 +688,6 @@
     build();
     updateSaveButton();
 
-    button.addEventListener('click', function (event) {
-      event.preventDefault();
-      open();
-    });
     runBtn.addEventListener('click', function (event) {
       event.preventDefault();
       run();
@@ -720,18 +696,6 @@
     saveBtn.addEventListener('click', function () { save(); });
     shorterBtn.addEventListener('click', function () { resize(-1); });
     longerBtn.addEventListener('click', function () { resize(1); });
-    var closers = dialog.querySelectorAll('[data-summary-close]');
-    for (var c = 0; c < closers.length; c += 1) closers[c].addEventListener('click', close);
-    // Escape: הדפדפן שולח ``cancel`` וסוגר בעצמו. הסגירה עוברת דרך ``close``, כדי שסיכום שרץ יבוטל והטופס יתאפס.
-    dialog.addEventListener('cancel', function (event) {
-      event.preventDefault();
-      close();
-    });
-    // לחיצה על הרקע שמאחורי החלון: היעד הוא ה-``<dialog>`` עצמו — לחיצה בתוך החלון נוחתת על ``.md-summary-panel`` או
-    // על מה שבתוכו, שממלאים אותו.
-    dialog.addEventListener('click', function (event) {
-      if (event.target === dialog) close();
-    });
     // קישור פנימי בסיכום — הערת שוליים והחזרה ממנה, תוכן עניינים — גולל אל היעד בתוך החלון, ולא דרך ניווט לעוגן: ניווט
     // היה משנה את הכתובת של העמוד ומוסיף רשומה להיסטוריה על כל לחיצה. הפוקוס עובר ליעד, כמו בכניסה לעמוד עם עוגן
     // (``restoreScrollPosition`` ב-``md_preview.html``). קישור ל-``#`` שאין לו יעד בסיכום נשאר בהתנהגות הרגילה.
@@ -767,7 +731,7 @@
     });
     Promise.all([domReady, opts.ready]).then(reveal);
 
-    return Object.freeze({ open: open, close: close, run: run, isOpen: isOpen });
+    return Object.freeze({ open: shell.open, close: shell.close, run: run, isOpen: shell.isOpen });
   }
 
   var api = Object.freeze({

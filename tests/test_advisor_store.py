@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import types
-from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -112,13 +111,3 @@ def test_noop_database_does_not_allow_a_question(noop_db):
     """בלי מסד אי אפשר לספור, ולכן גם לא לאשר — המכסה נכשלת סגור."""
     with pytest.raises(advisor_store.AdvisorStoreError):
         advisor_store.take_daily_question(1)
-
-
-def test_the_quota_day_is_the_israel_date():
-    # 22.10.2026 — שעון קיץ בישראל, UTC+3
-    assert advisor_store.israel_day(datetime(2026, 10, 22, 20, 59, tzinfo=timezone.utc)) == "2026-10-22"
-    assert advisor_store.israel_day(datetime(2026, 10, 22, 21, 0, tzinfo=timezone.utc)) == "2026-10-23"
-    # אחרי סוף שעון הקיץ — UTC+2
-    winter = datetime(2026, 12, 1, 22, 0, tzinfo=timezone.utc)
-    assert advisor_store.israel_day(winter) == "2026-12-02"
-    assert advisor_store.israel_day(winter - timedelta(minutes=1)) == "2026-12-01"

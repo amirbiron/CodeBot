@@ -22,7 +22,8 @@ import logging
 import os
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict
+from typing import Any, Dict, Mapping, Optional
+from urllib.parse import urlsplit
 
 from flask import Blueprint, jsonify, redirect, render_template, request, session, url_for
 
@@ -53,6 +54,33 @@ def _get_bot_username_clean() -> str:
 def _get_remember_cookie_name() -> str:
     """Get remember me cookie name."""
     return "remember_me"
+
+
+#: השדות שטלגרם שולח מהווידג'ט וחותם עליהם (https://core.telegram.org/widgets/login-legacy, "Receiving authorization data").
+TELEGRAM_FIELDS = frozenset({"id", "first_name", "last_name", "username", "photo_url", "auth_date", "hash"})
+
+
+def _telegram_fields(params: Mapping[str, Any]) -> Dict[str, Any]:
+    """מה שטלגרם חתם עליו מתוך ``params``. פרמטר שלנו באותה כתובת (``next``, ‏``txn``, ‏``return``) אינו חתום, ואם הוא נכנס
+    לחישוב החתימה היא אף פעם לא תתאים."""
+    return {key: value for key, value in params.items() if key in TELEGRAM_FIELDS}
+
+
+def _internal_path(value: Optional[str]) -> Optional[str]:
+    """``value`` כשהוא נתיב בתוך האתר, או ``None`` — לכל ערך אחר, כדי ש-``next`` לא יוביל גולש שהתחבר לאתר אחר.
+
+    נתיב פנימי מתחיל בלוכסן אחד. ``//host`` הוא כתובת של שרת אחר; דפדפן קורא לוכסן הפוך כלוכסן רגיל, ומוחק טאב ושורה חדשה
+    מתוך כתובת (https://url.spec.whatwg.org/#concept-basic-url-parser), ולכן ``/\\host`` ו-``/<טאב>/host`` הם גם ``//host``.
+    """
+    if not value or not value.startswith("/") or value.startswith("//") or "\\" in value:
+        return None
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        return None
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return None
+    return value if not parts.scheme and not parts.netloc else None
 
 
 def _verify_telegram_auth(auth_data: Dict[str, Any]) -> bool:
@@ -115,20 +143,29 @@ def _get_db_for_auth():
 
 @auth_bp.route("/login")
 def login():
-    """Login page."""
-    return render_template("login.html", bot_username=_get_bot_username_clean())
+    """עמוד ההתחברות. ``next`` — הנתיב שחוזרים אליו אחרי ההתחברות בווידג'ט של טלגרם (:func:`_internal_path`); הוא עובר לכתובת
+    שטלגרם מפנה אליה, ו-:func:`telegram_auth` קורא אותו משם. ההתחברות דרך הבוט לא נושאת אותו, ומגיעה לדשבורד."""
+    return render_template(
+        "login.html",
+        bot_username=_get_bot_username_clean(),
+        next_path=_internal_path(request.args.get("next")),
+    )
 
 
 @auth_bp.route("/auth/telegram", methods=["GET", "POST"])
 def telegram_auth():
-    """Handle Telegram widget authentication."""
-    if request.method == "GET":
-        auth_data: Any = dict(request.args)
-    else:
-        auth_data = request.get_json(silent=True) or {}
+    """Handle Telegram widget authentication.
 
-    if not isinstance(auth_data, dict):
+    אחרי ההתחברות מפנה ל-``next`` שבכתובת, כשהוא נתיב פנימי (:func:`_internal_path`), ובלעדיו לדשבורד.
+    """
+    if request.method == "GET":
+        payload: Any = request.args
+    else:
+        payload = request.get_json(silent=True) or {}
+
+    if not isinstance(payload, Mapping):
         return jsonify({"error": "Invalid payload"}), 400
+    auth_data = _telegram_fields(payload)
 
     if not _verify_telegram_auth(auth_data):
         return jsonify({"error": "Invalid authentication"}), 401
@@ -189,7 +226,7 @@ def telegram_auth():
     # Make session permanent (30 days)
     session.permanent = True
 
-    return redirect(url_for("dashboard.dashboard"))
+    return redirect(_internal_path(request.args.get("next")) or url_for("dashboard.dashboard"))
 
 
 @auth_bp.route("/auth/token")
@@ -406,10 +443,7 @@ def oauth_identify():
         return jsonify({"error": "invalid_return_url"}), 400
 
     user_id = None
-    # Telegram signs ONLY its own fields — never our txn/return — so filter to the
-    # Telegram field set before verifying, or the HMAC check would always fail.
-    _tg_fields = {"id", "first_name", "last_name", "username", "photo_url", "auth_date", "hash"}
-    tg_data: Any = {k: v for k, v in request.args.items() if k in _tg_fields}
+    tg_data: Any = _telegram_fields(request.args)
     if tg_data.get("hash"):  # Telegram widget redirected back with auth params
         if not _verify_telegram_auth(tg_data):
             return jsonify({"error": "invalid_telegram_auth"}), 401

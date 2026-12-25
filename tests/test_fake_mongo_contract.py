@@ -270,3 +270,16 @@ def test_bulk_write_refuses_an_operation_it_does_not_implement(coll):
 
     with pytest.raises(NotImplementedError, match="does not implement"):
         coll.bulk_write([UpdateOne({"a": 1}, {"$set": {"b": 1}})])
+
+
+def test_an_upsert_on_a_taken_id_raises_like_mongo():
+    """``_id`` ייחודי בכל אוסף. מסנן שפוסל את המסמך הקיים (``count`` שהגיע לתקרה) לא יוצר מסמך שני, אלא נדחה — ועל זה נשען
+    המונה היומי (``services/daily_counter.py``)."""
+    from pymongo.errors import DuplicateKeyError
+
+    c = FakeCollection()
+    full = ({"_id": "k", "count": {"$lt": 1}}, {"$inc": {"count": 1}})
+    assert c.find_one_and_update(*full, upsert=True, return_document=True) == {"_id": "k", "count": 1}
+    with pytest.raises(DuplicateKeyError):
+        c.find_one_and_update(*full, upsert=True)
+    assert c.docs == [{"_id": "k", "count": 1}]

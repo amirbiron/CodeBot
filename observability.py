@@ -984,6 +984,14 @@ def _maybe_emit_event_alert(event: str, severity: str, fields: dict[str, Any]) -
             return
 
 
+def sentry_environment() -> str:
+    """שם הסביבה שמופיע בכל דיווח ל-Sentry: ``ENVIRONMENT``, בלעדיו ``ENV``, ובלי שניהם ``production``. לבוט ולוובאפ יחד.
+
+    מהסביבה ולא מ-``config``: ב-``BotConfig`` אין שדה כזה. עד 25.12.2026 הוובאפ קרא אותו משם, השגיאה נבלעה, ו-Sentry מעולם
+    לא נדלק בו."""
+    return os.getenv("ENVIRONMENT") or os.getenv("ENV") or "production"
+
+
 def init_sentry() -> None:
     global _SENTRY_INIT_DONE, _SENTRY_DSN_USED
     # Prefer explicit ENV, but fall back to config.SENTRY_DSN when available.
@@ -1041,18 +1049,9 @@ def init_sentry() -> None:
                 return None
             return event
 
-        # Resolve environment consistently with fallback to config if ENV/ENVIRONMENT not set
-        env_val = os.getenv("ENVIRONMENT") or os.getenv("ENV")
-        if not env_val:
-            try:
-                from config import config as _cfg  # type: ignore
-                env_val = getattr(_cfg, "ENVIRONMENT", "production")  # type: ignore[attr-defined]
-            except Exception:
-                env_val = "production"
-
         sentry_sdk.init(
             dsn=dsn,
-            environment=str(env_val or "production"),
+            environment=sentry_environment(),
             traces_sample_rate=float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0.1")),
             profiles_sample_rate=float(os.getenv("SENTRY_PROFILES_SAMPLE_RATE", "0.1")),
             integrations=[LoggingIntegration(level=logging.INFO, event_level=logging.ERROR)],
@@ -1061,6 +1060,8 @@ def init_sentry() -> None:
             # שלהם נושאים את כתובות ה-HTTP המלאות — כולל טוקן הבוט שבתוך ה-URL.
             # אותו ניקוי fail-closed חל גם עליהם.
             before_send_transaction=_before_send,
+            # גוף של בקשה לא יוצא, כמו בוובאפ (``webapp/app.py``): המנקה מוחק טוקנים, לא טקסט של משתמש.
+            max_request_body_size="never",
         )
         _SENTRY_INIT_DONE = True
         _SENTRY_DSN_USED = dsn

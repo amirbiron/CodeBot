@@ -38,6 +38,8 @@ import copy
 import threading
 from typing import Any
 
+from pymongo.errors import DuplicateKeyError
+
 _MISSING = object()
 
 
@@ -420,6 +422,11 @@ class FakeCollection:
                 for k, v in q.items():
                     if not isinstance(v, dict):
                         _set_path(nd, k, v)
+                # ``_id`` is unique in every collection, without an index anyone has to create. A filter
+                # that rules out the existing document (``{"_id": x, "count": {"$lt": 5}}``) therefore does
+                # not create a second one: the server rejects the upsert, and code counts on that.
+                if "_id" in q and any(d.get("_id") == nd["_id"] for d in self.docs):
+                    raise DuplicateKeyError(f"E11000 duplicate key error: _id {nd['_id']!r}", 11000)
                 self._apply(nd, u, inserting=True)
                 self.docs.append(nd)
                 return _Res(upserted=nd["_id"], matched=0)

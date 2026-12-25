@@ -346,7 +346,7 @@ def test_the_full_drawing_fits_the_screen(open_about, size):
 
 
 def test_the_shared_footer_is_visible_under_the_public_editor(browser, admin_live_server):
-    """הפוטר בעורך הציבורי נמצא מתחת לבלוק המתקפל, ונראה גם כשהוא סגור."""
+    """הפוטר בעורך הציבורי נמצא מתחת לטקסט של העמוד, ונראה בלי לפתוח את הבלוק המתקפל שבו (הפרטים של ה-RTL)."""
     context = browser.new_context(viewport={"width": 1280, "height": 800}, locale="he-IL")
     try:
         page = context.new_page()
@@ -354,7 +354,7 @@ def test_the_shared_footer_is_visible_under_the_public_editor(browser, admin_liv
         page.goto(f"{admin_live_server.base_url}/markdown-editor", wait_until="domcontentloaded")
         link = page.locator(".legal-footer a", has_text="אודות CodeKeeper")
         link.scroll_into_view_if_needed()
-        assert link.is_visible() and not page.evaluate("document.querySelector('details.md-editor-page__about').open")
+        assert link.is_visible() and not page.evaluate("document.querySelector('.md-editor-page__about details').open")
         link.click()
         page.wait_for_url("**/about")
         assert page.locator("h1").inner_text().split() == ["אודות", "CodeKeeper"]

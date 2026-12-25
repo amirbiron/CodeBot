@@ -1242,17 +1242,17 @@
      - ``https://xxx@o1234.ingest.sentry.io/5678``
      - Bot/WebApp
    * - ``SENTRY_TRACES_SAMPLE_RATE``
-     - דגימת Traces (0.0–1.0)
+     - דגימת Traces (0.0–1.0). הוובאפ לא קורא אותו, ודוגם בערך קבוע (:doc:`sentry`)
      - לא
-     - ``0.0``
      - ``0.1``
-     - Bot/WebApp
+     - ``0.1``
+     - Bot
    * - ``SENTRY_PROFILES_SAMPLE_RATE``
-     - דגימת Profiles (0.0–1.0)
+     - דגימת Profiles (0.0–1.0). הוובאפ לא קורא אותו (:doc:`sentry`)
      - לא
-     - ``0.0``
      - ``0.1``
-     - Bot/WebApp
+     - ``0.1``
+     - Bot
    * - ``EMBEDDING_MIN_INTERVAL_SECONDS``
      - מרווח מינימלי (שניות) בשער הגלובלי של Gemini Embeddings, למניעת 429. בקשה רגילה תופסת מרווח אחד, ואצווה של ה‑embedding worker תופסת מרווח לכל צ'אנק, כך שהקצב הממוצע של צ'אנקים לא תלוי בגודל האצווה. קובע גם את גודל האצווה של ה‑worker: ``PACED_BATCH_WINDOW_SECONDS`` של מרווחים, עד ``GEMINI_MAX_BATCH_REQUESTS`` (``paced_batch_size`` ב‑``services/embedding_service.py``).
      - לא
@@ -1457,6 +1457,36 @@
      - לא
      - ריק
      - ``low``
+     - WebApp
+   * - ``EDITOR_TIDY_API_KEY``
+     - מפתח ה-API של מודל השפה של "תעשה סדר" בעורך הציבורי, שפתוח גם לאורחים. בפריסה הספק הוא OpenAI. משתני ``EDITOR_TIDY_`` נפרדים מאלה של "סכם", "שאל", "חלץ" והיועץ, באותם כללים: כשאף אחד משלושת הראשונים לא מוגדר הכפתור לא מוצג, וכשרק חלק מהם מוגדרים הלחיצה נכשלת, ומה שחסר כתוב בלוג. ראו :ref:`webapp-markdown-editor-tidy`
+     - לא
+     - ריק
+     - ``sk-...``
+     - WebApp
+   * - ``EDITOR_TIDY_BASE_URL``
+     - כתובת ה-API של מודל השפה של "תעשה סדר", כולל ``https://``. ספק אחר כאן מחייב עדכון של מדיניות הפרטיות, שנוקבת בשם של הספק
+     - לא
+     - ריק
+     - ``https://api.openai.com/v1``
+     - WebApp
+   * - ``EDITOR_TIDY_MODEL``
+     - שם המודל ש-"תעשה סדר" פונה אליו. אין מודל ברירת מחדל בקוד: מה שמוגדר בסביבה הוא מה שרץ
+     - לא
+     - ריק
+     - ``my-model-name`` (שם להמחשה, לא המודל שמוגדר בפריסה)
+     - WebApp
+   * - ``EDITOR_TIDY_REASONING_EFFORT``
+     - רמת החשיבה של המודל של "תעשה סדר", באותם כללים כמו ``FILE_ASK_REASONING_EFFORT``: נשלחת כ-``reasoning_effort``, ריק — לא נשלחת. **הולכת יחד עם** ``EDITOR_TIDY_TEMPERATURE``: OpenAI עלול לדחות ``temperature`` ברמת חשיבה שאינה ``none``, ולכן מי שמעלה את הרמה מוחק את המשתנה השני
+     - לא
+     - ריק
+     - ``none``
+     - WebApp
+   * - ``EDITOR_TIDY_TEMPERATURE``
+     - ה-``temperature`` של המודל של "תעשה סדר", מספר בין 0 ל-2; ריק — לא נשלח, וערך אחר הוא שגיאת הגדרה. מוגדר רק יחד עם ``EDITOR_TIDY_REASONING_EFFORT=none``; בלעדיו, או עם רמה אחרת, הכלי מסרב לכל בקשה (``tidy_misconfigured``), והסיבה כתובה בלוג
+     - לא
+     - ריק
+     - ``0.3``
      - WebApp
    * - ``SEMANTIC_SEARCH_ENABLED``
      - הפעלת החיפוש הסמנטי (embeddings). כבוי = חיפוש טקסטואלי בלבד

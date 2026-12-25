@@ -1,0 +1,132 @@
+/* "תעשה סדר" בעורך הציבורי (``webapp/static/js/editor-tidy.js``) — הכפתור בסרגל ה-MD, מה שבתוך החלון, וההודעה עם "שחזר".
+   המעטפת של החלון והצבעים שלו (``--agent-dialog-*``) ב-``agent-dialog.css``. כל המרווחים בתכונות לוגיות. */
+
+/* הכפתור: אותו גודל של הכפתורים שלידו (הכללים של ``.md-toolbar-item`` בשורה הפתוחה, ``markdown-toolbar.css``), עם מסגרת
+   ורקע בגוון ההדגשה של הערכה, כדי שיהיה ברור שהוא לא עוד כפתור שמכניס תבנית. הבורר ארוך כמו הבורר שם ועוד מחלקה, ולכן גובר
+   בלי תלות בסדר הקבצים. */
+.md-toolbar-group.md-toolbar-group--inline .md-toolbar-dropdown > .md-toolbar-item.editor-tidy-open {
+  /* הרווח לפניו 1.25rem: 0.35rem מגיע מה-``gap`` של השורה, וזה ההשלמה. */
+  margin-inline-start: 0.9rem;
+  /* הגובה של השורה: האייקונים שליד הם אימוג'י, והגופן שלהם מגביה את הכפתור ביותר מהאייקון שכאן. */
+  align-self: stretch;
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 55%, transparent);
+}
+
+.md-toolbar-group.md-toolbar-group--inline .md-toolbar-dropdown > .md-toolbar-item.editor-tidy-open:hover {
+  background: color-mix(in srgb, var(--primary) 24%, transparent);
+}
+
+.editor-tidy-open .item-icon svg {
+  display: block;
+}
+
+.editor-tidy-dialog {
+  inline-size: min(440px, calc(100vw - 1.5rem));
+}
+
+.editor-tidy-message,
+.editor-tidy-message p {
+  margin: 0;
+}
+
+.editor-tidy-message {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  line-height: 1.55;
+}
+
+/* הצבעים בשתי מחלקות: ``[data-theme^="shared:"] p`` ב-``dark-mode.css`` צובע כל פסקה ב-``--text-secondary``, וגובר על מחלקה
+   אחת. הערכה של העורך הציבורי היא משותפת. */
+.editor-tidy-dialog .editor-tidy-lead {
+  color: var(--agent-dialog-ink);
+  font-weight: 700;
+}
+
+.editor-tidy-dialog .editor-tidy-note,
+.editor-tidy-dialog .editor-tidy-remaining {
+  color: var(--agent-dialog-muted);
+}
+
+.editor-tidy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-block-start: 4px;
+}
+
+.editor-tidy-remaining {
+  font-size: 0.92rem;
+}
+
+/* ``display`` של מחלקה גובר על ``display: none`` שהדפדפן נותן ל-``hidden``, ולכן במפורש. */
+.editor-tidy-dialog [hidden] {
+  display: none;
+}
+
+/* ההודעה "הטקסט הקודם שמור כאן": בתחתית המסך, מעל העמוד, עד שלוחצים על "שחזר" או על ✕. הפוכה — הדיו של הנייר כרקע — כמו
+   ב-``motion-gallery.html``, כדי שתבלוט על העמוד בכל ערכה. הרוחב נחסם לפי המסך, והמרכוז ב-``margin`` ולא בחישוב. */
+.editor-restore {
+  position: fixed;
+  inset-block-end: calc(14px + env(safe-area-inset-bottom, 0px));
+  inset-inline: 14px;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-inline-size: 420px;
+  margin-inline: auto;
+  padding-block: 6px;
+  padding-inline: 16px 8px;
+  border-radius: 14px;
+  background: var(--md-paper-text);
+  color: var(--md-paper-bg);
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--md-paper-bg) 55%, transparent);
+}
+
+.editor-restore[hidden] {
+  display: none;
+}
+
+/* בשתי מחלקות, מאותה סיבה כמו ``.editor-tidy-lead``. */
+.editor-restore .editor-restore__text {
+  flex: 1;
+  margin: 0;
+  color: inherit;
+  font-weight: 600;
+}
+
+.editor-restore__restore,
+.editor-restore__dismiss {
+  min-block-size: 44px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.editor-restore__restore {
+  padding-inline: 14px;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.editor-restore__dismiss {
+  min-inline-size: 44px;
+}
+
+.editor-restore__restore:hover,
+.editor-restore__dismiss:hover {
+  background: color-mix(in srgb, var(--md-paper-bg) 16%, transparent);
+}
+
+.editor-restore__restore:focus-visible,
+.editor-restore__dismiss:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
+}

@@ -1,18 +1,20 @@
 {% extends "base.html" %}
 
 {% from "components/editor_components.html" import markdown_toolbar %}
+{% from "components/agent_dialog.html" import agent_dialog %}
 
 {#
   העורך הציבורי — עורך Markdown ותצוגה חיה, בלי התחברות (``/markdown-editor``, ``markdown_editor`` ב-``webapp/app.py``; הנתונים ב-``webapp/markdown_editor.py``). התיעוד: ``docs/webapp/markdown-editor.rst``.
 
-  - **אותם רכיבים כמו בעמוד העריכה.** העורך (``EditorManager``), התצוגה החיה (``LivePreviewController``) וסרגל ה-MD הם אותם קבצים, עם אפשרויות שרק העמוד הזה מפעיל: ``fixedEditor`` (תמיד CodeMirror, בלי מתג, בלי שמירת העדפה), ``textDirection: 'rtl'`` (הכל מימין לשמאל חוץ מבלוקי קוד) ו-``gutters: false`` (בלי מספרי שורות וחיצי קיפול) ב-``markdown-editor.js``, ``data-preview-mode="markdown"`` / ``data-preview-autostart`` / ``data-preview-client-only`` על ``#livePreviewRoot``, ו-``markdown_toolbar(inline=True, markdown_only=True)``. כך תיקון באחד מהם מגיע לכאן ולעמוד העריכה יחד.
-  - **בלי שרת אחרי הטעינה.** הרינדור בדפדפן בלבד (``data-preview-client-only``), כי ``/api/preview/live`` דורש התחברות; הטיוטה ב-``localStorage`` (``markdown-editor.js``). היוצא מן הכלל היחיד הוא "צור קישור" בשורת "HTML מעוצב", ששולח את הטקסט לשרת רק בלחיצה עליו.
+  - **אותם רכיבים כמו בעמוד העריכה.** העורך (``EditorManager``), התצוגה החיה (``LivePreviewController``) וסרגל ה-MD הם אותם קבצים, עם אפשרויות שרק העמוד הזה מפעיל: ``fixedEditor`` (תמיד CodeMirror, בלי מתג, בלי שמירת העדפה), ``textDirection: 'rtl'`` (הכל מימין לשמאל חוץ מבלוקי קוד) ו-``gutters: false`` (בלי מספרי שורות וחיצי קיפול) ב-``markdown-editor.js``, ``data-preview-mode="markdown"`` / ``data-preview-autostart`` / ``data-preview-client-only`` על ``#livePreviewRoot``, ו-``markdown_toolbar(inline=True, markdown_only=True)``, שבסופו "תעשה סדר". כך תיקון באחד מהם מגיע לכאן ולעמוד העריכה יחד.
+  - **הטקסט נשלח לשרת רק בלחיצה, ובשתי פעולות בלבד:** "צור קישור" בשורת "HTML מעוצב", ששומר אותו, ו"סדר את הטקסט" בחלון של "תעשה סדר" (``editor-tidy.js``), שלא נשמר. הרינדור בדפדפן בלבד (``data-preview-client-only``), כי ``/api/preview/live`` דורש התחברות; הטיוטה ב-``localStorage`` (``markdown-editor.js``).
+  - **"תעשה סדר"** — כל מה שקשור אליו מרונדר רק כשהכלי מוגדר בשרת (``tidy``, מ-``_editor_tidy_page_context`` ב-``webapp/app.py``): הכפתור, החלון, ההודעה של "שחזר", וגם ההסבר מתחת לעורך והאזכורים בתיאור וב-``featureList``. בעמוד ובחלון לא כתוב לאיזה ספק הטקסט נשלח; זה במדיניות הפרטיות (החלטת המשתמש מ-24.12.2026).
   - **טקסט ההדגמה** מגיע מהראוט כמשתנה (``demo_text``), ו-Jinja מברח אותו לתוך ה-textarea. לא ``{% include %}``: בטקסט יש ``{{ __html: html }}``, ו-include היה מריץ אותו כתבנית. "טען דוגמה" קורא אותו בחזרה מ-``textarea.defaultValue``, שהוא התוכן שהשרת שלח ואינו משתנה כשכותבים בעורך.
   - **הפריסה.** בעברית העורך מימין והתצוגה משמאל, מאותו ``split-view.css`` של עמוד העריכה. בלי כרטיס עוטף: ה-Split View הוא המסגרת, שורת כלי ה-MD יושבת בראש שלו עם Live Preview בסופה, והתווית של העורך מוסתרת ויזואלית — כדי שכל הגובה ילך לכתיבה ולתצוגה.
 #}
 
 {% set editor_title = 'עורך Markdown אונליין עם תצוגה חיה — CodeKeeper' %}
-{% set editor_description = 'עורך Markdown חינמי בעברית, עם תצוגה חיה לצד הטקסט: טבלאות, התראות, נוסחאות, תרשימי Mermaid ורשימות משימות. בלי הרשמה, והטיוטה נשמרת בדפדפן.' %}
+{% set editor_description = 'עורך Markdown מקוון, חינמי בעברית, עם תצוגה חיה, תמיכה מלאה ב-RTL בעורך ובתצוגה החיה, מציג נכון טקסט שמשולב עם עברית, אנגלית וקוד. כולל: טבלאות, התראות, נוסחאות, תרשימי Mermaid ורשימות משימות. ' ~ ('כולל כלי AI לארגון וסידור התוכן. ' if tidy else '') ~ 'ללא צורך בהרשמה, והטיוטה נשמרת בדפדפן.' %}
 {% set editor_url = base_url ~ url_for('markdown_editor') %}
 
 {% block title %}{{ editor_title }}{% endblock %}
@@ -33,18 +35,36 @@
 <meta property="og:image:height" content="1325">
 <meta property="og:image:alt" content="העורך הציבורי בערכה כהה: מימין טקסט Markdown עם כותרת ותוכן עניינים, משמאל התצוגה החיה של אותו טקסט, ומעליהם שורת הכלים — טבלה, קישור חכם, מארקר, קיפול, רשימת משימות והתראות.">
 <meta name="twitter:card" content="summary_large_image">
-{# נתונים מובנים (schema.org): ``WebApplication`` יורש מ-``SoftwareApplication`` את ``applicationCategory`` ואת ``operatingSystem``, ומ-``CreativeWork`` את ``inLanguage`` ואת ``isAccessibleForFree`` (https://schema.org/WebApplication). #}
+{# נתונים מובנים (schema.org): ``WebApplication`` יורש מ-``SoftwareApplication`` את ``applicationCategory``, ``operatingSystem`` ו-``featureList``, ומ-``CreativeWork`` את ``inLanguage`` ואת ``isAccessibleForFree``; ``browserRequirements`` הוא שלו (https://schema.org/WebApplication). #}
 <script type="application/ld+json">
 {{ {
     "@context": "https://schema.org",
     "@type": "WebApplication",
-    "name": "עורך Markdown של CodeKeeper",
+    "name": "CodeKeeper – עורך Markdown בעברית",
     "url": editor_url,
     "description": editor_description,
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "Any",
     "inLanguage": "he",
-    "isAccessibleForFree": true
+    "isAccessibleForFree": true,
+    "featureList": [
+        "כתיבת Markdown בעברית עם תמיכה ב-RTL",
+        "תצוגה מקדימה בזמן אמת",
+        "תמיכה בטקסט משולב בעברית, באנגלית ובקוד"
+    ] + ([
+        "ארגון טקסט חופשי למסמך Markdown באמצעות בינה מלאכותית",
+        "שחזור הטקסט המקורי לאחר עריכת AI"
+    ] if tidy else []) + [
+        "הדגשת תחביר בקוד",
+        "טבלאות ורשימות משימות",
+        "נוסחאות מתמטיות באמצעות KaTeX",
+        "תרשימי Mermaid",
+        "התראות וקטעים מתקפלים",
+        "שמירת טיוטה אוטומטית בדפדפן",
+        "הורדת קובצי Markdown",
+        "שיתוף מסמכים באמצעות קישור"
+    ],
+    "browserRequirements": "Requires JavaScript"
 } | tojson }}
 </script>
 {% endblock %}
@@ -53,6 +73,10 @@
 {% include "_live_preview_styles.html" %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/file-editor.css') }}?v={{ static_version }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/markdown-toolbar.css') }}?v={{ static_version }}">
+{% if tidy %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/agent-dialog.css') }}?v={{ static_version }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/editor-tidy.css') }}?v={{ static_version }}">
+{% endif %}
 <style>
 .md-editor-page__header {
     display: flex;
@@ -299,9 +323,24 @@
     margin-block: 1.5rem 0.5rem;
 }
 
+.md-editor-page__about p,
+.md-editor-page__about ul {
+    max-inline-size: 75ch;
+    line-height: 1.8;
+}
+
+/* ``[data-theme^="shared:"] p`` ב-``dark-mode.css`` צובע פסקאות ב-``--text-secondary``, ובלי זה הן היו חיוורות ליד הרשימות. */
+.md-editor-page .md-editor-page__about p {
+    color: inherit;
+}
+
 .md-editor-page__about ul {
     padding-inline-start: 1.5rem;
-    line-height: 1.8;
+}
+
+.md-editor-page__about .markdown-details {
+    max-inline-size: 75ch;
+    margin-block-start: 0.75rem;
 }
 
 .md-editor-page__cta {
@@ -334,7 +373,8 @@
         ניקוי
       </button>
       <button type="button" class="btn btn-secondary btn-icon" data-md-editor-action="load-demo">
-        <i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i>
+        {# מסמך ולא שרביט עם נצנוצים, שנראה כמו כלי AI — זה הסימן של "תעשה סדר" #}
+        <i class="fas fa-file-alt" aria-hidden="true"></i>
         טען דוגמה
       </button>
     </div>
@@ -362,7 +402,7 @@
           הורד HTML
         </button>
       </div>
-      {# "צור קישור" (``markdown-editor-export.js``): הפעולה היחידה בעמוד ששולחת את הטקסט לשרת, ורק בלחיצה. התיאור ליד הכפתור
+      {# "צור קישור" (``markdown-editor-export.js``): הפעולה היחידה בעמוד ששומרת את הטקסט בשרת, ורק בלחיצה. התיאור ליד הכפתור
          אומר שזה קישור ציבורי, כלומר שכל מי שיקבל אותו יראה את העמוד. ``data-max-bytes`` הוא ``STYLED_SHARE_MAX_MARKDOWN_BYTES``, שהשרת אוכף; הבדיקה בדפדפן רק
          חוסכת שליחה שתידחה. הקישור והמחיקה: ``markdown_editor_create_share`` ו-``markdown_editor_delete_share`` ב-``webapp/app.py``. #}
       <div class="md-editor-share" data-md-editor-share data-share-url="{{ url_for('markdown_editor_create_share') }}" data-delete-url="{{ url_for('markdown_editor_delete_share') }}" data-max-bytes="{{ share_max_bytes }}">
@@ -408,7 +448,16 @@
 
   <div id="livePreviewRoot" class="split-view" data-active-panel="editor" data-preview-mode="markdown" data-preview-autostart data-preview-client-only>
     <div class="split-toolbar">
-      {{ markdown_toolbar(inline=True, markdown_only=True) }}
+      {% call markdown_toolbar(inline=True, markdown_only=True) %}
+      {%- if tidy %}
+      <button type="button" class="md-toolbar-item editor-tidy-open" data-tidy-open aria-haspopup="dialog"
+              data-tidy-url="{{ url_for('markdown_editor_tidy') }}" data-use-url="{{ url_for('markdown_editor_count_ai_use') }}"
+              data-max-chars="{{ tidy.max_chars }}" data-user-limit="{{ tidy.user_limit }}" data-quota='{{ tidy.quota|tojson }}'>
+        <span class="item-icon" data-tidy-icon aria-hidden="true"></span>
+        <span class="item-label">תעשה סדר</span>
+      </button>
+      {%- endif %}
+      {% endcall %}
       <div class="split-toolbar-controls">
         <button
           type="button"
@@ -451,37 +500,82 @@
     </div>
   </div>
 
-  {# מה שמתחת לעורך — בבלוק מתקפל, סגור כברירת מחדל, באותו עיצוב כמו "קיפול" במסמך (``markdown-details`` ב-
-     ``markdown-enhanced.css``): גלילה בעמוד לא מגיעה בטעות לטקסט ארוך מתחת למסמך. הטקסט עדיין בעמוד, וגוגל קורא אותו. #}
-  <details class="markdown-details md-editor-page__about">
-    <summary class="markdown-summary">עוד על העורך: מה אפשר לכתוב, ואיפה הטקסט נשמר</summary>
-    <div class="details-content">
-      <h2 id="mdEditorAboutTitle">מה אפשר לכתוב כאן</h2>
-      <ul>
-        <li><strong>הבסיס של Markdown:</strong> כותרות, הדגשה, רשימות, קישורים, תמונות, ציטוטים וקוד עם הדגשת תחביר.</li>
-        <li><strong>טבלאות ורשימות משימות</strong>, עם כפתור שמכניס תבנית מוכנה.</li>
-        <li><strong>התראות</strong> (note, tip, warning ועוד) ו<strong>קיפולים</strong> שנפתחים בלחיצה.</li>
-        <li><strong>נוסחאות</strong> ב-KaTeX ו<strong>תרשימים</strong> ב-Mermaid.</li>
-      </ul>
-
-      <h2>איפה הטקסט נשמר</h2>
-      <p>הטקסט נשמר רק בדפדפן הזה, ולא נשלח לשרת — חוץ מכשיוצרים ממנו קישור לשיתוף ב"HTML מעוצב", ואז הוא נשמר בשרת עד שמוחקים את הקישור. הוא יחכה לך כשתחזור לעמוד, אבל לא יופיע במכשיר אחר. כדי לקחת אותו איתך, הורידו אותו כקובץ ‎.md.</p>
-
-      <h2>לשמור את המסמכים לאורך זמן</h2>
-      <p>ב-CodeKeeper אפשר לשמור מסמכי Markdown וקוד, לחפש בהם, לארגן אותם באוספים ולחבר אליהם את סוכני ה-AI שלך.</p>
-      <div class="md-editor-page__cta">
-        <a href="{{ url_for('auth.login') }}" class="btn btn-primary btn-icon">
-          <i class="fab fa-telegram" aria-hidden="true"></i>
-          התחבר עם Telegram
-        </a>
-        <a href="{{ url_for('index') }}" class="btn btn-secondary btn-icon">
-          <i class="fas fa-house" aria-hidden="true"></i>
-          מה זה CodeKeeper
-        </a>
+  {% if tidy %}
+  {# "תעשה סדר" (``editor-tidy.js``). מה כתוב בכל מצב — ``VIEWS`` שם; כאן רק המקומות. המספרים והכתובות מהשרת. #}
+  {% call agent_dialog('editorTidyDialog', 'editor-tidy-dialog', 'תעשה סדר', icon=True) %}
+      <div class="editor-tidy-message" role="status">
+        <p class="editor-tidy-lead" data-tidy-lead hidden></p>
+        <p class="editor-tidy-note" data-tidy-note hidden></p>
+        <p class="editor-tidy-thinking" data-tidy-thinking hidden></p>
       </div>
+      <div class="editor-tidy-actions">
+        <button type="button" class="agent-dialog-primary" data-tidy-primary hidden></button>
+        <a class="agent-dialog-primary" href="{{ url_for('auth.login', next=url_for('markdown_editor')) }}" data-tidy-login hidden>
+          <i class="fab fa-telegram" aria-hidden="true"></i>
+          התחברות באמצעות Telegram
+        </a>
+        <span class="editor-tidy-remaining" data-tidy-remaining hidden></span>
+      </div>
+  {% endcall %}
+  <div class="editor-restore" data-editor-restore role="status" hidden>
+    <p class="editor-restore__text">הטקסט הקודם שמור כאן</p>
+    <button type="button" class="editor-restore__restore" data-editor-restore-action="restore">שחזר</button>
+    <button type="button" class="editor-restore__dismiss" data-editor-restore-action="dismiss" aria-label="סגור ומחק את הטקסט הקודם">✕</button>
+  </div>
+  {% endif %}
+
+  {# מה שמתחת לעורך גלוי: זה מה שגולש שהגיע מחיפוש קורא. עד 25.12.2026 כולו היה בבלוק מתקפל סגור, כדי שגלילה לא תגיע אליו
+     בטעות; עכשיו מתקפלים רק הפרטים של ה-RTL, באותו עיצוב כמו "קיפול" במסמך (``markdown-details`` ב-``markdown-enhanced.css``). #}
+  <section class="md-editor-page__about">
+    <h2 id="mdEditorAboutTitle">מה אפשר לכתוב כאן</h2>
+    <ul>
+      <li><strong>הבסיס של Markdown:</strong> כותרות, הדגשה, רשימות, קישורים, תמונות, ציטוטים וקוד עם הדגשת תחביר.</li>
+      <li><strong>טבלאות ורשימות משימות</strong>, עם כפתור שמכניס תבנית מוכנה.</li>
+      <li><strong>התראות</strong> (note, tip, warning ועוד) ו<strong>קיפולים</strong> שנפתחים בלחיצה.</li>
+      <li><strong>נוסחאות</strong> ב-KaTeX ו<strong>תרשימים</strong> ב-Mermaid.</li>
+    </ul>
+
+    <h2>ה-RTL מטופל ביסודיות, כולל מקרי קצה</h2>
+    <p>CodeKeeper תוכנן במיוחד לכתיבת Markdown בעברית. הוא מטפל בכיווניות של טקסט עברי, אנגלי וקוד, כך שטקסט בעברית מוצג מימין לשמאל, קטעי קוד נשארים משמאל לימין, ושילוב של עברית ואנגלית באותו משפט נשאר קריא ומסודר.</p>
+    <details class="markdown-details">
+      <summary class="markdown-summary">מה זה אומר בפועל?</summary>
+      <div class="details-content">
+        <p>הטיפול בכיווניות כולל גם מצבים מורכבים יותר:</p>
+        <ul>
+          {# הכיוון של כל קוד מפורש: ``--flag`` בתוך עברית היה מוצג עם המקפים מימין, ובשם קובץ עברי הסיומת צריכה להישאר בסוף #}
+          <li><strong>קוד קצר בתוך משפטים</strong> — למשל <code dir="ltr">--flag</code>, שמוצג בסדר הנכון בתוך טקסט עברי.</li>
+          <li><strong>שמות קבצים בעברית עם סיומת באנגלית</strong> — למשל <code dir="rtl">ארכיטקטורת-Markdown-נכונה.md</code>, כשהסיומת נשארת בקצה שם הקובץ. (כאשר שם הקובץ עטוף בקוד inline).</li>
+          <li><strong>רשימות תבליטים מעורבות</strong> — גם כאשר חלק מהתבליטים מתחילים במילה באנגלית, הרשימה שומרת על יישור וכיווניות אחידים, ללא היפוך פתאומי לצד שמאל.</li>
+          <li><strong>טקסט בעברית בתוך בלוק קוד ללא תג שפה</strong> — מזוהה ומיושר לימין, במקום להופיע כברירת מחדל משמאל.</li>
+          <li><strong>הערות בעברית בתוך קוד</strong> — כאשר בלוק הקוד מכיל קוד אמיתי, עם הערות פיתוח בעברית בתוכו, ההערות מוצגות בכיווניות המתאימה.</li>
+        </ul>
+      </div>
+    </details>
+
+    {% if tidy %}
+    <h2>✨ מטקסט מבולגן למסמך מסודר עם AI</h2>
+    <p>הדביקו בעורך פתק מבולגן, סיכום פגישה, או כל טקסט אחר, ולחצו על „תעשה סדר”.</p>
+    <p>כלי ה-AI מזהה את המבנה הטבעי של הטקסט ומארגן אותו למסמך Markdown קריא, עם כותרות, פסקאות, רשימות, הדגשות וטבלאות בהתאם לתוכן. הוא מתקן גם שגיאות הקלדה קלות ורווחים מיותרים, תוך שמירה על המשמעות, וכל הפרטים.</p>
+    <p>התוצאה מופיעה ישירות בעורך, ואפשר לחזור לטקסט המקורי בלחיצה אחת.</p>
+    {% endif %}
+
+    <h2>איפה הטקסט שלכם נשמר</h2>
+    <p>הטקסט נשמר רק בדפדפן הזה, הוא יחכה לך כשתחזור לעמוד, אבל לא יופיע במכשיר אחר. כדי לקחת אותו איתך, הורידו אותו כקובץ ‎.md.</p>
+    <p>לפרטים מלאים - <a href="{{ url_for('privacy_policy') }}">מדיניות פרטיות</a></p>
+
+    <h2>לשמור את המסמכים לאורך זמן</h2>
+    <p>ב-CodeKeeper אפשר לשמור מסמכי Markdown וקוד, לחפש בהם, לארגן אותם באוספים ולחבר אליהם את סוכני ה-AI שלך.</p>
+    <div class="md-editor-page__cta">
+      <a href="{{ url_for('auth.login') }}" class="btn btn-primary btn-icon">
+        <i class="fab fa-telegram" aria-hidden="true"></i>
+        התחבר עם Telegram
+      </a>
+      <a href="{{ url_for('index') }}" class="btn btn-secondary btn-icon">
+        <i class="fas fa-house" aria-hidden="true"></i>
+        מה זה CodeKeeper
+      </a>
     </div>
-  </details>
-  {# מתחת לבלוק המתקפל ולא בתוכו, כדי שהקישור לעמוד האודות ייראה גם בלי לפתוח אותו #}
+  </section>
   {% include "_legal_footer.html" %}
 </div>
 {% endblock %}
@@ -492,5 +586,9 @@
 <script src="{{ url_for('static', filename='js/markdown-editor.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/utils/styled-export-core.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/markdown-editor-export.js') }}?v={{ static_version }}" defer></script>
+{% if tidy %}
+<script src="{{ url_for('static', filename='js/utils/agent-dialog.js') }}?v={{ static_version }}" defer></script>
+<script src="{{ url_for('static', filename='js/editor-tidy.js') }}?v={{ static_version }}" defer></script>
+{% endif %}
 {% include "_live_preview_scripts.html" %}
 {% endblock %}

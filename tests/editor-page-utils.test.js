@@ -29,7 +29,7 @@ const MODULE_PATH = path.join(JS_DIR, 'utils', 'editor-page-utils.js');
 
 /** הצרכנים — קבצים שקוראים את ``window.EditorPageUtils`` בזמן הטעינה. */
 const CONSUMERS = ['edit-draft.js', 'upload-page.js', 'file-form-manager.js', 'editor-offline-notice.js', 'markdown-editor.js',
-  'markdown-editor-export.js'];
+  'markdown-editor-export.js', 'editor-tidy.js'];
 /** הפונקציות שהיו מועתקות; צרכן שמגדיר אחת מהן מחדש הוא עותק חדש. */
 const SHARED_NAMES = ['sleep', 'waitFor', 'debounce', 'formatTime', 'getEditorContent', 'setEditorContent', 'formFields',
   'collectFormState', 'loadedFormState', 'hasFormContent', 'downloadBlob'];
@@ -155,7 +155,7 @@ check('setEditorContent מחליף את כל התוכן ומודיע ב-input', 
   const { utils, sandbox } = load();
   sandbox.window.editorManager = { cmInstance: view, textarea };
   utils.setEditorContent('new', textarea);
-  eq(JSON.stringify(dispatched), JSON.stringify([{ changes: { from: 0, to: 3, insert: 'new' } }]));
+  eq(JSON.stringify(dispatched), JSON.stringify([{ changes: { from: 0, to: 3, insert: 'new' }, userEvent: 'input.replace' }]));
   eq(textarea.value, 'new');
   eq(events.length, 1);
   eq(events[0].type, 'input');
@@ -265,7 +265,7 @@ check('כל תבנית שטוענת צרכן טוענת את העזרים לפנ
 check('אף צרכן אינו מחזיק עותק משלו של העזרים', () => {
   CONSUMERS.forEach((consumer) => {
     const src = fs.readFileSync(path.join(JS_DIR, consumer), 'utf8');
-    ok(src.includes('window.EditorPageUtils'), `${consumer} אינו קורא את window.EditorPageUtils`);
+    ok(/\bwin(dow)?\.EditorPageUtils\b/.test(src), `${consumer} אינו קורא את window.EditorPageUtils`);
     SHARED_NAMES.forEach((name) => {
       ok(!new RegExp(`function\\s+${name}\\s*\\(`).test(src), `${consumer} מגדיר עותק של ${name}`);
     });

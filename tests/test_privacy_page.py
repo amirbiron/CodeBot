@@ -367,18 +367,22 @@ def test_the_connector_has_no_tool_that_deletes(monkeypatch):
     assert "The connector has no way to delete your files, notes or collections." in _mcp_section()
 
 
-def _ai_section() -> str:
-    match = re.search(r'<section id="ai-processing">(.*?)</section>', _privacy_text(), re.S)
-    assert match, "the AI processing section is missing"
+def _section(section_id: str) -> str:
+    match = re.search(rf'<section id="{section_id}">(.*?)</section>', _privacy_text(), re.S)
+    assert match, f"the {section_id} section is missing"
     return " ".join(re.sub(r"<[^>]+>", "", match.group(1)).split())
 
 
-def test_the_ai_section_states_what_each_feature_sends():
-    """מה שהסעיף אומר שנשלח הוא מה שהקוד בונה: טקסט ההטמעה, והודעות "סכם" ו"שאל".
+def _ai_section() -> str:
+    return _section("ai-processing")
 
-    הספק של "סכם" ושל "שאל" נקבע במשתני הסביבה, ולכן הוא לא נבדק כאן; הספק של ההטמעה כתוב בקוד.
+
+def test_the_ai_section_states_what_each_feature_sends():
+    """מה שהסעיף אומר שנשלח הוא מה שהקוד בונה: טקסט ההטמעה, והודעות "סכם", "שאל" ו"תעשה סדר".
+
+    הספק של שלושת האחרונים נקבע במשתני הסביבה, ולכן הוא לא נבדק כאן; הספק של ההטמעה כתוב בקוד.
     """
-    from services import embedding_service, file_ask_service, file_summary_service
+    from services import editor_tidy_service, embedding_service, file_ask_service, file_summary_service
     from services.chunking_service import create_embedding_text
 
     section = _ai_section()
@@ -397,9 +401,88 @@ def test_the_ai_section_states_what_each_feature_sends():
     assert "BODY" in ask and "WISH" in ask
     assert "the document and your question are sent" in section
 
+    tidy = editor_tidy_service.build_messages("BODY")[-1]["content"]
+    assert "BODY" in tidy
+    assert "the text in the editor is sent to the OpenAI API. This works without signing in too." in section
+
 
 def test_the_sharing_list_names_the_ai_providers():
     sharing = re.search(r"other than the providers named on this page.*?</p>", _privacy_text(), re.S)
     assert sharing
-    for provider in ("MongoDB Atlas", "Render", "PostHog", "Google (the Gemini API)", "Anthropic"):
+    for provider in ("MongoDB Atlas", "Render", "PostHog", "Sentry", "Google (the Gemini API)", "Anthropic", "OpenAI"):
         assert provider in sharing.group(0), provider
+
+
+def test_the_public_editor_section_states_what_is_kept_about_a_use():
+    """העורך הציבורי: מה יש בעוגייה של אורח וכמה זמן היא חיה, שהכתובת לא נשמרת אלא רק HMAC שלה, ומתי הספירה נמחקת.
+
+    המסמכים נכתבים כאן דרך הקוד האמיתי. שהטקסט עצמו לא נכתב לשום מקום — ``tests/test_editor_tidy_route.py``.
+    """
+    from datetime import datetime, timezone
+
+    from _fake_mongo import FakeDB
+    from itsdangerous import URLSafeSerializer
+
+    from editor_ai_collections import USAGE_COLLECTION, USAGE_RETENTION_DAYS, editor_ai_indexes
+    from services import editor_ai_quota as quota
+
+    section = _section("public-editor")
+    now = datetime(2026, 12, 25, 12, tzinfo=timezone.utc)
+
+    cookie = quota.dump_guest_cookie(quota.count_guest_use(quota.guest_quota(None, "s", now)), "s", now)
+    assert set(URLSafeSerializer("s", salt=quota._GUEST_COOKIE_SALT).loads(cookie)) == {"day", "used"}
+    assert f"({quota.GUEST_COOKIE_NAME}) that holds only the date and the number of uses" in section
+    assert f"and expires after {_as_words(quota.GUEST_COOKIE_MAX_AGE_SECONDS)}" in section
+
+    db = FakeDB()
+    address = "198.51.100.77"
+    assert quota.take_guest_call(db, address, "s", now) is None
+    quota.count_user_use(db, 4242, now)
+    stored = repr(db[USAGE_COLLECTION].docs)
+    assert address not in stored
+    assert "4242" in stored and "stored in our database under your CodeKeeper user ID" in section
+    assert "does not store your IP address, only a keyed hash (HMAC) made from it" in section
+
+    (ttl,) = editor_ai_indexes()
+    assert ttl["keys"] == [("created_at", 1)] and ttl["expire_after_seconds"] == USAGE_RETENTION_DAYS * 86400
+    assert all("created_at" in doc for doc in db[USAGE_COLLECTION].docs)
+    assert f"deleted automatically after {USAGE_RETENTION_DAYS} days" in section
+
+
+def test_the_public_editor_section_says_an_image_from_another_site_is_loaded():
+    """תמונה מכתובת חיצונית נטענת בתצוגה החיה בלי לחיצה. ה-CSP של העמוד הוא מה שמתיר את זה."""
+    policy = _anonymous_client().get("/markdown-editor").headers["Content-Security-Policy"]
+    images = re.search(r"img-src ([^;]*)", policy).group(1).split()
+    assert "https:" in images, policy
+    assert "the live preview loads it from that website without a click" in _section("public-editor")
+
+
+def test_the_error_reports_section_matches_what_each_service_sends(monkeypatch):
+    """מה שהסעיף אומר על הוובאפ — ``tests/test_webapp_sentry.py`` מריץ אותו ומחפש כל אחד מהדברים באירועים. כאן נבדק מה
+    שהסעיף אומר על הבוט: ערכי המשתנים כן יוצאים ממנו, כל עוד ``init_sentry`` לא מכבה אותם."""
+    pytest.importorskip("sentry_sdk")
+    import observability
+
+    seen = {}
+    monkeypatch.setenv("SENTRY_DSN", "https://public@sentry.invalid/1")
+    monkeypatch.setattr(observability, "_SENTRY_INIT_DONE", False)
+    monkeypatch.setattr(observability, "_SENTRY_DSN_USED", None)
+    monkeypatch.setattr("sentry_sdk.init", lambda **kwargs: seen.update(kwargs))
+    observability.init_sentry()
+    assert "include_local_variables" not in seen
+
+    section = _section("error-reports")
+    assert "Reports from the bot can also include the values our code was working on" in section
+    for kept_in in ("what you typed or sent", "the content of your files", "what you searched for", "your cookies", "your IP address"):
+        assert kept_in in section
+    assert "do not include" in section
+
+
+def test_the_public_editor_section_says_a_share_link_keeps_the_text():
+    """קישור שיתוף שומר את הטקסט עצמו, בלי תוקף, ואפשר למחוק אותו. שהראוט כותב ``expires_at=None`` ושהמחיקה עובדת — ``tests/test_public_editor_share.py``."""
+    from styled_shares import markdown_share_fields
+
+    assert markdown_share_fields("BODY", {})["markdown"] == "BODY"
+    section = _section("public-editor")
+    assert "the text is stored in our database, and anyone who has the link can read it. It has no expiry date" in section
+    assert "you can delete it yourself with the delete link" in section

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "components/share_link_modal.html" import share_link_modal with context %}
+{% from "components/agent_dialog.html" import agent_dialog %}
 
 {% block title %}{{ file.file_name }} - Markdown Preview{% endblock %}
 
@@ -18,6 +19,7 @@
 {% endif %}
 {% if file_summary_shown and not is_public %}
 {# "סכם את המסמך" — רק כשהכפתור מוצג (``_file_summary_shown`` ב-``webapp/app.py``). #}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/agent-dialog.css') }}?v={{ static_version }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/md-summary.css') }}?v={{ static_version }}">
 {% endif %}
 <style>
@@ -1292,37 +1294,29 @@
       </button>
     </div>
     {% if file_summary_shown and not is_public %}
-    {# החלון של "סכם את המסמך" (``md-summary.js``, העיצוב ב-``css/md-summary.css``). ``<dialog>`` שנפתח ב-``showModal()``,
-       כדי שיופיע גם במסך מלא. הדוגמאות והרמות נבנות ב-JS, מהרשימות שם. #}
-    <dialog class="md-summary-dialog" id="mdSummaryDialog" aria-labelledby="mdSummaryTitle">
-      <div class="md-summary-panel">
-        <div class="md-summary-header">
-          <h2 class="md-summary-title" id="mdSummaryTitle">סכם את המסמך</h2>
-          <button type="button" class="md-summary-close" data-summary-close aria-label="סגור">✕</button>
-        </div>
-        <div class="md-summary-body">
-          <p class="md-summary-lead" id="mdSummaryLead">בקש מהסוכן סיכום של המסמך.</p>
-          <div class="md-summary-examples" role="group" aria-label="דוגמאות"></div>
-          <textarea class="md-summary-instructions" id="mdSummaryInstructions" rows="4" dir="auto"
-                    aria-labelledby="mdSummaryLead"></textarea>
-          <div class="md-summary-levels" role="radiogroup" aria-label="רמת פירוט"></div>
-          <div class="md-summary-run-row">
-            <button type="button" class="md-summary-run">צור סיכום</button>
-          </div>
-          <p class="md-summary-status" role="status" hidden></p>
-          <section class="md-summary-result" aria-label="הסיכום" hidden>
-            <div class="md-summary-output"></div>
-            <div class="md-summary-actions">
-              <button type="button" class="md-summary-action" data-summary-action="copy">העתק</button>
-              <button type="button" class="md-summary-action" data-summary-action="save">שמור כפתק</button>
-              <button type="button" class="md-summary-action" data-summary-action="shorter">אני רוצה סיכום קצר יותר</button>
-              <button type="button" class="md-summary-action" data-summary-action="longer">אני רוצה סיכום ארוך יותר</button>
-            </div>
-            <p class="md-summary-result-status" role="status" hidden></p>
-          </section>
-        </div>
+    {# החלון של "סכם את המסמך" (``md-summary.js``, העיצוב ב-``css/md-summary.css``). המעטפת — ``components/agent_dialog.html``.
+       הדוגמאות והרמות נבנות ב-JS, מהרשימות שם. #}
+    {% call agent_dialog('mdSummaryDialog', 'md-summary-dialog', 'סכם את המסמך') %}
+      <p class="md-summary-lead" id="mdSummaryLead">בקש מהסוכן סיכום של המסמך.</p>
+      <div class="md-summary-examples" role="group" aria-label="דוגמאות"></div>
+      <textarea class="md-summary-instructions" id="mdSummaryInstructions" rows="4" dir="auto"
+                aria-labelledby="mdSummaryLead"></textarea>
+      <div class="md-summary-levels" role="radiogroup" aria-label="רמת פירוט"></div>
+      <div class="md-summary-run-row">
+        <button type="button" class="agent-dialog-primary md-summary-run">צור סיכום</button>
       </div>
-    </dialog>
+      <p class="md-summary-status" role="status" hidden></p>
+      <section class="md-summary-result" aria-label="הסיכום" hidden>
+        <div class="md-summary-output"></div>
+        <div class="md-summary-actions">
+          <button type="button" class="md-summary-action" data-summary-action="copy">העתק</button>
+          <button type="button" class="md-summary-action" data-summary-action="save">שמור כפתק</button>
+          <button type="button" class="md-summary-action" data-summary-action="shorter">אני רוצה סיכום קצר יותר</button>
+          <button type="button" class="md-summary-action" data-summary-action="longer">אני רוצה סיכום ארוך יותר</button>
+        </div>
+        <p class="md-summary-result-status" role="status" hidden></p>
+      </section>
+    {% endcall %}
     {% endif %}
     <div id="md-content"{% if file_ask_shown and not is_public %} class="md-ask-host"{% endif %}></div>
     <button type="button"
@@ -1467,7 +1461,8 @@
 <script src="{{ url_for('static', filename='js/md-ask.js') }}?v={{ static_version }}"></script>
 {% endif %}
 {% if file_summary_shown and not is_public %}
-{# "סכם את המסמך": הבקר של הכפתור והחלון. לפני הרינדור, שמחבר אותו. #}
+{# "סכם את המסמך": המעטפת של החלון (משותפת ל"תעשה סדר" בעורך הציבורי), והבקר של הכפתור. לפני הרינדור, שמחבר אותו. #}
+<script src="{{ url_for('static', filename='js/utils/agent-dialog.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/md-summary.js') }}?v={{ static_version }}"></script>
 {% endif %}
 <script src="{{ url_for('static', filename='js/utils/safe-highlight.js') }}?v={{ static_version }}"></script>
@@ -2289,8 +2284,8 @@ try { if (typeof window !== 'undefined') { window.attachColorSwatches = attachCo
       const summaryDialog = document.getElementById('mdSummaryDialog');
       if (!summaryButton || !summaryDialog) return;
       // **הכרעה סטטית על היעדר יכולת:** בלי הבקר הכפתור נשאר מוסתר.
-      if (!window.MdSummary) {
-        console.warn('md_preview: md-summary.js did not load; the summary button stays hidden');
+      if (!window.MdSummary || !window.AgentDialog) {
+        console.warn('md_preview: md-summary.js or agent-dialog.js did not load; the summary button stays hidden');
         return;
       }
       window.MdSummary.create({

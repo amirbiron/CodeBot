@@ -1,10 +1,11 @@
 """קריאה אחת למודל שפה תואם OpenAI מתוך הוובאפ — החלקים שמשותפים לכל פיצ'ר שעושה אותה.
 
-שלושה צרכנים: "חלץ" בחיפוש בתיעוד (``services/docs_extract_service.py``), "שאל את המסמך" בתצוגת ה-Markdown
-(``services/file_ask_service.py``) ו"סכם את המסמך" באותה תצוגה (``services/file_summary_service.py``). כולם שולחים
-בלחיצה אחת הנחיה וטקסט. "חלץ" ו"שאל" מקבלים JSON קטן ומפענחים אותו ב-:func:`json_object`; "סכם" מקבל טקסט Markdown
-חופשי, ולכן קורא ל-:func:`call_model_answer`, שמחזיר גם את סיבת העצירה של המודל — סיכום שנקטע באמצע נראה אחרת
-תקין. מה ששונה ביניהם — ההנחיה, מקור הטקסט, צורת התשובה, קודי השגיאה וההגדרות — נשאר אצל כל אחד. מה שזהה כתוב כאן
+הצרכנים: "חלץ" בחיפוש בתיעוד (``services/docs_extract_service.py``), "שאל את המסמך" בתצוגת ה-Markdown
+(``services/file_ask_service.py``), "סכם את המסמך" באותה תצוגה (``services/file_summary_service.py``), ו"תעשה סדר" בעורך
+הציבורי (``services/editor_tidy_service.py``). כולם שולחים בלחיצה אחת הנחיה וטקסט. "חלץ" ו"שאל" מקבלים JSON קטן
+ומפענחים אותו ב-:func:`json_object`; "סכם" ו"תעשה סדר" מקבלים טקסט Markdown חופשי, ולכן קוראים ל-
+:func:`call_model_answer`, שמחזיר גם את סיבת העצירה של המודל — טקסט שנקטע באמצע נראה אחרת תקין. מה שמשותף לשניים האחרונים
+בטיפול בטקסט עצמו — ``services/llm_document.py``. מה ששונה ביניהם — ההנחיה, מקור הטקסט, צורת התשובה, קודי השגיאה וההגדרות — נשאר אצל כל אחד. מה שזהה כתוב כאן
 פעם אחת, כדי שכמה עותקים לא יתרחקו זה מזה (R6): הלקוח, תקרת הזמן, מיפוי השגיאות של ה-SDK, הלוג, קריאת ה-JSON מתוך
 התשובה, והשדות של האירוע שנשלח בסוף.
 
@@ -137,14 +138,21 @@ def call_model_answer(
     logger: logging.Logger,
     label: str,
     reasoning_effort: Optional[str] = None,
+    temperature: Optional[float] = None,
+    max_completion_tokens: Optional[int] = None,
+    store: Optional[bool] = None,
 ) -> ModelAnswer:
     """התשובה של המודל — התוכן וסיבת העצירה (:class:`ModelAnswer`) — או :class:`ModelCallFailed`. חריגה שאינה של
     ה-SDK — באג — עולה כמו שהיא.
 
     הפרמטרים הם ``model`` ו-``messages``: הם מופיעים בכל הדוגמאות של ``chat.completions.create`` בעמוד התאימות ל-OpenAI
-    של Gemini (https://aistudio.google.com/docs/openai, נקרא 28.11.2026). ``max_completion_tokens`` ו-``response_format``
-    לא מופיעים שם, ואורך התשובה מוגבל ממילא על ידי התקרה. ``logger`` ו-``label`` הם של הצרכן, כדי שהלוג יגיד איזה פיצ'ר
-    נכשל (``docs extract: ...``).
+    של Gemini (https://aistudio.google.com/docs/openai, נקרא 28.11.2026). ``response_format`` לא מופיע שם ולא נשלח.
+    ``logger`` ו-``label`` הם של הצרכן, כדי שהלוג יגיד איזה פיצ'ר נכשל (``docs extract: ...``).
+
+    **פרמטר רשות נשלח רק כשהצרכן העביר אותו**, ולכן הבקשות של "חלץ", "שאל" ו"סכם" נשארות בלי הפרמטרים שרק "תעשה סדר"
+    שולח — ``temperature``, ``max_completion_tokens`` ו-``store`` — שהראשון מהם לא נבדק מול Gemini, והשניים האחרים אינם
+    בעמוד התאימות שלו. השלושה מופיעים בחתימה של ``Completions.create`` ב-openai 3.36.1
+    (``openai/resources/chat/completions/completions.py``). מה כל אחד עושה כאן — ``services/editor_tidy_service.py``.
 
     **``reasoning_effort``** — רמת החשיבה, ונשלח רק כשהצרכן מעביר אותו (``FILE_ASK_REASONING_EFFORT`` של "שאל את
     המסמך"); בלעדיו הבקשה בלי הפרמטר, והמודל עובד בברירת המחדל שלו. עובר כמו שהוא, בלי רשימה של ערכים: הרמות הנתמכות
@@ -157,8 +165,14 @@ def call_model_answer(
     import openai
 
     params: Dict[str, Any] = {"model": endpoint.model, "messages": messages}
-    if reasoning_effort is not None:
-        params["reasoning_effort"] = reasoning_effort
+    optional = {
+        "reasoning_effort": reasoning_effort,
+        "temperature": temperature,
+        "max_completion_tokens": max_completion_tokens,
+        "store": store,
+    }
+    # ``is not None`` ולא אמת בוליאנית: ``temperature`` של 0 ו-``store`` של ``False`` הם ערכים שצריך לשלוח
+    params.update({name: value for name, value in optional.items() if value is not None})
     timer = gevent.Timeout(deadline_seconds)
     timer.start()
     try:

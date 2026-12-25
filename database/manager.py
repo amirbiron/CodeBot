@@ -169,6 +169,7 @@ from note_reminder_store import NOTE_REMINDERS_COLLECTION, note_reminders_indexe
 from drive_owner import WEBAPP as DRIVE_OWNER_WEBAPP, drive_fields
 # זיכרון השיחה והמכסה היומית של מצב היועץ — המפרט במודול השורש הטהור שגם הכותב משתמש בו.
 from advisor_collections import advisor_indexes
+from editor_ai_collections import editor_ai_indexes
 # קישורי השיתוף של ייצוא ה-HTML המעוצב — המפרט במודול השורש הטהור שגם הוובאפ (הכותב) משתמש בו.
 from styled_shares import STYLED_SHARES_COLLECTION, styled_shares_indexes
 try:
@@ -2446,21 +2447,18 @@ class DatabaseManager:
             results[spec["name"]] = ok
         return results
 
-    def _create_advisor_indexes(self, safe_create_index) -> Dict[str, bool]:
-        """האינדקסים של מצב היועץ — זיכרון השיחה והמכסה היומית.
+    @staticmethod
+    def _create_declared_indexes(specs, safe_create_index, missing_event: str) -> Dict[str, bool]:
+        """יוצר את האינדקסים שב-``specs`` (כל אחד עם שם האוסף שלו), ומדווח ב-``missing_event`` על כשל של אינדקס ``required``.
 
-        את שני האוספים כותב רק הבוט, והוא עובר כאן בכל עלייה. שני ה-TTL הם
-        אינדקסים של **התנהגות**: אף שורת קוד שלנו אינה מוחקת מהאוספים, ואת המחיקה
-        של זיכרון השיחה מבטיחה הודעת הפתיחה של היועץ. לכן כשל של אינדקס
-        ``required`` יוצא כאירוע ברמת error. המפרט ב-``advisor_collections.py``.
-
+        ``required`` הוא אינדקס של **התנהגות** — TTL שאף שורת קוד שלנו אינה מחליפה — ולכן הכשל שלו הוא אירוע ברמת error.
         ``safe_create_index`` אינו זורק; כשל חוזר כ-``False`` (דפוס K11).
 
         Returns:
             ``{שם אינדקס: האם הוא במצב המבוקש בסוף הקריאה}``.
         """
         results: Dict[str, bool] = {}
-        for spec in advisor_indexes():
+        for spec in specs:
             ok = bool(
                 safe_create_index(
                     spec["collection"],
@@ -2473,13 +2471,34 @@ class DatabaseManager:
             )
             if not ok and spec.get("required"):
                 emit_event(
-                    "db_advisor_index_missing",
+                    missing_event,
                     severity="error",
                     collection=spec["collection"],
                     index_name=spec["name"],
                 )
             results[spec["name"]] = ok
         return results
+
+    def _create_advisor_indexes(self, safe_create_index) -> Dict[str, bool]:
+        """האינדקסים של מצב היועץ — זיכרון השיחה והמכסה היומית.
+
+        את שני האוספים כותב רק הבוט, והוא עובר כאן בכל עלייה. שני ה-TTL הם אינדקסים של **התנהגות**: אף שורת קוד שלנו
+        אינה מוחקת מהאוספים, ואת המחיקה של זיכרון השיחה מבטיחה הודעת הפתיחה של היועץ. המפרט ב-``advisor_collections.py``,
+        והיצירה והדיווח ב-``_create_declared_indexes``.
+        """
+        return DatabaseManager._create_declared_indexes(
+            advisor_indexes(), safe_create_index, "db_advisor_index_missing"
+        )
+
+    def _create_editor_ai_indexes(self, safe_create_index) -> Dict[str, bool]:
+        """האינדקס של המכסות היומיות של כלי ה-AI בעורך הציבורי.
+
+        את האוסף כותב רק הוובאפ, והוא עובר כאן בכל עלייה. את המחיקה אחרי יומיים מבטיחה מדיניות הפרטיות, ורק ה-TTL עושה
+        אותה. המפרט ב-``editor_ai_collections.py``, והיצירה והדיווח ב-``_create_declared_indexes``.
+        """
+        return DatabaseManager._create_declared_indexes(
+            editor_ai_indexes(), safe_create_index, "db_editor_ai_index_missing"
+        )
 
     def _create_note_threads_indexes(self, safe_create_index) -> Dict[str, bool]:
         """האינדקסים של ``note_threads`` — שרשורי התגובות על פתקים.
@@ -2699,6 +2718,9 @@ class DatabaseManager:
 
         # מצב היועץ — זיכרון השיחה והמכסה היומית. כותב אחד (הבוט), ושני TTL של התנהגות.
         DatabaseManager._create_advisor_indexes(self, safe_create_index)
+
+        # המכסות של כלי ה-AI בעורך הציבורי. כותב אחד (הוובאפ), ו-TTL של התנהגות.
+        DatabaseManager._create_editor_ai_indexes(self, safe_create_index)
 
         # styled_shares - קישורי השיתוף של ייצוא ה-HTML המעוצב. כותב אחד (הוובאפ), TTL וייחודי של התנהגות, ואינדקס ביצועים לרשימת הקישורים של קובץ.
         DatabaseManager._create_styled_shares_indexes(self, safe_create_index)

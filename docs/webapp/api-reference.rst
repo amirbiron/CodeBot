@@ -23,16 +23,28 @@ Endpoints
      - HTML
    * - ``/login``
      - GET
-     - דף התחברות (Telegram Widget)
+     - דף התחברות (Telegram Widget). ``next`` — נתיב בתוך האתר שחוזרים אליו אחרי ההתחברות; כל ערך אחר מתעלמים ממנו
      - ❌
      - -
      - HTML
    * - ``/auth/telegram``
-     - POST
-     - אימות Telegram (hash verify)
+     - GET, POST
+     - אימות Telegram (hash verify). הווידג'ט של האתר מגיע ב-GET
      - ❌
-     - ``{id, first_name, ...}``
-     - ``{"success": true}``
+     - GET: ``?id=…&first_name=…&auth_date=…&hash=…``, ולפניהם ``next``. ‏POST: אותם שדות כ-JSON, ו-``next`` בכתובת
+     - Redirect ל-``next`` שבכתובת, או לדשבורד
+   * - ``/api/markdown-editor/tidy``
+     - POST
+     - "תעשה סדר" בעורך הציבורי (:ref:`webapp-markdown-editor-tidy`)
+     - ❌
+     - ``{text}``
+     - ``{ok, unchanged: false, text}``; כשאין מה לשנות — ``{ok, unchanged: true}``, בלי ``text``
+   * - ``/api/markdown-editor/ai-use``
+     - POST
+     - ספירה של שימוש אחד, אחרי שהטקסט הוחלף בעורך
+     - ❌
+     - ``{}``
+     - ``{ok, quota}``
    * - ``/logout``
      - GET
      - התנתקות
@@ -271,14 +283,13 @@ Authentication Flow
        participant U as User
        participant W as WebApp
        participant T as Telegram
-       U->>W: GET /login
+       U->>W: GET /login?next=/page
        W-->>U: Login page with Telegram Widget
        U->>T: Click "Login"
-       T->>W: POST /auth/telegram (user data + hash)
+       T-->>U: Redirect to /auth/telegram?next=/page
+       U->>W: GET /auth/telegram (next, user data, hash)
        W->>W: Verify hash with BOT_TOKEN
-       W-->>U: Set session cookie
-       U->>W: GET /dashboard
-       W-->>U: Dashboard (authenticated)
+       W-->>U: Set session cookie, redirect to /page (or /dashboard)
 
 Response Schema Example
 -----------------------

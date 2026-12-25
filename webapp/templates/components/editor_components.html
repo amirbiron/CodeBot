@@ -103,7 +103,8 @@
    inline: הכלים מוצגים כשורה פתוחה, בלי הכפתור, וההתראות נפתחות מ"התראות ▾" בלחיצה.
    markdown_only: הסרגל מוצג תמיד, לעמוד שכולו Markdown ואין בו שם קובץ ושפה. הוא מרונדר כבר גלוי
    (is-visible), כדי שהעמוד לא יזוז כשה-JS נטען.
-   שניהם לעורך הציבורי (/markdown-editor). #}
+   שניהם לעורך הציבורי (/markdown-editor).
+   עמוד שקורא למאקרו עם ``call`` מוסיף אחרי "התראות" את מה שבתוכו — כך "תעשה סדר" מופיע רק בעורך הציבורי. #}
 {% set item_role = '' if inline else ' role="menuitem"' %}
 <div class="md-toolbar-group{% if inline %} md-toolbar-group--inline{% endif %}{% if markdown_only %} is-visible{% endif %}" data-component="markdown-toolbar"{% if inline %} data-md-inline{% endif %}{% if markdown_only %} data-md-markdown-only{% endif %}>
   {% if not inline %}
@@ -193,6 +194,9 @@
         {% endfor %}
       </div>
     </div>
+    {%- if caller %}
+    {{ caller() }}
+    {%- endif %}
   </div>
 </div>
 {% endmacro %}

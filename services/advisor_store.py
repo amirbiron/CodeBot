@@ -9,7 +9,8 @@
 **המכסה היומית** (``advisor_daily_usage``): מגבלת הקצב של הבוט (``_rate_limit_gate``
 ב-``main.py``) סופרת הודעות בדקה, כלומר עוצרת הצפה ולא עלות — גולש יכול לשלוח
 עשרות שאלות בשעה בלי לגעת בה, וכל אחת היא קריאה בתשלום. לכן לכל גולש יש תקרה
-של ``DAILY_QUESTION_LIMIT`` שאלות ליום, לפי היום בשעון ישראל.
+של ``DAILY_QUESTION_LIMIT`` שאלות ליום, לפי היום בשעון ישראל. המונה עצמו ב-
+``services/daily_counter.py``, המשותף גם לכלי ה-AI בעורך הציבורי.
 
 **מחיקה:** המסמכים בשני האוספים נמחקים לבד באינדקס TTL (``advisor_indexes`` ב-``advisor_collections.py``,
 יחד עם שמות האוספים וחלון השמירה), שנוצר בכל עליית שירות ב-``DatabaseManager._create_advisor_indexes``. לזיכרון השיחה זו
@@ -27,11 +28,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from pymongo import ReturnDocument
-from pymongo.errors import DuplicateKeyError, PyMongoError
+from pymongo.errors import PyMongoError
 
 from advisor_collections import HISTORY_COLLECTION, HISTORY_RETENTION_DAYS, USAGE_COLLECTION
-from utils import TimeUtils
+from services import daily_counter
 
 #: כמה שאלות ליועץ מותרות לגולש ביום אחד (לפי שעון ישראל).
 DAILY_QUESTION_LIMIT = 30
@@ -54,14 +54,6 @@ def _collection(name: str) -> Any:
 
 def _now(now: Optional[datetime]) -> datetime:
     return now if now is not None else datetime.now(timezone.utc)
-
-
-def israel_day(now: datetime) -> str:
-    """התאריך בשעון ישראל, בצורה ``YYYY-MM-DD`` — "היום" של המכסה.
-
-    השרת רץ ב-UTC, ובלי ההמרה היום היה מתחלף בשתיים או שלוש בלילה.
-    """
-    return TimeUtils.to_israel_time(now).date().isoformat()
 
 
 def get_history(user_id: int, limit: int, now: Optional[datetime] = None) -> List[Dict[str, str]]:
@@ -108,36 +100,12 @@ def save_exchange(user_id: int, question: str, answer: str, now: Optional[dateti
 def take_daily_question(user_id: int, now: Optional[datetime] = None) -> bool:
     """רישום שאלה במכסה של היום. ``True`` — מותר; ``False`` — המכסה מלאה.
 
-    בדיקה ורישום בפעולה אטומית אחת. המסנן תופס את המסמך של היום רק כשנשאר בו
-    מקום, ו-``upsert`` יוצר אותו בשאלה הראשונה של היום. כשהמכסה מלאה המסנן לא
-    תופס, ה-``upsert`` מנסה ליצור מסמך שני עם אותו ``_id``, ומונגו דוחה אותו —
-    ``_id`` ייחודי תמיד, בלי אינדקס שצריך ליצור. אותה דחייה מגיעה גם כשקריאה
-    מקבילה יצרה את המסמך רגע לפני, ולכן אחריה יש ניסיון אחד בלי ``upsert``: הוא
-    מצליח רק אם עדיין נשאר מקום.
+    הבדיקה והרישום בפעולה אטומית אחת, ב-``daily_counter.take``.
     """
-    current = _now(now)
-    day = israel_day(current)
-    selector = {"_id": f"{user_id}:{day}", "count": {"$lt": DAILY_QUESTION_LIMIT}}
-    collection = _collection(USAGE_COLLECTION)
     try:
-        try:
-            doc = collection.find_one_and_update(
-                selector,
-                {
-                    "$inc": {"count": 1},
-                    "$setOnInsert": {"user_id": user_id, "day": day, "created_at": current},
-                },
-                upsert=True,
-                return_document=ReturnDocument.AFTER,
-            )
-        except DuplicateKeyError:
-            retry = collection.find_one_and_update(
-                selector, {"$inc": {"count": 1}}, return_document=ReturnDocument.AFTER
-            )
-            return retry is not None
-    except PyMongoError as exc:
+        taken = daily_counter.take(
+            _collection(USAGE_COLLECTION), str(user_id), DAILY_QUESTION_LIMIT, now=_now(now), fields={"user_id": user_id}
+        )
+    except daily_counter.DailyCounterError as exc:
         raise AdvisorStoreError("advisor usage update failed") from exc
-    # עם upsert ו-AFTER מונגו מחזיר תמיד מסמך; None מגיע רק ממסד no-op
-    if doc is None:
-        raise AdvisorStoreError("advisor usage update returned no document")
-    return True
+    return taken is not None

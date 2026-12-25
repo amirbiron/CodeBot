@@ -88,7 +88,7 @@
 - `docs/mcp-server-retrieval.rst` — **שרת ה-MCP — קריאה, פרסור וחיפוש בתוכן**: איך שרת ה-MCP קורא ומגיש תוכן: מה כלי הריפו עונים כשקריאה לא מגיעה לקובץ, איזה קובץ כלי התיעוד קורא ואיך הוא מוצא כותרת, הפערים של מפת ה-Markdown, מפת הסימבולים, טווח שורות, חיפוש וספירת מופעים, קריאה לפי סעיף בקובץ…
 - `docs/mcp-server-apps.rst` — **שרת ה-MCP — תצוגה בתוך Claude (MCP App)**: איך פתק מוצג למשתמש בתוך השיחה ב-Claude, דרך ההרחבה MCP Apps, ואיך עורכים אותו משם: איפה התצוגה מוצגת, מה השרת רושם ואיך הדף נבנה, מה הדף מקבל מהמארח, הרינדור, הנייר וגודל הטקסט, הגובה ומסך מלא, התשובה של הכלי, העריכה…
 - `docs/repository-integrations.rst` — **Repository Integrations**: מסמך זה מרכז את התמיכה בספקי מאגרי קוד. מטרתו למנוע בלבול ולהבהיר מה נתמך ומה לא.
-- `docs/security.rst` — **Security Guide**: ניקוי טוקנים וסודות מלוגים, מחריגות ומ-Sentry, הרצת קוד ב-Playground, הכותרת X-Content-Type-Options: nosniff בתשובות של הוובאפ, ודוגמאות להצפנת טוקנים, ל-CSRF ולמגבלת קצב.
+- `docs/security.rst` — **Security Guide**: ניקוי טוקנים וסודות מלוגים, מחריגות ומ-Sentry, למה גוף הבקשה לא נשלח ל-Sentry, מאיפה לוקחים את כתובת הגולש, הרצת קוד ב-Playground, הכותרת X-Content-Type-Options: nosniff בתשובות של הוובאפ, ודוגמאות להצפנת טוקנים,…
 - `docs/monitoring.md` — **Smart Observability v7 – Predictive Health & Adaptive Feedback**: חיבור Grafana לטלגרם דרך Webhook, אנוטציות, ספים דינמיים, הפרדה בין שגיאות פנימיות לחיצוניות, ו-Predictive Health.
 - `docs/git-lfs.rst` — **Git LFS Integration**: להסביר מתי ואיך להשתמש ב‑Git Large File Storage (LFS) עבור קבצים גדולים.
 - `docs/user/bookmarks.rst` — **סימניות (Bookmarks)**: סימניות בקבצים: איך מוסיפים, פאנל הסימניות, העוגן היציב שמחזיק אותן גם כשהקוד זז, ומגבלות הפרטיות והאבטחה.
@@ -177,7 +177,7 @@
 - `docs/alerts.rst` — **התראות (Alerts)**: מערכת ההתראות: חוקי ברירת המחדל, איך מתאימים אותם, מדדי Health ו-Startup ל-Prometheus, קונפיגורציית alert_manager, ובדיקת הזרימה מקצה לקצה.
 - `docs/observability/log_based_alerts.rst` — **התראות מבוססות לוגים (Log‑based Alerts)**: התראות שנגזרות מזרם הלוגים של האפליקציה: סיווג שגיאות לפי חתימות, Allowlist, קיבוץ אירועים ו-Cooldown, עם קבצי הקונפיג ומשתני הסביבה שמפעילים אותן.
 - `docs/observability/log-aggregator.rst` — **מנוע ניתוח לוגים (Log Event Aggregator)**: הארכיטקטורה, קבצי הקונפיג, הרצה מקומית ב-CLI, השילוב במערכת, וניפוי התקלות הנפוצות.
-- `docs/sentry.rst` — **Sentry**: ברירת מחדל: Sentry מציג Issues בממשק ושולח מיילים, אבל לא מזרים את זה אוטומטית למערכת ההתראות הפנימית שלנו (Telegram + Observability).
+- `docs/sentry.rst` — **Sentry**: איך מפעילים Sentry בבוט ובוובאפ, מה כל אחד מהם שולח, ואיך ההתראות מגיעות לטלגרם. ברירת מחדל: Sentry מציג Issues בממשק ושולח מיילים, אבל לא מזרים את זה אוטומטית למערכת ההתראות הפנימית שלנו (Telegram + Observability).
 - `docs/runbooks/incident-checklist.rst` — **Incident Checklist (On‑Call)**: צ'קליסט לתורן בעת פתיחת Incident, וסטטוסי המעקב האחידים שבהם מדווחים עליו.
 - `docs/runbooks/logging-levels.rst` — **שינוי רמות לוגים**: איך משנים רמות לוג בזמן ריצה, ומתי כדאי להעלות ל-DEBUG.
 - `docs/runbooks/github_backup_restore.rst` — **GitHub Backup & Restore Runbook**: מדריך צעד‑אחר‑צעד לגיבוי ושחזור מאגר GitHub, כולל יצירת נקודת בדיקה (Checkpoint Tag) ושחזור בטוח.
