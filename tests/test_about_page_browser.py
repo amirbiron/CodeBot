@@ -1,4 +1,4 @@
-"""עמוד האודות בדפדפן, מול האפליקציה האמיתית ותחת ה-CSP שלה (``_ABOUT_PAGE_CSP``).
+"""עמוד האודות בדפדפן, מול האפליקציה האמיתית ותחת ה-CSP שלה (``_STANDALONE_PAGE_CSP``).
 
 מה שרק דפדפן רואה: שה-CSP לא חוסם דבר שהעמוד צריך, שהגופנים נטענים, שאין גלישה לרוחב, הניגודיות, התנועה בהדגמת הכיווניות, בסלוגן ובציור והמצב שלה בהפחתת תנועה, וההדפסה. מדולג כשאין Chromium (``chromium_executable`` ב-``tests/conftest.py``), ולכן אינו רץ ב-CI. הרקע: ``docs/webapp/about-page.rst``.
 """
@@ -11,36 +11,12 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 
-from _browser_harness import poll  # noqa: E402 - ``wait_for_function`` נחסם ב-CSP של העמוד
+from _browser_harness import (  # noqa: E402 - ``poll``, כי ``wait_for_function`` נחסם ב-CSP של העמוד
+    LOW_CONTRAST_JS,
+    open_visitor_page,
+    poll,
+)
 from playwright.sync_api import sync_playwright  # noqa: E402
-
-#: הפרות CSP נרשמות מהרגע הראשון של העמוד
-_RECORD_VIOLATIONS = """
-window.__csp = [];
-document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
-"""
-
-#: יחס הניגודיות (WCAG 2.x) של כל טקסט מול הרקע שמתחתיו, ומי שמתחת לסף שלו: 3 לטקסט גדול, 4.5 לשאר. ``paper`` — מול לבן, בלי הרקעים:
-#: הדמיית ההדפסה של Chromium משאירה אותם ב-computed style, והמדפסת לא מדפיסה אותם
-_LOW_CONTRAST = """(paper) => {
-  const parse = (c) => { const m = c.match(/[\\d.]+/g).map(Number), k = c.startsWith('color(') ? 255 : 1; return [m[0] * k, m[1] * k, m[2] * k, m[3] ?? 1]; };
-  const over = (f, b) => [0, 1, 2].map((i) => f[i] * f[3] + b[i] * (1 - f[3])).concat(1);
-  const lum = (c) => { const [r, g, b] = c.map((x) => (x /= 255) <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-  const low = [];
-  let checked = 0;
-  document.querySelectorAll('body *').forEach((e) => {
-    if (e.closest('script, style, svg') || !e.offsetParent || ![...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) return;
-    let bg = [255, 255, 255, 1];
-    const chain = [];
-    for (let p = e; p; p = p.parentElement) chain.push(p);
-    if (!paper) chain.reverse().forEach((p) => { const c = parse(getComputedStyle(p).backgroundColor); if (c[3] > 0) bg = over(c, bg); });
-    const s = getComputedStyle(e), px = parseFloat(s.fontSize), large = px >= 24 || (px >= 18.66 && +s.fontWeight >= 700);
-    const a = lum(over(parse(s.color), bg)), b = lum(bg), ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-    checked += 1;
-    if (ratio < (large ? 3 : 4.5)) low.push(e.textContent.trim().slice(0, 30) + ' ' + ratio.toFixed(2));
-  });
-  return { checked, low };
-}"""
 
 _STILL = "() => [...document.querySelectorAll('.bidi-line span')].every((s) => s.getAnimations().every((a) => a.playState === 'finished'))"
 _LEFTS = "() => [...document.querySelectorAll('.bidi-line span')].map((s) => Math.round(s.getBoundingClientRect().left))"
@@ -61,28 +37,12 @@ def browser(chromium_executable):
 
 @pytest.fixture
 def open_about(browser, admin_live_server):
-    """פותח את העמוד כמבקר בלי סשן. בקשות לכל מארח אחר נקטעות (אחרי שה-CSP כבר בדק אותן), ונאספות ב-``page.external``."""
+    """פותח את העמוד כמבקר בלי סשן (``open_visitor_page``), אחרי שהגופנים המקומיים נטענו."""
     contexts = []
 
     def _open(width: int, *, reduced: bool = True, broken: str | None = None):
-        context = browser.new_context(viewport={"width": width, "height": 800}, locale="he-IL",
-                                      reduced_motion="reduce" if reduced else "no-preference")
-        contexts.append(context)
-        page = context.new_page()
-        page.external, page.errors, page.paths = [], [], []
-
-        def route(r):
-            if urlsplit(r.request.url).hostname == "127.0.0.1":
-                path = urlsplit(r.request.url).path
-                page.paths.append(path)
-                return r.abort() if broken and path.endswith(broken) else r.continue_()
-            page.external.append(urlsplit(r.request.url).hostname)
-            return r.abort()
-
-        page.route("**/*", route)
-        page.on("pageerror", lambda e: page.errors.append(str(e)))
-        page.add_init_script(_RECORD_VIOLATIONS)
-        page.goto(f"{admin_live_server.base_url}/about", wait_until="load")
+        page = open_visitor_page(browser, f"{admin_live_server.base_url}/about", width=width, reduced=reduced, broken=broken)
+        contexts.append(page.context)
         page.evaluate("() => Promise.all([...document.fonts].map((f) => f.load().catch(() => null)))")
         return page
 
@@ -124,7 +84,7 @@ def test_all_text_is_readable(open_about, media):
     """בהדפסה הדפדפן משמיט רקעים, ולכן טקסט בהיר על רקע כהה היה נעלם על הנייר."""
     page = open_about(1280)
     page.emulate_media(media=media)
-    result = page.evaluate(_LOW_CONTRAST, media == "print")
+    result = page.evaluate(LOW_CONTRAST_JS, {"paper": media == "print", "skip": []})
 
     assert result["checked"] > 60, result
     assert result["low"] == []
@@ -352,7 +312,7 @@ def test_the_shared_footer_is_visible_under_the_public_editor(browser, admin_liv
         page = context.new_page()
         page.route("**/*", lambda r: r.continue_() if urlsplit(r.request.url).hostname == "127.0.0.1" else r.abort())
         page.goto(f"{admin_live_server.base_url}/markdown-editor", wait_until="domcontentloaded")
-        link = page.locator(".legal-footer a", has_text="אודות CodeKeeper")
+        link = page.locator(".legal-footer a", has_text="אודות")
         link.scroll_into_view_if_needed()
         assert link.is_visible() and not page.evaluate("document.querySelector('.md-editor-page__about details').open")
         link.click()

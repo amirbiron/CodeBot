@@ -39,6 +39,36 @@ def poll(page, js: str, what: str, arg=None):
         time.sleep(0.1)
 
 
+#: הפרות CSP נאספות ב-``window.__csp`` מהרגע הראשון של העמוד. נכנס ב-``add_init_script``, לפני הניווט.
+RECORD_CSP_VIOLATIONS_JS = """
+window.__csp = [];
+document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
+"""
+
+#: ``({ paper, skip }) => {checked, low}``: יחס הניגודיות (WCAG 2.x) של כל טקסט מול הרקע שמתחתיו, ומי שמתחת לסף שלו: 3 לטקסט גדול, 4.5 לשאר.
+#: ``paper`` — מול לבן, בלי הרקעים: הדמיית ההדפסה של Chromium משאירה אותם ב-computed style, והמדפסת לא מדפיסה אותם. ``skip`` — בוררים של
+#: טקסט ששקוף בכוונה.
+LOW_CONTRAST_JS = """({ paper, skip }) => {
+  const parse = (c) => { const m = c.match(/[\\d.]+/g).map(Number), k = c.startsWith('color(') ? 255 : 1; return [m[0] * k, m[1] * k, m[2] * k, m[3] ?? 1]; };
+  const over = (f, b) => [0, 1, 2].map((i) => f[i] * f[3] + b[i] * (1 - f[3])).concat(1);
+  const lum = (c) => { const [r, g, b] = c.map((x) => (x /= 255) <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const low = [];
+  let checked = 0;
+  document.querySelectorAll('body *').forEach((e) => {
+    if (e.closest(['script, style, svg', ...skip].join()) || !e.offsetParent || ![...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) return;
+    let bg = [255, 255, 255, 1];
+    const chain = [];
+    for (let p = e; p; p = p.parentElement) chain.push(p);
+    if (!paper) chain.reverse().forEach((p) => { const c = parse(getComputedStyle(p).backgroundColor); if (c[3] > 0) bg = over(c, bg); });
+    const s = getComputedStyle(e), px = parseFloat(s.fontSize), large = px >= 24 || (px >= 18.66 && +s.fontWeight >= 700);
+    const a = lum(over(parse(s.color), bg)), b = lum(bg), ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    checked += 1;
+    if (ratio < (large ? 3 : 4.5)) low.push(e.textContent.trim().slice(0, 30) + ' ' + ratio.toFixed(2));
+  });
+  return { checked, low };
+}"""
+
+
 class Touch:
     """מגע דרך צינור הקלט של הדפדפן, ולא ``TouchEvent`` שנבנה ב-JS — שאינו מפעיל גלילה.
 
@@ -274,3 +304,28 @@ def open_admin_page(browser, server, path: str, *, viewport: dict, local_storage
                if urlsplit(route.request.url).hostname != "127.0.0.1" else route.continue_())
     page.goto(f"{server.base_url}{path}", wait_until="load")
     return page, Touch(context.new_cdp_session(page))
+
+
+def open_visitor_page(browser, url: str, *, width: int, height: int = 800, reduced: bool = True, broken: str | None = None, init: str = ""):
+    """עמוד ציבורי כמו אצל מבקר בלי סשן, בדפדפן ש**כבר** הורם. סוגרים את ``page.context`` בסוף.
+
+    בקשות לכל מארח אחר נקטעות (אחרי שה-CSP כבר בדק אותן) ונאספות ב-``page.external``, ולכן גופנים מ-Google Fonts אינם נטענים. ``page.paths`` הוא הנתיבים שהתבקשו מהשרת, ``page.errors`` שגיאות ה-JS, ו-``window.__csp`` ההפרות של ה-CSP. ``broken`` — סיומת של נתיב שהבקשה אליו נכשלת. ``init`` — סקריפט שרץ לפני העמוד.
+    """
+    context = browser.new_context(viewport={"width": width, "height": height}, locale="he-IL",
+                                  reduced_motion="reduce" if reduced else "no-preference")
+    page = context.new_page()
+    page.external, page.errors, page.paths = [], [], []
+
+    def route(r):
+        if urlsplit(r.request.url).hostname == "127.0.0.1":
+            path = urlsplit(r.request.url).path
+            page.paths.append(path)
+            return r.abort() if broken and path.endswith(broken) else r.continue_()
+        page.external.append(urlsplit(r.request.url).hostname)
+        return r.abort()
+
+    page.route("**/*", route)
+    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    page.add_init_script(RECORD_CSP_VIOLATIONS_JS + init)
+    page.goto(url, wait_until="load")
+    return page

@@ -793,6 +793,7 @@ def test_the_limit_has_a_single_source(client):
 _PROSE_NOTE_CAP = [
     ("README.md", r"מקום לעד ([\d,]+) תווים"),
     ("FEATURES_SUMMARY.md", r"([\d,]+) תווים לפתק"),
+    ("webapp/templates/explore.html", r"ועד ([\d,]+) תווים בפתק"),
     ("docs/user/sticky_notes.rst", r"התוכן מוגבל ל‑([\d,]+) תווים"),
     ("docs/user/sticky_notes.rst", r"אורך פתק: עד ([\d,]+) תווים"),
     ("docs/database/detailed-schema.rst",
