@@ -138,14 +138,7 @@ const MarkdownToolbar = {
     const filename = filenameInput ? filenameInput.value : '';
     const language = languageSelect ? languageSelect.value : '';
 
-    // בדיקת סיומת קובץ
-    const filenameIsMarkdown = /\.(md|markdown)$/i.test(String(filename || '').trim());
-
-    // בדיקת שפה
-    const langLower = String(language || '').trim().toLowerCase();
-    const languageIsMarkdown = langLower === 'markdown' || langLower === 'md';
-
-    return filenameIsMarkdown || languageIsMarkdown;
+    return window.MarkdownFile.isFileName(filename) || window.MarkdownFile.isLanguage(language);
   },
 
   // ---------- הצגת/הסתרת הסרגל ----------

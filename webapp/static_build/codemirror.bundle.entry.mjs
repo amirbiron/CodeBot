@@ -1,5 +1,5 @@
-import { EditorState, Compartment, RangeSetBuilder } from '@codemirror/state';
-import { EditorView, keymap, drawSelection, dropCursor, highlightSpecialChars, highlightActiveLine, highlightActiveLineGutter, rectangularSelection, crosshairCursor, lineNumbers, Decoration, ViewPlugin } from '@codemirror/view';
+import { EditorState, Compartment, Prec, RangeSetBuilder } from '@codemirror/state';
+import { EditorView, keymap, drawSelection, dropCursor, highlightSpecialChars, highlightActiveLine, highlightActiveLineGutter, rectangularSelection, crosshairCursor, lineNumbers, Decoration, Direction, ViewPlugin } from '@codemirror/view';
 import { history, defaultKeymap, historyKeymap, undo, redo, undoDepth, redoDepth } from '@codemirror/commands';
 import { foldGutter, foldKeymap, bracketMatching, syntaxHighlighting, HighlightStyle, syntaxTree } from '@codemirror/language';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
@@ -404,8 +404,8 @@ function getLanguageSupport(name) {
 }
 
 // 🧭 כיוון: הכל מימין לשמאל, חוץ מקוד (rtlExceptCodeBlocks)
-// העורך הציבורי (/markdown-editor, האפשרות textDirection: 'rtl' של EditorManager) כתוב בעברית: כל העורך מימין
-// לשמאל — ``codemirror-container--rtl`` ב-codemirror-custom.css — ורק שורות קוד משמאל לימין. בלוק קוד הוא
+// העורך של מסמכי Markdown — העורך הציבורי, ועמודי העריכה וההעלאה כשהשפה היא Markdown (האפשרות textDirection של
+// EditorManager): כל העורך מימין לשמאל — ``codemirror-container--rtl`` ב-codemirror-custom.css — ורק שורות קוד משמאל לימין. בלוק קוד הוא
 // הצומת ``FencedCode`` (בין ``` ``` ```, כולל שורות הגדר) או ``CodeBlock`` (שורות מוזחות) בעץ התחביר של
 // @lezer/markdown, כלומר מה שהמנתח של Markdown בעורך כבר זיהה, ולא ביטוי משלנו. perLineTextDirection גורם
 // ל-CodeMirror לקרוא את הכיוון של כל שורה בנפרד, כך שהסמן, הבחירה והחצים עוקבים אחריו.
@@ -476,8 +476,82 @@ const codeBlockDirectionPlugin = (ltrLines) => ViewPlugin.fromClass(class {
   }
 }, { decorations: (value) => value.decorations });
 
-function rtlExceptCodeBlocks(ltrLines = wholeBlockIsLtr) {
-  return [EditorView.perLineTextDirection.of(true), codeBlockDirectionPlugin(ltrLines)];
+// שורה באנגלית: הסדר בתוך השורה משמאל לימין, כדי שהנקודה תישאר בסוף המשפט, והשורה עצמה נשארת מימין לשמאל ומיושרת לימין.
+// איזו שורה היא "באנגלית" — לא כאן: ``isLatinOnly`` מגיעה מבחוץ, והיא הכלל של התצוגה (``RtlCode.isLatinOnly`` ב-
+// utils/rtl-code.js), מאותה סיבה כמו ``ltrLines`` שלמעלה.
+//
+// הסימון מתחיל אחרי סימני ה-Markdown שבתחילת השורה, והם נשארים בקצה הימני, כמו בשורה בעברית. שתי שורות לא מסומנות:
+// שורה של בלוק קוד, שהכיוון שלה נקבע למעלה; ושורה שיש בה ``|``, כי היא יכולה להיות שורה של טבלה, וסידור של השורה כולה
+// משמאל לימין היה הופך את סדר העמודות. לפי ``|`` ולא לפי המנתח: הוא לא מכיר טבלאות (``markdown()`` בלי GFM), ולפי שורת
+// ההפרדה הכותרת של טבלה הייתה קופצת מצד לצד ברגע שמקלידים אותה.
+//
+// ``bidiIsolate`` ו-``bidiIsolatedRanges`` — כדי ש-CodeMirror ידע על הבידוד, ולא רק הדפדפן: בלעדיהם הסמן, החצים והלחיצה
+// מחושבים לפי סדר אחר ממה שמצויר. ``outerDecorations`` — כדי שהסימון יעטוף את ההדגשות של השורה ולא ייחתך על ידן.
+// מקור: @codemirror/view 6.38.6, ``MarkDecorationSpec.bidiIsolate``, ``EditorView.bidiIsolatedRanges`` ו-``EditorView.outerDecorations``.
+const LTR_ISOLATE = Decoration.mark({ inclusive: true, attributes: { dir: 'ltr' }, bidiIsolate: Direction.LTR });
+// ציטוט, פריט רשימה וכותרת, בכל שילוב, ואחריהם הסוגריים של משימה
+const LINE_MARKERS_RE = /^\s*(?:(?:>|(?:[-+*]|\d{1,9}[.)]|#{1,6})(?=\s))\s*)*(?:\[[ xX]\](?=\s)\s*)?/;
+
+function visibleCodeBlocks(view, from, to) {
+  const { doc } = view.state;
+  const blocks = [];
+  syntaxTree(view.state).iterate({
+    from,
+    to,
+    enter(node) {
+      if (!CODE_BLOCK_NODES.has(node.name)) return undefined;
+      blocks.push({ first: doc.lineAt(node.from).number, last: doc.lineAt(node.to).number });
+      return false;
+    },
+  });
+  return blocks;
+}
+
+function buildLatinLineIsolates(view, isLatinOnly) {
+  const builder = new RangeSetBuilder();
+  const { doc } = view.state;
+  let lastLine = 0; // שורה ארוכה יכולה להופיע בשני טווחים גלויים
+  for (const { from, to } of view.visibleRanges) {
+    const blocks = visibleCodeBlocks(view, from, to);
+    const last = doc.lineAt(to).number;
+    for (let n = Math.max(lastLine + 1, doc.lineAt(from).number); n <= last; n += 1) {
+      lastLine = n;
+      const line = doc.line(n);
+      if (line.text.includes('|') || blocks.some((block) => block.first <= n && n <= block.last)) continue;
+      const start = LINE_MARKERS_RE.exec(line.text)[0].length;
+      if (isLatinOnly(line.text.slice(start))) builder.add(line.from + start, line.to, LTR_ISOLATE);
+    }
+  }
+  return builder.finish();
+}
+
+const latinLinePlugin = (isLatinOnly) => ViewPlugin.fromClass(class {
+  constructor(view) {
+    this.isolates = buildLatinLineIsolates(view, isLatinOnly);
+  }
+
+  update(update) {
+    if (update.docChanged || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
+      this.isolates = buildLatinLineIsolates(update.view, isLatinOnly);
+    }
+  }
+}, {
+  provide(plugin) {
+    const isolates = (view) => {
+      const value = view.plugin(plugin);
+      return value ? value.isolates : Decoration.none;
+    };
+    return [EditorView.outerDecorations.of(isolates), Prec.lowest(EditorView.bidiIsolatedRanges.of(isolates))];
+  },
+});
+
+// בלי ``isLatinOnly`` — בלי הסימון של שורות באנגלית, כמו שבלי ``ltrLines`` כל בלוק קוד משמאל
+function rtlExceptCodeBlocks(ltrLines = wholeBlockIsLtr, isLatinOnly = null) {
+  return [
+    EditorView.perLineTextDirection.of(true),
+    codeBlockDirectionPlugin(ltrLines),
+    isLatinOnly ? latinLinePlugin(isLatinOnly) : [],
+  ];
 }
 
 function getTheme(name) {

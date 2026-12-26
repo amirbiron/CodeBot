@@ -1,6 +1,8 @@
 (function () {
   // העזרים המשותפים: webapp/static/js/utils/editor-page-utils.js, שנטען לפני הקובץ הזה.
   const { waitFor } = window.EditorPageUtils;
+  // "האם זה Markdown": webapp/static/js/utils/markdown-file.js, שנטען ב-base.html.
+  const { isLanguage: isMarkdownLanguage, isFileName: isMarkdownFilename } = window.MarkdownFile;
 
   function safeJsonParse(raw) {
     if (!raw || typeof raw !== 'string') {
@@ -16,16 +18,6 @@
   function normalizeMode(mode) {
     const m = String(mode || '').toLowerCase();
     return m === 'edit' ? 'edit' : 'create';
-  }
-
-  function isMarkdownLanguage(value) {
-    const v = String(value || '').trim().toLowerCase();
-    return v === 'markdown' || v === 'md';
-  }
-
-  function isMarkdownFilename(name) {
-    const n = String(name || '').trim().toLowerCase();
-    return /\.(md|markdown)$/i.test(n);
   }
 
   function normalizeFilenameForSave(name, language) {
@@ -997,12 +989,22 @@
 
       this.editorManager = await waitFor(() => window.editorManager, { timeoutMs: 3500, intervalMs: 100 });
 
+      // לפני ``initEditor`` ולא אחריו: העורך נטען מהרשת, ושפה שהמשתמש בוחר בזמן הזה (או שם שהוא מקליד) חייבת להגיע אליו
+      // (``updateLanguage`` רושם אותה, והעורך נבנה לפיה). עד 27.12.2026 החיבור היה אחרי, והבחירה הלכה לאיבוד: העורך עלה בשפה
+      // הקודמת, בזמן שבתיבה כבר הייתה כתובה החדשה.
+      if (this.editorManager) {
+        this.languageDetector.editorManager = this.editorManager;
+        this.languageDetector.autoDetect('initial');
+      }
+
       // init editor (languageSelect might have been updated by LanguageDetector already)
       if (this.editorContainer && this.editorManager && typeof this.editorManager.initEditor === 'function') {
         try {
           const value = this.getInitialEditorValue();
           const language = (this.languageSelect && this.languageSelect.value) || (this.initialData && this.initialData.language) || 'text';
-          await this.editorManager.initEditor(this.editorContainer, { language, value, theme: 'dark' });
+          await this.editorManager.initEditor(this.editorContainer, {
+            language, value, theme: 'dark', textDirection: 'by-language',
+          });
         } catch (e) {
           try {
             // eslint-disable-next-line no-console
@@ -1033,14 +1035,6 @@
             },
           };
           window.CodeToolsIntegration.init(editorAdapter, this.languageSelect);
-        }
-      } catch (_) {}
-
-      // wire editorManager into LanguageDetector after it becomes available
-      try {
-        if (this.languageDetector) {
-          this.languageDetector.editorManager = this.editorManager;
-          this.languageDetector.autoDetect('initial');
         }
       } catch (_) {}
 

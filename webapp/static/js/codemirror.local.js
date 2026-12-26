@@ -32377,8 +32377,63 @@
       }
     }
   }, { decorations: (value) => value.decorations });
-  function rtlExceptCodeBlocks(ltrLines = wholeBlockIsLtr) {
-    return [EditorView.perLineTextDirection.of(true), codeBlockDirectionPlugin(ltrLines)];
+  var LTR_ISOLATE = Decoration.mark({ inclusive: true, attributes: { dir: "ltr" }, bidiIsolate: Direction.LTR });
+  var LINE_MARKERS_RE = /^\s*(?:(?:>|(?:[-+*]|\d{1,9}[.)]|#{1,6})(?=\s))\s*)*(?:\[[ xX]\](?=\s)\s*)?/;
+  function visibleCodeBlocks(view, from, to) {
+    const { doc: doc2 } = view.state;
+    const blocks = [];
+    syntaxTree(view.state).iterate({
+      from,
+      to,
+      enter(node) {
+        if (!CODE_BLOCK_NODES.has(node.name)) return void 0;
+        blocks.push({ first: doc2.lineAt(node.from).number, last: doc2.lineAt(node.to).number });
+        return false;
+      }
+    });
+    return blocks;
+  }
+  function buildLatinLineIsolates(view, isLatinOnly) {
+    const builder = new RangeSetBuilder();
+    const { doc: doc2 } = view.state;
+    let lastLine = 0;
+    for (const { from, to } of view.visibleRanges) {
+      const blocks = visibleCodeBlocks(view, from, to);
+      const last = doc2.lineAt(to).number;
+      for (let n = Math.max(lastLine + 1, doc2.lineAt(from).number); n <= last; n += 1) {
+        lastLine = n;
+        const line = doc2.line(n);
+        if (line.text.includes("|") || blocks.some((block) => block.first <= n && n <= block.last)) continue;
+        const start = LINE_MARKERS_RE.exec(line.text)[0].length;
+        if (isLatinOnly(line.text.slice(start))) builder.add(line.from + start, line.to, LTR_ISOLATE);
+      }
+    }
+    return builder.finish();
+  }
+  var latinLinePlugin = (isLatinOnly) => ViewPlugin.fromClass(class {
+    constructor(view) {
+      this.isolates = buildLatinLineIsolates(view, isLatinOnly);
+    }
+    update(update) {
+      if (update.docChanged || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
+        this.isolates = buildLatinLineIsolates(update.view, isLatinOnly);
+      }
+    }
+  }, {
+    provide(plugin) {
+      const isolates = (view) => {
+        const value = view.plugin(plugin);
+        return value ? value.isolates : Decoration.none;
+      };
+      return [EditorView.outerDecorations.of(isolates), Prec.lowest(EditorView.bidiIsolatedRanges.of(isolates))];
+    }
+  });
+  function rtlExceptCodeBlocks(ltrLines = wholeBlockIsLtr, isLatinOnly = null) {
+    return [
+      EditorView.perLineTextDirection.of(true),
+      codeBlockDirectionPlugin(ltrLines),
+      isLatinOnly ? latinLinePlugin(isLatinOnly) : []
+    ];
   }
   function getTheme(name2) {
     if (typeof document !== "undefined") {

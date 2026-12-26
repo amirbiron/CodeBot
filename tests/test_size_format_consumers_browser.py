@@ -56,6 +56,7 @@ def size_format_script_tag() -> str:
 PAGE_TEMPLATE = """<!doctype html>
 <html dir="rtl" lang="he"><head><meta charset="utf-8"></head><body>
   __SIZE_FORMAT_TAG__
+  <script src="/js/utils/markdown-file.js"></script>
 
   <select id="file-left"></select>
   <select id="file-right"></select>

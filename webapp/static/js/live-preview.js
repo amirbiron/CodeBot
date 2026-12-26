@@ -54,20 +54,15 @@
     return parts.pop();
   }
 
-  const isMarkdownLanguage = (value = '') => {
-    const normalized = value.toString().trim().toLowerCase();
-    return normalized === 'markdown' || normalized === 'md';
-  };
+  // "האם זה Markdown" — ``utils/markdown-file.js``, שנטען ב-``base.html``. נקרא ברגע השימוש ולא בזמן הטעינה.
+  const isMarkdownLanguage = (value) => window.MarkdownFile.isLanguage(value);
 
   const isHtmlLanguage = (value = '') => {
     const normalized = value.toString().trim().toLowerCase();
     return normalized === 'html' || normalized === 'htm';
   };
 
-  const isMarkdownExtension = (value = '') => {
-    const ext = getFileExtension(value);
-    return ext === 'md' || ext === 'markdown';
-  };
+  const isMarkdownExtension = (value) => window.MarkdownFile.isFileName(value);
 
   const isHtmlExtension = (value = '') => {
     const ext = getFileExtension(value);
@@ -94,16 +89,16 @@
 
   function resolvePreviewMode(language, fileName) {
     const lang = (language || '').trim().toLowerCase();
-    if (lang === 'markdown' || lang === 'md') {
+    if (isMarkdownLanguage(lang)) {
       return 'markdown';
     }
     if (lang === 'html' || lang === 'htm') {
       return 'html';
     }
-    const ext = getFileExtension(fileName || '');
-    if (ext === 'md' || ext === 'markdown') {
+    if (isMarkdownExtension(fileName)) {
       return 'markdown';
     }
+    const ext = getFileExtension(fileName || '');
     if (ext === 'html' || ext === 'htm') {
       return 'html';
     }

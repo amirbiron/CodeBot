@@ -162,16 +162,20 @@
       // תמיד CodeMirror, בלי כפתור המתג, ובלי להתחשב בהעדפה או לשמור אותה: ההעדפה שייכת לעמודי
       // העריכה וההעלאה, ושמירתה נשלחת ל-API של משתמש מחובר. אם CodeMirror נכשל, העורך הפשוט
       // עולה כרגיל, כדי שאפשר יהיה להמשיך לכתוב, אבל ההעדפה לא נשמרת.
-      // textDirection: 'rtl' — עורך של טקסט בעברית (העורך הציבורי): הכל מימין לשמאל, חוץ מקוד
-      // (rtlExceptCodeBlocks בחבילה של CodeMirror, לפי RtlCode.codeBlockLtrLines). בלי האפשרות — ברירת המחדל של עמודי העריכה וההעלאה — העורך
-      // משמאל לימין, כמו עורך קוד.
+      // textDirection — הכיוון של העורך:
+      // - 'rtl' — עורך של טקסט בעברית (העורך הציבורי): הכל מימין לשמאל, חוץ מקוד (rtlExceptCodeBlocks בחבילה של
+      //   CodeMirror, לפי הכללים של RtlCode).
+      // - 'by-language' — עמודי העריכה וההעלאה, שהשפה בהם מתחלפת בזמן העבודה: כמו 'rtl' כשהשפה של העורך היא Markdown,
+      //   ומשמאל לימין בכל שפה אחרת. הכיוון מתחלף יחד עם השפה (updateLanguage).
+      // - בלי האפשרות (עמוד שליחת הסניפט) — משמאל לימין, כמו עורך קוד.
       // gutters: false — בלי העמודה שבצד הטקסט, כלומר בלי מספרי שורות ובלי חיצי קיפול (createBasicSetup).
       const {
         language = 'text', value = '', theme = 'dark', fixedEditor = false, textDirection = 'ltr', gutters = true,
       } = options;
       this.fixedEditor = !!fixedEditor;
       if (this.fixedEditor) this.currentEditor = 'codemirror';
-      this.textDirection = textDirection === 'rtl' ? 'rtl' : 'ltr';
+      this.textDirection = (textDirection === 'rtl' || textDirection === 'by-language') ? textDirection : 'ltr';
+      this.language = language;
       this.gutters = gutters !== false;
       try { console.log('[EditorManager] initEditor called with:', { language, theme, valueLength: (typeof value === 'string' ? value.length : 0) }); } catch(_) {}
       this.textarea = container.querySelector('textarea[name="code"]');
@@ -179,17 +183,8 @@
       try { console.log('[EditorManager] Textarea found:', this.textarea); } catch(_) {}
       try {
         this.textarea.classList.add('editor-textarea');
-        if (this.textDirection === 'rtl') {
-          // העורך הפשוט (כש-CodeMirror נכשל): כולו מימין לשמאל. ב-textarea אין כיוון לשורה בודדת, ולכן גם בלוק
-          // קוד מימין לשמאל — editor-textarea--rtl ב-codemirror-custom.css
-          this.textarea.setAttribute('dir', 'rtl');
-          this.textarea.classList.add('editor-textarea--rtl');
-        } else {
-          this.textarea.setAttribute('dir', 'ltr');
-          this.textarea.style.direction = 'ltr';
-          this.textarea.style.textAlign = 'left';
-        }
       } catch(_) {}
+      this.applyTextareaDirection();
 
       this.watchTextareaFullPaste();
 
@@ -241,6 +236,7 @@
     }
 
     async initCodeMirror(container, { language, value, theme }) {
+      this.language = language;
       // אם יש כבר טעינה פעילה, נחכה שתסתיים כדי למנוע מצב ביניים
       if (this.isLoading && this.loadingPromise) {
         await this.loadingPromise;
@@ -279,7 +275,9 @@
           }
           const { EditorState, EditorView, basicSetup, Compartment, languageCompartment, themeCompartment } = window.CodeMirror6;
 
-          const langSupport = await this.withTimeout(this.getLanguageSupport(language), 12000, 'codemirror_lang_load');
+          // השפה של עכשיו, ולא הפרמטר: בזמן שהחבילה נטענה המשתמש כבר יכול היה לבחור שפה אחרת, ו-updateLanguage רשם אותה
+          const builtLanguage = this.language;
+          const langSupport = await this.withTimeout(this.getLanguageSupport(builtLanguage), 12000, 'codemirror_lang_load');
           // זיהוי theme אפקטיבי מה-HTML (dark/dim => oneDark, custom => no theme)
           // 🎨 Custom themes: לא טוענים oneDark כדי לתת ל-syntax_css CSS classes לעבוד
           const htmlTheme = (typeof document !== 'undefined' && document.documentElement) ? document.documentElement.getAttribute('data-theme') : '';
@@ -296,10 +294,10 @@
             } catch(_) {}
           }
 
-          const directionExt = this.getTextDirectionExtension();
-          if (directionExt.length) {
-            cmWrapper.classList.add('codemirror-container--rtl');
-          }
+          // מתחלף יחד עם השפה (updateLanguage), כמו languageCompartment
+          this.directionCompartment = new Compartment();
+          const directionExt = this.getTextDirectionExtension(builtLanguage);
+          this.markContainerDirection(cmWrapper, directionExt);
 
           const debouncedSync = this.debounce((val) => {
             this.textarea.value = val;
@@ -314,7 +312,7 @@
               themeCompartment.of(themeExt || []),
               // 🎨 אם יש custom theme עם syntax highlighter, מוסיפים אותו כדי לדרוס את ה-classHighlighter שב-basicSetup
               ...(customSyntaxHighlighter ? [customSyntaxHighlighter] : []),
-              ...directionExt,
+              this.directionCompartment.of(directionExt),
               ...this.getFullPasteExtension(EditorState, EditorView),
               ...this.getHistoryButtonsExtension(EditorView),
               EditorView.lineWrapping,
@@ -330,6 +328,8 @@
           try { console.log('[EditorManager] CodeMirror editor instance created'); } catch(_) {}
           this.registerSelectionFix();
           this.syncHistoryButtons();
+          // והשפה שנבחרה אחרי שהתחלנו לבנות: מה-CDN, גם התמיכה בשפה והערכה נטענות מהרשת
+          if (this.language !== builtLanguage) await this.updateLanguage(this.language);
         } catch (e) {
           console.error('CodeMirror init failed', e);
           this.currentEditor = 'simple';
@@ -355,21 +355,51 @@
     }
 
     /**
-     * התוסף של הכיוון, כשביקשו textDirection: 'rtl'; אחרת רשימה ריקה.
+     * האם העורך מימין לשמאל, בשפה הזו (האפשרות textDirection של initEditor). לפי השפה ולא לפי שם הקובץ: בלוקי הקוד
+     * מזוהים לפי המנתח של Markdown, והוא פעיל לפי השפה. שם שנגמר ב-.md מחליף את השפה בעצמו (LanguageDetector.autoDetect
+     * ב-file-form-manager.js).
+     */
+    isRightToLeft(language) {
+      if (this.textDirection === 'by-language') return window.MarkdownFile.isLanguage(language);
+      return this.textDirection === 'rtl';
+    }
+
+    /**
+     * הכיוון של העורך הפשוט. מימין לשמאל — כולו: ב-textarea אין כיוון לשורה בודדת, ולכן גם בלוק קוד מימין
+     * (editor-textarea--rtl ב-codemirror-custom.css). הסגנון שעל האלמנט גובר על המחלקה, ולכן במעבר לימין הוא מוסר.
+     */
+    applyTextareaDirection() {
+      const ta = this.textarea;
+      if (!ta) return;
+      const rtl = this.isRightToLeft(this.language);
+      ta.setAttribute('dir', rtl ? 'rtl' : 'ltr');
+      ta.classList.toggle('editor-textarea--rtl', rtl);
+      ta.style.direction = rtl ? '' : 'ltr';
+      ta.style.textAlign = rtl ? '' : 'left';
+    }
+
+    /** המחלקה של עורך מימין לשמאל (codemirror-custom.css) נכנסת ויוצאת יחד עם התוסף: אחד בלי השני הוא עורך שבור. */
+    markContainerDirection(wrapper, directionExt) {
+      wrapper.classList.toggle('codemirror-container--rtl', directionExt.length > 0);
+    }
+
+    /**
+     * התוסף של הכיוון, כשהעורך מימין לשמאל בשפה הזו (isRightToLeft); אחרת רשימה ריקה.
      * הוא קיים רק בחבילה המקומית (codemirror.local.js). כשהעורך נטען מה-CDN — הנפילה של loadCodeMirror
      * כשהחבילה המקומית לא עלתה — אין אותו, והעורך נשאר בכיוון אחד, משמאל לימין.
      *
-     * אילו שורות בבלוק קוד הן קוד — הכלל של התצוגה החיה, RtlCode.codeBlockLtrLines (utils/rtl-code.js). הפונקציה נבחרת
-     * כאן פעם אחת, בבניית העורך, והתוסף קורא לה שוב בכל שינוי בטקסט, בגלילה ובהתקדמות של המנתח. לכן עמוד שמבקש 'rtl'
-     * טוען את rtl-code.js לפני מי שקורא ל-initEditor: בלעדיו ברגע הבנייה, כל בלוק קוד נשאר כולו משמאל לימין.
+     * שני כללים באים מ-RtlCode (utils/rtl-code.js), אותם כללים של התצוגה: אילו שורות בבלוק קוד הן קוד (codeBlockLtrLines),
+     * ואיזו שורה היא שורה באנגלית, שהפיסוק נשאר בסוף שלה (isLatinOnly). הפונקציות נבחרות כאן, כשהעורך נבנה וכשהשפה
+     * מתחלפת, והתוסף קורא להן שוב בכל שינוי בטקסט, בגלילה ובהתקדמות של המנתח. לכן בעמוד עם עורך מימין לשמאל
+     * rtl-code.js נטען לפני שהעורך נבנה: בלעדיו כל בלוק קוד נשאר כולו משמאל לימין, ובשורה באנגלית הנקודה בצד הלא נכון.
      */
-    getTextDirectionExtension() {
-      if (this.textDirection !== 'rtl') return [];
+    getTextDirectionExtension(language) {
+      if (!this.isRightToLeft(language)) return [];
       const cm = window.CodeMirror6;
       if (cm && typeof cm.rtlExceptCodeBlocks === 'function') {
-        const ltrLines = window.RtlCode && window.RtlCode.codeBlockLtrLines;
-        if (typeof ltrLines === 'function') return cm.rtlExceptCodeBlocks(ltrLines);
-        console.warn('[EditorManager] RtlCode.codeBlockLtrLines is missing (utils/rtl-code.js did not load); every code block stays left-to-right');
+        const rules = window.RtlCode;
+        if (rules) return cm.rtlExceptCodeBlocks(rules.codeBlockLtrLines, rules.isLatinOnly);
+        console.warn('[EditorManager] RtlCode.codeBlockLtrLines and RtlCode.isLatinOnly are missing (utils/rtl-code.js did not load); every code block stays left-to-right, and an English line shows its period on the wrong side');
         return cm.rtlExceptCodeBlocks();
       }
       console.warn('[EditorManager] rtlExceptCodeBlocks is missing from the loaded CodeMirror bundle; the editor stays left-to-right');
@@ -1201,12 +1231,31 @@
       return false;
     }
 
+    /**
+     * מחליף את השפה של העורך, ואיתה את הכיוון שלו (isRightToLeft). הטקסט לא משתנה, ולכן הטופס לא נחשב "שונה" בגלל ההחלפה.
+     * השפה נרשמת ב-this.language גם כשאין עורך מתקדם: העורך הפשוט מקבל ממנה את הכיוון שלו, ועורך שעוד נטען — את השפה
+     * (initCodeMirror).
+     */
     async updateLanguage(lang) {
+      this.language = lang;
+      this.applyTextareaDirection();
       if (!this.cmInstance || !window.CodeMirror6) return;
       try {
         const { languageCompartment } = window.CodeMirror6;
         const support = await this.getLanguageSupport(lang);
-        this.cmInstance.dispatch({ effects: languageCompartment.reconfigure(support || []) });
+        // בזמן ההמתנה (מה-CDN התמיכה בשפה נטענת מהרשת) אפשר היה לבחור שפה אחרת, או לעבור לעורך הפשוט
+        const view = this.cmInstance;
+        if (this.language !== lang || !view) return;
+        const directionExt = this.getTextDirectionExtension(lang);
+        this.markContainerDirection(view.dom.parentElement, directionExt);
+        view.dispatch({
+          effects: [
+            languageCompartment.reconfigure(support || []),
+            this.directionCompartment.reconfigure(directionExt),
+          ],
+        });
+        // CodeMirror קורא את הכיוון של העורך מה-CSS רק במדידה, והחלפה של מחלקה על המכל לא מפעילה אותה לבד
+        view.requestMeasure();
       } catch(e) { console.warn('updateLanguage failed', e); }
     }
 

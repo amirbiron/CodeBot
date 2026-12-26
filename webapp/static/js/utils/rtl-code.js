@@ -2,8 +2,9 @@
  * זיהוי ויישור RTL לבלוקי קוד עם תוכן בעברית, ועברית בתוך שורת קוד.
  * משותף ל-live-preview, repo-browser, md_preview ו-safe-highlight
  * (``isolateHebrewTokens``, שרץ בכל הדגשה שעוברת דרכו), למנוע של הפתק
- * (``sticky-md-render.js``: היחס, שם השפה, ``innerFences`` וקוד בשורה), ולעורך
- * הציבורי (``editor-manager.js``: ``codeBlockLtrLines``).
+ * (``sticky-md-render.js``: היחס, שם השפה, ``innerFences`` וקוד בשורה), לתצוגות
+ * המסמך (``md-auto-dir-plugin.js``: ``isLatinOnly``), ולעורך של מסמכי Markdown
+ * (``editor-manager.js``: ``codeBlockLtrLines`` ו-``isLatinOnly``).
  */
 (function () {
   'use strict';
@@ -44,6 +45,22 @@
   function isHebrewMajority(text) {
     var counts = letterCounts(text);
     return hebrewShareAboveThreshold(counts.hebrew, counts.letters);
+  }
+
+  /**
+   * שורה באנגלית: יש בה אותיות לטיניות, ואין בה אף אות עברית. שורה כזו מסודרת משמאל לימין בתוך שורה שנשארת מימין
+   * לשמאל — מיושרת לימין, והפיסוק נשאר בסוף המשפט. בלי זה ``It is short.`` מוצג ``.It is short``.
+   *
+   * **אות עברית אחת מספיקה כדי שהשורה לא תשתנה** (החלטת המשתמש). לכן לא ``dir="auto"``, שמחליט לפי האות הראשונה: הוא היה
+   * הופך את "CodeKeeper הוא כלי לניהול קוד". ושורה בלי אותיות בכלל (``|---:|``, ``123.``) אינה שורה באנגלית.
+   *
+   * הכלל כתוב כאן פעם אחת, ושני צרכנים שואלים אותו: תצוגות המסמך (``md-auto-dir-plugin.js``) והעורך
+   * (``getTextDirectionExtension`` ב-``editor-manager.js``). מה הטקסט של "שורה" — בלי סימני ה-Markdown, בלי תמונה — כל אחד
+   * מהם יודע אצלו.
+   */
+  function isLatinOnly(text) {
+    var counts = letterCounts(text);
+    return counts.letters > 0 && counts.hebrew === 0;
   }
 
   /**
@@ -344,7 +361,7 @@
 
   /**
    * אילו שורות של בלוק קוד **במקור** מוצגות משמאל לימין: ``{from, to}`` לכל רצף, ``to`` לא כלול, מהשורה הראשונה של הבלוק.
-   * העורך הציבורי שואל אותה (``rtlExceptCodeBlocks`` ב-``codemirror.bundle.entry.mjs``), כדי שבלוק יעמוד בו באותו צד כמו
+   * העורך של מסמכי Markdown שואל אותה (``rtlExceptCodeBlocks`` ב-``codemirror.bundle.entry.mjs``), כדי שבלוק יעמוד בו באותו צד כמו
    * בתצוגה החיה שלידו. ``text`` — הבלוק כמו שהוא במקור, עם שורות הגדר; ``fenceLines`` — כמה מהשורות האלה הן גדר:
    * ``2`` לבלוק סגור, ``1`` לבלוק שנפתח ועוד לא נסגר, ``0`` לבלוק מוזח. המספר מגיע מהמנתח של העורך, שכבר קבע איפה הבלוק
    * נגמר: מהטקסט לבדו אי אפשר לדעת אם גדר מוזחת בסוף סוגרת אותו, כי ההזחה המותרת תלויה ברשימה שהוא נמצא בה.
@@ -794,6 +811,7 @@
   if (typeof window !== 'undefined') {
     window.RtlCode = {
       isHebrewMajority: isHebrewMajority,
+      isLatinOnly: isLatinOnly,
       hasExplicitLanguage: hasExplicitLanguage,
       hasExplicitLanguageName: hasExplicitLanguageName,
       applyRtlIfHebrew: applyRtlIfHebrew,

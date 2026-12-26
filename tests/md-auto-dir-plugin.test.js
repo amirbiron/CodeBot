@@ -1,5 +1,6 @@
 /**
- * טסטים ל-webapp/static/js/md-auto-dir-plugin.js — קוד בתוך שורה ותאי טבלה מקבלים ``dir="auto"``.
+ * טסטים ל-webapp/static/js/md-auto-dir-plugin.js — קוד בתוך שורה ותאי טבלה מקבלים ``dir="auto"``, ושורה שכולה באנגלית
+ * נעטפת ב-``<bdi dir="ltr">``.
  *
  * הרצה:  node tests/md-auto-dir-plugin.test.js
  * (קובץ עצמאי שמריץ את הבדיקות בעצמו ויוצא בקוד 1 בכישלון: ``.github/workflows/ci.yml`` רץ בלולאה על
@@ -16,6 +17,8 @@
  *   התיקון, ומחק את ``dir`` בשקט בתצוגה החיה, בייצוא, בדפדפן הריפו ובכרטיסי החיפוש בתיעוד.
  * - החיווט: כל מקום שיוצר את markdown-it מתקין את התוסף, וכל תבנית שמארחת רנדרר טוענת את הקובץ עם
  *   ``?v={{ static_version }}``, לפני ``live-preview.js``.
+ * - שורה באנגלית: מה נעטף ומה לא — כל שורה לבד, משימה, הדגשה על שתי שורות, תמונה, תא — ושה-``id`` של כותרת ותוכן
+ *   העניינים לא משתנים. הכלל עצמו (``RtlCode.isLatinOnly``) נבדק כאן גם הוא.
  * - בקרה: בלי התוסף אין ``dir``, וכלל ``code_inline`` כמו זה שהוסר מוחק אותו גם כשהתוסף מותקן.
  *
  * הרינדור כאן הוא markdown-it מ-``node_modules``, אותה גרסה שבבאנדל שהדפדפן טוען (``md_preview.bundle.js``), עם
@@ -30,6 +33,10 @@ import path from 'path';
 import vm from 'vm';
 import { fileURLToPath } from 'url';
 import MarkdownIt from 'markdown-it';
+import taskLists from 'markdown-it-task-lists';
+import anchor from 'markdown-it-anchor';
+import tocDoneRight from 'markdown-it-toc-done-right';
+import { full as emoji } from 'markdown-it-emoji';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
@@ -43,9 +50,11 @@ function loadWindow(...files) {
   return sandbox.window;
 }
 
-// **עם ``utils/file-name.js`` באותו ``window``, כמו בכל עמוד שטוען את התוסף** (בדיקת החיווט למטה): משם התוסף קורא את
-// הפירוק של שם קובץ עברי. ``bareAutoDirPlugin`` — בלעדיו, לבקרה.
-const autoDirPlugin = loadWindow('utils/file-name.js', 'md-auto-dir-plugin.js').MdAutoDirPlugin;
+// **עם ``utils/file-name.js`` ו-``utils/rtl-code.js`` באותו ``window``, כמו בכל עמוד שטוען את התוסף** (בדיקות החיווט
+// למטה): מהראשון התוסף קורא את הפירוק של שם קובץ עברי, ומהשני — איזו שורה היא באנגלית. ``bareAutoDirPlugin`` — בלעדיהם,
+// לבקרה.
+const pageWindow = loadWindow('utils/file-name.js', 'utils/rtl-code.js', 'md-auto-dir-plugin.js');
+const autoDirPlugin = pageWindow.MdAutoDirPlugin;
 const bareAutoDirPlugin = loadWindow('md-auto-dir-plugin.js').MdAutoDirPlugin;
 const sourceLines = loadWindow('md-source-lines-plugin.js').MdSourceLines;
 
@@ -144,6 +153,76 @@ console.log('שם קובץ עברי בקוד בשורה: dir="rtl" והסיומ�
   const both = pageMd().use(sourceLines.plugin).use(autoDirPlugin).render('`מדריך-RTL.md` ו-`foo()`');
   check('יחד עם md-source-lines-plugin.js', /<code dir="rtl">מדריך-RTL\.<bdi>md<\/bdi><\/code>/.test(both) &&
     /<code dir="auto">foo\(\)<\/code>/.test(both), both);
+}
+
+console.log('הכלל: שורה באנגלית היא אותיות לטיניות בלי אף אות עברית');
+{
+  const { isLatinOnly } = pageWindow.RtlCode;
+  for (const text of ['It is short.', 'v2.0!', 'a', 'C++', '--flag']) check(`${text} — באנגלית`, isLatinOnly(text) === true);
+  for (const text of ['משפט בעברית.', 'CodeKeeper הוא כלי', 'A long English sentence with one א', '|---:|', '123.', '', null]) {
+    check(`${text} — לא`, isLatinOnly(text) === false);
+  }
+}
+
+console.log('שורה באנגלית נעטפת ב-<bdi dir="ltr">, והבלוק שלה נשאר בלי dir');
+{
+  // כל התוספים שנוגעים בתוכן של שורה, בסדר ובאפשרויות של ``md_preview.html``.
+  const md = pageMd().use(autoDirPlugin).use(emoji).use(taskLists, { label: true, enabled: true })
+    .use(anchor, { permalink: anchor.permalink.linkInsideHeader({ symbol: '¶' }) });
+  const LTR = (html) => `<bdi dir="ltr">${html}</bdi>`;
+  const BOX = '<label><input class="task-list-item-checkbox" checked=""type="checkbox">';
+  const PILCROW = '<a class="header-anchor" href="#what-is-it%3F">¶</a>';
+  const cases = {
+    'פסקה': ['It is short.', `<p>${LTR('It is short.')}</p>`],
+    'כותרת — ה-¶ נשאר בחוץ, וה-id לא משתנה':
+      ['# What is it?', `<h1 id="what-is-it%3F" tabindex="-1">${LTR('What is it?')} ${PILCROW}</h1>`],
+    'פריט רשימה': ['- Item one.', `<ul>\n<li>${LTR('Item one.')}</li>\n</ul>`],
+    'משימה — הצ\'קבוקס והרווח שאחריו בחוץ':
+      ['- [x] Ship it!', `<ul class="contains-task-list">\n<li class="task-list-item enabled">${BOX} ${LTR('Ship it!')}</label></li>\n</ul>`],
+    'ציטוט': ['> Quote me.', `<blockquote>\n<p>${LTR('Quote me.')}</p>\n</blockquote>`],
+    'כל שורה בפסקה לבד': ['First line.\nשורה שנייה.\nThird one!',
+      `<p>${LTR('First line.')}<br>\nשורה שנייה.<br>\n${LTR('Third one!')}</p>`],
+    'גם אחרי ירידת שורה מפורשת': ['One.\\\nTwo.', `<p>${LTR('One.')}<br>\n${LTR('Two.')}</p>`],
+    'הדגשה על שתי שורות באנגלית — נעטפות יחד': ['**Bold over\ntwo lines.**',
+      `<p>${LTR('<strong>Bold over<br>\ntwo lines.</strong>')}</p>`],
+    'הדגשה על שתי שורות, ובאחת עברית — בלי עטיפה': ['**Bold over\nשתי שורות.**',
+      '<p><strong>Bold over<br>\nשתי שורות.</strong></p>'],
+    'והשורות שלידה כן': ['Before.\n**Bold over\nשתי שורות.**\nAfter.',
+      `<p>${LTR('Before.')}<br>\n<strong>Bold over<br>\nשתי שורות.</strong><br>\n${LTR('After.')}</p>`],
+    'קוד בשורה נספר, ונשאר dir="auto"': ['`foo()`.', `<p>${LTR('<code dir="auto">foo()</code>.')}</p>`],
+    'תמונה לבדה — הטקסט החלופי לא נספר': ['![Alt text](x.png)', '<p><img src="x.png" alt="Alt text"></p>'],
+    'תא בטבלה — רק dir="auto"': ['| a |\n|---|\n| It is. |', '<table>\n<thead>\n<tr>\n<th dir="auto">a</th>\n</tr>\n</thead>\n'
+      + '<tbody>\n<tr>\n<td dir="auto">It is.</td>\n</tr>\n</tbody>\n</table>'],
+    'אות עברית אחת — בלי עטיפה': ['CodeKeeper הוא כלי לניהול קוד.', '<p>CodeKeeper הוא כלי לניהול קוד.</p>'],
+    'בלי אותיות': ['2026: 100%.', '<p>2026: 100%.</p>'],
+    'אימוג\'י הוא לא טקסט באנגלית': [':smile:', '<p>😄</p>'],
+  };
+  for (const [name, [source, expected]] of Object.entries(cases)) {
+    const html = md.render(source).trim();
+    check(name, html === expected, html);
+  }
+  const code = md.render(BLOCKS);
+  check('בלוק קוד — בלי עטיפה', !code.includes('<bdi'), code);
+  check('md.renderInline — אין בלוק, ולכן אין שורה', md.renderInline('It is short.') === 'It is short.', md.renderInline('It is short.'));
+}
+
+console.log('ה-id של כותרת ותוכן העניינים זהים עם התוסף ובלעדיו');
+{
+  const source = '[[toc]]\n\n# What is it?\n\n## Use `foo()` now.\n\n### Mixed עברית\n\n#### **Bold** and [link](u).\n';
+  const withPlugins = (md) => md.use(anchor, {}).use(tocDoneRight).render(source);
+  const [mine, plain] = [withPlugins(pageMd().use(autoDirPlugin)), withPlugins(pageMd())];
+  const ids = (html) => [...html.matchAll(/<h\d id="([^"]*)"/g)].map((m) => m[1]);
+  const toc = (html) => (/<nav[\s\S]*<\/nav>/.exec(html) || [''])[0];
+  check('ארבע כותרות, אותם מזהים', ids(mine).length === 4 && ids(mine).join() === ids(plain).join(), ids(mine));
+  check('אותו תוכן עניינים', toc(mine).includes('What is it?') && toc(mine) === toc(plain), toc(mine));
+}
+
+console.log('פסקה של אלפי שורות: העטיפה לא משנה את הטקסט');
+{
+  const lines = Array.from({ length: 20000 }, (_, i) => (i % 3 ? `Line ${i}.` : `שורה ${i}.`));
+  const html = pageMd().use(autoDirPlugin).render(lines.join('\n'));
+  check('כל השורות, לפי הסדר', html.replace(/<[^>]+>/g, '').trim() === lines.join('\n'), html.slice(0, 200));
+  check('ורק השורות באנגלית עטופות', openTags(html, 'bdi').length === lines.filter((l) => l.startsWith('Line')).length);
 }
 
 console.log('בלוק קוד לא מקבל dir — הכיוון שלו נקבע ב-utils/rtl-code.js');
@@ -312,6 +391,15 @@ console.log('חיווט: כל עמוד שטוען את התוסף מקבל את 
   check('בכולן file-name.js נטען לפני התוסף', problems.length === 0, problems);
 }
 
+console.log('חיווט: כל תבנית שטוענת את התוסף טוענת גם את utils/rtl-code.js, שממנו הוא קורא את הכלל של שורה באנגלית');
+{
+  const templates = walk(path.join(ROOT, 'webapp', 'templates'), (name) => name.endsWith('.html'));
+  const hosts = templates.filter((file) => /<script[^>]*js\/md-auto-dir-plugin\.js/.test(fs.readFileSync(file, 'utf8')));
+  const missing = hosts.filter((file) => !/<script[^>]*js\/utils\/rtl-code\.js'\) \}\}\?v=\{\{ static_version \}\}/.test(fs.readFileSync(file, 'utf8')));
+  check('הסריקה מצאה את ארבע התבניות הידועות', hosts.length >= 4, hosts.map((f) => path.relative(ROOT, f)));
+  check('בכולן rtl-code.js נטען', missing.length === 0, missing.map((f) => path.relative(ROOT, f)));
+}
+
 // ---------------------------------------------------------------------------
 // בקרה: אותם מקרים בלי התוסף, ועם כלל code_inline כמו זה שהוסר. בדיקה שאינה נופלת שם אינה בודקת כלום.
 // ---------------------------------------------------------------------------
@@ -324,6 +412,13 @@ console.log('בקרה — בלי התוסף');
   const html = md.render(TABLE);
   const cells = [...openTags(html, 'th'), ...openTags(html, 'td')];
   check('תאים בלי dir', cells.length === 9 && cells.every((tag) => !/\sdir=/.test(tag)), cells);
+  check('שורה באנגלית בלי עטיפה', md.render('It is short.').trim() === '<p>It is short.</p>', md.render('It is short.'));
+}
+
+console.log('בקרה — התוסף בלי utils/rtl-code.js: שורה באנגלית נשארת כמו שהיא');
+{
+  const html = pageMd().use(bareAutoDirPlugin).render('It is short.').trim();
+  check('בלי עטיפה', html === '<p>It is short.</p>', html);
 }
 
 console.log('בקרה — התוסף בלי utils/file-name.js: שם קובץ עברי אינו מפורק, וכל השאר כמו תמיד');
