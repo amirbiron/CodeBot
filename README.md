@@ -26,6 +26,8 @@
 
 [![Coverage](https://img.shields.io/codecov/c/github/amirbiron/CodeBot?branch=main)](https://app.codecov.io/gh/amirbiron/CodeBot/branch/main)
 
+[![Featured on TrustOpenSource](https://trustopensourcealternative.com/badge/featured.svg)](https://trustopensourcealternative.com)
+
 ---
 
 #  <mark>זיכרון מתמשך לפרויקט, עבור הסוכנים</mark>
