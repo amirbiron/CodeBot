@@ -133,6 +133,7 @@ CodeKeeper - תיעוד API
    webapp/user-interfaces
    webapp/gallery
    webapp/about-page
+   webapp/explore-page
    webapp/markdown-editor
    webapp/styled-export
    webapp/snippet-library

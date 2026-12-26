@@ -1,0 +1,175 @@
+{#
+  עמוד הנחיתה — עמוד ציבורי (``/explore``, ``explore`` ב-``webapp/app.py``). התיעוד: ``docs/webapp/explore-page.rst``.
+
+  - **עצמאי, לא יורש מ-``base.html``**, מאותה סיבה כמו ``about.html``. העיצוב כולו ב-``static/css/explore.css``, והחול, הבקבוקים והשכבות ב-``static/js/explore.js``.
+  - **מהמשתנים הגלובליים יש כאן רק ``static_version``**, כי העמוד ב-``VISITOR_INDEPENDENT_ENDPOINTS``: הוא זהה לכל מבקר, ולא קורא למסד. משתנה אחר של ``inject_globals`` יהיה ריק כאן, בלי שגיאה.
+  - **בלי סקריפט inline.** ה-CSP של העמוד (``_STANDALONE_PAGE_CSP``) מריץ רק סקריפטים מהאתר. ה-JSON-LD הוא נתונים, ולא רץ.
+  - **ה-💫 מימין לשם** רק כי השם והאימוג'י יחד בתוך ``<bdi dir="ltr">`` אחד.
+  - **``display=block`` ל-Karantina בכוונה.** הוא צר בהרבה מכל גופן חלופי, ועם ``swap`` הייתה מהבהבת כותרת ענקית וחתוכה.
+#}
+{%- set explore_title = 'CodeKeeper, הידע נשאר' -%}
+{%- set explore_share_title = 'הסשן נגמר. הידע נשאר.' -%}
+{# התיאור לא מתחיל באנגלית בכוונה: שורה כזו מוצגת בתצוגה המקדימה משמאל לימין, ו-"AI" באמצע העברית מפרק אותה. נוסח שכן מתחיל באנגלית צריך תו RLM בהתחלה, כמו ``og:title`` של ``index.html`` (ההערה שם) #}
+{%- set explore_description = 'המקום שבו סוכן ה-AI שלכם שומר את מה שהוא גילה: קוד, מסמכים ופתקים. הסשן הבא קורא אותם וממשיך משם.' -%}
+{%- set explore_url = base_url ~ url_for('explore') -%}
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ explore_title }}</title>
+<meta name="description" content="{{ explore_description }}">
+<link rel="canonical" href="{{ explore_url }}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="CodeKeeper">
+<meta property="og:locale" content="he_IL">
+<meta property="og:title" content="{{ explore_share_title }}">
+<meta property="og:description" content="{{ explore_description }}">
+<meta property="og:url" content="{{ explore_url }}">
+{# תמונת שיתוף משלו. ``?v=`` לפי התוכן של הקובץ ולא לפי הדיפלוי (``static_url_by_content`` ב-``webapp/app.py``): וואטסאפ וטלגרם שומרים את התצוגה המקדימה לפי הכתובת #}
+<meta property="og:image" content="{{ base_url }}{{ static_url_by_content('og/explore.jpg') }}">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="בקבוק זכוכית עם שכבות של חול צבעוני, ולידו הכותרת: סשן חדש. הידע נשאר.">
+<meta name="twitter:card" content="summary_large_image">
+{# נתונים מובנים (schema.org): ``WebPage`` יורש מ-``CreativeWork`` את ``about`` ו-``inLanguage`` (https://schema.org/WebPage) #}
+<script type="application/ld+json">
+{{ {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    "name": explore_title,
+    "url": explore_url,
+    "description": explore_description,
+    "inLanguage": "he",
+    "about": {"@type": "WebApplication", "name": "CodeKeeper", "url": base_url ~ url_for('index')}
+} | tojson }}
+</script>
+<link rel="icon" type="image/x-icon" href="{{ url_for('favicon') }}?v={{ static_version }}">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gveret+Levin&family=IBM+Plex+Sans+Hebrew:wght@400;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Karantina:wght@300;700&display=block">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/explore.css') }}?v={{ static_version }}">
+<script src="{{ url_for('static', filename='js/explore.js') }}?v={{ static_version }}" defer></script>
+</head>
+<body>
+
+<header class="hero" id="top">
+  <nav aria-label="ראשי">
+    <b><a href="{{ url_for('index') }}"><bdi dir="ltr">CodeKeeper <span aria-hidden="true">💫</span></bdi></a></b>
+    <a href="https://amirbiron.github.io/CodeBot/">התיעוד</a>
+    <a href="https://github.com/amirbiron/CodeBot">GitHub</a>
+    <a href="{{ url_for('about') }}">אודות</a>
+  </nav>
+  <h1><span id="gone">הסשן נגמר.</span><span id="stay">הידע נשאר.</span></h1>
+  <div class="say">
+    <p>CodeKeeper הוא המקום שבו סוכן <bdi>ה-AI</bdi> שלכם שומר את מה שהוא גילה: קוד, מסמכים ופתקים. הסשן הבא קורא אותם וממשיך משם.</p>
+    <div><a class="btn" href="{{ url_for('index') }}">לפתוח את CodeKeeper</a><a class="more" href="https://t.me/my_code_keeper_bot">או דרך הבוט בטלגרם</a></div>
+  </div>
+  <div class="jar" id="jar"></div>
+  <div class="end">
+    <button id="end" type="button">לסיים את הסשן</button>
+    <p id="cap" aria-live="polite">כל סשן משאיר אחריו הרבה רעש וכמה ממצאים. סיימו אחד ותראו מה נשמר.</p>
+  </div>
+  <canvas id="sand" aria-hidden="true"></canvas>
+</header>
+
+<canvas class="edge" data-a="pink" data-mid="chalk" data-b="ochre" aria-hidden="true"></canvas>
+<section class="band shelfband" aria-labelledby="h-shelf">
+  <div class="top">
+    <h2 id="h-shelf">הסשן הבא כנראה יעבוד על משהו אחר</h2>
+    <p>סשן אחד בונה פיצ'ר בממשק, הבא מתקן באג בשכבה אחרת, והשלישי נוגע במסד הנתונים. סיכום של "מה היה בסשן הקודם" לא בהכרח יעזור להם. לכן לכל נושא מורכב יש מסמך משלו: הסוכן קורא אותו לפני שהוא נוגע בנושא, ומעדכן אותו כשהוא מסיים.</p>
+  </div>
+  <div class="shelf" role="tablist" aria-label="מסמכים לפי נושא"></div>
+  <div class="doc" id="doc" role="tabpanel" aria-live="polite"></div>
+  <p class="small">לחצו על בקבוק כדי לפתוח את המסמך שלו. התוכן כאן הוא דוגמה.</p>
+</section>
+
+<canvas class="edge" data-a="ochre" data-mid="iron" data-b="chalk" aria-hidden="true"></canvas>
+<section class="band days" aria-label="איך זה עובד ביום-יום">
+  <ol>
+    <li><h2>היום</h2><div>
+      <p>פיצחתם עם הסוכן באג סבוך. לפני שסוגרים, מבקשים ממנו:</p>
+      <button class="copy" type="button"><span>תשמור <bdi>ב-CodeKeeper</bdi> מסמך על מערכת <bdi>ה-Billing</bdi> עם ההחלטות והמלכודות שגילינו היום, ותוסיף <bdi>ל-CLAUDE.md</bdi> של הפרויקט כלל: כשאתה נוגע בקוד או מציע תוכנית מימוש שנוגעים <bdi>ל-Billing</bdi>, קרא קודם כל את המסמך הזה.</span><u>להעתיק את ההנחיה</u><i aria-hidden="true"></i></button>
+    </div></li>
+    <li><h2>בעוד חודש</h2><div>
+      <p>סשן חדש, שלא זוכר כלום, מקבל משימה שנוגעת <bdi>ל-Billing</bdi>. הוא קורא את המסמך לפני שהוא כותב שורה, ומדלג מעל המלכודת שכבר נפלתם בה.</p>
+    </div></li>
+    <li><h2>ובסוף</h2><div>
+      <p>השתנתה החלטה? הסוכן מעדכן את הסעיף במסמך בעצמו. בשביל זה נותנים לו הנחיה קבועה אחת:</p>
+      <button class="copy" type="button"><span>בכל סשן שבו מצאת ממצאים חשובים על נושא X, בסוף הסשן עדכן את מסמך X עם כל הממצאים האלה.</span><u>להעתיק את ההנחיה</u><i aria-hidden="true"></i></button>
+    </div></li>
+  </ol>
+</section>
+
+<canvas class="edge" data-a="chalk" data-mid="ochre" data-b="teal" aria-hidden="true"></canvas>
+<section class="band notes" aria-labelledby="h-notes">
+  <div>
+    <h2 id="h-notes">הסוכן כותב לכם פתקים</h2>
+    <p>לוח לכל נושא, Markdown כמעט מלא, ועד 30,000 תווים בפתק. הסוכן קורא, עורך ופותח פתקים חדשים. אתם מגיבים בשרשור, וכשהוא עונה מגיעה התראה.</p>
+    <p id="stampsay">החליט משהו בלעדיכם? הפתק מקבל חותמת, ורק אתם יכולים להוריד אותה. לחצו עליה.</p>
+  </div>
+  <div class="pad">
+    <h3>ייצוא <bdi>ל-PDF</bdi></h3>
+    <ul><li>כפתור ליד השיתוף</li><li>שם הקובץ: כותרת המסמך</li><li>בינתיים בלי תמונות</li></ul>
+    <button class="stamp" id="stamp" type="button">הוחלט בלעדיך</button>
+  </div>
+</section>
+
+<div class="twin">
+  <section class="band find" aria-labelledby="h-find">
+    <h2 id="h-find">שכחתם את השם? תתארו</h2>
+    <p>החיפוש הסמנטי מוצא מסמך לפי המשמעות שלו, גם כשלא זוכרים אף מילה מדויקת.</p>
+    <p class="ask">המסמך ההוא על לקוחות שחויבו פעמיים</p>
+    <p class="hit">Billing<small>התוצאה בדוגמה, מהבקבוק הראשון על המדף</small></p>
+  </section>
+  <section class="band prime" aria-labelledby="h-prime">
+    <h2 id="h-prime">הנחיה שמחכה לסשן בדלת</h2>
+    <p>בהגדרות יש שדה אחד, הפריימר. מה שתכתבו בו, כל סשן חדש של Claude Code מקבל לבד בפתיחה, עד דקה אחרי העריכה. מתקינים פעם אחת.</p>
+    <p class="field"><small>לדוגמה</small>השבוע עובדים רק על הענף של התשלומים. לפני כל שינוי שם, קרא את המסמך Billing.</p>
+  </section>
+</div>
+
+<canvas class="edge" data-a="iron" data-a2="violet" data-mid="ochre" data-b="pink" aria-hidden="true"></canvas>
+<section class="band rest" aria-label="מה עוד יש בפנים">
+  <dl>
+    <div><dt>האוספים שלי</dt><dd>מקבצים מסמכים לפי פרויקט, סקילים או מדריכים. הסוכן קורא את רשימת האוספים ואת כל מה שבתוכם.</dd></div>
+    <div><dt>ערכות <bdi>מ-VS Code</bdi></dt><dd>מייבאים ערכה מקובץ <bdi>ה-JSON</bdi> שלה, והיא צובעת את כל הממשק. חלק מהערכות המובנות מהפנטות מהרגע הראשון.</dd></div>
+    <div><dt>גיבוי ריפו בטלגרם</dt><dd>הבוט מוריד ריפו שלם <bdi>מ-GitHub</bdi> <bdi>כ-ZIP</bdi> ושומר אותו בשרת. משחזרים ממנו, או פותחים ממנו ריפו חדש.</dd></div>
+    <div><dt>גיבוי לכל השאר</dt><dd>קבצים, אוספים, לוחות ופתקים. ידנית או לפי לוח זמנים, לשרת, <bdi>ל-Google Drive</bdi> או ישר למכשיר.</dd></div>
+    <div><dt>היסטוריית גרסאות</dt><dd>כל קובץ שומר את הגרסאות הקודמות שלו, ואפשר להשוות בין שני קבצים ולראות מה השתנה.</dd></div>
+  </dl>
+</section>
+
+<canvas class="edge" data-a="pink" data-mid="violet" data-b="chalk" aria-hidden="true"></canvas>
+<section class="band why" aria-labelledby="h-why">
+  <h2 id="h-why">למה לא פשוט תיקיית docs בריפו?</h2>
+  <p class="big">אם אתם עובדים רק עם Claude Code ורק בריפו אחד, תיקיית docs היא אפשרות טובה. ההבדל מתחיל כשהשימוש רחב יותר.</p>
+  <ul>
+    <li><h3>כל סוכן מגיע אליו</h3><p>אותו מסמך נקרא <bdi>מ-Claude Code</bdi>, <bdi>מ-Claude.ai</bdi>, <bdi>מ-Gemini</bdi> ומכל לקוח אחר שמתחבר <bdi>ל-MCP</bdi>. הסוכן יכול לשלוף רק את הסעיף שהוא צריך.</p></li>
+    <li><h3>גם לכם נוח לקרוא</h3><p>תצוגת Markdown נקייה בעברית, אוספים וחיפוש. קל למצוא מסמך ולשלוח אותו לסשן או להתייעץ עליו בצ'אט.</p></li>
+    <li><h3>מסמך אחד לכמה ריפואים</h3><p>תשתית משותפת או מוסכמות עבודה לא צריכות לבחור ריפו אחד לגור בו.</p></li>
+  </ul>
+</section>
+
+<canvas class="edge" data-a="chalk" data-mid="pink" data-b="plum" aria-hidden="true"></canvas>
+<section class="band last" aria-labelledby="h-last">
+  <div class="txt">
+    <h2 id="h-last">ידע שנשאר גם אחרי שהחיבור נגמר</h2>
+    <p id="keep">זה הבקבוק שמילאתם למעלה, שכבה לכל סשן שהסתיים.</p>
+    <div class="row"><a class="btn" href="{{ url_for('index') }}">לפתוח את CodeKeeper</a><span>פתוח לכולם, בחינם. הכניסה דרך הבוט בטלגרם.</span></div>
+  </div>
+  <div id="mine" role="img" aria-label="בקבוק חול צבעוני עם השכבות שנאספו בדף"></div>
+</section>
+<footer>
+  <a href="https://t.me/my_code_keeper_bot">הבוט בטלגרם</a>
+  <a href="https://amirbiron.github.io/CodeBot/mcp-server.html#mcp-clients">איך מחברים סוכן</a>
+  <a href="https://amirbiron.github.io/CodeBot/">התיעוד</a>
+  <a href="https://github.com/amirbiron/CodeBot">הקוד <bdi>ב-GitHub</bdi>, רישיון MIT</a>
+  <a href="https://t.me/+nh9skKRgTEVkZmJk">קבוצת הטלגרם</a>
+  <a href="{{ url_for('about') }}">מי בנה את זה</a>
+</footer>
+
+</body>
+</html>

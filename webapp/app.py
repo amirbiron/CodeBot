@@ -2432,7 +2432,7 @@ def _request_user_doc(user_id: Any) -> Optional[Dict[str, Any]]:
 
 
 #: עמודים שנראים אותו דבר לכל מבקר, ולכן הבקשה אליהם לא נוגעת במסד — גם כשהמבקר מחובר, כשיש לו cookie של "זכור אותי", או כשבחר ערכה ציבורית. :func:`inject_globals` נותן לתבנית שלהם רק את ``static_version``, ו-:func:`try_persistent_login` לא משחזר בהם התחברות (היא תשוחזר בעמוד הבא). לפי שם ה-endpoint.
-VISITOR_INDEPENDENT_ENDPOINTS = frozenset({'about'})
+VISITOR_INDEPENDENT_ENDPOINTS = frozenset({'about', 'explore'})
 
 
 def _request_static_version() -> str:
@@ -12151,8 +12151,8 @@ def privacy_policy():
 #: הערכה של עמוד האודות, מתוך ``EXPORT_PRESETS`` — ערכה שבקוד, ולא הערכה הציבורית שבמסד (``MARKDOWN_EDITOR_THEME_ID``): העיצוב של העמוד נבנה עליה, וכשהמסד לא זמין הוא היה עולה בצבעים אחרים.
 ABOUT_THEME_ID = 'everforest-dark'
 
-#: ה-CSP של עמוד האודות, מחמיר מהמדיניות הגורפת (``_add_default_csp``, שלא דורסת כותרת קיימת). בעמוד אין סקריפט inline, טופס, מסגרת או קריאה לשרת, והוא טוען רק קבצים מהאתר ואת Heebo מ-Google Fonts. ``'unsafe-inline'`` ב-``style-src`` הוא בשביל בלוק משתני הערכה. עמוד שיוסיף טופס, תמונה מאתר אחר או ``fetch`` — ההיתר נכתב כאן, אחרת הדפדפן חוסם בלי שום עקבה בשרת.
-_ABOUT_PAGE_CSP = (
+#: ה-CSP של העמודים העצמאיים, שלא יורשים מ-``base.html``: עמוד האודות ועמוד הנחיתה. מחמיר מהמדיניות הגורפת (``_add_default_csp``, שלא דורסת כותרת קיימת). אין בהם סקריפט inline, טופס, מסגרת או קריאה לשרת, והם טוענים רק קבצים מהאתר וגופנים מ-Google Fonts. ``'unsafe-inline'`` ב-``style-src`` הוא בשביל בלוק משתני הערכה ב-``about.html`` ומאפייני ה-``style`` ש-``explore.js`` כותב ב-HTML שהוא בונה. עמוד שיוסיף טופס, תמונה מאתר אחר או ``fetch`` — ההיתר נכתב כאן, אחרת הדפדפן חוסם בלי שום עקבה בשרת.
+_STANDALONE_PAGE_CSP = (
     "default-src 'none'; "
     "script-src 'self'; "
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
@@ -12176,7 +12176,19 @@ def about():
         base_url=_webapp_base_url(),
         theme_css=generate_css_variables(get_export_theme(ABOUT_THEME_ID)['variables']),
     ))
-    response.headers['Content-Security-Policy'] = _ABOUT_PAGE_CSP
+    response.headers['Content-Security-Policy'] = _STANDALONE_PAGE_CSP
+    return response
+
+
+@app.route('/explore', methods=['GET'])
+@_limiter_exempt()
+def explore():
+    """עמוד הנחיתה — מה CodeKeeper עושה, למי שהגיע מקישור בקבוצה. ציבורי, בלי התחברות ובלי מסד (:data:`VISITOR_INDEPENDENT_ENDPOINTS`).
+
+    רשום כאן ולא ב-Blueprint, מאותה סיבה כמו :func:`privacy_policy`. פטור ממגבלת הקצב הגורפת מאותה סיבה כמו :func:`gallery`. המספרים שהעמוד מצהיר עליהם מוצמדים ב-``tests/test_explore_page.py``; התיעוד ב-``docs/webapp/explore-page.rst``.
+    """
+    response = make_response(render_template('explore.html', base_url=_webapp_base_url()))
+    response.headers['Content-Security-Policy'] = _STANDALONE_PAGE_CSP
     return response
 
 
@@ -12195,7 +12207,7 @@ def _static_content_version(filename: str) -> str:
 def static_url_by_content(filename: str) -> str:
     """הנתיב של קובץ תחת ``static/``, עם ``?v=`` שנגזר מהתוכן שלו (:func:`_static_content_version`) ולא מהדיפלוי.
 
-    לתמונות שגורם חיצוני שומר לפי הכתובת שלהן: צילומי הגלריה, שגוגל מאנדקס (בעמוד וב-:func:`sitemap_xml`), ותמונות ה-``og:image`` של עמוד הבית, העורך הציבורי והגלריה, שוואטסאפ וטלגרם שומרים את התצוגה המקדימה לפיהן. ``static_version`` (``_STATIC_VERSION``) מתחלף בכל דיפלוי, ואיתו הייתה מתחלפת הכתובת של תמונה שלא השתנתה; גוגל ממליץ להפנות לתמונה תמיד באותה כתובת (https://developers.google.com/search/docs/appearance/google-images). כאן הכתובת משתנה רק כשהקובץ משתנה — ולכן צילום שהוחלף באותו שם עדיין מגיע למבקרים, למרות ``SEND_FILE_MAX_AGE_DEFAULT`` של שנה. ``?nc=1`` (``inject_globals``) לא משפיע על הכתובות האלה. זמינה בכל תבנית, בשם הזה.
+    לתמונות שגורם חיצוני שומר לפי הכתובת שלהן: צילומי הגלריה, שגוגל מאנדקס (בעמוד וב-:func:`sitemap_xml`), ותמונות ה-``og:image`` של העמודים הציבוריים, שוואטסאפ וטלגרם שומרים את התצוגה המקדימה לפיהן. ``static_version`` (``_STATIC_VERSION``) מתחלף בכל דיפלוי, ואיתו הייתה מתחלפת הכתובת של תמונה שלא השתנתה; גוגל ממליץ להפנות לתמונה תמיד באותה כתובת (https://developers.google.com/search/docs/appearance/google-images). כאן הכתובת משתנה רק כשהקובץ משתנה — ולכן צילום שהוחלף באותו שם עדיין מגיע למבקרים, למרות ``SEND_FILE_MAX_AGE_DEFAULT`` של שנה. ``?nc=1`` (``inject_globals``) לא משפיע על הכתובות האלה. זמינה בכל תבנית, בשם הזה.
     """
     return url_for('static', filename=filename) + '?v=' + _static_content_version(filename)
 
@@ -12677,7 +12689,7 @@ def admin_delete_styled_share():
 
 
 #: הדפים הציבוריים שמופיעים ב-``sitemap.xml``, לפי שם ה-endpoint.
-SITEMAP_ENDPOINTS = ('index', 'markdown_editor', 'gallery', 'about')
+SITEMAP_ENDPOINTS = ('index', 'markdown_editor', 'gallery', 'about', 'explore')
 
 
 @app.route('/robots.txt', methods=['GET'])
