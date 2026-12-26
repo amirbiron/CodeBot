@@ -150,6 +150,13 @@ check('בלוק בתוך ציטוט: הצד של הבלוק נכון, ודוגמ
   eq(Object.values(editorSides('> ````\n> הסבר ארוך בעברית\n> ```js\n> x\n> ```\n> ````\n')), all('rtl', 6));
 });
 
+check('שם שפה עם ישות HTML: התצוגה מפענחת אותו, והעורך לא (מגבלה ידועה)', () => {
+  const block = '```text&#97;\nהסבר בעברית\n```';
+  const [, className] = /<code class="([^"]*)"/.exec(md.render(block));
+  eq([className, R.hasExplicitLanguage({ className })], ['language-texta', true], 'בתצוגה זו שפה, ולכן שמאל');
+  eq(sidesOf(...block.split('\n')), all('rtl', 3), 'בעורך זה עדיין text');
+});
+
 // ---------- מול התצוגה החיה ----------
 
 check('אותו צד כמו בתצוגה החיה, בכל שורה של כל בלוק, על מסמכים אקראיים', () => {
