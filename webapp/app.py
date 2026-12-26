@@ -16038,6 +16038,9 @@ def _render_markdown_preview(text: str) -> Tuple[str, str]:
             # קישור שמוביל לעמוד נפתח בלשונית חדשה — אותו כלל כמו בכל רנדרר בדפדפן (``services/md_link_target.py``)
             LinkTargetExtension(),
         ],
+        # ברירת המחדל של ``codehilite`` היא לנחש שפה לבלוק בלי תג (``guess_lang``, Markdown 3.9). כאן לא מנחשים, כמו בתצוגת
+        # המסמך (``safe-highlight.js``), כדי שאותו מסמך לא ייצבע במצב הקריאה אחרת.
+        extension_configs={"codehilite": {"guess_lang": False}},
         output_format="html5",
     )
     try:

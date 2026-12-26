@@ -128,7 +128,7 @@ def markdown_to_html(text: str, include_toc: bool = False) -> Tuple[str, str]:
             "codehilite": {
                 "css_class": "highlight",
                 "linenums": False,
-                "guess_lang": True,
+                "guess_lang": False,
             },
             "toc": {
                 "title": "תוכן עניינים",
@@ -292,7 +292,7 @@ th, td { border: 1px solid #ccc; padding: 6px 10px; }
 ## טיפים ופיטפולים
 
 - **`nl2br`** משנה את ההתנהגות ל"שורה = שבירה". זה נחמד לתיעוד אבל יכול לשבור פסקאות מסוימות. הסר אותו אם אתה רוצה התנהגות Markdown סטנדרטית.
-- **`guess_lang`** של `codehilite` לפעמים שוגה. אם הקלט תמיד מציין שפה ב־```, עדיף `"guess_lang": False`.
+- **`guess_lang`** של `codehilite` דולק כברירת מחדל, ובוחר שפה גם לטקסט שאינו קוד. בפרויקט הוא כבוי: רק בלוק עם תג שפה נצבע.
 - **TOC לרשימה ארוכה**: `toc_depth: 3` בלבד – אחרת מקבלים TOC ענק.
 - **Anchorים בעברית**: ה־`toc` בורא slug באנגלית, ולכן עברית יכולה להיחתך. אפשר להשתמש ב־`slugify` משלך דרך `extension_configs={"toc": {"slugify": my_slugify}}`.
 - **תמונות חיצוניות**: הסניטציה מאפשרת `http/https` בלבד. אם אתה רוצה להציג רק תמונות שאתה אחראי עליהן, אפשר להוסיף בדיקה ידנית של ה־`src` אחרי ה־bleach.

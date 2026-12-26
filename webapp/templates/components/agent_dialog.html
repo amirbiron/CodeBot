@@ -2,10 +2,11 @@
    המסמך" (``md_preview.html``) ול"תעשה סדר" (``markdown_editor.html``); ההתנהגות ב-``js/utils/agent-dialog.js`` והעיצוב
    ב-``css/agent-dialog.css``, ועמוד שמשתמש במאקרו טוען את שניהם.
 
+   ``agent-surface`` נותנת את הצבעים ואת הכפתורים, ורכיב שמחוץ לחלון מקבל אותם באותה מחלקה.
    ``css_class`` — המחלקה של החלון המסוים. ``icon`` — מקום לאייקון לפני הכותרת, שה-JS של העמוד ממלא
    (``data-agent-dialog-icon``). #}
 {% macro agent_dialog(dialog_id, css_class, title, icon=False) %}
-<dialog class="agent-dialog {{ css_class }}" id="{{ dialog_id }}" aria-labelledby="{{ dialog_id }}Title">
+<dialog class="agent-dialog agent-surface {{ css_class }}" id="{{ dialog_id }}" aria-labelledby="{{ dialog_id }}Title">
   <div class="agent-dialog-panel">
     <div class="agent-dialog-header">
       {% if icon %}<span class="agent-dialog-icon" data-agent-dialog-icon aria-hidden="true"></span>{% endif %}

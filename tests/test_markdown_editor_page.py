@@ -390,3 +390,29 @@ def test_the_edit_page_menu_keeps_its_english_alerts_and_icons(wa):
         markup,
     )
     assert alerts_icon and alerts_icon.group(1) == "🔔", alerts_icon
+
+
+def _scripts(markup: str) -> list[str]:
+    """שמות הסקריפטים של האתר, לפי הסדר שבו הם מופיעים."""
+    return re.findall(r'<script[^>]*\bsrc="[^"]*/static/js/([^"?]+)', markup)
+
+
+def test_the_direction_rule_loads_once_and_before_the_editor_and_the_big_bundle(wa, theme_available):
+    """העורך מחליט לפי ``rtl-code.js`` אילו בלוקי קוד מימין, ונבנה מ-``markdown-editor.js`` בלי לחכות לבאנדל של התצוגה. כולם
+    ``defer``, ולכן הסדר בעמוד הוא סדר ההרצה. הבאנדל שמתעכב נבדק בדפדפן, ב-``tests/test_markdown_editor_browser.py``."""
+    markup = _get(wa).get_data(as_text=True)
+    scripts = _scripts(markup)
+    assert scripts.count("utils/rtl-code.js") == 1, scripts
+    order = [scripts.index(name) for name in ("utils/rtl-code.js", "markdown-editor.js", "md_preview.bundle.js")]
+    assert order == sorted(order), scripts
+    for name in ("utils/rtl-code.js", "markdown-editor.js"):
+        tag = re.search(rf'<script[^>]*/static/js/{re.escape(name)}[^>]*>', markup).group(0)
+        assert "defer" in tag and "?v=" in tag, tag
+
+
+def test_a_page_that_did_not_load_the_direction_rule_gets_it_with_the_preview(wa):
+    """שאר העמודים שכוללים את הסקריפטים של התצוגה החיה (העריכה, ההעלאה, הייצוא) לא טוענים אותו בעצמם."""
+    with wa.app.test_request_context("/"):
+        scripts = _scripts(wa.app.jinja_env.get_template("_live_preview_scripts.html").render())
+    assert scripts.count("utils/rtl-code.js") == 1, scripts
+    assert scripts.index("utils/rtl-code.js") < scripts.index("live-preview.js"), scripts

@@ -1,20 +1,34 @@
 /* "תעשה סדר" בעורך הציבורי (``webapp/static/js/editor-tidy.js``) — הכפתור בסרגל ה-MD, מה שבתוך החלון, וההודעה עם "שחזר".
-   המעטפת של החלון והצבעים שלו (``--agent-dialog-*``) ב-``agent-dialog.css``. כל המרווחים בתכונות לוגיות. */
+   המעטפת של החלון, הצבעים (``--agent-dialog-*``) והכפתורים הראשי והמשני ב-``agent-dialog.css``, שנטען לפני הקובץ הזה.
+   **המידות כאן חלות רק על "תעשה סדר"**: המעטפת משותפת עם "סכם את המסמך", ומידה שנכתבת שם משנה גם אותו. כל המרווחים בתכונות
+   לוגיות. */
 
-/* הכפתור: אותו גודל של הכפתורים שלידו (הכללים של ``.md-toolbar-item`` בשורה הפתוחה, ``markdown-toolbar.css``), עם מסגרת
-   ורקע בגוון ההדגשה של הערכה, כדי שיהיה ברור שהוא לא עוד כפתור שמכניס תבנית. הבורר ארוך כמו הבורר שם ועוד מחלקה, ולכן גובר
-   בלי תלות בסדר הקבצים. */
+/* הירוק של הכלי: צבע הקישורים של הערכה, ובערכה שלא מצהירה עליו — צבע ההדגשה, כמו הקישורים במסמך (``md-content-colors.css``). */
+.editor-tidy-open,
+.editor-tidy-dialog {
+  --editor-tidy-accent: var(--link-color, var(--primary));
+}
+
+/* הכפתור: אותו גודל של הכפתורים שלידו (הכללים של ``.md-toolbar-item`` בשורה הפתוחה, ``markdown-toolbar.css``), עם מסגרת, רקע
+   ואייקון בירוק של הכלי, כדי שיהיה ברור שהוא לא עוד כפתור שמכניס תבנית. הבוררים ארוכים כמו הבוררים שם ועוד מחלקה, ולכן
+   גוברים בלי תלות בסדר הקבצים. */
 .md-toolbar-group.md-toolbar-group--inline .md-toolbar-dropdown > .md-toolbar-item.editor-tidy-open {
   /* הרווח לפניו 1.25rem: 0.35rem מגיע מה-``gap`` של השורה, וזה ההשלמה. */
   margin-inline-start: 0.9rem;
   /* הגובה של השורה: האייקונים שליד הם אימוג'י, והגופן שלהם מגביה את הכפתור ביותר מהאייקון שכאן. */
   align-self: stretch;
-  background: color-mix(in srgb, var(--primary) 14%, transparent);
-  border-color: color-mix(in srgb, var(--primary) 55%, transparent);
+  background: color-mix(in srgb, var(--editor-tidy-accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--editor-tidy-accent) 60%, transparent);
+  font-weight: 600;
 }
 
 .md-toolbar-group.md-toolbar-group--inline .md-toolbar-dropdown > .md-toolbar-item.editor-tidy-open:hover {
-  background: color-mix(in srgb, var(--primary) 24%, transparent);
+  background: color-mix(in srgb, var(--editor-tidy-accent) 24%, transparent);
+}
+
+.md-toolbar-group.md-toolbar-group--inline .md-toolbar-item.editor-tidy-open .item-icon {
+  color: var(--editor-tidy-accent);
+  font-size: 15px;
 }
 
 .editor-tidy-open .item-icon svg {
@@ -25,6 +39,31 @@
   inline-size: min(440px, calc(100vw - 1.5rem));
 }
 
+/* הריפוד בתחילת השורה נשאר של המעטפת: היא מצמצמת אותו במסך צר יחד עם זה של הגוף, והכותרת נשארת מיושרת עם הטקסט. */
+.editor-tidy-dialog .agent-dialog-header {
+  gap: 10px;
+  padding-block: 10px 8px;
+  padding-inline-end: 8px;
+}
+
+.editor-tidy-dialog .agent-dialog-icon {
+  color: var(--editor-tidy-accent);
+  font-size: 18px;
+}
+
+.editor-tidy-dialog .agent-dialog-title {
+  font-size: 18px;
+}
+
+.editor-tidy-dialog .agent-dialog-close {
+  inline-size: 44px;
+  block-size: 44px;
+}
+
+.editor-tidy-dialog .agent-dialog-body {
+  padding-block-start: 16px;
+}
+
 .editor-tidy-message,
 .editor-tidy-message p {
   margin: 0;
@@ -33,20 +72,47 @@
 .editor-tidy-message {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  line-height: 1.55;
+  gap: 12px;
+  line-height: 1.6;
 }
 
 /* הצבעים בשתי מחלקות: ``[data-theme^="shared:"] p`` ב-``dark-mode.css`` צובע כל פסקה ב-``--text-secondary``, וגובר על מחלקה
    אחת. הערכה של העורך הציבורי היא משותפת. */
 .editor-tidy-dialog .editor-tidy-lead {
   color: var(--agent-dialog-ink);
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .editor-tidy-dialog .editor-tidy-note,
 .editor-tidy-dialog .editor-tidy-remaining {
   color: var(--agent-dialog-muted);
+}
+
+.editor-tidy-note {
+  font-size: 14.5px;
+  /* ירידת שורה בנוסח (``VIEWS`` ב-``editor-tidy.js``) מוצגת כשורה חדשה */
+  white-space: pre-line;
+}
+
+/* "מסדר" ונקודות. השורה גבוהה מהטקסט שבה, כי במצב הזה אין כפתורים, והחלון לא אמור להתכווץ בזמן ההמתנה. */
+.editor-tidy-dialog .editor-tidy-message .editor-tidy-thinking {
+  display: flex;
+  align-items: center;
+  min-block-size: 46px;
+  margin-block-start: 4px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.editor-tidy-dialog .agent-thinking-dots {
+  gap: 4px;
+}
+
+.editor-tidy-dialog .agent-thinking-dots span {
+  inline-size: 6px;
+  block-size: 6px;
+  background: var(--editor-tidy-accent);
 }
 
 .editor-tidy-actions {
@@ -57,33 +123,51 @@
   margin-block-start: 4px;
 }
 
-.editor-tidy-remaining {
-  font-size: 0.92rem;
+/* הכפתור של המצב — ראשי או משני לפי הפעולה (``show`` ב-``editor-tidy.js``). המידות על המחלקה שלו ולא על
+   ``.agent-dialog-primary``: "התחברות באמצעות Telegram" ו"צור סיכום" משתמשים בה, ונשארים בגודל של המעטפת. */
+.editor-tidy-dialog .editor-tidy-button {
+  min-block-size: 44px;
+  padding-inline: 20px;
+  font-size: 15.5px;
 }
 
-/* ``display`` של מחלקה גובר על ``display: none`` שהדפדפן נותן ל-``hidden``, ולכן במפורש. */
-.editor-tidy-dialog [hidden] {
+.editor-tidy-dialog .editor-tidy-button.agent-dialog-primary {
+  font-weight: 700;
+}
+
+.editor-tidy-remaining {
+  font-size: 14px;
+}
+
+/* ``display`` של מחלקה גובר על ``display: none`` שהדפדפן נותן ל-``hidden``, ולכן במפורש. הבורר ארוך כמו הארוך שבהם
+   (``.editor-tidy-thinking``), ואחריו בקובץ. */
+.editor-tidy-dialog .agent-dialog-body [hidden] {
   display: none;
 }
 
-/* ההודעה "הטקסט הקודם שמור כאן": בתחתית המסך, מעל העמוד, עד שלוחצים על "שחזר" או על ✕. הפוכה — הדיו של הנייר כרקע — כמו
-   ב-``motion-gallery.html``, כדי שתבלוט על העמוד בכל ערכה. הרוחב נחסם לפי המסך, והמרכוז ב-``margin`` ולא בחישוב. */
+/* ההודעה "הטקסט הקודם שמור כאן": בתחתית המסך, מעל העמוד, עד שלוחצים על "שחזר" או על ✕. כרטיס על הנייר, כמו החלון, ומה
+   שבולט בו הוא הכפתור "שחזר". ``agent-surface`` בתבנית נותנת לה את הצבעים ואת הכפתור הראשי של המעטפת.
+   **הרוחב לפי התוכן** (``fit-content``): ``inset-inline`` לבדו מותח אותה בין שני הקצוות, ומשאיר שטח ריק בין הטקסט לכפתור.
+   המרכוז ב-``margin`` ולא בחישוב. */
 .editor-restore {
   position: fixed;
-  inset-block-end: calc(14px + env(safe-area-inset-bottom, 0px));
+  inset-block-end: calc(22px + env(safe-area-inset-bottom, 0px));
   inset-inline: 14px;
   z-index: 1100;
   display: flex;
   align-items: center;
-  gap: 12px;
-  max-inline-size: 420px;
+  gap: 14px;
+  inline-size: fit-content;
+  max-inline-size: calc(100vw - 28px);
   margin-inline: auto;
   padding-block: 6px;
-  padding-inline: 16px 8px;
+  padding-inline: 20px 6px;
+  border: 1px solid var(--agent-dialog-line);
   border-radius: 14px;
-  background: var(--md-paper-text);
-  color: var(--md-paper-bg);
-  box-shadow: 0 10px 30px color-mix(in srgb, var(--md-paper-bg) 55%, transparent);
+  background: var(--agent-dialog-paper);
+  color: var(--agent-dialog-ink);
+  /* שחור שקוף ולא נגזר מהנייר, מאותה סיבה כמו הצל של החלון */
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
 }
 
 .editor-restore[hidden] {
@@ -92,41 +176,41 @@
 
 /* בשתי מחלקות, מאותה סיבה כמו ``.editor-tidy-lead``. */
 .editor-restore .editor-restore__text {
-  flex: 1;
   margin: 0;
-  color: inherit;
-  font-weight: 600;
+  color: var(--agent-dialog-ink);
+  font-size: 15.5px;
 }
 
-.editor-restore__restore,
-.editor-restore__dismiss {
+/* ``flex: none`` על שני הכפתורים: במסך צר הטקסט הוא שיורד שורה, והכפתורים לא מתכווצים. "שחזר" הוא הכפתור הראשי של המעטפת. */
+.editor-restore .editor-restore__restore {
+  flex: none;
   min-block-size: 44px;
+  padding-inline: 18px;
+  font-weight: 700;
+}
+
+.editor-restore__dismiss {
+  flex: none;
+  inline-size: 44px;
+  block-size: 44px;
+  margin-inline-start: -8px;
   border: none;
-  border-radius: 10px;
+  border-radius: 8px;
   background: transparent;
-  color: inherit;
+  color: var(--agent-dialog-ink);
   font: inherit;
+  font-size: 16px;
   cursor: pointer;
 }
 
-.editor-restore__restore {
-  padding-inline: 14px;
-  font-weight: 800;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.editor-restore__dismiss {
-  min-inline-size: 44px;
-}
-
-.editor-restore__restore:hover,
 .editor-restore__dismiss:hover {
-  background: color-mix(in srgb, var(--md-paper-bg) 16%, transparent);
+  background: var(--agent-dialog-soft);
 }
 
-.editor-restore__restore:focus-visible,
-.editor-restore__dismiss:focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: -4px;
+/* טבעת הפוקוס בחלון ובהודעה: בדיו, עם רווח מהנייר, ולכן היא נראית גם סביב הכפתור המלא, גם סביב השקט וגם סביב ה-✕.
+   "התחברות באמצעות Telegram" נשאר עם הטבעת של הדפדפן, כמו כל מה שבו. */
+.editor-tidy-dialog :is(.editor-tidy-button, .agent-dialog-close):focus-visible,
+.editor-restore :is(.editor-restore__restore, .editor-restore__dismiss):focus-visible {
+  outline: 2px solid var(--agent-dialog-ink);
+  outline-offset: 2px;
 }

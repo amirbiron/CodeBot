@@ -381,7 +381,8 @@ def markdown_to_html(text: str, include_toc: bool = False) -> tuple[str, str]:
             "codehilite": {
                 "css_class": "highlight",
                 "linenums": False,
-                "guess_lang": True,
+                # בלוק בלי תג שפה נשאר בלי צבעים, כמו בכל תצוגה בדפדפן (``safe-highlight.js``)
+                "guess_lang": False,
             },
             "toc": {
                 "title": "📑 תוכן עניינים",

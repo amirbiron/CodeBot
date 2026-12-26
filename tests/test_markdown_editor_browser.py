@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from urllib.parse import urlsplit
 
@@ -419,7 +420,7 @@ def _set_editor(page, text):
 
 
 def test_the_editor_is_right_to_left_except_code_blocks(session):
-    """כל העורך מימין לשמאל, ורק בלוק קוד — עם הגדרות שלו, או מוזח — משמאל לימין. עד התיקון כל שורה קיבלה את
+    """כל העורך מימין לשמאל, ורק קוד — בלוק עם הגדרות שלו, או מוזח — משמאל לימין. עד התיקון כל שורה קיבלה את
     הכיוון של האות החזקה הראשונה בה, ולכן ``- [x] משימה`` (x היא אות לטינית), שורת היישור של טבלה (בלי אותיות
     בכלל) וקישור באנגלית בתוכן העניינים יצאו משמאל לימין בתוך מסמך עברי."""
     session.open()
@@ -433,6 +434,201 @@ def test_the_editor_is_right_to_left_except_code_blocks(session):
     for prefix in ("```python", "def f(x):", "    return x", "```$", "    indented code"):
         line = page.evaluate(LINE_START, prefix)
         assert line and line["direction"] == "ltr", (prefix, line)
+
+
+#: כל סוג של בלוק, כל אחד אחרי פסקה משלו. הבלוק בלי אותיות לא כאן: בו העורך והתצוגה שונים בכוונה.
+BLOCKS_DOC = """בלוק מספר 1:
+
+```
+זה הקישור לעורך שלנו:
+https://codekeeper.dev/markdown-editor
+יש לו גם class חדש, תגידו לי מה דעתכם
+```
+
+בלוק מספר 2:
+
+```python
+# הערה ארוכה בעברית על מה שקורה כאן
+```
+
+בלוק מספר 3:
+
+```
+npm install
+```
+
+בלוק מספר 4:
+
+````
+כך מריצים את הסקריפט הזה, צעד אחר צעד:
+```python
+print("hi")
+```
+וזה הכול, בהצלחה לכולם
+````
+
+בלוק מספר 5:
+
+```text
+הסבר עם תג שאינו קוד
+```
+
+בלוק מספר 6:
+
+    הסבר מוזח בעברית
+
+בלוק מספר 7:
+
+    npm run build
+"""
+
+#: הכיוון של כל שורת קוד בעורך, לפי הטקסט שלה. ``.cm-line`` מכיל את השורה כמו שהיא במקור.
+EDITOR_SIDES = """() => Object.fromEntries(Array.from(document.querySelectorAll('.cm-line'))
+  .filter((l) => l.textContent.trim()).map((l) => [l.textContent.trim(), getComputedStyle(l).direction]))"""
+
+#: אותו דבר בתצוגה החיה: הכיוון של המקום שבו השורה מתחילה — דוגמה פנימית יורשת את זה של העטיפה שלה, וכל השאר את של ה-``pre``.
+#: לפי המיקום בטקסט, כי ההדגשה מפצלת שורה לכמה צמתים.
+PREVIEW_SIDES = """() => {
+  const sides = {};
+  document.querySelectorAll('[data-preview-canvas] pre code').forEach((code) => {
+    const inner = Array.from(code.querySelectorAll('.rtl-code-ltr')).map((span) => {
+      const before = document.createRange();
+      before.setStart(code, 0);
+      before.setEndBefore(span);
+      const from = before.toString().length;
+      return {from, to: from + span.textContent.length, side: getComputedStyle(span).direction};
+    });
+    let at = 0;
+    code.textContent.split('\\n').forEach((line) => {
+      const wrapper = inner.find((r) => r.from <= at && at < r.to);
+      if (line.trim()) sides[line.trim()] = wrapper ? wrapper.side : getComputedStyle(code.closest('pre')).direction;
+      at += line.length + 1;
+    });
+  });
+  return sides;
+}"""
+
+
+def test_every_code_block_stands_on_the_same_side_in_the_editor_and_in_the_preview(session):
+    session.open()
+    page = session.page
+    _set_editor(page, BLOCKS_DOC)
+    _wait_preview_text(page, "npm run build")
+    editor, preview = page.evaluate(EDITOR_SIDES), page.evaluate(PREVIEW_SIDES)
+
+    # שורה אחת לפחות מכל בלוק
+    lines = {
+        "זה הקישור לעורך שלנו:": "rtl", "https://codekeeper.dev/markdown-editor": "rtl",
+        "# הערה ארוכה בעברית על מה שקורה כאן": "ltr", "npm install": "ltr",
+        "כך מריצים את הסקריפט הזה, צעד אחר צעד:": "rtl", 'print("hi")': "ltr", "וזה הכול, בהצלחה לכולם": "rtl",
+        "הסבר עם תג שאינו קוד": "rtl", "הסבר מוזח בעברית": "rtl", "npm run build": "ltr",
+    }
+    assert {line: editor.get(line) for line in lines} == lines
+    assert {line: preview.get(line) for line in lines} == lines
+    # ושורות הגדר עם הבלוק שלהן; הגדר של הדוגמה הפנימית עם הדוגמה
+    assert editor["````"] == "rtl" and editor["```text"] == "rtl", editor
+    # והשורה מצוירת מהקצה שלה
+    for prefix, side in (("זה הקישור", "rtl"), ("הסבר עם תג", "rtl"), ('print("hi")', "ltr"), ("npm install", "ltr")):
+        line = page.evaluate(LINE_START, prefix)
+        assert line["direction"] == side and 5 <= line["gap"] <= 8, (prefix, line)
+
+
+def test_a_block_that_was_just_opened_stays_on_the_right_until_it_has_letters(session):
+    """בלוק בלי תג ובלי אף אות נשאר מימין, ולא קופץ שמאלה וחוזר באות העברית הראשונה. והטקסט העברי שאחרי גדר שעוד לא נסגרה
+    לא זז."""
+    session.open()
+    page = session.page
+    _set_editor(page, "פסקה קיימת\n")
+    page.evaluate("() => { const v = window.editorManager.cmInstance; v.focus(); v.dispatch({selection: {anchor: 0}}); }")
+
+    def sides():
+        return page.evaluate("() => Array.from(document.querySelectorAll('.cm-line')).map((l) => getComputedStyle(l).direction)")
+
+    page.keyboard.type("```")
+    page.keyboard.press("Enter")
+    assert set(sides()) == {"rtl"}, "רק נפתח, והפסקה שאחריו בתוכו"
+    page.keyboard.type("123 ")
+    assert set(sides()) == {"rtl"}, "עדיין בלי אותיות"
+    page.keyboard.type("של")
+    assert set(sides()) == {"rtl"}
+    _set_editor(page, "```\n1\n```\nפסקה")
+    assert sides() == ["rtl"] * 4
+    _set_editor(page, "```\nnpm\n```\nפסקה")
+    assert sides() == ["ltr", "ltr", "ltr", "rtl"]
+
+
+def test_a_long_block_keeps_its_side_while_scrolling(session):
+    """ההכרעה על הבלוק כולו: בחלק שגלוי אחרי הגלילה אין אף אות עברית, והוא עדיין של בלוק עברי."""
+    session.open()
+    page = session.page
+    # אותיות עבריות רק בהתחלה, והן יותר מ-30% מכל הבלוק
+    block = ["הסבר ארוך בעברית על כל מה שמופיע ברשימה הזאת"] * 150 + [f"item {n}" for n in range(400)]
+    _set_editor(page, "```\n" + "\n".join(block) + "\n```\n")
+    page.evaluate("() => { const s = window.editorManager.cmInstance.scrollDOM; s.scrollTop = s.scrollHeight; }")
+    page.wait_for_function(
+        "() => Array.from(document.querySelectorAll('.cm-line')).some((l) => l.textContent === 'item 399')", timeout=10000)
+    shown = page.evaluate(
+        "() => Array.from(document.querySelectorAll('.cm-line')).filter((l) => l.textContent.startsWith('item'))"
+        ".map((l) => getComputedStyle(l).direction)")
+    assert len(shown) > 5 and set(shown) == {"rtl"}, shown
+    assert page.evaluate("() => !Array.from(document.querySelectorAll('.cm-line')).some((l) => /[א-ת]/.test(l.textContent))")
+
+
+def test_the_editor_does_not_wait_for_the_big_bundle_and_is_right_from_the_first_paint(browser):
+    """הבאנדל של התצוגה (7MB) מגיע אחרי העורך ברשת איטית. העורך עולה בלעדיו, והבלוק העברי כבר מימין."""
+    b, client = browser
+    s = Session(b, client)
+    held = []
+    try:
+        s.ctx.route("**/md_preview.bundle.js*", lambda route: held.append(route))
+        s.ctx.add_init_script(
+            f"localStorage.setItem('{DRAFT_KEY}', JSON.stringify({{code: {json.dumps(BLOCKS_DOC)}, savedAt: Date.now()}}));")
+        s.page.goto(URL, wait_until="commit")
+        s.page.wait_for_selector(".cm-editor", timeout=30000)
+        assert held and s.page.evaluate("() => typeof window.markdownit") == "undefined", "הבאנדל עוד לא רץ"
+        sides = s.page.evaluate(EDITOR_SIDES)
+        assert sides["זה הקישור לעורך שלנו:"] == "rtl" and sides["npm install"] == "ltr", sides
+    finally:
+        for route in held:
+            route.abort()
+        s.close()
+
+
+def test_without_the_direction_rule_code_blocks_stay_on_the_left_with_a_warning(browser):
+    b, client = browser
+    s = Session(b, client, block=("rtl-code.js",))
+    warnings = []
+    s.page.on("console", lambda message: warnings.append(message.text) if message.type == "warning" else None)
+    try:
+        s.open(wait_preview=False)
+        _set_editor(s.page, BLOCKS_DOC)
+        s.page.wait_for_timeout(200)
+        sides = s.page.evaluate(EDITOR_SIDES)
+        assert sides["זה הקישור לעורך שלנו:"] == "ltr" and sides["npm install"] == "ltr" and sides["בלוק מספר 1:"] == "rtl", sides
+        assert any("codeBlockLtrLines" in text for text in warnings), warnings
+    finally:
+        s.close()
+
+
+def test_a_block_without_a_language_is_plain_text(session):
+    """בלי תג, ועם תג שהספרייה לא מכירה: בלי צבעים, עם התווית של מה שכתוב, ובאותו ריפוד כמו בלוק צבוע. קודם הטקסט העברי
+    סומן כ-``Cpp``, והקישור נצבע מה-``//`` ועד סופו כהערה."""
+    session.open()
+    page = session.page
+    link = "זה הקישור לעורך שלנו:\nhttps://codekeeper.dev/markdown-editor\nיש לו גם class חדש, תגידו לי מה דעתכם"
+    _set_editor(page, f"```\n{link}\n```\n\n```env\nAPI_URL=https://a.example\n```\n\n```.env\nA=1\n```\n\n"
+                      "```diff\n- old\n+ new\n```\n\n```python\ndef last(): pass\n```\n")
+    _wait_preview_text(page, "def last")
+    blocks = page.evaluate("""() => Array.from(document.querySelectorAll('[data-preview-canvas] pre')).map((pre) => {
+      const code = pre.querySelector('code');
+      return {label: pre.parentElement.querySelector('.md-code-lang').textContent.trim(), text: code.textContent.trim(),
+              tokens: code.querySelectorAll('[class^=hljs-]').length, padding: getComputedStyle(code).padding,
+              overflow: getComputedStyle(code).overflowX, classes: code.className};
+    })""")
+    assert [b["label"] for b in blocks] == ["טקסט", "Env", ".Env", "Diff", "Python"], blocks
+    assert [b["tokens"] > 0 for b in blocks] == [False, False, False, True, True], blocks
+    assert blocks[0]["text"] == link and "language-" not in blocks[0]["classes"], blocks[0]
+    assert len({(b["padding"], b["overflow"]) for b in blocks}) == 1, blocks
 
 
 def test_the_editor_has_no_gutter_and_the_text_keeps_off_the_edge(session):

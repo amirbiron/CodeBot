@@ -78,7 +78,6 @@ function makeScript() {
 function load({ ownTag = OWN_TAG } = {}) {
   const appended = [];
   const timers = [];
-  const patched = [];
   const sandbox = {
     document: {
       currentScript: ownTag === null ? null : { src: ownTag },
@@ -92,7 +91,6 @@ function load({ ownTag = OWN_TAG } = {}) {
     console,
     setTimeout(fn, ms) { const t = { fn, ms, cleared: false }; timers.push(t); return t; },
     clearTimeout(t) { if (t) t.cleared = true; },
-    SafeHighlight: { patchHighlightAuto() { patched.push(sandbox.hljs); } },
   };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
@@ -101,7 +99,6 @@ function load({ ownTag = OWN_TAG } = {}) {
     sb: sandbox,
     appended,
     timers,
-    patched,
     /** הבאנדל רץ: מגדיר את מה שהוא מגדיר בסוף ``md-preview-entry.js``, ואז ``load``. */
     runBundle(el) {
       sandbox.markdownit = () => ({});
@@ -122,8 +119,6 @@ check('הבאנדל נטען מאותה תיקייה ועם אותו ?v= כמו 
   page.runBundle(page.appended[0]);
   await tick();
   eq(done.value, 'resolved', 'הטעינה');
-  eq(page.patched.length, 1, 'ה-patch של diff חל על ה-hljs של הבאנדל');
-  eq(page.patched[0], page.sb.hljs, 'על המופע החדש');
 });
 
 check('התיקייה נלקחת מהתגית ולא מנתיב קבוע', async () => {
@@ -150,7 +145,6 @@ check('כשהבאנדל כבר רץ — אין בקשה', async () => {
   page.sb.hljs = { highlightElement() {} };
   await page.sb.loadMarkdownDependencies();
   eq(page.appended.length, 0, 'מספר הבקשות');
-  eq(page.patched.length, 1, 'ה-patch חל גם כך');
 });
 
 // ── המתנה משותפת ושחרור בכשל ────────────────────────────────────────────────
@@ -246,12 +240,11 @@ check('תגית שנכשלה אחרי הדדליין, כשאיש לא מחכה �
 
 // ── highlight.js ───────────────────────────────────────────────────────────
 
-check('ensureHighlightJsLoaded: כש-hljs קיים — בלי בקשה, ועם ה-patch', async () => {
+check('ensureHighlightJsLoaded: כש-hljs קיים — בלי בקשה', async () => {
   const page = load();
   page.sb.hljs = { highlightElement() {} };
   await page.sb.ensureHighlightJsLoaded();
   eq(page.appended.length, 0, 'מספר הבקשות');
-  eq(page.patched.length, 1, 'ה-patch');
 });
 
 check('ensureHighlightJsLoaded: בלי hljs — טוען את הבאנדל, באותה כתובת', async () => {

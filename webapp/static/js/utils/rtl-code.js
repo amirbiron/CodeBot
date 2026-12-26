@@ -1,8 +1,9 @@
 /**
  * זיהוי ויישור RTL לבלוקי קוד עם תוכן בעברית, ועברית בתוך שורת קוד.
  * משותף ל-live-preview, repo-browser, md_preview ו-safe-highlight
- * (``isolateHebrewTokens``, שרץ בכל הדגשה שעוברת דרכו), ולמנוע של הפתק
- * (``sticky-md-render.js``: היחס, שם השפה, ``innerFences`` וקוד בשורה).
+ * (``isolateHebrewTokens``, שרץ בכל הדגשה שעוברת דרכו), למנוע של הפתק
+ * (``sticky-md-render.js``: היחס, שם השפה, ``innerFences`` וקוד בשורה), ולעורך
+ * הציבורי (``editor-manager.js``: ``codeBlockLtrLines``).
  */
 (function () {
   'use strict';
@@ -118,8 +119,8 @@
    * בודק אם בלוק קוד מכיל תוכן בעברית ללא שפת תכנות מוגדרת,
    * ומחיל direction: rtl + class rtl-code, או מסיר אותם אם לא.
    *
-   * חשוב: יש לקרוא לפונקציה *לפני* hljs.highlightElement כדי שהבדיקה
-   * תתבסס על ה-class המקורי ולא על זיהוי אוטומטי של hljs. את
+   * חשוב: יש לקרוא לפונקציה *לפני* ההדגשה כדי שהבדיקה תתבסס על ה-class
+   * המקורי: ``hljs.highlightElement`` משנה את המחלקות של הבלוק. את
    * ``wrapInnerFences`` קוראים להפך — *אחרי* ההדגשה.
    */
   function applyRtlIfHebrew(block) {
@@ -342,6 +343,42 @@
   }
 
   /**
+   * אילו שורות של בלוק קוד **במקור** מוצגות משמאל לימין: ``{from, to}`` לכל רצף, ``to`` לא כלול, מהשורה הראשונה של הבלוק.
+   * העורך הציבורי שואל אותה (``rtlExceptCodeBlocks`` ב-``codemirror.bundle.entry.mjs``), כדי שבלוק יעמוד בו באותו צד כמו
+   * בתצוגה החיה שלידו. ``text`` — הבלוק כמו שהוא במקור, עם שורות הגדר; ``fenceLines`` — כמה מהשורות האלה הן גדר:
+   * ``2`` לבלוק סגור, ``1`` לבלוק שנפתח ועוד לא נסגר, ``0`` לבלוק מוזח. המספר מגיע מהמנתח של העורך, שכבר קבע איפה הבלוק
+   * נגמר: מהטקסט לבדו אי אפשר לדעת אם גדר מוזחת בסוף סוגרת אותו, כי ההזחה המותרת תלויה ברשימה שהוא נמצא בה.
+   *
+   * **אותן שתי שאלות, באותו סדר, כמו בתצוגה:** קודם על הבלוק כולו (``applyRtlIfHebrew`` — שם השפה, והיחס של התוכן בלי
+   * הגדר), ורק בבלוק עברי על מה שבתוכו (``innerFences``, על התוכן בלבד). ``innerFences`` על הטקסט עם הגדר הייתה עונה על
+   * שתיהן בקריאה אחת, אבל היא לא בודקת הזחה, ולכן גדר מוזחת בתוך בלוק ``python`` הייתה סוגרת לה אותו באמצע.
+   *
+   * **הבדל אחד מהתצוגה הוא בכוונה — בלוק עם גדר, בלי שפה ועדיין בלי אף אות: ימין** (החלטת המשתמש מ-26.12.2026). בעורך זה
+   * בלוק שרק נפתח, ובלי זה הוא היה קופץ שמאלה וחוזר באות העברית הראשונה. בתצוגה בלוק כזה נשאר משמאל, ולכן ההחלטה כאן
+   * ולא ב-``isHebrewMajority``.
+   *
+   * **ושתי מגבלות ידועות:** בבלוק שבתוך ציטוט כל שורה במקור מתחילה ב-``>``, ולכן דוגמה פנימית לא מזוהה ונשארת בצד של
+   * הבלוק; ושם שפה שכתוב עם ישות HTML (``text&#97;``) מפוענח בתצוגה וכאן לא, כמו בכל מי שקורא ל-``fenceOpening`` (שם
+   * ההסבר). שתיהן ב-``tests/rtl-code-editor-blocks.test.js``.
+   */
+  function codeBlockLtrLines(text, fenceLines) {
+    var lines = String(text == null ? '' : text).split('\n');
+    var all = [{ from: 0, to: lines.length }];
+    var fenced = fenceLines > 0;
+    var opening = fenced ? fenceOpening(lines[0]) : null;
+    if (opening && hasExplicitLanguageName(opening.lang)) return all;
+
+    var first = fenced ? 1 : 0;
+    var content = lines.slice(first, fenceLines > 1 ? -1 : lines.length).join('\n');
+    var counts = letterCounts(content);
+    var justOpened = fenced && counts.letters === 0;
+    if (!justOpened && !hebrewShareAboveThreshold(counts.hebrew, counts.letters)) return all;
+    return innerFences(content)
+      .filter(function (part) { return part.ltr; })
+      .map(function (part) { return { from: first + part.from, to: first + part.to }; });
+  }
+
+  /**
    * טווחי התווים של הקטעים ה-``ltr`` בטקסט: ``{start, end}``, ``end`` לא
    * כלול. הקטע נושא בסופו את ירידת השורה שאחרי הגדר הסוגרת, ולכן הטקסט
    * שמחוצה לו מתחיל בשורה הבאה. ירידת השורה שלפני הגדר הפותחת נשארת
@@ -482,8 +519,7 @@
    * **חייבת לרוץ אחרי ההדגשה**, בדיוק הפוך מ-``applyRtlIfHebrew``. ההדגשה
    * בונה את תוכן הבלוק מחדש מהטקסט שלו: ב-highlight.js 11.11.1
    * ``highlightElement`` קורא את ``textContent`` וכותב ``innerHTML``
-   * (``lib/core.js``), וגם המסלול בלי שפה ב-``SafeHighlight.highlightBlock``
-   * כותב ``innerHTML`` כשזוהתה שפה. עטיפה שנוספה לפני כן נמחקת. ההחלטה אם הבלוק עברי
+   * (``lib/core.js``). עטיפה שנוספה לפני כן נמחקת. ההחלטה אם הבלוק עברי
    * נקראת מהמחלקה ``rtl-code`` שעל ה-``pre``, כלומר מ-``applyRtlIfHebrew``
    * שרצה לפני ההדגשה.
    *
@@ -763,6 +799,7 @@
       applyRtlIfHebrew: applyRtlIfHebrew,
       fenceOpening: fenceOpening,
       innerFences: innerFences,
+      codeBlockLtrLines: codeBlockLtrLines,
       innerFenceRanges: innerFenceRanges,
       wrapInnerFences: wrapInnerFences,
       hebrewTokenRanges: hebrewTokenRanges,

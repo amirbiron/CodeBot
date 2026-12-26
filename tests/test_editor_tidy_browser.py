@@ -27,7 +27,9 @@ from _browser_harness import poll  # noqa: E402
 from _fake_mongo import FakeDB  # noqa: E402
 
 from services import editor_tidy_service as svc  # noqa: E402
-from services.editor_ai_quota import GUEST_DAILY_LIMIT, GUESTS_DAILY_LIMIT, USER_DAILY_LIMIT, take_guest_call  # noqa: E402
+from services.editor_ai_quota import (  # noqa: E402
+    GUEST_DAILY_LIMIT, GUESTS_DAILY_LIMIT, USER_DAILY_LIMIT, count_user_use, take_guest_call,
+)
 from services.llm_call import ModelAnswer  # noqa: E402
 from services.styled_export_service import EXPORT_PRESETS  # noqa: E402
 
@@ -381,7 +383,7 @@ def test_a_guest_who_used_all_three_is_offered_to_log_in(visit):
         v.tidy()
     assert v.open() == {
         "lead": "נגמרה לך המכסה היומית",
-        "note": "ניצלת את 3 השימושים היומיים שלך כאורח. התחברות חינמית מאפשרת עד 5 שימושים ביום.",
+        "note": "ניצלת את 3 השימושים היומיים שלך כאורח.\nהתחברות חינמית מאפשרת עד 5 שימושים ביום.",
         "login": "התחברות באמצעות Telegram",
     }
     assert v.focused("[data-tidy-login]")
@@ -586,6 +588,180 @@ def test_each_tab_restores_its_own_text(visit):
 
 
 # ---------------------------------------------------------------------------
+# העיצוב
+# ---------------------------------------------------------------------------
+
+#: הרווח האופקי, בכיוון הקריאה, בין הטקסט של אלמנט לבין אלמנט שאחריו. נמדד על הטקסט ולא על הקופסה: קופסה שנמתחת על שטח ריק
+#: נוגעת בכפתור גם כשהטקסט רחוק ממנו.
+GAP_AFTER_TEXT = """([text, next]) => {
+  const range = document.createRange();
+  range.selectNodeContents(document.querySelector(text));
+  return range.getBoundingClientRect().left - document.querySelector(next).getBoundingClientRect().right;
+}"""
+
+#: איך הכפתור של המצב נראה: ראשי — מלא בדיו, ומשני — כל מילוי אחר. לפי הצבעים שמצוירים, ולא לפי המחלקה.
+BUTTON_LOOK = """() => {
+  const button = getComputedStyle(document.querySelector('[data-tidy-primary]'));
+  return button.backgroundColor === getComputedStyle(document.querySelector('#editorTidyDialog')).color ? 'ראשי' : 'משני';
+}"""
+
+
+def _at_rest(v):
+    """החלון בלי ריחוף ובלי פוקוס, שמשנים את הרקע של הכפתור, ואחרי שהמעברים נגמרו: ``dark-mode.css`` נותן לכל אלמנט
+    ``transition`` של צבעים, ומדידה באמצע מעבר קוראת צבע ביניים."""
+    v.page.mouse.move(0, 0)
+    v.page.evaluate("() => document.activeElement.blur()")
+    poll(v.page, """() => !document.getAnimations().some((a) => a.playState === 'running' && a.effect.target
+      && document.getElementById('editorTidyDialog').contains(a.effect.target))""", "המעברים בחלון נגמרו")
+
+
+def _look(v):
+    _at_rest(v)
+    return v.page.evaluate(BUTTON_LOOK)
+
+
+@pytest.mark.parametrize("width", [1280, 360])
+def test_the_notice_is_as_wide_as_its_content_and_the_button_is_next_to_the_text(visit, width):
+    v = visit(width=width)
+    v.tidy()
+    v.page.wait_for_timeout(600)  # העלייה של ההודעה נגמרת
+    box = v.page.locator("[data-editor-restore]").bounding_box()
+    assert abs(v.page.evaluate(GAP_AFTER_TEXT, [".editor-restore__text", "[data-editor-restore-action=restore]"]) - 14) < 1.5
+    assert abs(box["x"] - (width - box["x"] - box["width"])) < 1.5, ("במרכז", box)
+    assert box["x"] >= 14 and box["width"] <= 332, box
+    assert v.page.evaluate("() => document.querySelector('.editor-restore__text').getClientRects().length") == 1
+
+
+def test_on_the_narrowest_screen_the_text_of_the_notice_wraps_and_the_buttons_keep_their_size(visit):
+    v = visit(width=320, height=700)
+    v.tidy()
+    v.page.wait_for_timeout(600)
+    sizes = v.page.evaluate("""() => {
+      const h = (s) => document.querySelector(s).getBoundingClientRect();
+      const [text, restore, dismiss, notice] = ['.editor-restore__text', '[data-editor-restore-action=restore]',
+        '[data-editor-restore-action=dismiss]', '[data-editor-restore]'].map(h);
+      return {text: text.height, restore: restore.height, dismiss: [dismiss.width, dismiss.height], label: restore.width,
+              scroll: document.querySelector('[data-editor-restore-action=restore]').scrollWidth, right: notice.right, left: notice.left};
+    }""")
+    assert sizes["text"] > 30, ("שתי שורות", sizes)
+    assert sizes["restore"] == 44 and sizes["dismiss"] == [44, 44] and sizes["scroll"] <= sizes["label"], sizes
+    assert sizes["left"] >= 0 and sizes["right"] <= 320, sizes
+
+
+def test_only_what_sends_the_text_is_a_primary_button(visit, site):
+    """"סדר את הטקסט" ו"נסה שוב" ראשיים; כל כפתור שרק סוגר הוא משני."""
+    looks = {}
+
+    def note(v):
+        looks[v.dialog()["primary"], v.dialog()["lead"]] = _look(v)
+
+    v = visit()
+    v.open()
+    note(v)
+    v.page.click("#editorTidyDialog [data-agent-dialog-close]")
+    v.write(" ")
+    v.open()
+    note(v)
+    v.press()
+    v.write("א" * (svc.MAX_TEXT_CHARS + 1))
+    v.open()
+    note(v)
+    v.press()
+    v.write(MESSY)
+    v.site.model.answers = [ModelAnswer("חתוך", "length"), ModelAnswer(svc.NO_CHANGES, "stop")]
+    v.open()
+    v.press()
+    v.wait_dialog("לא הצלחנו לסדר כרגע")
+    note(v)
+    v.press()
+    v.wait_dialog("הטקסט כבר מסודר, לא היה צורך בשינויים.")
+    note(v)
+    member = visit(user_id=MEMBER)
+    now = datetime.now(timezone.utc)
+    for _ in range(USER_DAILY_LIMIT):
+        count_user_use(site.db, MEMBER, now)
+    member.page.reload()
+    member.page.wait_for_selector(".cm-editor")
+    member.open()
+    note(member)
+    assert looks == {
+        ("סדר את הטקסט", "הסוכן יסדר את הטקסט שלך ותקבל את אותו התוכן בעיצוב מסודר ונוח לקריאה"): "ראשי",
+        ("חזרה לעורך", "אין מה לסדר עדיין. כתבו טקסט בעורך."): "משני",
+        ("חזרה לטקסט", "הטקסט ארוך מדי לפעם אחת"): "משני",
+        ("נסה שוב", "לא הצלחנו לסדר כרגע"): "ראשי",
+        ("סגור", "הטקסט כבר מסודר, לא היה צורך בשינויים."): "משני",
+        ("סגור", "ניצלת את 5 השימושים להיום"): "משני",
+    }
+
+
+def test_while_tidying_the_dots_are_off_the_word_and_the_empty_row_takes_no_space(visit):
+    v = visit()
+    v.site.model.gate.clear()
+    v.open()
+    v.press()
+    poll(v.page, "() => !document.querySelector('[data-tidy-thinking]').hidden", "הסידור התחיל")
+    assert abs(v.page.evaluate(GAP_AFTER_TEXT, [".agent-thinking-label", ".agent-thinking-dots"]) - 8) < 1.5
+    assert v.page.evaluate("() => document.querySelector('.editor-tidy-actions').checkVisibility()") is False
+    row = v.page.locator("[data-tidy-thinking]").bounding_box()
+    assert row["height"] == 46, row
+
+
+def test_the_shadow_darkens_and_is_not_a_light_halo(visit):
+    """הערכה כהה והדיו בהיר: צל שנגזר מהדיו היה הילה בהירה סביב החלון."""
+    v = visit()
+    v.open()
+    shadow = v.page.evaluate("() => getComputedStyle(document.getElementById('editorTidyDialog')).boxShadow")
+    assert shadow.startswith("rgba(0, 0, 0, "), shadow
+
+
+def test_the_telegram_button_keeps_the_size_of_the_shared_primary(visit, site):
+    """המידות החדשות הן של הכפתור של המצב. "התחברות באמצעות Telegram" נשאר במידות של המעטפת, כמו "צור סיכום"."""
+    v = visit()
+    _use_up_the_guests_share(site)
+    v.open()
+    v.press()
+    v.wait_dialog("נגמרה המכסה היומית למשתמשים לא מחוברים")
+    _at_rest(v)
+    look = v.page.evaluate("""() => {
+      const read = (el) => { const s = getComputedStyle(el); return [s.fontSize, s.fontWeight, s.padding, s.minHeight, s.backgroundColor, s.color]; };
+      const plain = document.createElement('button');
+      plain.className = 'agent-dialog-primary';
+      document.querySelector('.editor-tidy-actions').append(plain);
+      return {login: read(document.querySelector('[data-tidy-login]')), shared: read(plain),
+              icon: !!document.querySelector('[data-tidy-login] .fa-telegram')};
+    }""")
+    assert look["login"][:2] == ["16px", "600"] and look["login"][2] == "8px 16px", look
+    assert look["login"] == look["shared"] and look["icon"], look
+
+
+def test_the_focus_ring_is_seen_on_both_buttons_and_on_x(visit):
+    """הטבעת בצבע של הדיו ומחוץ לכפתור, ולכן היא נראית גם סביב הכפתור המלא, שבעצמו בדיו."""
+    ring = """(s) => { const c = getComputedStyle(document.querySelector(s));
+      return {shown: document.querySelector(s).matches(':focus-visible'), ring: [c.outlineStyle, c.outlineWidth, c.outlineOffset],
+              ink: c.outlineColor === getComputedStyle(document.querySelector('.agent-surface')).color}; }"""
+    expected = {"shown": True, "ring": ["solid", "2px", "2px"], "ink": True}
+    v = visit()
+    v.page.focus("[data-tidy-open]")
+    v.page.keyboard.press("Enter")
+    assert v.page.evaluate(ring, "[data-tidy-primary]") == expected, "הכפתור המלא"
+    v.page.keyboard.press("Shift+Tab")
+    assert v.page.evaluate(ring, "#editorTidyDialog [data-agent-dialog-close]") == expected, "✕"
+    v.page.keyboard.press("Escape")
+    v.write(" ")
+    v.page.keyboard.press("Enter")
+    assert v.dialog()["primary"] == "חזרה לעורך"
+    assert v.page.evaluate(ring, "[data-tidy-primary]") == expected, "הכפתור השקט"
+    v.page.keyboard.press("Escape")
+    v.write(MESSY)
+    v.tidy()
+    v.page.focus("[data-editor-restore-action=restore]")
+    v.page.keyboard.press("Tab")
+    assert v.page.evaluate(ring, "[data-editor-restore-action=dismiss]") == expected, "✕ בהודעה"
+    v.page.keyboard.press("Shift+Tab")
+    assert v.page.evaluate(ring, "[data-editor-restore-action=restore]") == expected, "שחזר"
+
+
+# ---------------------------------------------------------------------------
 # קריאות
 # ---------------------------------------------------------------------------
 
@@ -596,6 +772,17 @@ def test_every_text_is_readable_on_its_background(visit, site):
     v.page.wait_for_timeout(600)  # הצמיחה של החלון נגמרת
     readings = {s: v.page.evaluate(CONTRAST, s) for s in ("[data-tidy-open]", "[data-tidy-lead]", "[data-tidy-note]", "[data-tidy-primary]", "[data-tidy-remaining]")}
     v.page.keyboard.press("Escape")
+    v.write(" ")
+    assert v.open()["primary"] == "חזרה לעורך"
+    v.page.wait_for_timeout(600)
+    readings["הכפתור השקט"] = v.page.evaluate(CONTRAST, "[data-tidy-primary]")
+    v.press()
+    v.write("א" * (svc.MAX_TEXT_CHARS + 1))
+    v.open()
+    v.page.wait_for_timeout(600)
+    readings["הטקסט המעומעם"] = v.page.evaluate(CONTRAST, "[data-tidy-note]")
+    v.press()
+    v.write(MESSY)
     v.tidy()
     v.page.wait_for_timeout(600)
     readings.update({s: v.page.evaluate(CONTRAST, s) for s in (

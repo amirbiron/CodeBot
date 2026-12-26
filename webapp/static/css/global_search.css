@@ -487,13 +487,20 @@
   overflow-wrap:anywhere;
 }
 
-/* "חושב" — "מחלץ" על הכפתור של "חלץ", ו"מחפש" במקום המונה של "שאל את המסמך" בתצוגת ה-Markdown (``md-ask.js``): שימר
-   שעובר על הטקסט ושלוש נקודות שקופצות — התנועה של thinking-text מ-finesse, בלי React. התוכן נבנה ב-``thinkingHtml``
-   (``utils/agent-ui.js``), והכללים כאן משותפים לשני המקומות: הקובץ נטען בכל עמוד מ-``base.html``. השימר נע מימין
+/* "חושב" — "מחלץ" על הכפתור של "חלץ", "מחפש" במקום המונה של "שאל את המסמך" (``md-ask.js``), "מסכם" (``md-summary.js``)
+   ו"מסדר" (``editor-tidy.js``): שימר שעובר על הטקסט ושלוש נקודות שקופצות — התנועה של thinking-text מ-finesse, בלי React.
+   התוכן נבנה ב-``thinkingHtml`` (``utils/agent-ui.js``), והכללים כאן משותפים לכולם: הקובץ נטען בכל עמוד מ-``base.html``.
+   **הרווח בין המילה לנקודות הוא כאן, על האלמנט שעוטף את שתיהן**, כדי שלא יהיה תלוי בהורה. השימר נע מימין
    לשמאל, בכיוון הקריאה. ``animation`` ולא ``transition``, כמו בכל אנימציות מעבר המצב (``theming_and_css``, "אנימציות
    של מעבר מצב").
    **התנועה מתחילה רק עם ``is-thinking`` על האב**: ב"חלץ" ``setDocsExtractRunning`` מוסיף אותו כשהכפתור סיים להתכווץ
    לרוחב של "מחלץ"; עד אז "מחלץ" עומד בצבע של הכפתור, והנקודות עומדות בשקיפות שהקפיצה שלהן מתחילה ממנה. */
+.agent-thinking{
+  display:inline-flex;
+  align-items:center;
+  gap:0.5rem;
+}
+
 .is-thinking .agent-thinking-label{
   background-image:linear-gradient(90deg, var(--search-meta-text) 30%, var(--text-primary) 50%, var(--search-meta-text) 70%);
   background-size:200% 100%;

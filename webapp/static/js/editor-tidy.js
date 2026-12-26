@@ -35,7 +35,8 @@
   const charCount = (text) => Array.from(text).length;
 
   /**
-   * מה כתוב בחלון בכל מצב. ``lead`` — השורה המודגשת, ``note`` — מה שמתחתיה, ``button`` — הכיתוב והפעולה (``run`` / ``close``),
+   * מה כתוב בחלון בכל מצב. ``lead`` — השורה המודגשת, ``note`` — מה שמתחתיה, ``button`` — הכיתוב והפעולה: ``run`` שולח את
+   * הטקסט, ולכן הוא הכפתור הראשי, ו-``close`` רק סוגר, ולכן הוא המשני (:data:`BUTTON_CLASSES`).
    * ``login`` — כפתור ההתחברות במקומו, ו-``quota`` — האם להציג כמה נשארו. הנוסחים הם של המשתמש (24.12.2026). ``f`` הם
    * המספרים, שאף אחד מהם לא מוקלד כאן: ``chars``, ``maxChars``, ``limit`` ו-``userLimit``.
    */
@@ -58,7 +59,7 @@
     }),
     guestQuota: (f) => ({
       lead: 'נגמרה לך המכסה היומית',
-      note: `ניצלת את ${f.limit} השימושים היומיים שלך כאורח. התחברות חינמית מאפשרת עד ${f.userLimit} שימושים ביום.`,
+      note: `ניצלת את ${f.limit} השימושים היומיים שלך כאורח.\nהתחברות חינמית מאפשרת עד ${f.userLimit} שימושים ביום.`,
       login: true,
     }),
     guestCeiling: (f) => ({
@@ -81,6 +82,9 @@
       button: { label: 'נסה שוב', action: 'run' },
     }),
   };
+
+  /** המחלקות של שני הכפתורים של המעטפת (``agent-dialog.css``), לפי הפעולה של הכפתור. */
+  const BUTTON_CLASSES = Object.freeze({ run: 'agent-dialog-primary', close: 'agent-dialog-secondary' });
 
   /**
    * המכסה מהשרת, בצורה שהקובץ הזה עובד איתה — או ``null`` כשאין מספר להציג: אדמין, מסד שלא היה זמין בטעינה, או תשובה
@@ -230,8 +234,8 @@
   function create(opts) {
     const { win, button, dialog, restore, getText } = opts;
     const part = (name) => dialog.querySelector(`[data-tidy-${name}]`);
-    const [leadEl, noteEl, thinkingEl, primaryBtn, loginLink, remainingEl] =
-      ['lead', 'note', 'thinking', 'primary', 'login', 'remaining'].map(part);
+    const [leadEl, noteEl, thinkingEl, actionsEl, primaryBtn, loginLink, remainingEl] =
+      ['lead', 'note', 'thinking', 'actions', 'primary', 'login', 'remaining'].map(part);
     const { tidyUrl, useUrl } = button.dataset;
     const maxChars = Number(button.dataset.maxChars);
     const userLimit = Number(button.dataset.userLimit);
@@ -257,8 +261,11 @@
       thinkingEl.innerHTML = view.thinking ? agentUi.thinkingHtml(view.thinking) : '';
       setText(primaryBtn, view.button && view.button.label);
       action = view.button ? view.button.action : 'close';
+      Object.entries(BUTTON_CLASSES).forEach(([name, cls]) => primaryBtn.classList.toggle(cls, name === action));
       loginLink.hidden = !view.login;
       setText(remainingEl, view.quota && now ? `נשארו ${now.remaining} מתוך ${now.limit} להיום` : '');
+      // בזמן הסידור אין בשורה כלום, ושורה ריקה עדיין מוסיפה את הרווח שלה
+      actionsEl.hidden = !!view.thinking;
     }
 
     /** מה שמקבל את הפוקוס במצב שמוצג: הכפתור שלו, ובזמן הסידור — ✕, שמבטל. */
@@ -412,7 +419,7 @@
   }
 
   const api = Object.freeze({
-    TIDY_DEADLINE_MS, RESTORE_KEY, DISCARDED_EVENT, VIEWS, REFUSAL_VIEWS,
+    TIDY_DEADLINE_MS, RESTORE_KEY, DISCARDED_EVENT, VIEWS, BUTTON_CLASSES, REFUSAL_VIEWS,
     charCount, parseQuota, quotaAt, viewAtOpen, outcomeOf, createRestore, create, init,
   });
 

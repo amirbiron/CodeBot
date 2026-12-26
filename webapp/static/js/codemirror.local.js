@@ -32330,23 +32330,36 @@
   }
   var LTR_CODE_LINE = Decoration.line({ attributes: { dir: "ltr" } });
   var CODE_BLOCK_NODES = /* @__PURE__ */ new Set(["FencedCode", "CodeBlock"]);
-  function buildCodeBlockDirection(view) {
+  function fenceLineCount({ name: name2, node: { firstChild, lastChild } }) {
+    if (name2 !== "FencedCode") return 0;
+    return lastChild.name === "CodeMark" && lastChild.from !== firstChild.from ? 2 : 1;
+  }
+  var wholeBlockIsLtr = (text) => [{ from: 0, to: text.split("\n").length }];
+  function buildCodeBlockDirection(view, ltrLines) {
     const builder = new RangeSetBuilder();
     const tree = syntaxTree(view.state);
     const doc2 = view.state.doc;
     let lastLine = 0;
+    let block = null;
     for (const { from, to } of view.visibleRanges) {
       tree.iterate({
         from,
         to,
         enter(node) {
           if (!CODE_BLOCK_NODES.has(node.name)) return void 0;
-          const first = doc2.lineAt(Math.max(node.from, from)).number;
-          const last = doc2.lineAt(Math.min(node.to, to)).number;
-          for (let n = Math.max(first, lastLine + 1); n <= last; n += 1) {
-            const line = doc2.line(n);
-            builder.add(line.from, line.from, LTR_CODE_LINE);
-            lastLine = n;
+          if (!block || block.from !== node.from) {
+            const ranges = ltrLines(doc2.sliceString(node.from, node.to), fenceLineCount(node));
+            block = { from: node.from, firstLine: doc2.lineAt(node.from).number, ranges };
+          }
+          const firstVisible = doc2.lineAt(Math.max(node.from, from)).number;
+          const lastVisible = doc2.lineAt(Math.min(node.to, to)).number;
+          for (const range of block.ranges) {
+            const last = Math.min(lastVisible, block.firstLine + range.to - 1);
+            for (let n = Math.max(firstVisible, lastLine + 1, block.firstLine + range.from); n <= last; n += 1) {
+              const line = doc2.line(n);
+              builder.add(line.from, line.from, LTR_CODE_LINE);
+              lastLine = n;
+            }
           }
           return false;
         }
@@ -32354,18 +32367,18 @@
     }
     return builder.finish();
   }
-  var codeBlockDirectionPlugin = ViewPlugin.fromClass(class {
+  var codeBlockDirectionPlugin = (ltrLines) => ViewPlugin.fromClass(class {
     constructor(view) {
-      this.decorations = buildCodeBlockDirection(view);
+      this.decorations = buildCodeBlockDirection(view, ltrLines);
     }
     update(update) {
       if (update.docChanged || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
-        this.decorations = buildCodeBlockDirection(update.view);
+        this.decorations = buildCodeBlockDirection(update.view, ltrLines);
       }
     }
   }, { decorations: (value) => value.decorations });
-  function rtlExceptCodeBlocks() {
-    return [EditorView.perLineTextDirection.of(true), codeBlockDirectionPlugin];
+  function rtlExceptCodeBlocks(ltrLines = wholeBlockIsLtr) {
+    return [EditorView.perLineTextDirection.of(true), codeBlockDirectionPlugin(ltrLines)];
   }
   function getTheme(name2) {
     if (typeof document !== "undefined") {

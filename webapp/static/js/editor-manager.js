@@ -162,8 +162,8 @@
       // תמיד CodeMirror, בלי כפתור המתג, ובלי להתחשב בהעדפה או לשמור אותה: ההעדפה שייכת לעמודי
       // העריכה וההעלאה, ושמירתה נשלחת ל-API של משתמש מחובר. אם CodeMirror נכשל, העורך הפשוט
       // עולה כרגיל, כדי שאפשר יהיה להמשיך לכתוב, אבל ההעדפה לא נשמרת.
-      // textDirection: 'rtl' — עורך של טקסט בעברית (העורך הציבורי): הכל מימין לשמאל, חוץ מבלוקי קוד
-      // (rtlExceptCodeBlocks בחבילה של CodeMirror). בלי האפשרות — ברירת המחדל של עמודי העריכה וההעלאה — העורך
+      // textDirection: 'rtl' — עורך של טקסט בעברית (העורך הציבורי): הכל מימין לשמאל, חוץ מקוד
+      // (rtlExceptCodeBlocks בחבילה של CodeMirror, לפי RtlCode.codeBlockLtrLines). בלי האפשרות — ברירת המחדל של עמודי העריכה וההעלאה — העורך
       // משמאל לימין, כמו עורך קוד.
       // gutters: false — בלי העמודה שבצד הטקסט, כלומר בלי מספרי שורות ובלי חיצי קיפול (createBasicSetup).
       const {
@@ -358,11 +358,18 @@
      * התוסף של הכיוון, כשביקשו textDirection: 'rtl'; אחרת רשימה ריקה.
      * הוא קיים רק בחבילה המקומית (codemirror.local.js). כשהעורך נטען מה-CDN — הנפילה של loadCodeMirror
      * כשהחבילה המקומית לא עלתה — אין אותו, והעורך נשאר בכיוון אחד, משמאל לימין.
+     *
+     * אילו שורות בבלוק קוד הן קוד — הכלל של התצוגה החיה, RtlCode.codeBlockLtrLines (utils/rtl-code.js). הפונקציה נבחרת
+     * כאן פעם אחת, בבניית העורך, והתוסף קורא לה שוב בכל שינוי בטקסט, בגלילה ובהתקדמות של המנתח. לכן עמוד שמבקש 'rtl'
+     * טוען את rtl-code.js לפני מי שקורא ל-initEditor: בלעדיו ברגע הבנייה, כל בלוק קוד נשאר כולו משמאל לימין.
      */
     getTextDirectionExtension() {
       if (this.textDirection !== 'rtl') return [];
       const cm = window.CodeMirror6;
       if (cm && typeof cm.rtlExceptCodeBlocks === 'function') {
+        const ltrLines = window.RtlCode && window.RtlCode.codeBlockLtrLines;
+        if (typeof ltrLines === 'function') return cm.rtlExceptCodeBlocks(ltrLines);
+        console.warn('[EditorManager] RtlCode.codeBlockLtrLines is missing (utils/rtl-code.js did not load); every code block stays left-to-right');
         return cm.rtlExceptCodeBlocks();
       }
       console.warn('[EditorManager] rtlExceptCodeBlocks is missing from the loaded CodeMirror bundle; the editor stays left-to-right');

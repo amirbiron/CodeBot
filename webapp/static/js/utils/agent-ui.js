@@ -7,7 +7,7 @@
  * השני האייקון והתוכן של "מחלץ" ישבו בתוך ``global_search.js``, ועותק שני שלהם היה מתרחק מהראשון עם הזמן (R6).
  *
  * **התנועה של "חושב"** — שימר שעובר על הטקסט ושלוש נקודות שקופצות, ``thinking-text`` מ-finesse בלי React — היא
- * ב-``global_search.css`` (``agent-thinking-label`` ו-``agent-thinking-dots``), שנטען בכל עמוד מ-``base.html``. היא
+ * ב-``global_search.css`` (``agent-thinking`` ומה שבתוכו), שנטען בכל עמוד מ-``base.html``. היא
  * רצה כשלאב של התוכן יש ``is-thinking``, ומי שביקש פחות תנועה מקבל טקסט עומד ונקודות עומדות.
  *
  * נטען מ-``base.html`` בלי ``defer``, לפני ``global_search.js``: אין לו תלויות, והצרכנים קוראים אותו בזמן ריצה.
@@ -56,10 +56,15 @@
   /**
    * התוכן של "חושב": ``label`` ושלוש נקודות. הנקודות ``aria-hidden`` — קורא המסך שומע רק את המילה. ``label`` עובר
    * בריחה, גם כשהוא קבוע של הקוד ("מחלץ", "מחפש").
+   *
+   * **שניהם בתוך אלמנט אחד, והרווח ביניהם שלו** (``.agent-thinking`` ב-``global_search.css``), ולא של מי שמארח אותם:
+   * בכפתור של "חלץ" ההורה הוא flex עם רווח, ובשאר הוא לא, והנקודות נדבקו למילה.
    */
   function thinkingHtml(label) {
-    return '<span class="agent-thinking-label">' + escapeText(label) + '</span>' +
-      '<span class="agent-thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span>';
+    return '<span class="agent-thinking">' +
+      '<span class="agent-thinking-label">' + escapeText(label) + '</span>' +
+      '<span class="agent-thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span>' +
+      '</span>';
   }
 
   var api = Object.freeze({

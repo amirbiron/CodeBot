@@ -106,7 +106,7 @@ check('המספרים בטקסטים באים מהשרת, ולא מוקלדים'
   const f = { chars: 7120, maxChars: 6500, limit: 7, userLimit: 9 };
   const all = Object.fromEntries(Object.entries(EditorTidy.VIEWS).map(([name, view]) => [name, view(f)]));
   eq(all.tooLong.note, 'יש כאן 7,120 תווים, ואפשר עד 6,500 בכל פעם. מקצרים את הטקסט ומנסים שוב. השימוש לא נספר.');
-  eq(all.guestQuota.note, 'ניצלת את 7 השימושים היומיים שלך כאורח. התחברות חינמית מאפשרת עד 9 שימושים ביום.');
+  eq(all.guestQuota.note, 'ניצלת את 7 השימושים היומיים שלך כאורח.\nהתחברות חינמית מאפשרת עד 9 שימושים ביום.');
   eq(all.guestCeiling.note, 'מתחברים בחינם ומקבלים 9 שימושים ליום');
   eq(all.userQuota.lead, 'ניצלת את 7 השימושים להיום');
 });
