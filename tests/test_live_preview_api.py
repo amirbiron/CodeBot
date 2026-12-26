@@ -1,4 +1,5 @@
 import pytest
+from bs4 import BeautifulSoup
 
 from webapp import app as webapp_app
 
@@ -83,3 +84,16 @@ def test_live_preview_blocks_protocol_relative_urls(client):
     assert resp.status_code == 200
     html = resp.get_json()["html"]
     assert "//evil.example" not in html
+
+
+#: פייתון אמיתי: Pygments מזהה אותו בלי תג, ולכן הטקסט הזה נצבע כל עוד מנחשים.
+SCRIPT = '#!/usr/bin/env python\nimport os\nprint("hi")\n'
+
+
+@pytest.mark.parametrize("tag,coloured", [("", False), ("env", False), ("python", True)])
+def test_the_markdown_render_colours_only_a_block_that_names_its_language(tag, coloured):
+    """הרנדרר של מצב הקריאה ושל גיבוי התצוגה החיה. ברירת המחדל של ``codehilite`` היא לנחש שפה."""
+    html, _ = webapp_app._render_markdown_preview(f"```{tag}\n{SCRIPT}```\n")
+    code = BeautifulSoup(html, "html.parser").select_one("div.codehilite pre")
+    assert code.get_text().strip() == SCRIPT.strip()
+    assert bool(code.select("span[class]")) is coloured, html

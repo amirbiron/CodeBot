@@ -1,82 +1,18 @@
 /**
- * הדגשת תחביר בטוחה לבלוקי קוד – מונעת זיהוי שגוי כ-diff.
+ * הדגשת תחביר לבלוקי קוד — רק בשפה שכתובה בבלוק, ובלי לנחש שפה.
  * משותף ל-live-preview, repo-browser, snippets, md_preview ו-admin_snippet_view.
  *
- * כש-highlight.js מפעיל highlightAuto על בלוק ללא שפה מוגדרת,
- * שורות שמתחילות ב-מקף ("-") מזוהות בטעות כ-diff ונצבעות באדום.
+ * **למה לא מנחשים.** ``hljs.highlightAuto`` בוחר תמיד את השפה הכי קרובה, גם כשהטקסט אינו קוד: הסבר בעברית עם קישור
+ * סומן כ-``cpp``, וה-``//`` של הכתובת נצבע עם כל מה שאחריו כהערה; רשימה עם מקפים סומנה כ-``diff`` ונצבעה באדום. עד
+ * 26.12.2026 היה כאן patch שחסם ניחוש אחד, ``diff``. מאז אין ניחוש בכלל, בכל המשטחים (החלטת המשתמש), והמחיר ידוע: קוד
+ * אמיתי בלי תג שפה מוצג בלי צבעים.
  *
- * הפתרון: patch גלובלי ל-hljs.highlightAuto שמדלג על זיהוי diff אוטומטי.
- * זה מכסה את כל נתיבי ההדגשה, כולל קריאות פנימיות מ-hljs.highlightElement.
- * שפת diff מפורשת (```diff) עדיין עובדת כי היא עוברת דרך hljs.highlight ולא highlightAuto.
+ * **גם highlight.js עצמו לא מנחש בשבילנו.** ``hljs.highlightElement`` קורא ל-``highlightAuto`` כשהוא לא מוצא שם שפה במחלקה,
+ * וזה קורה גם בבלוק שיש לו תג: ב-``.env``, ב-``{python}`` ובתג בעברית השם מתחיל בתו שהביטוי שלו לא מכיר. לכן ההכרעה אם יש
+ * שפה היא כאן (``hasKnownLanguage``), ורק בלוק עם שפה מוכרת מגיע אליו.
  */
 (function () {
   'use strict';
-
-  // ─── Patch גלובלי ל-highlightAuto: מדלג על זיהוי diff אוטומטי ───
-  // חוסם את diff רק בזיהוי אוטומטי. שפה מפורשת (language-diff) לא מושפעת
-  // כי highlightElement קורא ל-hljs.highlight(code, {language}) ישירות.
-  function patchHighlightAuto() {
-    if (!window.hljs || !window.hljs.highlightAuto) return;
-    if (window.hljs._safeHighlightPatched) return; // כבר הוחל
-
-    var original = window.hljs.highlightAuto;
-    window.hljs.highlightAuto = function (code, languageSubset) {
-      var result = original.call(this, code, languageSubset);
-      if (result && result.language === 'diff') {
-        // מחזיר תוצאה ריקה – בלי הדגשת diff
-        // escapeHtml כדי ש-value יהיה בטוח ל-innerHTML (חוזה hljs API)
-        var escaped = code
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;');
-        return {
-          language: '',
-          relevance: 0,
-          value: escaped,
-          secondBest: result.secondBest,
-          _emitError: result._emitError
-        };
-      }
-      return result;
-    };
-    window.hljs._safeHighlightPatched = true;
-  }
-
-  // מחיל את ה-patch מיד אם hljs כבר טעון, ומאזין לטעינה עתידית
-  patchHighlightAuto();
-  if (typeof document !== 'undefined') {
-    // אם hljs נטען דינמית אחרי safe-highlight (למשל מ-CDN או bundle),
-    // נבדוק שוב אחרי DOMContentLoaded ובכל טעינת סקריפט
-    var observer = null;
-    function tryPatch() {
-      if (window.hljs && !window.hljs._safeHighlightPatched) {
-        patchHighlightAuto();
-        if (observer) { observer.disconnect(); observer = null; }
-      }
-    }
-    if (!window.hljs || !window.hljs._safeHighlightPatched) {
-      document.addEventListener('DOMContentLoaded', tryPatch);
-      // MutationObserver שעוקב אחרי הוספת script tags (טעינת CDN/bundle)
-      try {
-        observer = new MutationObserver(function (mutations) {
-          for (var i = 0; i < mutations.length; i++) {
-            var nodes = mutations[i].addedNodes;
-            for (var j = 0; j < nodes.length; j++) {
-              if (nodes[j].tagName === 'SCRIPT') {
-                // ממתין מעט לאחר טעינת הסקריפט כדי ש-hljs יהיה זמין
-                setTimeout(tryPatch, 50);
-                setTimeout(tryPatch, 200);
-                return;
-              }
-            }
-          }
-        });
-        observer.observe(document.documentElement, { childList: true, subtree: true });
-      } catch (_) {}
-    }
-  }
-
-  // ─── פונקציות עזר (נשארות לתאימות אחורה) ───
 
   /**
    * הערות ומחרוזות עבריות בבלוק שנצבע מקבלות כיוון משלהן
@@ -105,7 +41,21 @@
   }
 
   /**
-   * מדגיש בלוק קוד בודד באופן בטוח.
+   * שם השפה מתוך המחלקה של הבלוק, באותו ביטוי שבו highlight.js קורא אותו — ``languageDetectRe`` ב-``lib/core.js``, זהה
+   * ב-11.11.1 (הבאנדל) וב-11.9.0 (עמודי הסניפטים). ביטוי אחר היה מחליט "יש שפה" על שם אחד ומעביר ל-highlight.js שם אחר.
+   */
+  var LANGUAGE_CLASS_RE = /\blang(?:uage)?-([\w-]+)\b/i;
+
+  /** האם כתובה בבלוק שפה ש-highlight.js מכיר. */
+  function hasKnownLanguage(block) {
+    var match = LANGUAGE_CLASS_RE.exec(block.className || '');
+    return !!match && !!window.hljs.getLanguage(match[1]);
+  }
+
+  /**
+   * מדגיש בלוק קוד בודד לפי השפה שכתובה בו. בלוק בלי שפה, או עם שם שהספרייה לא מכירה, נשאר כמו שהוא: בלי צבעים ובלי
+   * מחלקת שפה שלא נכתבה. הוא כן מקבל את ``hljs``, כמו בלוק צבוע, כי המחלקה נותנת לבלוק את הריפוד ואת הגלילה
+   * (``#md-content .hljs`` ב-``md-content-layout.css``).
    *
    * @param {HTMLElement} block  אלמנט <code> בתוך <pre>
    */
@@ -113,15 +63,9 @@
     if (!block || !window.hljs) return;
     if (block.dataset && block.dataset.highlighted === 'yes') return;
 
-    var hasExplicitLang = /\blanguage-/.test(block.className || '');
-    if (hasExplicitLang) {
+    if (hasKnownLanguage(block)) {
       window.hljs.highlightElement(block);
     } else {
-      var result = window.hljs.highlightAuto(block.textContent || '');
-      if (result.language && result.language !== 'diff') {
-        block.innerHTML = result.value;
-        block.classList.add('language-' + result.language);
-      }
       block.classList.add('hljs');
       block.dataset.highlighted = 'yes';
     }
@@ -146,35 +90,26 @@
 
   /**
    * פונקציית highlight callback ל-markdown-it.
-   * מדלגת על זיהוי אוטומטי של diff.
    *
    * @param {string} str   תוכן בלוק הקוד
    * @param {string} lang  שפה שצוינה (או ריק)
-   * @returns {string}     HTML מודגש, או '' ל-fallback
+   * @returns {string}     HTML מודגש, או ``''`` כשאין שפה מוכרת — ואז markdown-it כותב את הטקסט עצמו, מבורח
    */
   function markdownItHighlight(str, lang) {
-    if (!window.hljs) return '';
-    if (lang) {
-      try {
-        if (window.hljs.getLanguage(lang)) {
-          return window.hljs.highlight(str, { language: lang }).value;
-        }
-      } catch (_) {}
-    }
+    if (!window.hljs || !lang || !window.hljs.getLanguage(lang)) return '';
     try {
-      var result = window.hljs.highlightAuto(str);
-      if (!result.language || result.language === 'diff') return '';
-      return result.value;
-    } catch (_) {}
-    return '';
+      return window.hljs.highlight(str, { language: lang }).value;
+    } catch (err) {
+      console.warn('markdownItHighlight failed', err);
+      return '';
+    }
   }
 
   if (typeof window !== 'undefined') {
     window.SafeHighlight = {
       highlightBlock: highlightBlock,
       highlightAllBlocks: highlightAllBlocks,
-      markdownItHighlight: markdownItHighlight,
-      patchHighlightAuto: patchHighlightAuto
+      markdownItHighlight: markdownItHighlight
     };
   }
 })();

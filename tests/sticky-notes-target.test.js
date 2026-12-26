@@ -3968,7 +3968,7 @@ check('חיווט: כל עמוד שטוען safe-highlight.js טוען גם את
 
 check('חיווט: כל הדגשה של בלוק עוברת דרך SafeHighlight, ולא ישירות דרך hljs', () => {
   // **המקום היחיד שמריץ את העטיפה הוא ``highlightBlock``.** עמוד שקורא ל-``hljs.highlightElement``
-  // או ל-``hljs.highlightAll`` בעצמו מדלג עליה — וגם על החסימה של זיהוי diff — בלי שגיאה. כך היה
+  // או ל-``hljs.highlightAll`` בעצמו מדלג עליה — ובבלוק בלי שפה highlight.js גם מנחש אחת — בלי שגיאה. כך היה
   // ב-``admin_snippet_view.html`` עד שהועבר ל-``SafeHighlight.highlightAllBlocks``.
   const direct = /hljs\.(?:highlightElement|highlightAll)\s*\(/;
   const offenders = templatePages().filter(({ src }) => direct.test(src)).map(({ name }) => name);

@@ -788,6 +788,68 @@ def test_the_text_on_the_paper_reads_in_every_theme(site, theme):
         assert ratio >= 4.5, (theme, selector, round(ratio, 2))
 
 
+def test_the_dialog_takes_its_colours_from_the_paper_of_the_document(site):
+    """לכרטיס המסמך יכולה להיות ערכה משלו (``data-md-doc-theme``), והנייר מוצהר שוב עליו. החלון בתוך הכרטיס, ולכן הצבעים שלו
+    הם של הנייר הזה — ולא של ערכת הממשק, כמו שהיה קורה אילו נגזרו על השורש."""
+    page = site.open()
+    page.evaluate("""() => {
+      const paint = (el, bg, ink) => { el.style.setProperty('--bg-primary', bg); el.style.setProperty('--text-primary', ink); };
+      document.documentElement.setAttribute('data-theme', 'custom');
+      paint(document.documentElement, '#101010', '#eeeeee');
+      const card = document.getElementById('mdCard');
+      card.setAttribute('data-md-doc-theme', 'x');
+      paint(card, '#fff0d0', '#302010');
+    }""")
+    open_dialog(page)
+    poll(page, SETTLED_JS, "המעברים בחלון נגמרו")
+    colours = page.evaluate("""() => {
+      const read = (s) => { const c = getComputedStyle(document.querySelector(s)); return [c.backgroundColor, c.color]; };
+      return {dialog: read('#mdSummaryDialog'), run: read('.md-summary-run')};
+    }""")
+    assert colours == {"dialog": ["rgb(255, 240, 208)", "rgb(48, 32, 16)"],
+                       "run": ["rgb(48, 32, 16)", "rgb(255, 240, 208)"]}, colours
+
+
+def test_while_summarizing_the_dots_are_off_the_word(site):
+    page = site.open()
+    open_dialog(page)
+    choose(page, "balanced")
+    site.hold = True
+    run(page)
+    poll(page, "() => document.querySelector('.md-summary-status').classList.contains('is-thinking')", "מסכם")
+    gap = page.evaluate("""() => {
+      const box = (s) => document.querySelector('.md-summary-status ' + s).getBoundingClientRect();
+      return box('.agent-thinking-label').left - box('.agent-thinking-dots').right;
+    }""")
+    assert abs(gap - 8) < 1, gap
+    site.hold = False
+    site.release()
+    summarized(page)
+
+
+def test_the_buttons_of_the_dialog_keep_the_sizes_of_the_shared_shell(site):
+    """"תעשה סדר" משתמש באותה מעטפת עם מידות משלו (``editor-tidy.css``), והן לא מגיעות לכאן."""
+    page = site.open()
+    open_dialog(page)
+    choose(page, "balanced")
+    run(page)
+    summarized(page)
+    page.mouse.move(0, 0)
+    page.evaluate("() => document.activeElement.blur()")
+    poll(page, SETTLED_JS, "המעברים בחלון נגמרו")
+    looks = page.evaluate("""() => {
+      const read = (s) => { const c = getComputedStyle(document.querySelector(s)); return [c.fontSize, c.fontWeight, c.padding, c.minHeight]; };
+      const [ink, paper] = [getComputedStyle(document.getElementById('mdSummaryDialog')).color,
+        getComputedStyle(document.getElementById('mdSummaryDialog')).backgroundColor];
+      const fill = (s) => getComputedStyle(document.querySelector(s)).backgroundColor;
+      return {run: read('.md-summary-run'), copy: read("[data-summary-action='copy']"), runIsInk: fill('.md-summary-run') === ink,
+              copyIsQuiet: ![ink, paper, 'rgba(0, 0, 0, 0)'].includes(fill("[data-summary-action='copy']"))};
+    }""")
+    size = ["16px", "600", "8px 16px"]
+    assert looks["run"][:3] == size and looks["copy"][:3] == size, looks
+    assert looks["runIsInk"] and looks["copyIsQuiet"], looks
+
+
 def test_a_rate_limit_says_so_on_the_summary_and_on_the_note(site):
     """429 מוצג כמגבלת הבקשות, גם כשה-``error`` שבתשובה אינו קוד של הנתיב: ``rate_limit_exceeded`` של המגבלה הגורפת,
     ו-``Rate limited`` של נתיבי הפתקים."""

@@ -107,32 +107,13 @@
   outline-offset: 2px;
 }
 
-/* הכפתורים בתחתית — "צור סיכום" הוא הכפתור הראשי של המעטפת (``.agent-dialog-primary``), והשאר שבבים. */
+/* הכפתורים בתחתית — "צור סיכום" הוא הכפתור הראשי של המעטפת (``.agent-dialog-primary``), והשאר הכפתור המשני שלה
+   (``.agent-dialog-secondary``). ``.md-summary-action`` מוסיפה עליו רק את המצבים שיש כאן. */
 .md-summary-run-row,
 .md-summary-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.md-summary-action {
-  padding-block: 8px;
-  padding-inline: 16px;
-  border-radius: 10px;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.md-summary-action {
-  border: 1px solid var(--agent-dialog-line);
-  background: var(--agent-dialog-soft);
-  color: var(--agent-dialog-ink);
-}
-
-.md-summary-action:hover,
-.md-summary-action:focus-visible {
-  border-color: var(--agent-dialog-ink);
 }
 
 /* בזמן ריצה או שמירה הכפתור לא לחיץ (``aria-disabled``, ולא ``disabled`` — כפתור ``disabled`` שהפוקוס עליו מאבד אותו),

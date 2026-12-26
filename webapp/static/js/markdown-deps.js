@@ -116,16 +116,10 @@
       }
       await loadScript(bundleSrc, bundleIsReady, BUNDLE_DEADLINE_MS);
     }
-    // ה-patch של diff חל על המופע של hljs, והבאנדל מחליף אותו במופע חדש.
-    if (window.SafeHighlight) window.SafeHighlight.patchHighlightAuto();
   }
 
   async function ensureHighlightJsLoaded() {
-    if (!hljsIsReady()) {
-      await loadMarkdownDependencies();
-      return;
-    }
-    if (window.SafeHighlight) window.SafeHighlight.patchHighlightAuto();
+    if (!hljsIsReady()) await loadMarkdownDependencies();
   }
 
   window.loadMarkdownDependencies = loadMarkdownDependencies;

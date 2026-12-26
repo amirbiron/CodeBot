@@ -336,7 +336,7 @@
           if (window.RtlCode) {
             window.RtlCode.applyRtlIfHebrew(block);
           }
-          // הדגשת תחביר בטוחה (מונע זיהוי שגוי כ-diff)
+          // הדגשת תחביר, רק בשפה שכתובה בבלוק
           if (window.SafeHighlight) {
             window.SafeHighlight.highlightBlock(block);
           }

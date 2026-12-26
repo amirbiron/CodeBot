@@ -403,35 +403,58 @@ function getLanguageSupport(name) {
   }
 }
 
-// 🧭 כיוון: הכל מימין לשמאל, חוץ מבלוקי קוד (rtlExceptCodeBlocks)
+// 🧭 כיוון: הכל מימין לשמאל, חוץ מקוד (rtlExceptCodeBlocks)
 // העורך הציבורי (/markdown-editor, האפשרות textDirection: 'rtl' של EditorManager) כתוב בעברית: כל העורך מימין
-// לשמאל — ``codemirror-container--rtl`` ב-codemirror-custom.css — ורק השורות של בלוק קוד משמאל לימין. בלוק קוד הוא
+// לשמאל — ``codemirror-container--rtl`` ב-codemirror-custom.css — ורק שורות קוד משמאל לימין. בלוק קוד הוא
 // הצומת ``FencedCode`` (בין ``` ``` ```, כולל שורות הגדר) או ``CodeBlock`` (שורות מוזחות) בעץ התחביר של
 // @lezer/markdown, כלומר מה שהמנתח של Markdown בעורך כבר זיהה, ולא ביטוי משלנו. perLineTextDirection גורם
 // ל-CodeMirror לקרוא את הכיוון של כל שורה בנפרד, כך שהסמן, הבחירה והחצים עוקבים אחריו.
+//
+// אילו שורות של הבלוק הן קוד — לא כאן: ``ltrLines(text, fenceLines)`` מגיעה מבחוץ, והיא הכלל של התצוגה החיה
+// (``RtlCode.codeBlockLtrLines`` ב-utils/rtl-code.js, ש-editor-manager.js מעביר). בלוק עם הסבר בעברית ובלי שפה נשאר
+// מימין, כמו בתצוגה. עותק של הכלל בחבילה היה נבנה ונפרס בנפרד מהמקור, ומתרחק ממנו. בלי הפונקציה — כל הבלוק משמאל.
+//
+// ההכרעה היא על הבלוק כולו, גם כשרק חלק ממנו על המסך: לפי החלק הגלוי, בלוק ארוך היה מחליף צד בזמן גלילה.
+//
 // עד אוקטובר 2026 כל שורה קיבלה dir="auto", כלומר כיוון לפי האות החזקה הראשונה בה — ושורות שמתחילות באות
 // לטינית או בלי אותיות בכלל (``- [x] משימה``, ``|---:|:---:|``, קישור באנגלית בתוכן עניינים) יצאו משמאל לימין
 // בתוך מסמך עברי.
 const LTR_CODE_LINE = Decoration.line({ attributes: { dir: 'ltr' } });
 const CODE_BLOCK_NODES = new Set(['FencedCode', 'CodeBlock']);
 
-function buildCodeBlockDirection(view) {
+// כמה משורות הבלוק הן גדר, לפי המנתח: הפותחת והסוגרת הן ``CodeMark``, והסוגרת היא הילד האחרון של הצומת
+function fenceLineCount({ name, node: { firstChild, lastChild } }) {
+  if (name !== 'FencedCode') return 0;
+  return lastChild.name === 'CodeMark' && lastChild.from !== firstChild.from ? 2 : 1;
+}
+
+const wholeBlockIsLtr = (text) => [{ from: 0, to: text.split('\n').length }];
+
+function buildCodeBlockDirection(view, ltrLines) {
   const builder = new RangeSetBuilder();
   const tree = syntaxTree(view.state);
   const doc = view.state.doc;
   let lastLine = 0;
+  let block = null; // הבלוק האחרון שהוכרע: בלוק שנפרש על כמה טווחים גלויים נשאל פעם אחת
   for (const { from, to } of view.visibleRanges) {
     tree.iterate({
       from,
       to,
       enter(node) {
         if (!CODE_BLOCK_NODES.has(node.name)) return undefined;
-        const first = doc.lineAt(Math.max(node.from, from)).number;
-        const last = doc.lineAt(Math.min(node.to, to)).number;
-        for (let n = Math.max(first, lastLine + 1); n <= last; n += 1) {
-          const line = doc.line(n);
-          builder.add(line.from, line.from, LTR_CODE_LINE);
-          lastLine = n;
+        if (!block || block.from !== node.from) {
+          const ranges = ltrLines(doc.sliceString(node.from, node.to), fenceLineCount(node));
+          block = { from: node.from, firstLine: doc.lineAt(node.from).number, ranges };
+        }
+        const firstVisible = doc.lineAt(Math.max(node.from, from)).number;
+        const lastVisible = doc.lineAt(Math.min(node.to, to)).number;
+        for (const range of block.ranges) {
+          const last = Math.min(lastVisible, block.firstLine + range.to - 1);
+          for (let n = Math.max(firstVisible, lastLine + 1, block.firstLine + range.from); n <= last; n += 1) {
+            const line = doc.line(n);
+            builder.add(line.from, line.from, LTR_CODE_LINE);
+            lastLine = n;
+          }
         }
         return false;
       },
@@ -440,21 +463,21 @@ function buildCodeBlockDirection(view) {
   return builder.finish();
 }
 
-const codeBlockDirectionPlugin = ViewPlugin.fromClass(class {
+const codeBlockDirectionPlugin = (ltrLines) => ViewPlugin.fromClass(class {
   constructor(view) {
-    this.decorations = buildCodeBlockDirection(view);
+    this.decorations = buildCodeBlockDirection(view, ltrLines);
   }
 
   update(update) {
     // גם כשהעץ התקדם בלי שינוי בטקסט: המנתח עובד ברקע, ובלוק שעוד לא פוענח מקבל את הכיוון שלו כשהוא מגיע
     if (update.docChanged || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
-      this.decorations = buildCodeBlockDirection(update.view);
+      this.decorations = buildCodeBlockDirection(update.view, ltrLines);
     }
   }
 }, { decorations: (value) => value.decorations });
 
-function rtlExceptCodeBlocks() {
-  return [EditorView.perLineTextDirection.of(true), codeBlockDirectionPlugin];
+function rtlExceptCodeBlocks(ltrLines = wholeBlockIsLtr) {
+  return [EditorView.perLineTextDirection.of(true), codeBlockDirectionPlugin(ltrLines)];
 }
 
 function getTheme(name) {

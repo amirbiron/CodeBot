@@ -213,6 +213,17 @@ class TestContainers:
         assert classes == ["alert-info", "alert-warning"]
 
 
+class TestCodeBlockLanguage:
+    """הייצוא שבשרת צובע רק בלוק שכתובה בו שפה, כמו הייצוא מהדפדפן (``safe-highlight.js``)."""
+
+    @pytest.mark.parametrize("tag,coloured", [("", False), ("env", False), ("python", True)])
+    def test_only_a_block_that_names_its_language_is_coloured(self, tag, coloured):
+        script = '#!/usr/bin/env python\nimport os\nprint("hi")'  # Pygments מזהה אותו כפייתון גם בלי תג
+        code = _soup(f"```{tag}\n{script}\n```").select_one("div.highlight pre")
+        assert code.get_text().strip() == script
+        assert bool(code.select("span[class]")) is coloured, code
+
+
 class TestGetExportTheme:
     def test_returns_builtin_preset(self):
         theme = get_export_theme("tech-guide-dark")

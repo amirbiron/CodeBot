@@ -9,7 +9,12 @@
    **המשטח הוא הנייר של המסמך** — ``--md-paper-bg`` ו-``--md-paper-text`` (``md-content-colors.css``, מוצהרים על ``:root``, ולכן
    העמוד טוען גם אותו): לבן בערכות הבהירות, ורקע הערכה בכהות ובמיובאת. **הצבעים של החלון נגזרים משני אלה** (``color-mix``,
    ``--agent-dialog-*``), ולכן הם עוקבים אחרי הנייר של כל ערכה, בלי עותק לכל ערכה: הכפתורים של הממשק (``.btn-*``) צבועים
-   לרקע של העמוד ולא לנייר, ולכן הם לא כאן. חריג אחד: הרקע שמאחורי החלון (``::backdrop``, למטה).
+   לרקע של העמוד ולא לנייר, ולכן הם לא כאן. שני חריגים, ששניהם תפקידם להחשיך ולכן הם שחור שקוף בכל ערכה: הרקע שמאחורי
+   החלון (``::backdrop``) והצל שלו.
+
+   **הצבעים והכפתורים על ``.agent-surface`` ולא על ``.agent-dialog``**, כי גם רכיב שמחוץ לחלון צריך אותם: ההודעה עם "שחזר"
+   (``editor-tidy.css``). ולא על ``:root``: ``--md-paper-*`` מוצהרים שוב על כרטיס המסמך כשיש לו ערכה משלו
+   (``md-content-colors.css``), והחלון של "סכם" יושב בתוך הכרטיס — צבע שנגזר על השורש היה מתעלם מהערכה הזו.
 
    **בלי ``transition``** — ``dark-mode.css`` דורס ``transition`` של מחלקה יחידה בכל הערכות הכהות (``theming_and_css.rst``,
    "מלכודת ספציפיות ב-transition"). הצמיחה מהכפתור היא ``AnimUtils.morphFromRect`` (Web Animations), והרקע נכנס ב-
@@ -18,12 +23,15 @@
    **גובה החלון נקבע כאן בלבד** (``max-block-size``), והגוף נגלל בתוכו (``overflow-y: auto``). אין ``overflow: hidden`` על
    החלון ואין חישוב גובה ב-JS (H7). כל המרווחים בתכונות לוגיות. */
 
-.agent-dialog {
+.agent-surface {
   --agent-dialog-ink: var(--md-paper-text);
   --agent-dialog-paper: var(--md-paper-bg);
   --agent-dialog-soft: color-mix(in srgb, var(--agent-dialog-ink) 7%, var(--agent-dialog-paper));
   --agent-dialog-line: color-mix(in srgb, var(--agent-dialog-ink) 28%, var(--agent-dialog-paper));
   --agent-dialog-muted: color-mix(in srgb, var(--agent-dialog-ink) 72%, var(--agent-dialog-paper));
+}
+
+.agent-dialog {
   max-block-size: calc(100vh - 1.5rem);
   max-block-size: calc(100dvh - 1.5rem);
   /* ``margin: auto`` הוא מה שממרכז ``<dialog>`` מודאלי (ה-UA ממקם אותו ``fixed`` על כל המסך). האיפוס הגלובלי ``* { margin: 0 }``
@@ -34,7 +42,8 @@
   border-radius: 16px;
   background: var(--agent-dialog-paper);
   color: var(--agent-dialog-ink);
-  box-shadow: 0 24px 60px color-mix(in srgb, var(--agent-dialog-ink) 25%, transparent);
+  /* שחור שקוף ולא נגזר מהדיו: בערכה כהה הדיו בהיר, והצל היה הילה בהירה סביב החלון. */
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
 }
 
 /* הרקע שמאחורי החלון. אין לו טוקן באתר — כל חלון קובע את שלו, כמו ``.sticky-reminder-backdrop`` ב-``sticky-notes.js`` —
@@ -110,9 +119,9 @@
   font-size: 1.25rem;
 }
 
-/* הכפתור הראשי של החלון — הפוך: דיו על נייר. גם על קישור שנראה ככפתור, ולכן בשתי מחלקות: ``[data-theme="…"] a`` ב-
+/* הכפתור הראשי — הפוך: דיו על נייר. גם על קישור שנראה ככפתור, ולכן בשתי מחלקות: ``[data-theme="…"] a`` ב-
    ``dark-mode.css`` צובע קישור, וגובר על מחלקה אחת. */
-.agent-dialog .agent-dialog-primary {
+.agent-surface .agent-dialog-primary {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
@@ -128,16 +137,34 @@
   cursor: pointer;
 }
 
-.agent-dialog .agent-dialog-primary:hover,
-.agent-dialog .agent-dialog-primary:focus-visible {
+.agent-surface .agent-dialog-primary:hover,
+.agent-surface .agent-dialog-primary:focus-visible {
   background: color-mix(in srgb, var(--agent-dialog-ink) 85%, var(--agent-dialog-paper));
   /* גם כאן, כי ``[data-theme="…"] a:hover`` ספציפי יותר מהכלל שמעל */
   color: var(--agent-dialog-paper);
 }
 
 /* ``high-contrast.css`` צובע כל קישור בצהוב ב-``!important``, ועל הדיו הלבן של הערכה הזו הוא לא נקרא. */
-[data-theme="high-contrast"] .agent-dialog a.agent-dialog-primary {
+[data-theme="high-contrast"] .agent-surface a.agent-dialog-primary {
   color: var(--agent-dialog-paper) !important;
+}
+
+/* הכפתור המשני — שקט: רקע עדין ומסגרת, בלי למלא בדיו. לפעולה שאינה מה שהחלון מציע לעשות ("העתק", "סגור"). */
+.agent-dialog-secondary {
+  padding-block: 8px;
+  padding-inline: 16px;
+  border: 1px solid var(--agent-dialog-line);
+  border-radius: 10px;
+  background: var(--agent-dialog-soft);
+  color: var(--agent-dialog-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.agent-dialog-secondary:hover,
+.agent-dialog-secondary:focus-visible {
+  border-color: var(--agent-dialog-ink);
 }
 
 @media (max-width: 500px) {

@@ -6,7 +6,7 @@
 {#
   העורך הציבורי — עורך Markdown ותצוגה חיה, בלי התחברות (``/markdown-editor``, ``markdown_editor`` ב-``webapp/app.py``; הנתונים ב-``webapp/markdown_editor.py``). התיעוד: ``docs/webapp/markdown-editor.rst``.
 
-  - **אותם רכיבים כמו בעמוד העריכה.** העורך (``EditorManager``), התצוגה החיה (``LivePreviewController``) וסרגל ה-MD הם אותם קבצים, עם אפשרויות שרק העמוד הזה מפעיל: ``fixedEditor`` (תמיד CodeMirror, בלי מתג, בלי שמירת העדפה), ``textDirection: 'rtl'`` (הכל מימין לשמאל חוץ מבלוקי קוד) ו-``gutters: false`` (בלי מספרי שורות וחיצי קיפול) ב-``markdown-editor.js``, ``data-preview-mode="markdown"`` / ``data-preview-autostart`` / ``data-preview-client-only`` על ``#livePreviewRoot``, ו-``markdown_toolbar(inline=True, markdown_only=True)``, שבסופו "תעשה סדר". כך תיקון באחד מהם מגיע לכאן ולעמוד העריכה יחד.
+  - **אותם רכיבים כמו בעמוד העריכה.** העורך (``EditorManager``), התצוגה החיה (``LivePreviewController``) וסרגל ה-MD הם אותם קבצים, עם אפשרויות שרק העמוד הזה מפעיל: ``fixedEditor`` (תמיד CodeMirror, בלי מתג, בלי שמירת העדפה), ``textDirection: 'rtl'`` (הכל מימין לשמאל חוץ מקוד) ו-``gutters: false`` (בלי מספרי שורות וחיצי קיפול) ב-``markdown-editor.js``, ``data-preview-mode="markdown"`` / ``data-preview-autostart`` / ``data-preview-client-only`` על ``#livePreviewRoot``, ו-``markdown_toolbar(inline=True, markdown_only=True)``, שבסופו "תעשה סדר". כך תיקון באחד מהם מגיע לכאן ולעמוד העריכה יחד.
   - **הטקסט נשלח לשרת רק בלחיצה, ובשתי פעולות בלבד:** "צור קישור" בשורת "HTML מעוצב", ששומר אותו, ו"סדר את הטקסט" בחלון של "תעשה סדר" (``editor-tidy.js``), שלא נשמר. הרינדור בדפדפן בלבד (``data-preview-client-only``), כי ``/api/preview/live`` דורש התחברות; הטיוטה ב-``localStorage`` (``markdown-editor.js``).
   - **"תעשה סדר"** — כל מה שקשור אליו מרונדר רק כשהכלי מוגדר בשרת (``tidy``, מ-``_editor_tidy_page_context`` ב-``webapp/app.py``): הכפתור, החלון, ההודעה של "שחזר", וגם ההסבר מתחת לעורך והאזכורים בתיאור וב-``featureList``. בעמוד ובחלון לא כתוב לאיזה ספק הטקסט נשלח; זה במדיניות הפרטיות (החלטת המשתמש מ-24.12.2026).
   - **טקסט ההדגמה** מגיע מהראוט כמשתנה (``demo_text``), ו-Jinja מברח אותו לתוך ה-textarea. לא ``{% include %}``: בטקסט יש ``{{ __html: html }}``, ו-include היה מריץ אותו כתבנית. "טען דוגמה" קורא אותו בחזרה מ-``textarea.defaultValue``, שהוא התוכן שהשרת שלח ואינו משתנה כשכותבים בעורך.
@@ -508,8 +508,8 @@
         <p class="editor-tidy-note" data-tidy-note hidden></p>
         <p class="editor-tidy-thinking" data-tidy-thinking hidden></p>
       </div>
-      <div class="editor-tidy-actions">
-        <button type="button" class="agent-dialog-primary" data-tidy-primary hidden></button>
+      <div class="editor-tidy-actions" data-tidy-actions>
+        <button type="button" class="editor-tidy-button" data-tidy-primary hidden></button>
         <a class="agent-dialog-primary" href="{{ url_for('auth.login', next=url_for('markdown_editor')) }}" data-tidy-login hidden>
           <i class="fab fa-telegram" aria-hidden="true"></i>
           התחברות באמצעות Telegram
@@ -517,9 +517,9 @@
         <span class="editor-tidy-remaining" data-tidy-remaining hidden></span>
       </div>
   {% endcall %}
-  <div class="editor-restore" data-editor-restore role="status" hidden>
+  <div class="editor-restore agent-surface" data-editor-restore role="status" hidden>
     <p class="editor-restore__text">הטקסט הקודם שמור כאן</p>
-    <button type="button" class="editor-restore__restore" data-editor-restore-action="restore">שחזר</button>
+    <button type="button" class="agent-dialog-primary editor-restore__restore" data-editor-restore-action="restore">שחזר</button>
     <button type="button" class="editor-restore__dismiss" data-editor-restore-action="dismiss" aria-label="סגור ומחק את הטקסט הקודם">✕</button>
   </div>
   {% endif %}
@@ -581,6 +581,11 @@
 {% endblock %}
 
 {% block extra_js %}
+{# ``rtl-code.js`` לפני ``markdown-editor.js``, שבונה את העורך: העורך מחליט לפיו אילו בלוקי קוד מימין (``getTextDirectionExtension``
+   ב-``editor-manager.js``). ב-partial שלמטה הוא אחרי הבאנדל הגדול של התצוגה, והעורך לא מחכה לבאנדל: הוא היה עולה בלי הכלל,
+   ובלוק עם הסבר בעברית היה עומד משמאל עד ההקלדה הראשונה. ``rtl_code_loaded`` אומר ל-partial לא לטעון אותו שוב. #}
+<script src="{{ url_for('static', filename='js/utils/rtl-code.js') }}?v={{ static_version }}" defer></script>
+{% set rtl_code_loaded = true %}
 <script src="{{ url_for('static', filename='js/markdown-toolbar.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/utils/editor-page-utils.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/markdown-editor.js') }}?v={{ static_version }}" defer></script>
