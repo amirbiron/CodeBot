@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 pytest.importorskip("playwright.sync_api")
@@ -33,6 +35,16 @@ _STATE = """() => ({
 
 PROMISE = "וכל השכבות יחכו לכם כאן"
 
+#: הגופן של הכותרת מגיע רק כשקוראים ל-``window.__fontArrived()``, כמו ברשת איטית
+_SLOW_FONT = (
+    "FontFaceSet.prototype.load = () => new Promise((resolve) => { window.__fontArrived = () => resolve([]); });"
+)
+
+
+def _stored(state) -> str:
+    """סקריפט ששם ``state`` באחסון לפני שהעמוד עולה, במפתח ``KEY`` של ``explore.js``."""
+    return f"localStorage.setItem('ck-sand-v1', JSON.stringify({json.dumps(state)}));"
+
 
 @pytest.fixture(scope="module")
 def browser(chromium_executable):
@@ -52,12 +64,13 @@ def open_explore(browser, admin_live_server):
     """פותח את העמוד כמבקר בלי סשן, ומחכה שהחול יצויר."""
     contexts = []
 
-    def _open(width: int, *, reduced: bool = True, init: str = ""):
+    def _open(width: int, *, reduced: bool = True, init: str = "", ready: bool = True):
         page = open_visitor_page(
             browser, f"{admin_live_server.base_url}/explore", width=width, reduced=reduced, init=init
         )
         contexts.append(page.context)
-        page.wait_for_selector("#gone.sandy")
+        if ready:
+            page.wait_for_selector("#gone.sandy")
         return page
 
     yield _open
@@ -141,6 +154,78 @@ def test_without_storage_the_page_works_and_does_not_promise_to_remember(open_ex
     assert page.errors == []
     assert state["layers"] == 4 and "נוספה לו שכבה אחת" in state["keep"], state
     assert PROMISE not in state["keep"], state
+
+
+def test_a_click_before_the_page_is_ready_does_nothing_and_the_button_works_after(open_explore):
+    page = open_explore(1280, init=_SLOW_FONT, ready=False)
+    assert page.evaluate("() => { const end = document.getElementById('end'); end.click(); return end.disabled; }")
+    assert page.errors == []
+
+    page.evaluate("window.__fontArrived()")
+    page.wait_for_selector("#gone.sandy")
+    page.click("#end")
+    assert page.evaluate(_STATE)["layers"] == 4 and page.errors == []
+
+
+#: שלוש שכבות שממלאות את הבקבוק
+_FULL = {"layers": [{"f": f, "s": 5 + f, "n": 0.3} for f in (0, 1, 2)], "mine": 3, "turn": 3}
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        pytest.param(
+            None, {"title": "סשן חדש.", "button": "לסיים גם את הסשן הזה", "layers": 4, "mine": 1}, id="ending"
+        ),
+        pytest.param(_FULL, {"title": "סשן חדש.", "button": "לסיים את הסשן", "layers": 0, "mine": 0}, id="new bottle"),
+    ],
+)
+def test_turning_the_screen_in_the_middle_does_not_lose_the_click(open_explore, before, after):
+    """סיבוב של טאבלט באמצע התנועה: מה שהלחיצה ביקשה נשמר, והעמוד נפרס מחדש."""
+    page = open_explore(1280, reduced=False, init=_stored(before) if before else "")
+    page.evaluate("document.getElementById('end').click()")
+    assert page.evaluate(_STATE)["busy"]
+    page.set_viewport_size({"width": 800, "height": 1280})
+
+    poll(page, f"() => !({_STATE})().busy", "הכפתור חזר")
+    state = page.evaluate(
+        f"""() => {{ const s = ({_STATE})(), saved = JSON.parse(localStorage.getItem('ck-sand-v1'));
+          return {{ title: s.title, button: document.getElementById('end').textContent, layers: s.layers, mine: saved && saved.mine,
+            saved: saved && saved.layers.length, shift: document.getElementById('jar').style.transform }}; }}"""
+    )
+    assert state == {**after, "saved": after["layers"], "shift": ""}
+    assert page.errors == []
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        pytest.param({"layers": [{"f": "toString", "s": 1, "n": 0.1}], "mine": 1, "turn": 1}, id="inherited name"),
+        pytest.param({"layers": [{"f": 0, "s": "1", "n": "0.1"}], "mine": 1, "turn": 1}, id="text numbers"),
+        pytest.param({"layers": [{"f": 0, "s": 1, "n": 0.1}], "mine": 1, "turn": -1}, id="negative turn"),
+        pytest.param({"layers": [None], "mine": 1, "turn": 1}, id="missing layer"),
+    ],
+)
+def test_a_broken_saved_state_is_ignored(open_explore, state):
+    """שמירה פגומה מתנהגת כמו ביקור ראשון, ולא מפילה את העמוד. והאחסון עצמו עובד, ולכן ההבטחה לזכור נשארת."""
+    page = open_explore(1280, init=_stored(state))
+    first = page.evaluate(_STATE)
+    assert first["title"] == "הסשן נגמר." and first["layers"] == 3, first
+
+    page.click("#end")
+    assert PROMISE in page.evaluate(_STATE)["keep"] and page.errors == []
+
+
+@pytest.mark.parametrize("reduced", [True, False])
+def test_the_stamp_goes_away_when_it_is_pressed(open_explore, reduced):
+    page = open_explore(1280, reduced=reduced)
+    shown = "() => getComputedStyle(document.getElementById('stamp')).visibility"
+    assert page.evaluate(shown) == "visible"
+
+    after = page.evaluate(f"() => {{ document.getElementById('stamp').click(); return ({shown})(); }}")
+    # בלי הפחתת תנועה החותמת נלחצת לעיני המבקר, ורק אז נעלמת
+    assert after == ("hidden" if reduced else "visible")
+    poll(page, f"() => ({shown})() === 'hidden'", "החותמת ירדה")
 
 
 @pytest.mark.parametrize("width", [390, 1280])

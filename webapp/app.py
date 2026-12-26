@@ -2431,8 +2431,8 @@ def _request_user_doc(user_id: Any) -> Optional[Dict[str, Any]]:
     return doc
 
 
-#: עמודים שנראים אותו דבר לכל מבקר, ולכן הבקשה אליהם לא נוגעת במסד — גם כשהמבקר מחובר, כשיש לו cookie של "זכור אותי", או כשבחר ערכה ציבורית. :func:`inject_globals` נותן לתבנית שלהם רק את ``static_version``, ו-:func:`try_persistent_login` לא משחזר בהם התחברות (היא תשוחזר בעמוד הבא). לפי שם ה-endpoint.
-VISITOR_INDEPENDENT_ENDPOINTS = frozenset({'about', 'explore'})
+#: עמודים שנראים אותו דבר לכל מבקר, והקבצים שהם טוענים (``static``, ``favicon``), ולכן הבקשה אליהם לא נוגעת במסד — גם כשהמבקר מחובר, כשיש לו cookie של "זכור אותי", או כשבחר ערכה ציבורית. :func:`inject_globals` נותן לתבנית שלהם רק את ``static_version``, ו-:func:`try_persistent_login` לא משחזר בהם התחברות (היא תשוחזר בעמוד הבא). בלי הקבצים ברשימה, ה-CSS של העמוד היה משחזר את ההתחברות במקומו, ופונה למסד. לפי שם ה-endpoint.
+VISITOR_INDEPENDENT_ENDPOINTS = frozenset({'about', 'explore', 'static', 'favicon'})
 
 
 def _request_static_version() -> str:

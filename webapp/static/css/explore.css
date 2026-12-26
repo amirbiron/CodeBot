@@ -108,9 +108,9 @@ h1 span{display:block;width:max-content;white-space:nowrap}
 .pad li{list-style:none;padding-inline-start:1em;text-indent:-.7em}
 .pad li::before{content:"- "}
 .stamp{position:absolute;left:-14px;top:18px;width:112px;height:112px;border:4px dashed var(--violet);border-radius:50%;background:#ffe27ae6;color:var(--violet);font:700 27px/.86 var(--show);display:grid;place-items:center;padding:10px;animation:float 2.6s ease-in-out infinite}
-.stamp.off{animation:press .7s cubic-bezier(.5,0,.3,1.2) forwards}
+.stamp.off{visibility:hidden;animation:press .7s cubic-bezier(.5,0,.3,1.2) forwards}
 @keyframes float{0%,100%{transform:translateY(-12px) rotate(-14deg)}50%{transform:translateY(-4px) rotate(-8deg)}}
-@keyframes press{0%{transform:translateY(-12px) rotate(-14deg) scale(1.15)}45%{transform:rotate(-10deg) scale(.86);opacity:1}100%{transform:rotate(-10deg) scale(.86);opacity:0;visibility:hidden}}
+@keyframes press{0%{visibility:visible;transform:translateY(-12px) rotate(-14deg) scale(1.15)}45%{transform:rotate(-10deg) scale(.86);opacity:1}100%{transform:rotate(-10deg) scale(.86);opacity:0}}
 @media(max-width:820px){.notes{grid-template-columns:minmax(0,1fr)}.pad{box-shadow:10px 14px 0 #007d76}}
 
 .twin{display:grid;grid-template-columns:1fr 1fr}

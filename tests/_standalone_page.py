@@ -104,15 +104,23 @@ def _visitor(wa, kind: str):
 
 
 def check_no_database(wa, monkeypatch, path: str, kind: str, assets: tuple[str, ...]) -> None:
-    """העמוד עולה בלי לפנות למסד, והמשתנה הגלובלי היחיד שהתבנית צריכה, ``static_version``, עדיין מגיע אל ``assets``."""
+    """העמוד עולה בלי לפנות למסד, וגם הקבצים מהאתר שהדפדפן מבקש בעקבותיו. המשתנה הגלובלי היחיד שהתבנית צריכה, ``static_version``, עדיין מגיע אל ``assets``."""
     calls = count_database_calls(wa, monkeypatch)
-    resp = _visitor(wa, kind).get(path)
+    client = _visitor(wa, kind)
+    resp = client.get(path)
 
     assert resp.status_code == 200, resp.status_code
     assert calls == []
     body = resp.get_data(as_text=True)
     for asset in assets:
         assert f'{asset}?v={wa._STATIC_VERSION}"' in body, asset
+    # אותו client, כי ה-cookies של המבקר נשלחים גם עם הבקשה לקובץ
+    requested = sorted(set(re.findall(r'(?:src|href)="(/[^"]+\?v=[^"]+)"', body)))
+    assert len(requested) > len(assets), requested
+    for url in requested:
+        with client.get(url) as file:
+            assert file.status_code == 200, (url, file.status_code)
+        assert calls == [], url
 
     # בקרה: אותו מבקר, בעמוד רגיל, כן מגיע למסד — כלומר הספירה עובדת
     _visitor(wa, kind).get("/gallery")

@@ -103,11 +103,14 @@ const glass = (s, { cork = false, ink = '#2a0845', ratio = .92, tag = '' } = {})
 
 /* ---------- הזיכרון של הדף: השכבות נשמרות בדפדפן ---------- */
 const KEY = 'ck-sand-v1';
+const count = v => Number.isInteger(v) && v >= 0;
+const usable = d => d && count(d.mine) && count(d.turn) && Array.isArray(d.layers)      // שמירה פגומה הייתה מפילה את העמוד בכל כניסה
+  && d.layers.every(l => l && count(l.f) && l.f < FINDS.length && Number.isFinite(l.s) && l.s > 0 && Number.isFinite(l.n) && l.n > 0 && l.n < .5);
 let layers = FIRST.slice(), mine = 0, turn = 0, keeps = false, back = false;
 try {
   localStorage.setItem(KEY + '-t', '1'); keeps = localStorage.getItem(KEY + '-t') === '1';
   const d = JSON.parse(localStorage.getItem(KEY));
-  if (d && Array.isArray(d.layers) && d.layers.every(l => FINDS[l.f] && l.s > 0 && l.n > 0 && l.n < .5)) { layers = d.layers; mine = d.mine | 0; turn = d.turn | 0; back = mine > 0; }
+  if (usable(d)) { layers = d.layers; mine = d.mine; turn = d.turn; back = mine > 0; }
 } catch { keeps = false; }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ layers, mine, turn })); } catch { keeps = false; } };
 
@@ -115,7 +118,7 @@ const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ layers, mi
 const hero = document.querySelector('.hero'), cv = $('sand'), gone = $('gone'), jar = $('jar'), cap = $('cap'), endBtn = $('end');
 jar.innerHTML = glass(SHAPES.round);
 const HOME = 0, CHAT = 1, FIND = 2, FALL = 3, DEAD = 4, FORM = 5;
-let cell, GW, GH, buf, bytes, flask, ox, oy, slide = 0, G, phase = 'alive', clock = 0, since = 0, left = 0, cur, aimAt, live = false, ptr = null, stir = 0;
+let cell, GW, GH, buf, bytes, flask, ox, oy, slide = 0, G, phase = 'loading', clock = 0, since = 0, left = 0, cur, aimAt, live = false, ptr = null, stir = 0;
 
 const paint = (() => {                    // כל תא הוא חרוז קטן: אור מלמעלה, צל על הרקע, וניצוץ פה ושם
   const gl = cv.getContext('webgl2', { premultipliedAlpha: true, antialias: false });
@@ -190,6 +193,7 @@ function labels(fresh = -1) {
   });
 }
 const full = () => flask.n > flask.cap * .84;
+const offer = () => { endBtn.textContent = full() ? 'הבקבוק מלא. להתחיל נושא חדש' : 'לסיים גם את הסשן הזה'; };
 function finish() {                       // הסשן נגמר
   if (phase !== 'alive') return;
   if (full()) return fresh();
@@ -204,7 +208,7 @@ function settled() {
   cap.replaceChildren(...[['b', `נשמר: ${f.keep}.`], ['span', `עף ברוח: ${f.toss}.`]].map(([t, s]) => { const e = document.createElement(t); e.textContent = s; return e; }));
   labels(layers.length - 1); drawMine();
   gone.textContent = 'סשן חדש.'; phase = 'forming'; since = clock; letters(!calm.matches); if (calm.matches) phase = 'alive';
-  endBtn.disabled = false; endBtn.textContent = full() ? 'הבקבוק מלא. להתחיל נושא חדש' : 'לסיים גם את הסשן הזה';
+  endBtn.disabled = false; offer();
 }
 function fresh() {                        // הפיך זז: הבקבוק המלא יוצא שמאלה למדף, וריק נכנס מימין
   const go = () => { layers = []; mine = 0; flask.clear(); labels(); save(); drawMine(); endBtn.textContent = 'לסיים את הסשן'; cap.textContent = 'נושא חדש, מסמך חדש. הבקבוק הקודם פינה לו מקום.'; };
@@ -349,16 +353,17 @@ $('stamp').addEventListener('click', e => { e.currentTarget.classList.add('off')
 edges(); stock(); open(0);
 const fonts = Promise.race([document.fonts.load('700 100px Karantina', 'הסשן נגמר.'), new Promise(r => setTimeout(r, 2500))]);
 fonts.catch(() => {}).then(() => {
-  if (back) { gone.textContent = 'סשן חדש.'; cap.textContent = 'חזרתם, והשכבות מהפעם הקודמת עדיין כאן. בשביל זה יש בקבוק.'; endBtn.textContent = 'לסיים גם את הסשן הזה'; }
-  lay(); letters(false); if (back && full()) endBtn.textContent = 'הבקבוק מלא. להתחיל נושא חדש';
-  gone.classList.add('sandy'); live = true; draw(); wake();
+  if (back) { gone.textContent = 'סשן חדש.'; cap.textContent = 'חזרתם, והשכבות מהפעם הקודמת עדיין כאן. בשביל זה יש בקבוק.'; }
+  lay(); letters(false); if (back) offer();
+  gone.classList.add('sandy'); live = true; phase = 'alive'; endBtn.disabled = false; draw(); wake();      // עד כאן אין בקבוק לסיים אליו, והכפתור כבוי מהתבנית
   const seen = new IntersectionObserver(([e]) => { live = e.isIntersecting; if (live) wake(); }); seen.observe(hero);
   if (!back && !calm.matches) setTimeout(() => { if (live && phase === 'alive' && !mine) finish(); }, 1700);
   let w = innerWidth, h = innerHeight, late = 0;
   addEventListener('resize', () => { clearTimeout(late); late = setTimeout(() => {
     if (innerWidth === w && Math.abs(innerHeight - h) < 140) return; w = innerWidth; h = innerHeight;
-    if (phase !== 'alive') { phase = 'alive'; endBtn.disabled = false; gone.textContent = mine ? 'סשן חדש.' : 'הסשן נגמר.'; slide = 0; jar.style.transform = ''; swap = null; }
-    lay(); letters(false); edges(); stock(); draw(); wake();
+    if (phase === 'ending') settled(); else if (swap) { swap(); swap = null; }      // באמצע תנועה: מה שהלחיצה ביקשה נשמר, ומדלגים לסוף
+    phase = 'alive'; endBtn.disabled = false; slide = 0; jar.style.transform = '';
+    lay(); letters(false); if (mine) offer(); edges(); stock(); draw(); wake();
   }, 220); });
 });
 }
