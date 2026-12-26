@@ -28,6 +28,8 @@
 
 [![Featured on TrustOpenSource](https://trustopensourcealternative.com/badge/featured.svg)](https://trustopensourcealternative.com)
 
+[![CodeKeeper – Hebrew Markdown Editor on Mergeday](https://mergeday.dev/api/tools/codekeeper-markdown/badge.svg)](https://mergeday.dev/tools/codekeeper-markdown?via=gold-2)
+
 ---
 
 #  <mark>זיכרון מתמשך לפרויקט, עבור הסוכנים</mark>
