@@ -456,10 +456,17 @@ def test_an_english_line_in_the_editor_keeps_its_period_at_the_end(session):
     כאן — שהכלל מגיע גם לעורך הציבורי, ושסימני ה-Markdown שבתחילת השורה נשארים מחוץ לבידוד."""
     session.open()
     page = session.page
-    _set_editor(page, "It is short.\n\n## What is it?\n\n1. Step one.\n\n> - Quote me!\n\nCodeKeeper הוא כלי.\n")
+    lines = {
+        "It is short.": 0, "## What is it?": 3, "1. Step one.": 3, "> - Quote me!": 4,
+        "::: note Read this!": 4, "!!! tip Try it!": 4,
+    }
+    _set_editor(page, "\n\n".join([*lines, "CodeKeeper הוא כלי.", "مرحبا Hello كيف."]) + "\n")
     page.wait_for_timeout(300)
-    for text, markers in (("It is short.", 0), ("## What is it?", 3), ("1. Step one.", 3), ("> - Quote me!", 4)):
+    for text, markers in lines.items():
         assert page.evaluate(DRAWN_IN_ORDER, [text, markers]), text
+        # הסימנים שבתחילת השורה בקצה הימני, ולכן השורה כולה אינה משמאל לימין
+        assert page.evaluate(DRAWN_IN_ORDER, [text, 0]) == (markers == 0), text
+    assert not page.evaluate(DRAWN_IN_ORDER, ["مرحبا Hello كيف.", 0]), "ערבית נקראת מימין לשמאל, כמו עברית"
     assert not page.evaluate(DRAWN_IN_ORDER, ["CodeKeeper הוא כלי.", 0]), "בקרה: שורה עם עברית לא מסודרת משמאל לימין"
 
 

@@ -480,6 +480,35 @@ def test_a_language_picked_while_the_editor_loads_is_not_lost(edit_page):
         page.close()
 
 
+def test_a_language_that_never_arrives_does_not_hold_the_editor(edit_page):
+    """כשהעורך נטען מה-CDN, גם התמיכה בשפה מגיעה מהרשת. שפה שנבחרה בזמן הבנייה מצטרפת אחרי שהעורך עומד, והאתחול לא מחכה לה:
+    רשת ששותקת הייתה משאירה את "טוען עורך..." לתמיד. וגם לא תקרת זמן שזורקת — היא הייתה מפילה עורך שעובד לעורך הפשוט.
+    ה-CDN מדומה: הערכה מחכה לבדיקה, והתמיכה ב-Markdown לא מגיעה לעולם."""
+    page = edit_page.context.new_page()
+    page.add_init_script(
+        """Object.defineProperty(window, 'CodeMirror6', {configurable: true, get: () => undefined, set: (api) => {
+          const support = api.getLanguageSupport;
+          api.getLanguageSupport = (name) => (name === 'markdown' ? new Promise(() => {}) : support(name));
+          api.getTheme = () => new Promise((resolve) => { window.__theme = () => resolve([]); });
+          Object.defineProperty(window, 'CodeMirror6', {configurable: true, writable: true, value: api});
+        }});"""
+    )
+    try:
+        page.goto(f"{ORIGIN}/edit-code")
+        page.wait_for_function("typeof window.__theme === 'function'", timeout=30000)
+        page.select_option("#languageSelect", "markdown")
+        page.evaluate("() => window.__theme()")
+        page.wait_for_selector(".cm-editor", timeout=10000)
+        page.wait_for_function("window.editorManager.isLoading === false", timeout=5000)
+        state = page.evaluate(
+            """() => ({editor: window.editorManager.currentEditor, loading: !!document.querySelector('.editor-loading'),
+              saved: localStorage.getItem('preferredEditor'), text: window.editorManager.cmInstance.state.doc.length > 0})"""
+        )
+        assert state == {"editor": "codemirror", "loading": False, "saved": None, "text": True}, state
+    finally:
+        page.close()
+
+
 def test_without_the_direction_extension_the_whole_editor_stays_left_to_right(edit_page):
     """כשהחבילה המקומית לא עלתה והעורך נטען מה-CDN, תוסף הכיוון חסר. אז גם המחלקה לא נכנסת, והעורך כולו משמאל לימין עם
     אזהרה — ולא עורך מימין לשמאל שבו גם הקוד הפוך. ה-CDN עצמו לא זמין כאן: התוסף נמחק מהחבילה ברגע שהיא נרשמת."""

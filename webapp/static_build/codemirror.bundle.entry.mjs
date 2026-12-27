@@ -489,8 +489,8 @@ const codeBlockDirectionPlugin = (ltrLines) => ViewPlugin.fromClass(class {
 // מחושבים לפי סדר אחר ממה שמצויר. ``outerDecorations`` — כדי שהסימון יעטוף את ההדגשות של השורה ולא ייחתך על ידן.
 // מקור: @codemirror/view 6.38.6, ``MarkDecorationSpec.bidiIsolate``, ``EditorView.bidiIsolatedRanges`` ו-``EditorView.outerDecorations``.
 const LTR_ISOLATE = Decoration.mark({ inclusive: true, attributes: { dir: 'ltr' }, bidiIsolate: Direction.LTR });
-// ציטוט, פריט רשימה וכותרת, בכל שילוב, ואחריהם הסוגריים של משימה
-const LINE_MARKERS_RE = /^\s*(?:(?:>|(?:[-+*]|\d{1,9}[.)]|#{1,6})(?=\s))\s*)*(?:\[[ xX]\](?=\s)\s*)?/;
+// ציטוט, פריט רשימה, כותרת ופתיחה של קופסה (``:::``, ``!!!``), בכל שילוב, ואחריהם הסוגריים של משימה
+const LINE_MARKERS_RE = /^\s*(?:(?:>|:{3,}|(?:[-+*]|\d{1,9}[.)]|#{1,6}|!{3,})(?=\s))\s*)*(?:\[[ xX]\](?=\s)\s*)?/;
 
 function visibleCodeBlocks(view, from, to) {
   const { doc } = view.state;

@@ -3,7 +3,7 @@
  * משותף ל-live-preview, repo-browser, md_preview ו-safe-highlight
  * (``isolateHebrewTokens``, שרץ בכל הדגשה שעוברת דרכו), למנוע של הפתק
  * (``sticky-md-render.js``: היחס, שם השפה, ``innerFences`` וקוד בשורה), לתצוגות
- * המסמך (``md-auto-dir-plugin.js``: ``isLatinOnly``), ולעורך של מסמכי Markdown
+ * המסמך (``md-auto-dir-plugin.js``: ``isLatinOnly``; ``md_preview.html``: ``appendLine``), ולעורך של מסמכי Markdown
  * (``editor-manager.js``: ``codeBlockLtrLines`` ו-``isLatinOnly``).
  */
 (function () {
@@ -48,19 +48,50 @@
   }
 
   /**
+   * תו מכתב שנקרא מימין לשמאל: עברית — גם צורות התצוגה, כמו ``שׁ`` שהוא תו אחד (U+FB2A) — ערבית, סורית ושאר הכתבים
+   * האלה. הטווחים הם אלה שיוניקוד שומר לתווים בכיוון R ו-AL (``DerivedBidiClass.txt``, "@missing"), ולכן גם תו שיתווסף
+   * להם בעתיד בפנים. מול הקובץ של יוניקוד 18.0.0 (27.12.2026) הם מכסים את כל התווים האלה חוץ מ-``U+200F``, שהוא סימן
+   * כיוון ולא אות. ``U+FEFF`` (BOM) יושב מיד אחרי צורות התצוגה של ערבית והוא לא אות, ולכן הטווח נגמר לפניו.
+   * ``tests/md-auto-dir-plugin.test.js`` משווה את הטווחים לכתבים ש-Node מכיר.
+   *
+   * **לא ``letterCounts``:** היא סופרת עברית ולטינית בשביל יחס, ותו נדיר לא משנה אותו. כאן תו אחד מכריע.
+   */
+  var RTL_SCRIPT_RE = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
+
+  /**
    * שורה באנגלית: יש בה אותיות לטיניות, ואין בה אף אות עברית. שורה כזו מסודרת משמאל לימין בתוך שורה שנשארת מימין
    * לשמאל — מיושרת לימין, והפיסוק נשאר בסוף המשפט. בלי זה ``It is short.`` מוצג ``.It is short``.
    *
    * **אות עברית אחת מספיקה כדי שהשורה לא תשתנה** (החלטת המשתמש). לכן לא ``dir="auto"``, שמחליט לפי האות הראשונה: הוא היה
    * הופך את "CodeKeeper הוא כלי לניהול קוד". ושורה בלי אותיות בכלל (``|---:|``, ``123.``) אינה שורה באנגלית.
    *
+   * **וכך כל כתב שנקרא מימין לשמאל** (``RTL_SCRIPT_RE``): סידור משמאל לימין של משפט בערבית שיש בו מילה באנגלית היה הופך את
+   * סדר המילים שלו. אות יוונית או קירילית לא מפריעה: גם הן נקראות משמאל לימין.
+   *
    * הכלל כתוב כאן פעם אחת, ושני צרכנים שואלים אותו: תצוגות המסמך (``md-auto-dir-plugin.js``) והעורך
    * (``getTextDirectionExtension`` ב-``editor-manager.js``). מה הטקסט של "שורה" — בלי סימני ה-Markdown, בלי תמונה — כל אחד
    * מהם יודע אצלו.
    */
   function isLatinOnly(text) {
-    var counts = letterCounts(text);
-    return counts.letters > 0 && counts.hebrew === 0;
+    var s = text == null ? '' : String(text);
+    return letterCounts(s).letters > 0 && !RTL_SCRIPT_RE.test(s);
+  }
+
+  /**
+   * מוסיף ל-``el`` שורת טקסט, ואם היא באנגלית — בתוך ``<bdi dir="ltr">``. התאום כצמתים של ``MdAutoDirPlugin.lineHtml``
+   * (``md-auto-dir-plugin.js``), למי שבונה אלמנטים ולא מחרוזת. ``textContent`` בלבד: הטקסט הוא מה שהמשתמש כתב.
+   */
+  function appendLine(el, text) {
+    var doc = el.ownerDocument || document;
+    if (!isLatinOnly(text)) {
+      el.appendChild(doc.createTextNode(text));
+      return el;
+    }
+    var line = doc.createElement('bdi');
+    line.setAttribute('dir', 'ltr');
+    line.textContent = text;
+    el.appendChild(line);
+    return el;
   }
 
   /**
@@ -812,6 +843,7 @@
     window.RtlCode = {
       isHebrewMajority: isHebrewMajority,
       isLatinOnly: isLatinOnly,
+      appendLine: appendLine,
       hasExplicitLanguage: hasExplicitLanguage,
       hasExplicitLanguageName: hasExplicitLanguageName,
       applyRtlIfHebrew: applyRtlIfHebrew,

@@ -158,10 +158,26 @@ console.log('שם קובץ עברי בקוד בשורה: dir="rtl" והסיומ�
 console.log('הכלל: שורה באנגלית היא אותיות לטיניות בלי אף אות עברית');
 {
   const { isLatinOnly } = pageWindow.RtlCode;
-  for (const text of ['It is short.', 'v2.0!', 'a', 'C++', '--flag']) check(`${text} — באנגלית`, isLatinOnly(text) === true);
-  for (const text of ['משפט בעברית.', 'CodeKeeper הוא כלי', 'A long English sentence with one א', '|---:|', '123.', '', null]) {
+  // אות יוונית או קירילית נקראת משמאל לימין, ולכן היא לא מפריעה; וגם BOM בתחילת הקובץ, שיושב צמוד לצורות התצוגה של ערבית
+  for (const text of ['It is short.', 'v2.0!', 'a', 'C++', '--flag', 'α is the first letter.', 'Привет means hello.', '\uFEFFIt is short.', 'Nice 😀.']) check(`${text} — באנגלית`, isLatinOnly(text) === true);
+  for (const text of ['משפט בעברית.', 'CodeKeeper הוא כלי', 'A long English sentence with one א', '|---:|', '123.', '', null,
+    // ``שׁ`` כתו אחד (U+FB2A), וכאות עם ניקוד; ומשפט בערבית עם מילה באנגלית
+    'A \uFB2A.', 'A \u05E9\u05C1.', 'مرحبا Hello كيف']) {
     check(`${text} — לא`, isLatinOnly(text) === false);
   }
+  // כל אות מכתב שנקרא מימין לשמאל, לפי טבלאות הכתבים של ה-Node שמריץ את הבדיקה
+  const RTL_LETTER = /(?=\p{L})(?:\p{Script=Hebrew}|\p{Script=Arabic}|\p{Script=Syriac}|\p{Script=Thaana}|\p{Script=Nko}|\p{Script=Samaritan}|\p{Script=Mandaic}|\p{Script=Adlam}|\p{Script=Phoenician}|\p{Script=Hanifi_Rohingya})/u;
+  const LTR_LETTER = /(?=\p{L})(?:\p{Script=Latin}|\p{Script=Greek}|\p{Script=Cyrillic})/u;
+  const wrong = [];
+  let rtlLetters = 0;
+  for (let c = 0; c <= 0x10FFFF; c += 1) {
+    if (c >= 0xD800 && c <= 0xDFFF) continue;
+    const ch = String.fromCodePoint(c);
+    const rtl = RTL_LETTER.test(ch);
+    if (rtl) rtlLetters += 1;
+    if ((rtl && isLatinOnly(`A ${ch}`)) || (LTR_LETTER.test(ch) && !isLatinOnly(`A ${ch}`))) wrong.push(c.toString(16));
+  }
+  check('כל אות מכתב שנקרא מימין לשמאל מזוהה, ואף אות לטינית, יוונית או קירילית לא', rtlLetters > 1000 && wrong.length === 0, wrong.slice(0, 20));
 }
 
 console.log('שורה באנגלית נעטפת ב-<bdi dir="ltr">, והבלוק שלה נשאר בלי dir');
@@ -201,6 +217,17 @@ console.log('שורה באנגלית נעטפת ב-<bdi dir="ltr">, והבלוק
     const html = md.render(source).trim();
     check(name, html === expected, html);
   }
+  // שורה שכולה תגיות, בלי שום טקסט: אין מה לעטוף, והיא חוזרת כמו שהיא
+  const tagsOnly = pageMd();
+  tagsOnly.core.ruler.after('inline', 'tags_only', (state) => {
+    for (const token of state.tokens.filter((t) => t.type === 'inline')) {
+      const tag = new state.Token('html_inline', '', 0);
+      tag.content = '<input type="checkbox">';
+      token.children = [tag];
+    }
+  });
+  const only = tagsOnly.use(autoDirPlugin).render('x').trim();
+  check('שורה שכולה html_inline', only === '<p><input type="checkbox"></p>', only);
   const code = md.render(BLOCKS);
   check('בלוק קוד — בלי עטיפה', !code.includes('<bdi'), code);
   check('md.renderInline — אין בלוק, ולכן אין שורה', md.renderInline('It is short.') === 'It is short.', md.renderInline('It is short.'));
@@ -215,6 +242,27 @@ console.log('ה-id של כותרת ותוכן העניינים זהים עם ה�
   const toc = (html) => (/<nav[\s\S]*<\/nav>/.exec(html) || [''])[0];
   check('ארבע כותרות, אותם מזהים', ids(mine).length === 4 && ids(mine).join() === ids(plain).join(), ids(mine));
   check('אותו תוכן עניינים', toc(mine).includes('What is it?') && toc(mine) === toc(plain), toc(mine));
+}
+
+console.log('שורה שנבנית כמחרוזת — כותרת של קופסה ופריט בתוכן העניינים (lineHtml)');
+{
+  const { lineHtml } = autoDirPlugin;
+  const { escapeHtml } = pageMd().utils;
+  check('באנגלית — עטופה', lineHtml('Read this!', escapeHtml) === '<bdi dir="ltr">Read this!</bdi>');
+  check('בעברית — כמו שהיא', lineHtml('קראו את זה!', escapeHtml) === 'קראו את זה!');
+  check('הטקסט עובר בריחה גם בתוך העטיפה', lineHtml('<img src=x>?', escapeHtml) === '<bdi dir="ltr">&lt;img src=x&gt;?</bdi>',
+    lineHtml('<img src=x>?', escapeHtml));
+  const toc = pageMd().use(anchor, {}).use(tocDoneRight, { format: (title) => lineHtml(title, escapeHtml) })
+    .render('[[toc]]\n\n# What is it?\n\n# מה זה?');
+  check('תוכן העניינים, עם אותה אפשרות כמו בעמודים', toc.includes('<a href="#what-is-it%3F"><bdi dir="ltr">What is it?</bdi></a>')
+    && />מה זה\?<\/a>/.test(toc), toc);
+  // שני הרנדררים שבונים קופסאות ותוכן עניינים — אף כותרת לא נכתבת עוד ישירות דרך ``escapeHtml``.
+  for (const rel of [['templates', 'md_preview.html'], ['static', 'js', 'live-preview.js']]) {
+    const src = fs.readFileSync(path.join(ROOT, 'webapp', ...rel), 'utf8');
+    const name = rel[rel.length - 1];
+    check(`${name}: שתי הכותרות דרך lineHtml`, (src.match(/\$\{lineHtml\(\s*title\s*\)\}/g) || []).length === 2);
+    check(`${name}: תוכן העניינים דרך lineHtml`, /markdownitTocDoneRight, \{[^}]*format: lineHtml/.test(src));
+  }
 }
 
 console.log('פסקה של אלפי שורות: העטיפה לא משנה את הטקסט');

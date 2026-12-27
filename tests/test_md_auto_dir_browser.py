@@ -75,8 +75,22 @@ MARKDOWN = (
     "- [x] Ship it now!\n\n"
     "> Quote me here.\n\n"
     "שורה בעברית, ואחריה:\nSecond line, too.\n\n"
-    "CodeKeeper הוא כלי לניהול קוד.\n"
+    "CodeKeeper הוא כלי לניהול קוד.\n\n"
+    "::: note Read this first!\n\nתוכן\n\n:::\n\n"
+    "::: details Open me, please.\n\nתוכן\n\n:::\n\n"
+    "??? tip Is it open?\n\nתוכן\n\n???\n\n"
+    "::: tip טיפ בעברית!\n\nתוכן\n\n:::\n\n"
+    "[[toc]]\n"
 )
+
+#: כותרות של קופסאות ופריט בתוכן העניינים: הבורר, הטקסט, ובאילו משטחים הם קיימים. במסלול הגיבוי של דפדפן הריפו אין
+#: קופסאות ואין תוכן עניינים, ואת ``???`` מכירה רק תצוגת המסמך.
+TITLES = {
+    "note": (".admonition-note .admonition-title", "Read this first!", ("md_preview", "live_preview", "repo_browser")),
+    "details": ("details > summary", "Open me, please.", ("md_preview", "live_preview", "repo_browser")),
+    "question": (".admonition-tip > summary", "Is it open?", ("md_preview",)),
+    "toc": (".table-of-contents a", "Why is it so?", ("md_preview", "live_preview", "repo_browser")),
+}
 
 #: כל המשפטים באנגלית ב-``MARKDOWN``, אחד לכל סוג של בלוק. כל אחד נגמר בסימן פיסוק.
 ENGLISH_LINES = ["It is short.", "Why is it so?", "First item, done.", "Ship it now!", "Quote me here.", "Second line, too."]
@@ -149,6 +163,11 @@ MEASURE_JS = """([root]) => {
     return { ordered: all.every((r, i) => !i || r.left >= all[i - 1].left - 0.5), one_line: all.every((r) => Math.abs(r.top - all[0].top) < 2),
       gap: Math.round(edge - Math.max(...all.map((r) => r.right))), dir: block.getAttribute('dir') };
   };
+  // כותרת של קופסה או פריט בתוכן העניינים: הסדר של התווים כפי שצוירו, משמאל לימין. האייקון הוא SVG ולא תו.
+  const title = ([selector, text]) => {
+    const el = [...c.querySelectorAll(selector)].find((x) => x.textContent.trim() === text);
+    return el ? [...order(el).trim()].reverse().join('') : null;
+  };
   const mixed = [...c.querySelectorAll('p')].find((el) => el.textContent.startsWith('CodeKeeper הוא'));
   const dot = heb.textContent.indexOf('.');
   const cells = [...ths, ...c.querySelectorAll('td')];
@@ -168,6 +187,8 @@ MEASURE_JS = """([root]) => {
     code_dirs: Object.fromEntries(inline.map((el) => [el.textContent, el.getAttribute('dir')])),
     cell_dirs: cells.map((el) => el.getAttribute('dir')),
     english: Object.fromEntries(ENGLISH_LINES.map((t) => [t, sentence(t)])),
+    titles: Object.fromEntries(Object.entries(""" + json.dumps({k: v[:2] for k, v in TITLES.items()}) + """).map(([k, v]) => [k, title(v)])),
+    hebrew_title: title(['.admonition-title', 'טיפ בעברית!']),
     mixed: { shown: order(mixed), reference: reference(mixed.textContent) },
     isolate: { code: getComputedStyle(flag).unicodeBidi, cell: getComputedStyle(cpp).unicodeBidi },
   };
@@ -305,6 +326,18 @@ def test_an_english_line_keeps_its_punctuation_at_the_end_and_stays_on_the_right
         assert 0 <= line["gap"] <= (14 if text == "Ship it now!" else 1), (text, line)
     assert state["mixed"]["shown"] == state["mixed"]["reference"], state["mixed"]
     assert not [line for line in console if "rtl-code.js לא נטען" in line], console
+
+
+@pytest.mark.parametrize("surface", ["md_preview", "live_preview", "repo_browser"])
+def test_an_english_box_title_and_contents_entry_keep_their_punctuation_at_the_end(site, surface):
+    """הכותרת של ``::: note`` / ``::: details`` / ``??? tip`` והפריטים של ``[[toc]]`` נבנים מחוץ לתוכן של בלוק, ולכן הם עוברים
+    דרך ``lineHtml`` / ``appendLine`` ולא דרך הכלל של התוסף. בלעדיהם ``Read this first!`` מוצג ``!Read this first``."""
+    browser, server = site
+    with opened(surface, browser, server) as (state, console):
+        pass
+    expected = {name: text for name, (_selector, text, surfaces) in TITLES.items() if surface in surfaces}
+    assert {name: state["titles"][name] for name in expected} == expected, state["titles"]
+    assert state["hebrew_title"] == "!תירבעב פיט", "כותרת בעברית נשארת מימין לשמאל, והסימן בסופה"
 
 
 @pytest.mark.parametrize("surface", list(ROOTS))

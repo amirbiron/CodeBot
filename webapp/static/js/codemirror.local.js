@@ -32378,7 +32378,7 @@
     }
   }, { decorations: (value) => value.decorations });
   var LTR_ISOLATE = Decoration.mark({ inclusive: true, attributes: { dir: "ltr" }, bidiIsolate: Direction.LTR });
-  var LINE_MARKERS_RE = /^\s*(?:(?:>|(?:[-+*]|\d{1,9}[.)]|#{1,6})(?=\s))\s*)*(?:\[[ xX]\](?=\s)\s*)?/;
+  var LINE_MARKERS_RE = /^\s*(?:(?:>|:{3,}|(?:[-+*]|\d{1,9}[.)]|#{1,6}|!{3,})(?=\s))\s*)*(?:\[[ xX]\](?=\s)\s*)?/;
   function visibleCodeBlocks(view, from, to) {
     const { doc: doc2 } = view.state;
     const blocks = [];

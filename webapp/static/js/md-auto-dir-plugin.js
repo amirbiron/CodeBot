@@ -55,6 +55,10 @@
  * - ה-``id`` של כותרת ותוכן העניינים נבנים מהטוקנים ``text`` ו-``code_inline`` (``getTokensText`` ב-markdown-it-anchor 9.2.0,
  *   ואותו סינון ב-markdown-it-toc-done-right 4.2.0), והעטיפה לא משנה אותם.
  *
+ * **כותרת של קופסה ותוכן העניינים — ``MdAutoDirPlugin.lineHtml``.** הכותרת של ``::: note Read this!`` והפריטים של ``[[toc]]``
+ * נבנים כמחרוזת בכללי הרינדור, מחוץ לתוכן של בלוק, ולכן הכלל שלמטה לא רואה אותם. מי שבונה אותם (``md_preview.html`` ו-
+ * ``live-preview.js``) מעביר את הטקסט דרך הפונקציה הזו.
+ *
  * **למה קובץ משותף.** כל מקום שיוצר את markdown-it בוובאפ מתקין אותו — ``md_preview.html``, ``live-preview.js``
  * (``ensureRenderer``, שמשמש את התצוגה החיה, את הייצוא המעוצב, את דפדפן הריפו ואת הכרטיסים המרונדרים בחיפוש הגלובלי) ומסלול הגיבוי
  * ב-``repo-browser.js`` (``renderMarkdownFallback``) — ולכן ההחלטה וההסבר כתובים פעם אחת. ``tests/md-auto-dir-plugin.test.js``
@@ -151,6 +155,13 @@
     return out;
   }
 
+  /** שורת טקסט שנבנית כמחרוזת, אחרי ``escapeHtml`` של מי שקורא; שורה באנגלית נעטפת ב-``<bdi dir="ltr">``. */
+  function lineHtml(text, escapeHtml) {
+    var isLatinOnly = latinRule();
+    var html = escapeHtml(text);
+    return isLatinOnly && isLatinOnly(text) ? '<bdi dir="ltr">' + html + '</bdi>' : html;
+  }
+
   function autoDir(state) {
     var tokens = state.tokens;
     var isLatinOnly = latinRule();
@@ -196,6 +207,8 @@
         md.utils.escapeHtml(parts.extension) + '</bdi></code>';
     };
   }
+
+  autoDirPlugin.lineHtml = lineHtml;
 
   if (root) {
     root.MdAutoDirPlugin = autoDirPlugin;

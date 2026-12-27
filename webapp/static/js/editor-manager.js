@@ -328,8 +328,11 @@
           try { console.log('[EditorManager] CodeMirror editor instance created'); } catch(_) {}
           this.registerSelectionFix();
           this.syncHistoryButtons();
-          // והשפה שנבחרה אחרי שהתחלנו לבנות: מה-CDN, גם התמיכה בשפה והערכה נטענות מהרשת
-          if (this.language !== builtLanguage) await this.updateLanguage(this.language);
+          // והשפה שנבחרה אחרי שהתחלנו לבנות: מה-CDN, גם התמיכה בשפה והערכה נטענות מהרשת. בכוונה בלי await: העורך כבר
+          // עומד, והשפה מצטרפת כשהיא מגיעה. המתנה כאן הייתה מחזיקה את isLoading ואת "טוען עורך..." כל עוד הרשת שותקת,
+          // ותקרת זמן שזורקת (withTimeout) הייתה מפילה עורך שעובד לעורך הפשוט, ושומרת את זה כהעדפה של המשתמש.
+          // updateLanguage תופס ורושם את הכשלים שלו.
+          if (this.language !== builtLanguage) this.updateLanguage(this.language);
         } catch (e) {
           console.error('CodeMirror init failed', e);
           this.currentEditor = 'simple';
