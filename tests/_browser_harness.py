@@ -235,6 +235,62 @@ def tap_on(page, touch, sel: str, index: int = 0) -> None:
     touch.tap(c["x"], c["y"])
 
 
+def finger_tap(cdp, x: float, y: float, radius: float = 1) -> None:
+    """נגיעה קצרה באצבע ברוחב ``radius`` פיקסלים, דרך CDP. ``page.touchscreen.tap`` שולח אצבע ברדיוס 1, ולכן הוא לא רואה
+    את מה ש-Chromium עושה לאצבע אמיתית: מצמיד נגיעה שליד אלמנט אל האלמנט עצמו."""
+    point = {"x": x, "y": y, "radiusX": radius, "radiusY": radius}
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [point]})
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+
+#: נקודות בשטח המת סביב העורך: צמוד אליו מכל צד (בטווח של אצבע רחבה), ובאמצע השטח שבינו לבין קצה המסך. נקודה שיש בה
+#: כפתור, שדה או תצוגה חיה אינה שטח מת, והיא לא נכנסת. ``inside`` — שני פיקסלים בתוך העורך, משני צדדיו.
+AROUND_THE_EDITOR_JS = """() => {
+  const el = [...document.querySelectorAll('.codemirror-container, textarea[name="code"]')].find((e) => e.offsetParent);
+  el.scrollIntoView({block: 'center'});
+  const r = el.getBoundingClientRect(), midX = (r.left + r.right) / 2, midY = (r.top + r.bottom) / 2, all = {};
+  for (const d of [2, 5, 9]) {
+    all[`left ${d}`] = [r.left - d, midY];
+    all[`right ${d}`] = [r.right + d, midY];
+    all[`below ${d}`] = [midX, r.bottom + d];
+    all[`above ${d}`] = [midX, r.top - d];
+  }
+  all['left, far'] = [r.left / 2, midY];
+  all['right, far'] = [(r.right + innerWidth) / 2, midY];
+  all['left, screen edge'] = [3, midY];
+  all['right, screen edge'] = [innerWidth - 3, midY];
+  const dead = Object.fromEntries(Object.entries(all).filter(([, [x, y]]) => {
+    const hit = document.elementFromPoint(x, y);
+    return hit && !el.contains(hit) && !hit.closest('button, a, input, select, label, .split-panel--preview');
+  }));
+  return {dead, inside: [[r.left + 2.5, midY], [r.right - 2.5, midY]]};
+}"""
+
+IN_THE_EDITOR_JS = """() => {
+  const a = document.activeElement;
+  return !!a && (a.isContentEditable || a.matches('textarea[name="code"]'));
+}"""
+
+
+def assert_the_dead_area_is_sealed(page, radius: float) -> None:
+    """נגיעה באצבע ברוחב ``radius`` בכל נקודה מתה סביב העורך לא מכניסה את הסמן אליו (בטאבלט זה פותח מקלדת), ונגיעה 2
+    פיקסלים בתוך העורך כן — אחרת הבדיקה הייתה עוברת גם על עורך שאינו מגיב."""
+    cdp = page.context.new_cdp_session(page)
+    points = page.evaluate(AROUND_THE_EDITOR_JS)
+    assert len(points["dead"]) >= 8, f"התנאי של הבדיקה: יש שטח מת סביב העורך — {points['dead']}"
+
+    def enters(x, y) -> bool:
+        page.evaluate("() => { document.activeElement.blur(); getSelection().removeAllRanges(); }")
+        finger_tap(cdp, x, y, radius)
+        page.wait_for_timeout(120)
+        return page.evaluate(IN_THE_EDITOR_JS)
+
+    entered = {name: at for name, at in points["dead"].items() if enters(*at)}
+    assert not entered, f"נגיעה מחוץ לעורך (אצבע {radius}) נכנסה אליו: {entered}"
+    # צד אחד לפחות: בצד של מספרי השורות יש פס, ולא טקסט
+    assert any([enters(*at) for at in points["inside"]]), "בקרה: נגיעה בתוך העורך נכנסת אליו"
+
+
 #: איזה פתק מצויר למעלה באמצע החפיפה של שני פתקים — מה שהמשתמש רואה שם ונוגע בו.
 #:
 #: **לא ``z-index``:** הוא פרט מימוש, והשאלה היא מה הדפדפן מוצא בנקודה (``elementFromPoint``).

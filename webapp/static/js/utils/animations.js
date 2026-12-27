@@ -228,6 +228,12 @@
     stampPress: Object.freeze({ duration: 400, easing: 'cubic-bezier(.5, 0, .3, 1.4)' }),
     stampFade: Object.freeze({ duration: 220, easing: 'ease' }),
     stampSpark: Object.freeze({ duration: 900, easing: 'linear', count: 14 }),
+    // **פס מספרי השורות בעמודי העריכה וההעלאה** (``toggleGutter`` ב-``editor-manager.js``) — כשמציגים אותו שוב הוא נכנס מהצד
+    // שלו. ההסתרה מיידית. הכרעת המשתמש (27.12.2026).
+    gutterIn: Object.freeze({ duration: 180, easing: 'ease-out' }),
+    // **מגירת ההתראות בתפריט "MD"** (``setSheet`` ב-``markdown-toolbar.js``): "מגירה שעולה מלמטה" מ-``motion-gallery.html``
+    // ב-Ck — ``--t-med`` ו-``--ease-out`` שם. אותו תזמון לעלייה, לירידה ולחזרה למקום אחרי גרירה קצרה.
+    mdSheet: Object.freeze({ duration: 380, easing: 'cubic-bezier(.22, 1, .36, 1)' }),
     // **הקפיצה של "עצר ומחכה לך"** — כשתגובה מסומנת מגיעה בעמוד פתוח, הנקודה (ובחלונית פתוחה גם התווית) נכנסת בקפיצה אחת
     // (``_knockPop`` ב-``sticky-notes.js``): ``bellPop`` של ``bell-button`` ב-finesse — ``scale(.4)`` ← ``scale(1)``,
     // ``.4s cubic-bezier(.2,1.8,.3,1)`` (נקרא ב-17.12.2026 מ-``bell-button.tsx`` דרך ``get_component`` של finesse). ``from``

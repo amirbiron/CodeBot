@@ -33,6 +33,7 @@ pytest.importorskip("playwright", reason="playwright אינו מותקן")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 import _scroll_sync_harness as sync  # noqa: E402
+from _browser_harness import assert_the_dead_area_is_sealed  # noqa: E402
 
 HOST = "ck.test"
 URL = f"http://{HOST}/markdown-editor"
@@ -1580,3 +1581,31 @@ def test_a_render_overtaken_by_a_newer_one_does_not_take_over(session):
     assert s["editorMax"] > 500 and abs(s["editorTop"] - s["editorMax"]) <= 1, s
     assert abs(s["previewTop"] - s["previewMax"]) <= 1, s
     assert session.errors == []
+
+
+# ---------------------------------------------------------------------------
+# השטח המת סביב העורך (27.12.2026)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("radius", [1, 14])
+@pytest.mark.parametrize("preview", [True, False], ids=["preview", "editor-only"])
+def test_a_touch_in_the_dead_area_around_the_public_editor_stays_out_of_it(browser, preview, radius):
+    """נגיעה בשטח הריק שלצד העורך הכניסה את הסמן אליו ופתחה מקלדת: כשהתצוגה דלוקה מימין, וכשהיא כבויה משני הצדדים.
+    המנגנון והתיקון משותפים לעמודי העריכה (``test_a_touch_in_the_dead_area_around_the_editor_stays_out_of_it``)."""
+    b, client = browser
+    s = Session(b, client, width=1000, height=620, mobile=True)
+    try:
+        s.open()
+        if not preview:
+            s.page.tap('[data-action="toggle-live-preview"]')
+            s.page.wait_for_function("!document.getElementById('livePreviewRoot').classList.contains('is-active')")
+        assert_the_dead_area_is_sealed(s.page, radius)
+    finally:
+        s.close()
+
+
+def test_the_public_editor_has_no_line_numbers_button(session):
+    """בעורך הציבורי אין פס, ולכן הכפתור לא נבנה בכלל, והשורה לא מקבלת עטיפה."""
+    session.open()
+    assert session.page.evaluate("() => document.querySelectorAll('.btn-editor-gutter, .editor-switcher-edge').length") == 0

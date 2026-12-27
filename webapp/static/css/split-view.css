@@ -239,6 +239,23 @@
   user-select: none;
 }
 
+/* ואותו דבר מחוץ ל-Split View: השטח שמצדדיו, שמעליו ושמתחתיו שייך למכלים שמחזיקים אותו, ולכן גם הם מסגרת. עד
+   27.12.2026 רק ה-Split View עצמו היה חסום, ונגיעה בשטח הריק שלידו נכנסה לעורך. הכלל: מי שמכיל את ה-Split View הוא
+   מסגרת, וכל אח שלו הוא תוכן, שנשאר ניתן לבחירה (הטקסטים, התוויות והשדות שמעל ומתחת לעורך).
+   ``:where`` בכלל השני, כי בלי משקל אפס הוא היה גובר על רכיבים שקבעו לעצמם ``user-select: none``.
+   זה מבטל רק את "הטקסט הקרוב". אצבע רחבה שנגעה ליד העורך נחשבת בכרום כנגיעה בעורך עצמו, ואת זה CSS לא מבטל —
+   ``guardAgainstTouchesOutside`` ב-``editor-manager.js``. */
+.main-content:has(.split-view),
+.main-content :has(.split-view) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+:where(.main-content :has(.split-view) > :not(.split-view, :has(.split-view))) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 .split-view .codemirror-container,
 .split-view textarea,
 .split-view .split-preview-canvas {

@@ -93,11 +93,15 @@ const MarkdownToolbar = {
   _initialized: false,
   _dropdownOpen: false,
 
+  // כמה פיקסלים צריך לגרור את הידית של מגירת ההתראות למטה כדי שהיא תיסגר. גרירה קצרה מזה חוזרת למקום.
+  SHEET_CLOSE_DRAG_PX: 80,
+
   // ---------- אתחול ----------
   init() {
     if (this._initialized) return;
 
     this.bindEvents();
+    this.bindSheetDrag();
     this.updateVisibility();
     this.moveToEditorRow(); // הוספה!
     this._initialized = true;
@@ -206,9 +210,13 @@ const MarkdownToolbar = {
     // קיצורי מקלדת
     document.addEventListener('keydown', (e) => this.handleKeydown(e));
 
-    // סגירה ב-Escape
+    // Escape סוגר רמה אחת בכל פעם: כשמגירת ההתראות פתוחה הוא מחזיר לתפריט, ורק Escape נוסף סוגר את התפריט
+    // (הכרעת המשתמש, 27.12.2026)
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
+      if (e.key !== 'Escape') return;
+      if (this._dropdownOpen && this.isSheetOpen()) {
+        this.setSheet(false);
+      } else {
         this.closeDropdown();
       }
     });
@@ -224,8 +232,15 @@ const MarkdownToolbar = {
       return;
     }
 
-    // "התראות ▾" בשורה הפתוחה: נפתח ונסגר בלחיצה. בתפריט של עמודי העריכה תפריט המשנה נפתח
-    // במעבר עכבר או בפוקוס (CSS), ושם לכפתור אין את ה-data-md-action הזה.
+    // "התראות" בתפריט "MD" של עמודי העריכה וההעלאה מעלה מגירה, והשורה שבראשה מחזירה לתפריט
+    const sheetBtn = e.target.closest('[data-md-action="open-sheet"], [data-md-action="close-sheet"]');
+    if (sheetBtn) {
+      e.preventDefault();
+      this.setSheet(sheetBtn.getAttribute('data-md-action') === 'open-sheet');
+      return;
+    }
+
+    // "התראות ▾" בשורה הפתוחה (העורך הציבורי): תפריט שנפתח ונסגר בלחיצה
     const submenuBtn = e.target.closest('[data-md-action="toggle-submenu"]');
     if (submenuBtn) {
       e.preventDefault();
@@ -331,6 +346,9 @@ const MarkdownToolbar = {
     if (!dropdown) return;
 
     this._dropdownOpen = !this._dropdownOpen;
+    // התפריט נפתח תמיד בעמוד הראשון שלו, גם אם נסגר כשהמגירה הייתה פתוחה. המגירה מתאפסת בפתיחה ולא בסגירה: בסגירה
+    // הפריטים שמתחתיה היו נחשפים לרגע, בזמן שהתפריט מתעמעם.
+    if (this._dropdownOpen) this._setSheetState(false);
     dropdown.classList.toggle('is-open', this._dropdownOpen);
     this.updateOverflowState(this._dropdownOpen);
 
@@ -365,6 +383,100 @@ const MarkdownToolbar = {
     if (trigger) {
       trigger.setAttribute('aria-expanded', 'false');
     }
+  },
+
+  // ---------- מגירת ההתראות (תפריט "MD" של עמודי העריכה וההעלאה) ----------
+  _sheet() {
+    return document.querySelector('.md-toolbar-sheet');
+  },
+
+  isSheetOpen() {
+    const sheet = this._sheet();
+    return !!sheet && sheet.classList.contains('is-open');
+  },
+
+  // המצב עצמו, בלי תנועה. מה שלא רואים הוא ``inert``, כדי ש-Tab לא ייכנס אליו: המגירה כשהיא סגורה, והפריטים של
+  // התפריט כשהיא מכסה אותם.
+  _setSheetState(open) {
+    const sheet = this._sheet();
+    if (!sheet) return;
+    sheet.classList.toggle('is-open', open);
+    sheet.style.transform = '';
+    Array.from(sheet.parentElement.children).forEach((el) => {
+      el.inert = el === sheet ? !open : open;
+    });
+    const button = document.querySelector('[data-md-action="open-sheet"]');
+    if (button) button.setAttribute('aria-expanded', String(open));
+  },
+
+  // כמה פיקסלים המגירה נמוכה עכשיו מהמקום שלה כשהיא פתוחה, כולל גרירה או תנועה שעוד רצה. נמדד מול התפריט, שהמגירה
+  // מכסה בדיוק (``inset: 0``, מתחת לגבול שלו).
+  _sheetOffset(sheet) {
+    const menu = sheet.parentElement;
+    return sheet.getBoundingClientRect().top - (menu.getBoundingClientRect().top + menu.clientTop);
+  },
+
+  // פותח או סוגר את המגירה: המצב והפוקוס מתחלפים מיד, והתנועה היא שכבה מעליהם (``MOTION.mdSheet``). היא מתחילה מהמקום
+  // שבו רואים את המגירה עכשיו, ולכן לחיצה באמצע התנועה, וגרירה שנעזבה, ממשיכות משם בלי קפיצה.
+  setSheet(open) {
+    const sheet = this._sheet();
+    if (!sheet) return;
+    const from = this._sheetOffset(sheet);
+    sheet.getAnimations().forEach((animation) => animation.cancel());
+    const wasOpen = this.isSheetOpen();
+    this._setSheetState(open);
+    if (wasOpen !== open) {
+      // הרשימה נפתחת מראשה, גם אם בפעם הקודמת גללו בה: הפוקוס הולך להתראה הראשונה
+      if (open) sheet.querySelector('.md-sheet-list').scrollTop = 0;
+      const next = open
+        ? sheet.querySelector('[data-md-insert]')
+        : document.querySelector('[data-md-action="open-sheet"]');
+      if (next) next.focus({ preventScroll: true });
+    }
+    if (!window.AnimUtils) return;
+    window.AnimUtils.play([sheet], [
+      { transform: `translateY(${from}px)` },
+      { transform: open ? 'none' : 'translateY(100%)' },
+    ], window.AnimUtils.MOTION.mdSheet);
+  },
+
+  // גרירת הידית שבראש המגירה: היא עוקבת אחרי האצבע כלפי מטה, ובעזיבה נסגרת או חוזרת למקום (SHEET_CLOSE_DRAG_PX).
+  // הגרירה שייכת לאצבע שהתחילה אותה: נגיעה, תזוזה ועזיבה של אצבע אחרת על הידית לא נוגעות בה.
+  bindSheetDrag() {
+    const sheet = this._sheet();
+    const grab = sheet && sheet.querySelector('.md-sheet-grab');
+    if (!grab) return;
+    let drag = null; // {id: האצבע שגוררת, startY: הנקודה שבה המגירה במקומה}
+
+    const isDragging = (e) => drag !== null && e.pointerId === drag.id;
+    const follow = (e) => {
+      sheet.style.transform = `translateY(${Math.max(0, e.clientY - drag.startY)}px)`;
+    };
+    grab.addEventListener('pointerdown', (e) => {
+      // לפי הלכידה ולא לפי ``drag`` לבדו: הדפדפן משחרר אותה בכל סיום, ולכן גרירה שנקטעה בלי אירוע לא נועלת את הידית
+      const busy = drag !== null && grab.hasPointerCapture(drag.id);
+      if (e.button !== 0 || busy) return;
+      // תפיסה באמצע התנועה: המגירה נעצרת איפה שהיא, מתחת לאצבע
+      drag = { id: e.pointerId, startY: e.clientY - this._sheetOffset(sheet) };
+      sheet.getAnimations().forEach((animation) => animation.cancel());
+      grab.setPointerCapture(e.pointerId);
+      follow(e);
+    });
+    grab.addEventListener('pointermove', (e) => {
+      if (isDragging(e)) follow(e);
+    });
+    grab.addEventListener('pointerup', (e) => {
+      if (!isDragging(e)) return;
+      follow(e);
+      drag = null;
+      this.setSheet(this._sheetOffset(sheet) <= this.SHEET_CLOSE_DRAG_PX);
+    });
+    // המערכת לקחה את הנגיעה (למשל מחוות מערכת): לא המשתמש עזב, ולכן המגירה חוזרת למקום
+    grab.addEventListener('pointercancel', (e) => {
+      if (!isDragging(e)) return;
+      drag = null;
+      this.setSheet(true);
+    });
   },
 
   // ---------- הזרקת תבנית ----------
@@ -597,34 +709,20 @@ const MarkdownToolbar = {
   },
 
   // ---------- תרגום מפתח לתווית ----------
-  // בעורך הציבורי (data-md-inline) שם ההתראה בעברית — הכותרת שההתראה מקבלת במסמך, מ-``ADMONITION_TITLES``
-  // (``admonition-icons.js``, שנטען ב-``_live_preview_scripts.html`` בכל עמוד שיש בו את הסרגל), כמו התפריט
-  // שלו. בעמודי העריכה וההעלאה האנגלית נשארת, לבקשת המשתמש.
+  // שם של התראה הוא הכותרת שהיא מקבלת במסמך, מ-``ADMONITION_TITLES`` (``admonition-icons.js``, שנטען ב-
+  // ``_live_preview_scripts.html`` בכל עמוד שיש בו את הסרגל), כמו בתפריט.
   getTemplateLabel(key) {
-    if (this.isInline() && key.startsWith('alert:')) {
+    if (key.startsWith('alert:')) {
       const title = (window.ADMONITION_TITLES || {})[key.slice('alert:'.length)];
       if (title) return `התראה - ${title}`;
       console.warn('[MarkdownToolbar] אין כותרת עברית להתראה (admonition-icons.js לא נטען?):', key);
+      return 'התראה';
     }
     const labels = {
       table: 'טבלה',
       details: 'קיפול',
       highlight: 'מארקר',
-      taskList: 'רשימת משימות',
-      'alert:note': 'התראה - Note',
-      'alert:tip': 'התראה - Tip',
-      'alert:warning': 'התראה - Warning',
-      'alert:important': 'התראה - Important',
-      'alert:danger': 'התראה - Danger',
-      'alert:info': 'התראה - Info',
-      'alert:success': 'התראה - Success',
-      'alert:question': 'התראה - Question',
-      'alert:example': 'התראה - Example',
-      'alert:quote': 'התראה - Quote',
-      'alert:experimental': 'התראה - Experimental',
-      'alert:deprecated': 'התראה - Deprecated',
-      'alert:todo': 'התראה - Todo',
-      'alert:abstract': 'התראה - Abstract'
+      taskList: 'רשימת משימות'
     };
     return labels[key] || key;
   }

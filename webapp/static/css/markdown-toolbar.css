@@ -67,6 +67,10 @@
   transform: translateY(-8px);
   pointer-events: none;
   transition: all 0.2s ease;
+  /* המגירה של ההתראות מחכה מתחת לקצה התחתון, והתפריט חותך אותה. ``clip`` ולא ``hidden``: ``hidden`` הופך את התפריט
+     לקופסת גלילה, ופוקוס יכול לגלול אותה. ההצהרה הראשונה — לדפדפן שלא מכיר ``clip``. */
+  overflow: hidden;
+  overflow: clip;
 }
 
 .md-toolbar-dropdown.is-open {
@@ -129,85 +133,94 @@
   background: rgba(255, 255, 255, 0.1);
 }
 
-/* תפריט משנה (Alerts) */
-.md-toolbar-submenu-trigger {
-  position: relative;
+/* החץ שאומר "יש כאן עוד": בפריט "התראות" הוא מצביע קדימה (שמאלה, בעמוד מימין לשמאל), ובראש המגירה — בחזרה לתפריט. */
+.md-chevron {
+  flex: none;
+  opacity: 0.7;
 }
 
-.md-toolbar-submenu-trigger::after {
-  content: '◀';
-  margin-inline-start: auto;
-  font-size: 0.65rem;
-  opacity: 0.6;
+.md-sheet-back .md-chevron {
+  transform: scaleX(-1);
 }
 
-.md-toolbar-submenu {
+/* מגירת ההתראות, בתוך תפריט "MD" של עמודי העריכה וההעלאה: עולה מתחתית התפריט ומכסה אותו בדיוק, ולכן היא תמיד בגודל
+   שלו ותמיד על המסך כשהוא על המסך, והרשימה נגללת בתוכה. התנועה והגרירה — ``setSheet`` ו-``bindSheetDrag``
+   ב-``markdown-toolbar.js``. עד 27.12.2026 זה היה תפריט משנה שנפתח לצד התפריט, ויצא מתחתית המסך. */
+.md-toolbar-sheet {
   position: absolute;
-  top: 0;
-  inset-inline-end: 100%;
-  min-width: 200px;
-  margin-inline-end: 4px;
-  padding: 0.5rem 0;
-  background: rgba(30, 30, 40, 0.98);
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  border-radius: 10px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
-  opacity: 0;
-  visibility: hidden;
-  transform: translateX(8px);
-  transition: all 0.2s ease;
-  max-height: 400px;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  /* הרקע של התפריט, אבל אטום: הפריטים שלו נמצאים ממש מתחת. */
+  background: rgb(30, 30, 40);
+  transform: translateY(100%);
+}
+
+.md-toolbar-sheet.is-open {
+  transform: none;
+}
+
+.md-sheet-grab {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  padding: 0.6rem 0 0.35rem;
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.md-sheet-grab::before {
+  content: '';
+  width: 44px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.3);
+}
+
+.md-sheet-grab:active {
+  cursor: grabbing;
+}
+
+.md-sheet-back {
+  flex: none;
+  font-weight: 600;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.md-sheet-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding-block: 0.25rem 0.5rem;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
-/* התאמה ל-RTL */
-[dir="rtl"] .md-toolbar-submenu,
-:root[dir="rtl"] .md-toolbar-submenu {
-  inset-inline-end: auto;
-  inset-inline-start: 100%;
-  margin-inline-end: 0;
-  margin-inline-start: 4px;
-  transform: translateX(-8px);
-}
-
-.md-toolbar-submenu-trigger:hover .md-toolbar-submenu,
-.md-toolbar-submenu-trigger:focus-within .md-toolbar-submenu {
-  opacity: 1;
-  visibility: visible;
-  transform: translateX(0);
-}
-
-/* רספונסיביות - מובייל */
-@media (max-width: 640px) {
-  .md-toolbar-dropdown {
-    position: fixed;
-    top: auto;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    min-width: 100%;
-    border-radius: 16px 16px 0 0;
-    max-height: 60vh;
-    overflow-y: auto;
+/* כל שורה עולה ומתבהרת כשהיא נכנסת לרשימה, בקצב הגלילה: "שורות שנכנסות כשמגיע תורן" מ-``motion-gallery.html`` ב-Ck.
+   ``animation-timeline`` אחרי הקיצור ``animation``, שמאפס אותו. דפדפן שלא תומך מציג את השורות בלי תנועה. */
+@supports ((animation-timeline: view()) and (animation-range: entry)) {
+  .md-sheet-list .md-toolbar-item {
+    animation: md-row-in linear both;
+    animation-timeline: view(block);
+    animation-range: entry 5% entry 95%;
   }
+}
 
-  .md-toolbar-submenu {
-    position: static;
-    min-width: 100%;
-    margin: 0;
-    padding: 0 0.5rem;
-    border: none;
-    box-shadow: none;
-    background: transparent;
+@keyframes md-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(22px) scale(0.97);
+  }
+  to {
     opacity: 1;
-    visibility: visible;
     transform: none;
-    max-height: none;
   }
+}
 
-  .md-toolbar-submenu-trigger::after {
-    content: '▼';
+@media (prefers-reduced-motion: reduce) {
+  .md-sheet-list .md-toolbar-item {
+    animation: none;
   }
 }
 
@@ -217,10 +230,10 @@
    ============================================
    המאקרו markdown_toolbar(inline=True) מרנדר את הכלים בלי כפתור "MD", ו-.md-toolbar-dropdown
    הופך כאן לשורה גלויה. ההתראות נפתחות מ"התראות ▾" בלחיצה (is-open, ב-markdown-toolbar.js),
-   ולא במעבר עכבר או בפוקוס כמו בתפריט: בשורה, פוקוס על הכפתור היה משאיר את התפריט פתוח גם
-   אחרי לחיצה שנייה שאמורה לסגור אותו.
+   ולא במעבר עכבר או בפוקוס: פוקוס על הכפתור היה משאיר את התפריט פתוח גם אחרי לחיצה שנייה
+   שאמורה לסגור אותו.
    כל הבוררים כאן מתחילים ב-.md-toolbar-group.md-toolbar-group--inline, ולכן גוברים בספציפיות על
-   הכללים שלמעלה, כולל אלה שבתוך @media למובייל ו-:root[dir="rtl"], בלי תלות בסדר הקובץ. */
+   הכללים שלמעלה, בלי תלות בסדר הקובץ. */
 .md-toolbar-group.md-toolbar-group--inline {
   flex-wrap: wrap;
   margin-inline-start: 0;
@@ -291,16 +304,19 @@
 }
 
 .md-toolbar-group.md-toolbar-group--inline .md-toolbar-submenu-trigger {
+  position: relative;
   display: inline-flex;
-}
-
-.md-toolbar-group.md-toolbar-group--inline .md-toolbar-submenu-trigger::after {
-  content: none;
 }
 
 .md-toolbar-group.md-toolbar-group--inline .md-toolbar-item .item-caret {
   font-size: 0.7rem;
   opacity: 0.7;
+}
+
+/* בבורר של מחלקה אחת, ולא בכלל שאחריו: כך ``transition`` של ``dark-mode.css`` גובר עליו בערכות הכהות, ושם התפריט נפתח
+   ונסגר מיד. בכלל שאחריו הוא היה גובר, והתפריט היה מתעמעם גם בהן. */
+.md-toolbar-submenu {
+  transition: all 0.2s ease;
 }
 
 .md-toolbar-group.md-toolbar-group--inline .md-toolbar-submenu-trigger .md-toolbar-submenu {

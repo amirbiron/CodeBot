@@ -50,8 +50,20 @@
    הוא ימינה, ולכן החצים בתמונת ראי: החץ של "בטל" פונה ימינה. ``html[dir="rtl"]`` ולא ``:dir(rtl)`` — התקדים
    בריפו (ההסבר ב-``toast.css``). */
 html[dir="rtl"] .btn-editor-history > i { transform: scaleX(-1); }
-/* בעורך הפשוט הכפתורים מוסתרים (``hidden``), ו-``display:flex`` של ``.btn-editor-clip`` היה גובר על ``hidden``. */
-.btn-editor-history[hidden] { display: none; }
+/* כפתור מוסתר (``hidden``): "בטל" ו"בצע שוב" בעורך הפשוט, וכפתור מספרי השורות כשאין פס. ``display:flex`` של
+   ``.btn-editor-clip`` היה גובר על ``hidden``. */
+.btn-editor-clip[hidden] { display: none; }
+/* הכפתור של מספרי השורות (``.btn-editor-gutter`` ב-``editor-manager.js``) יושב בתחילת השורה, מימין לכל שאר הכפתורים,
+   ולכן הוא תמיד מעל הפס של עורך מימין לשמאל. ``last baseline`` מניח אותו על קו הכתיבה של השורה התחתונה: גם כש"עורך
+   פשוט" בשורה משלו, גם כשהכול בשורה אחת, וגם בטלפון. דפדפן שלא מכיר את הערך מקבל את ``flex-end``. */
+.editor-switcher-edge { display:flex; align-items:flex-end; align-items:last baseline; gap:.5rem; flex:1 1 auto; min-width:0; }
+.btn-editor-gutter { flex:none; justify-content:center; gap:0; padding-inline:0; inline-size:26px; }
+/* אות שקופה ברוחב אפס: היא נותנת לכפתור בלי טקסט את הגובה ואת קו הכתיבה של הכפתורים שיש בהם טקסט. ``::after`` ולא
+   ``::before``: ``last baseline`` לוקח את קו הכתיבה מהפריט האחרון, ובלעדיה האחרון הוא האייקון. */
+.btn-editor-gutter::after { content:"א"; inline-size:0; visibility:hidden; }
+/* הפס שבתוך האייקון מלא כשמספרי השורות מוצגים, וריק כשהם מוסתרים. */
+.btn-editor-gutter .gutter-icon-strip { fill:currentColor; fill-opacity:.45; }
+.btn-editor-gutter[aria-pressed="false"] .gutter-icon-strip { fill-opacity:0; }
 .editor-info-primary { display:flex; align-items:center; gap:.4rem; font-size:.85rem; opacity:.9; margin-inline-start:auto; margin-inline-end:0; margin-left:auto; padding:.25rem .85rem; border-radius: 999px; background: rgba(255,255,255,0.04); white-space:nowrap; flex-shrink:0; }
 html[dir="rtl"] .editor-info-primary { margin-left:0; margin-right:auto; }
 /* הודעה זמנית ("כל הקוד סומן", "הוזרק: טבלה") — צפה בקצה הרווח שאחרי הכפתורים, ואינה תופסת מקום, ולכן השורה לא
@@ -105,6 +117,9 @@ body.telegram-mini-app #codeMirrorContainer .cm-editor {
   /* בעמודה הגדילה (``flex-grow``) היא לגובה: בלי ``flex: 0 1 auto`` הקבוצה גדלה לגובה השורה (48px בעורך
      הציבורי), והכפתורים ירדו 10px לאמצע שלה (נמדד). */
   .editor-switcher-actions { width: 100%; flex-direction: column; flex: 0 1 auto; }
+  /* ובתוך העטיפה של כפתור מספרי השורות הכיוון הוא שוב שורה, והגדילה היא לרוחב. */
+  .editor-switcher-edge { flex: 0 1 auto; }
+  .editor-switcher-edge > .editor-switcher-actions { width: auto; flex: 1 1 auto; }
   .editor-clipboard-actions { width: 100%; }
   /* כל כפתור ברוחב הטקסט שלו. עד נובמבר 2026 הכפתורים התרחבו למלא את השורה, ו"הדבק", שירד לשורה השנייה לבד,
      תפס את כולה — וסרגל ה-MD ירד לשורה שלישית. */
@@ -210,13 +225,38 @@ textarea[name="code"].editor-textarea--rtl::placeholder {
   direction: ltr;
 }
 
-/* מספרי השורות וחיצי הקיפול בעורך מימין לשמאל: המספר בחוץ והחץ ליד הטקסט, כמו בתמונת ראי. ``border-inline-width`` —
+/* מספרי השורות וחיצי הקיפול בעורך מימין לשמאל: המספר באמצע הפס, והחץ ליד הטקסט. ``border-inline-width`` —
    הקו של CodeMirror עצמו (``borderRightWidth: 1px`` ב-``.cm-gutters-before``, ערכת הבסיס של @codemirror/view 6.38.6)
    כתוב בצד הפיזי ונשאר מימין, בקצה החיצוני; כאן אותו עובי עובר לצד הטקסט. בערכה שאין בה קו (``border: none`` של
    one-dark) הכלל לא מצייר כלום. */
 .codemirror-container--rtl .cm-editor .cm-gutters {
   direction: rtl;
   border-inline-width: 0 1px;
+}
+
+/* המספר באמצע הפס כולו, ולא באמצע העמודה שלו: עמודת החצים (``--gutter-fold``) יושבת רק בצד הטקסט, ולכן עמודת המספרים
+   מקבלת בצד החיצוני ריווח באותו רוחב. עד 27.12.2026 הריווח והיישור של CodeMirror (``padding: 0 3px 0 5px`` ו-``text-align:
+   right``, צדדים פיזיים) דחפו את המספר לקצה הימני של הפס, 16.5px מהאמצע בספרה אחת. */
+.codemirror-container--rtl .cm-editor {
+  --gutter-fold: 12px;
+}
+
+.codemirror-container--rtl .cm-editor .cm-foldGutter .cm-gutterElement {
+  box-sizing: border-box;
+  inline-size: var(--gutter-fold);
+  padding: 0;
+  text-align: center;
+}
+
+.codemirror-container--rtl .cm-editor .cm-lineNumbers .cm-gutterElement {
+  padding-inline: var(--gutter-fold) 0;
+  text-align: center;
+}
+
+/* הפס מוסתר, לבחירת המשתמש (``toggleGutter`` ב-``editor-manager.js``). ב-CSS ולא בהסרת התוספים מ-CodeMirror: כך קטעים
+   מקופלים נשארים מקופלים, ו"בטל" נשמר. */
+.codemirror-container--no-gutter .cm-editor .cm-gutters {
+  display: none;
 }
 
 /* Dark Mode CodeMirror */
