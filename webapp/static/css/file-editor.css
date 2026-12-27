@@ -451,6 +451,34 @@ form.file-edit-form #editorContainer {
 }
 
 /* ==============================================
+   פסים צרים סביב העורך והתצוגה, מרוחב של טאבלט (עריכה והעלאה)
+   ============================================== */
+
+/* הריפוד הצמוד לעורך ולתצוגה (``.split-panel--editor`` / ``.split-panel--preview`` ב-split-view.css) והריפוד של הכרטיס
+   (``.glass-card`` ב-base.html) הם חצי ממה שהם בשאר המקומות. מה שירד מכל צד יורד שוב מהשטח שמחוץ לכרטיס, והכרטיס
+   מתרחב בהתאם (הכרעת המשתמש, 27.12.2026).
+   769 ולא 768: ברוחב 768 בדיוק הריפוד של ``.container`` קטן מהשוליים השליליים, והכרטיס היה נחתך. */
+@media (min-width: 769px) {
+  form[data-file-form-config] .split-panel--editor {
+    padding: 0 var(--file-form-panel-pad) var(--file-form-panel-pad);
+  }
+
+  form[data-file-form-config] .split-panel--preview {
+    padding: var(--file-form-panel-pad);
+  }
+
+  .main-content .glass-card--file-form {
+    --file-form-panel-pad: 0.425rem;
+    --file-form-card-pad: 1rem;
+    --file-form-outdent: calc(var(--file-form-card-pad) + var(--file-form-panel-pad));
+    padding-inline: var(--file-form-card-pad);
+    /* 0.5rem — השוליים של כל כרטיס (``.main-content .glass-card`` ב-base.html) */
+    margin-inline: calc(0.5rem - var(--file-form-outdent));
+    width: calc(100% - 1rem + 2 * var(--file-form-outdent));
+  }
+}
+
+/* ==============================================
    Mobile Space Optimization
    ============================================== */
 

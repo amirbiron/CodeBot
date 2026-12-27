@@ -97,9 +97,40 @@
 </div>
 {% endmacro %}
 
+{% macro md_alert_buttons() %}
+{# כפתור לכל סוג התראה: סוג, אייקון ושם. השם הוא הכותרת שההתראה מקבלת במסמך (``ADMONITION_TITLES`` ב-``admonition-icons.js``);
+   הוא כתוב גם כאן כי Jinja לא קורא את קובץ ה-JS, ו-``tests/test_markdown_editor_page.py`` משווה בין השניים. #}
+{% for kind, icon, title in [
+  ('note', '🧭', 'הערה'),
+  ('tip', '💡', 'טיפ'),
+  ('warning', '⚠️', 'אזהרה'),
+  ('danger', '🚨', 'סכנה'),
+  ('important', '❗', 'חשוב'),
+  ('info', '📘', 'מידע'),
+  ('success', '🎯', 'הצלחה'),
+  ('question', '❓', 'שאלה'),
+  ('example', '🧩', 'דוגמה'),
+  ('quote', '💬', 'ציטוט'),
+  ('experimental', '🧪', 'ניסוי'),
+  ('deprecated', '🚫', 'לא מומלץ'),
+  ('todo', '📝', 'משימות לביצוע'),
+  ('abstract', '📄', 'תקציר')
+] %}
+<button type="button" class="md-toolbar-item" data-md-insert="alert:{{ kind }}" role="menuitem">
+  <span class="item-icon">{{ icon }}</span>
+  <span class="item-label">{{ title }}</span>
+</button>
+{% endfor %}
+{% endmacro %}
+
+{% macro md_chevron() %}
+<svg class="md-chevron" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2.5 4.5 7 9 11.5"/></svg>
+{% endmacro %}
+
 {% macro markdown_toolbar(inline=False, markdown_only=False) %}
 {# Markdown Toolbar - סרגל כלים מהיר להזרקת תבניות.
-   ברירת המחדל (עמודי העריכה וההעלאה): כפתור "MD" שפותח תפריט, והסרגל מוצג רק כשהקובץ Markdown.
+   ברירת המחדל (עמודי העריכה וההעלאה): כפתור "MD" שפותח תפריט, והסרגל מוצג רק כשהקובץ Markdown. ההתראות במגירה
+   שעולה מתחתית התפריט.
    inline: הכלים מוצגים כשורה פתוחה, בלי הכפתור, וההתראות נפתחות מ"התראות ▾" בלחיצה.
    markdown_only: הסרגל מוצג תמיד, לעמוד שכולו Markdown ואין בו שם קובץ ושפה. הוא מרונדר כבר גלוי
    (is-visible), כדי שהעמוד לא יזוז כשה-JS נטען.
@@ -159,41 +190,36 @@
 
     <div class="md-toolbar-divider" role="separator"></div>
 
-    {# תפריט משנה - התראות #}
+    {# התראות. בשורה הפתוחה — תפריט שנפתח מתחת לכפתור. בתפריט "MD" — מגירה שעולה מתחתית התפריט ומכסה אותו
+       (``openSheet`` ב-``markdown-toolbar.js``); סגורה, היא ``inert``. #}
+    {% if inline %}
     <div class="md-toolbar-submenu-trigger">
-      <button type="button" class="md-toolbar-item"{{ item_role|safe }} aria-haspopup="true"{% if inline %} data-md-action="toggle-submenu" aria-expanded="false"{% endif %}>
-        <span class="item-icon">{% if inline %}ℹ️{% else %}🔔{% endif %}</span>
-        <span class="item-label">{% if inline %}התראות{% else %}התראות (Alerts){% endif %}</span>
-        {% if inline %}<span class="item-caret" aria-hidden="true">▾</span>{% endif %}
+      <button type="button" class="md-toolbar-item" aria-haspopup="true" data-md-action="toggle-submenu" aria-expanded="false">
+        <span class="item-icon">ℹ️</span>
+        <span class="item-label">התראות</span>
+        <span class="item-caret" aria-hidden="true">▾</span>
       </button>
       <div class="md-toolbar-submenu" role="menu" aria-label="סוגי התראות">
-        {# סוג, אייקון, שם באנגלית, שם בעברית. בעורך הציבורי (inline) השם בעברית — אותו שם שההתראה מקבלת ככותרת
-           במסמך (``ADMONITION_TITLES`` ב-``admonition-icons.js``; ``test_the_public_alert_menu_uses_the_document_titles``
-           ב-``tests/test_markdown_editor_page.py`` משווה). בעמודי העריכה וההעלאה האנגלית נשארת, לבקשת המשתמש. #}
-        {% set alert_items = [
-          ('note', '🧭', 'Note', 'הערה'),
-          ('tip', '💡', 'Tip', 'טיפ'),
-          ('warning', '⚠️', 'Warning', 'אזהרה'),
-          ('danger', '🚨', 'Danger', 'סכנה'),
-          ('important', '❗', 'Important', 'חשוב'),
-          ('info', '📘', 'Info', 'מידע'),
-          ('success', '🎯', 'Success', 'הצלחה'),
-          ('question', '❓', 'Question', 'שאלה'),
-          ('example', '🧩', 'Example', 'דוגמה'),
-          ('quote', '💬', 'Quote', 'ציטוט'),
-          ('experimental', '🧪', 'Experimental', 'ניסוי'),
-          ('deprecated', '🚫', 'Deprecated', 'לא מומלץ'),
-          ('todo', '📝', 'Todo', 'משימות לביצוע'),
-          ('abstract', '📄', 'Abstract', 'תקציר')
-        ] %}
-        {% for kind, icon, english, hebrew in alert_items %}
-        <button type="button" class="md-toolbar-item" data-md-insert="alert:{{ kind }}" role="menuitem">
-          <span class="item-icon">{{ icon }}</span>
-          <span class="item-label">{{ hebrew if inline else english }}</span>
-        </button>
-        {% endfor %}
+        {{ md_alert_buttons() }}
       </div>
     </div>
+    {% else %}
+    <button type="button" class="md-toolbar-item" role="menuitem" data-md-action="open-sheet" aria-haspopup="true" aria-expanded="false">
+      <span class="item-icon">🔔</span>
+      <span class="item-label">התראות</span>
+      {{ md_chevron() }}
+    </button>
+    <div class="md-toolbar-sheet" role="menu" aria-label="סוגי התראות" inert>
+      <div class="md-sheet-grab" aria-hidden="true"></div>
+      <button type="button" class="md-toolbar-item md-sheet-back" role="menuitem" data-md-action="close-sheet" aria-label="התראות, חזרה לכלי Markdown">
+        {{ md_chevron() }}
+        <span class="item-label">התראות</span>
+      </button>
+      <div class="md-sheet-list" role="presentation">
+        {{ md_alert_buttons() }}
+      </div>
+    </div>
+    {% endif %}
     {%- if caller %}
     {{ caller() }}
     {%- endif %}

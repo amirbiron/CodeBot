@@ -32,9 +32,14 @@
     csharp: 'csharp',
     'd.ts': 'typescript'
   };
+  /** הבחירה להסתיר את מספרי השורות (כפתור הפס, ``toggleGutter``). אחת לכל המסמכים, במכשיר הזה. */
+  const GUTTER_STORAGE_KEY = 'editorGutter';
+  const GUTTER_HIDDEN = 'hidden';
+
   class EditorManager {
     constructor() {
       this.currentEditor = this.loadPreference();
+      this.gutterHidden = this.loadGutterHidden();
       this.cmInstance = null;
       this.textarea = null;
       this.loadingElement = null;
@@ -157,6 +162,24 @@
       } catch(_) {}
     }
 
+    loadGutterHidden() {
+      try {
+        return localStorage.getItem(GUTTER_STORAGE_KEY) === GUTTER_HIDDEN;
+      } catch (_) {
+        // אחסון חסום בדפדפן: אין בחירה לזכור, והפס מוצג כרגיל
+        return false;
+      }
+    }
+
+    saveGutterHidden(hidden) {
+      try {
+        if (hidden) localStorage.setItem(GUTTER_STORAGE_KEY, GUTTER_HIDDEN);
+        else localStorage.removeItem(GUTTER_STORAGE_KEY);
+      } catch (err) {
+        console.warn('[EditorManager] the line-numbers choice was not saved; it holds until this page closes', err);
+      }
+    }
+
     async initEditor(container, options = {}) {
       // fixedEditor: עורך קבוע, לעמוד שאין בו בחירה בין עורכים (העורך הציבורי, /markdown-editor).
       // תמיד CodeMirror, בלי כפתור המתג, ובלי להתחשב בהעדפה או לשמור אותה: ההעדפה שייכת לעמודי
@@ -185,6 +208,7 @@
         this.textarea.classList.add('editor-textarea');
       } catch(_) {}
       this.applyTextareaDirection();
+      this.guardAgainstTouchesOutside(container);
 
       this.watchTextareaFullPaste();
 
@@ -233,6 +257,7 @@
         }
       } catch(_) {}
       this.syncHistoryButtons();
+      this.syncGutterButton();
     }
 
     async initCodeMirror(container, { language, value, theme }) {
@@ -252,6 +277,7 @@
           this.showLoading(container);
           // עד שהעורך עולה אין לו היסטוריה, ו"בטל" / "בצע שוב" מושבתים (בהחלפה מהעורך הפשוט הם היו פעילים)
           this.syncHistoryButtons();
+          this.syncGutterButton();
           try { console.log('[EditorManager] initCodeMirror called'); } catch(_) {}
           try { console.log('[EditorManager] Loading indicator shown'); } catch(_) {}
           // הסתרת textarea
@@ -298,6 +324,8 @@
           this.directionCompartment = new Compartment();
           const directionExt = this.getTextDirectionExtension(builtLanguage);
           this.markContainerDirection(cmWrapper, directionExt);
+          // לפני שה-EditorView נבנה: אחרת הפס מצויר לרגע בכל טעינה, ואז נעלם
+          this.markContainerGutter(cmWrapper, builtLanguage);
 
           const debouncedSync = this.debounce((val) => {
             this.textarea.value = val;
@@ -384,6 +412,79 @@
     /** המחלקה של עורך מימין לשמאל (codemirror-custom.css) נכנסת ויוצאת יחד עם התוסף: אחד בלי השני הוא עורך שבור. */
     markContainerDirection(wrapper, directionExt) {
       wrapper.classList.toggle('codemirror-container--rtl', directionExt.length > 0);
+    }
+
+    /**
+     * האם אפשר להסתיר את מספרי השורות בשפה הזו: רק במסמך Markdown של עמודי העריכה וההעלאה (הכרעת המשתמש, 27.12.2026).
+     * בקובץ קוד הפס מוצג תמיד, גם כשהבחירה השמורה היא "מוסתר"; ובעורך הציבורי אין פס מלכתחילה (gutters: false).
+     */
+    canHideGutter(language) {
+      return this.gutters && this.textDirection === 'by-language' && this.isRightToLeft(language);
+    }
+
+    /** המחלקה שמסתירה את הפס (codemirror-custom.css), לפי הבחירה השמורה ולפי השפה. */
+    markContainerGutter(wrapper, language) {
+      wrapper.classList.toggle('codemirror-container--no-gutter', this.gutterHidden && this.canHideGutter(language));
+    }
+
+    /**
+     * הכפתור הקטן שמעל הפס: מסתיר את מספרי השורות ומחזיר אותם, והבחירה נשמרת במכשיר לכל המסמכים. חיצי הקיפול יושבים באותו
+     * פס, ולכן הם נעלמים וחוזרים איתו. ההסתרה היא מחלקה ולא בנייה מחדש של העורך, ולכן קטעים מקופלים ו"בטל" נשמרים.
+     * בלי requestMeasure העורך לא יודע שרוחב הטקסט השתנה, והשורה שבראש החלון זזה.
+     *
+     * התנועה: בהצגה הפס נכנס מהצד שלו (MOTION.gutterIn), ובהסתרה הוא נעלם מיד, כדי שהטקסט יזוז פעם אחת ולא בהדרגה. הצד
+     * נמדד ולא נגזר מהכיוון: כשהחבילה נטענה מה-CDN העורך משמאל לימין גם ב-Markdown, והפס משמאל.
+     */
+    toggleGutter() {
+      this.gutterHidden = !this.gutterHidden;
+      this.saveGutterHidden(this.gutterHidden);
+      this.syncGutterButton();
+      const view = this.cmInstance;
+      if (!view) return;
+      this.markContainerGutter(view.dom.parentElement, this.language);
+      view.requestMeasure();
+      if (this.gutterHidden || !window.AnimUtils) return;
+      const strip = view.dom.querySelector('.cm-gutters');
+      if (!strip) return;
+      const s = strip.getBoundingClientRect(), e = view.dom.getBoundingClientRect();
+      const side = s.left + s.right > e.left + e.right ? 1 : -1;
+      window.AnimUtils.play([strip], [
+        { transform: `translateX(${side * 100}%)` }, { transform: 'none' },
+      ], window.AnimUtils.MOTION.gutterIn);
+    }
+
+    /** מצב הכפתור של מספרי השורות: מוצג רק כשיש פס להסתיר — מסמך Markdown, ולא בעורך הפשוט — ולחוץ כשהפס מוצג. */
+    syncGutterButton() {
+      const btn = this._gutterButton;
+      if (!btn) return;
+      btn.hidden = this.currentEditor !== 'codemirror' || !this.canHideGutter(this.language);
+      btn.setAttribute('aria-pressed', String(!this.gutterHidden));
+      btn.title = this.gutterHidden ? 'הצג מספרי שורות' : 'הסתר מספרי שורות';
+    }
+
+    /**
+     * נגיעה ליד העורך לא נכנסת אליו. אצבע היא שטח ולא נקודה, ו-Chrome מחשיב נגיעה עד כ-10 פיקסלים מהעורך כנגיעה בו: הוא
+     * מזיז את הנקודה אל תוך העורך, הסמן נכנס לטקסט, ובנייד נפתחת מקלדת. CSS לא מבטל את זה (מה ש-CSS כן מבטל — "הטקסט
+     * הקרוב" — ב-split-view.css, ליד ``.main-content:has(.split-view)``).
+     *
+     * ``pointerdown`` מגיע עם הנקודה שהאצבע נגעה בה באמת, ו-``mousedown``, שבו הפוקוס עובר, כבר עם הנקודה המתוקנת. לכן
+     * הראשון נרשם, והשני נעצר כשהנקודה האמיתית מחוץ לעורך. עכבר לא נוגע: אין לו שטח, ומה שהוא מדווח הוא מה שהוא לחץ.
+     */
+    guardAgainstTouchesOutside(container) {
+      if (container._touchGuarded) return;
+      container._touchGuarded = true;
+      let touch = null;
+      document.addEventListener('pointerdown', (event) => {
+        touch = event.pointerType === 'mouse' ? null : { x: event.clientX, y: event.clientY };
+      }, { capture: true, passive: true });
+      container.addEventListener('mousedown', (event) => {
+        const surface = touch && event.target.closest('.codemirror-container, textarea[name="code"]');
+        if (!surface) return;
+        const r = surface.getBoundingClientRect();
+        if (touch.x >= r.left && touch.x <= r.right && touch.y >= r.top && touch.y <= r.bottom) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }, true);
     }
 
     /**
@@ -580,6 +681,35 @@
       if (redoBtn) redoBtn.addEventListener('click', () => this.runHistoryCommand('redo'));
       this._historySwitcher = switcher;
       this.syncHistoryButtons();
+      this.addGutterButton(switcher);
+    }
+
+    /**
+     * הכפתור של מספרי השורות (toggleGutter), בתחילת שורת הכפתורים — מעל הפס. בעמוד שאין בו מה להסתיר (העורך הציבורי, עמוד
+     * שליחת הסניפט) הוא לא נבנה בכלל, והשורה נשארת כמו שהיא. בעמודי העריכה וההעלאה הוא נבנה תמיד ומוסתר לפי השפה
+     * (syncGutterButton), כי היא מתחלפת בזמן העבודה.
+     */
+    addGutterButton(switcher) {
+      if (!this.gutters || this.textDirection !== 'by-language') return;
+      const actions = switcher.querySelector('.editor-switcher-actions');
+      const edge = document.createElement('div');
+      edge.className = 'editor-switcher-edge';
+      edge.innerHTML = `
+        <button type="button" class="btn-editor-clip btn-editor-gutter" aria-label="מספרי שורות">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+            <path class="gutter-icon-strip" stroke="none" d="M9 1.7h2.3a1 1 0 0 1 1 1v8.6a1 1 0 0 1-1 1H9z"/>
+            <rect x="1.7" y="1.7" width="10.6" height="10.6" rx="1.6"/>
+            <path d="M9 1.7v10.6"/>
+          </svg>
+        </button>
+      `;
+      actions.replaceWith(edge);
+      edge.append(actions);
+      this._gutterButton = edge.querySelector('.btn-editor-gutter');
+      // הלחיצה לא לוקחת את הפוקוס, כמו "בטל" ו"בצע שוב" (ההסבר ב-addSwitcherButton)
+      this._gutterButton.addEventListener('mousedown', (event) => event.preventDefault());
+      this._gutterButton.addEventListener('click', () => this.toggleGutter());
+      this.syncGutterButton();
     }
 
     /**
@@ -1242,6 +1372,7 @@
     async updateLanguage(lang) {
       this.language = lang;
       this.applyTextareaDirection();
+      this.syncGutterButton();
       if (!this.cmInstance || !window.CodeMirror6) return;
       try {
         const { languageCompartment } = window.CodeMirror6;
@@ -1251,6 +1382,7 @@
         if (this.language !== lang || !view) return;
         const directionExt = this.getTextDirectionExtension(lang);
         this.markContainerDirection(view.dom.parentElement, directionExt);
+        this.markContainerGutter(view.dom.parentElement, lang);
         view.dispatch({
           effects: [
             languageCompartment.reconfigure(support || []),

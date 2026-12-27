@@ -356,25 +356,27 @@ def _toolbar_items(markup: str) -> dict[str, tuple[str, str]]:
     return {key: (icon, label.strip()) for key, icon, label in TOOLBAR_ITEM.findall(markup)}
 
 
+def _alert_titles(items: dict[str, tuple[str, str]]) -> dict[str, str]:
+    return {key.split(":", 1)[1]: label for key, (_, label) in items.items() if key.startswith("alert:")}
+
+
 def test_the_public_alert_menu_uses_the_document_titles(wa, theme_available):
     """בעורך הציבורי שם כל התראה בתפריט הוא הכותרת שההתראה מקבלת במסמך — ``ADMONITION_TITLES`` ב-
-    ``admonition-icons.js``. השמות כתובים גם בתבנית (``alert_items`` במאקרו ``markdown_toolbar``), כי Jinja לא
-    קורא את קובץ ה-JS; הבדיקה הזו היא מה שמונע מהשניים להיפרד. ומארקר והתראות באייקונים 🟰 ו-ℹ️."""
+    ``admonition-icons.js``. השמות כתובים גם בתבנית (המאקרו ``md_alert_buttons``), כי Jinja לא קורא את קובץ ה-JS;
+    הבדיקה הזו היא מה שמונע מהשניים להיפרד. ומארקר והתראות באייקונים 🟰 ו-ℹ️."""
     from test_styled_export_containers_parity import _webapp_titles
 
     items = _toolbar_items(_get(wa).get_data(as_text=True))
-    titles = _webapp_titles()
-    alerts = {
-        key.split(":", 1)[1]: label for key, (_, label) in items.items() if key.startswith("alert:")
-    }
-    assert alerts == titles, alerts
+    assert _alert_titles(items) == _webapp_titles(), items
     assert items["highlight"][0] == "🟰", items["highlight"]
     assert items["toggle-submenu"][0] == "ℹ️", items["toggle-submenu"]
 
 
-def test_the_edit_page_menu_keeps_its_english_alerts_and_icons(wa):
-    """רק העורך הציבורי השתנה (בקשת המשתמש): בתפריט "MD" של עמודי העריכה וההעלאה השמות נשארו באנגלית,
-    והאייקונים 🎨 ו-🔔."""
+def test_the_edit_page_menu_has_the_same_hebrew_alerts_and_its_own_icons(wa):
+    """גם בתפריט "MD" של עמודי העריכה וההעלאה השמות בעברית, מאותו מקור (עד 27.12.2026 הם היו באנגלית). האייקונים 🎨
+    ו-🔔 נשארו. ההתראות במגירה, שבתבנית היא סגורה ו-``inert``: Tab לא נכנס אליה עוד לפני שהסקריפט רץ."""
+    from test_styled_export_containers_parity import _webapp_titles
+
     template = (
         '{% from "components/editor_components.html" import markdown_toolbar %}'
         "{{ markdown_toolbar() }}"
@@ -382,14 +384,11 @@ def test_the_edit_page_menu_keeps_its_english_alerts_and_icons(wa):
     with wa.app.test_request_context("/"):
         markup = wa.app.jinja_env.from_string(template).render()
     items = _toolbar_items(markup)
-    assert items["alert:note"][1] == "Note" and items["alert:abstract"][1] == "Abstract", items
+    assert _alert_titles(items) == _webapp_titles(), items
     assert items["highlight"][0] == "🎨", items["highlight"]
-    # לכפתור "התראות" בתפריט אין data-md-action (הוא נפתח בריחוף), ולכן הוא לא ב-_toolbar_items
-    alerts_icon = re.search(
-        r'<div class="md-toolbar-submenu-trigger">\s*<button[^>]*>\s*<span class="item-icon">([^<]+)</span>',
-        markup,
-    )
-    assert alerts_icon and alerts_icon.group(1) == "🔔", alerts_icon
+    assert items["open-sheet"] == ("🔔", "התראות"), items["open-sheet"]
+    assert re.search(r'<div class="md-toolbar-sheet"[^>]*\binert>', markup)
+    assert "md-toolbar-submenu" not in markup, "תפריט המשנה שנפתח לצד התפריט הוא רק של העורך הציבורי"
 
 
 def _scripts(markup: str) -> list[str]:

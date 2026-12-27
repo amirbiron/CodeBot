@@ -6,11 +6,10 @@
 
 - **הכיוון.** קובץ Markdown — העורך מימין לשמאל, עם מספרי השורות מימין; קובץ קוד — משמאל לימין. הכיוון מתחלף עם
   השפה בזמן העבודה, ולכן ההחלפה נבדקת כאן ולא בעורך הציבורי, שבו השפה קבועה. עד 27.12.2026 כל קובץ היה משמאל לימין.
-- **המסגרת.** בעורך משמאל לימין שורות הטקסט נמשכות עד הצד הימני שלו, ובעורך מימין לשמאל — עד השמאלי. נגיעה במסגרת
-  שליד העורך — הריפוד של הפאנל, או הגבול של ה-Split View — הכניסה את הסמן לטקסט, ובנייד פתחה מקלדת: Chrome מציב את
-  הסמן בטקסט הקרוב לנגיעה. בעורך הציבורי אין מסגרת כזו: מאז שהוסרו שם מספרי השורות (אוקטובר 2026) הטקסט מתחיל
-  9px מהגבול של ה-Split View (נמדד בחלון 1000x620), וכל נגיעה בטווח הזה נכנסת לעורך — כמו נגיעה ליד כל שדה טקסט.
-  לכן הבדיקה של המנגנון כאן, בעמוד שבו המסגרת רחבה.
+- **השטח שסביב העורך.** נגיעה ליד העורך — הריפוד של הפאנל, הגבול של ה-Split View, או השטח הריק שמחוץ לו — הכניסה את
+  הסמן לטקסט, ובנייד פתחה מקלדת. יש לזה שני מנגנונים, וכל אחד נחסם במקום אחר: Chrome מציב את הסמן בטקסט הקרוב לנגיעה
+  (``split-view.css``), ומחשיב אצבע רחבה ליד העורך כנגיעה בו (``guardAgainstTouchesOutside`` ב-``editor-manager.js``).
+  אותה בדיקה רצה גם על העורך הציבורי, ב-``tests/test_markdown_editor_browser.py``.
 - **ההודעה הזמנית** ("כל הקוד סומן"). היא מופיעה במקום התווית שבשורת הכפתורים, ולכן העורך לא זז.
 
 העמוד מרונדר מ-``edit_file.html`` עם ``render_template`` ונתוני דוגמה, בלי מסד: ``get_db`` זורק, ו-
@@ -29,6 +28,7 @@ pytest.importorskip("playwright", reason="playwright אינו מותקן")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 import _scroll_sync_harness as sync  # noqa: E402
+from _browser_harness import assert_the_dead_area_is_sealed, poll  # noqa: E402
 
 HOST = "ck.test"
 ORIGIN = f"https://{HOST}"
@@ -140,11 +140,15 @@ def edit_page(chromium_executable):
 
 
 @contextlib.contextmanager
-def _opened(edit_page, path):
+def _opened(edit_page, path, size=None, init=None):
     """דף נפרד באותו הקשר, שנסגר בסוף הבדיקה: כל עוד הוא פתוח ``edit_page`` ברקע, ו-Chromium לא מקדם שם מעברי CSS
-    וגלילה."""
+    וגלילה. ``size`` — (רוחב, גובה) של החלון; ``init`` — סקריפט שרץ לפני הסקריפטים של העמוד."""
     page = edit_page.context.new_page()
     try:
+        if size:
+            page.set_viewport_size({"width": size[0], "height": size[1]})
+        if init:
+            page.add_init_script(init)
         page.goto(f"{ORIGIN}{path}")
         page.wait_for_selector(".cm-editor", timeout=30000)
         yield page
@@ -204,6 +208,80 @@ def _tap_the_frame(page, direction):
     page.touchscreen.tap(int(geo["cm"]["x"] + text_side), y)
     page.wait_for_timeout(250)
     assert page.evaluate("() => document.activeElement.isContentEditable")
+
+
+#: מה פתוח בעמוד בזמן שנוגעים מסביב לעורך. לכל מצב יש קצה אחר שבו הטקסט קרוב לשטח המת.
+SEALED_STATES = {
+    "markdown": ("/edit", None),
+    "markdown-preview": ("/edit", "preview"),
+    "markdown-no-gutter": ("/edit", "no-gutter"),
+    "markdown-simple": ("/edit", "simple"),
+    "code": ("/edit-code", None),
+    "code-simple": ("/edit-code", "simple"),
+    "upload": ("/upload-page", None),
+}
+
+
+@pytest.mark.parametrize("radius", [1, 14])
+@pytest.mark.parametrize("state", SEALED_STATES)
+def test_a_touch_in_the_dead_area_around_the_editor_stays_out_of_it(edit_page, state, radius):
+    """עד 27.12.2026 רק ה-Split View עצמו היה חסום: נגיעה בשטח הריק שלידו הציבה את הסמן בעורך (נמדד בכל המצבים שכאן),
+    ואצבע רחבה נכנסה גם מהמסגרת. ברדיוס 1 נבדק "הטקסט הקרוב", וברדיוס 14 גם ההצמדה של Chromium."""
+    path, mode = SEALED_STATES[state]
+    with _opened(edit_page, path) as page:
+        try:
+            if mode == "preview":
+                _set_preview(page, True)
+            elif mode == "no-gutter":
+                page.click(".btn-editor-gutter")
+            elif mode == "simple":
+                page.click(".btn-switch-editor")
+                page.wait_for_function("window.editorManager.currentEditor === 'simple'", timeout=10000)
+            assert_the_dead_area_is_sealed(page, radius)
+        finally:
+            _forget_editor_choice(page)
+            _forget_gutter_choice(page)
+
+
+def test_a_mouse_click_beside_a_touch_still_works(edit_page):
+    """מחשב עם מסך מגע: אחרי נגיעה מחוץ לעורך, לחיצת עכבר בתוכו נכנסת אליו. הנקודה של הנגיעה לא נשארת בזיכרון."""
+    with _opened(edit_page, "/edit") as page:
+        page.evaluate("() => document.querySelector('.codemirror-container').scrollIntoView({block: 'center'})")
+        box = page.evaluate("() => { const r = document.querySelector('.cm-content').getBoundingClientRect(); return [r.right - 60, document.querySelector('.codemirror-container').getBoundingClientRect().top + 60]; }")
+        page.touchscreen.tap(3, box[1])
+        page.wait_for_timeout(100)
+        assert not page.evaluate("() => document.activeElement.isContentEditable")
+        page.mouse.click(*box)
+        assert page.evaluate("() => document.activeElement.isContentEditable")
+
+
+def test_the_text_around_the_editor_can_still_be_selected(edit_page):
+    """המכלים שמחזיקים את ה-Split View אינם ניתנים לבחירה, וכל מה שלצידם כן: אין בעמוד טקסט גלוי מחוץ ל-Split View שאי
+    אפשר לסמן. ורכיב שקבע לעצמו ``user-select: none`` נשאר כך (ה-``:where`` בכלל)."""
+    with _opened(edit_page, "/edit") as page:
+        result = page.evaluate(
+            """() => {
+          const blocked = [];
+          let checked = 0;
+          for (const e of document.querySelectorAll('.main-content *')) {
+            if (e.closest('.split-view') || !e.offsetParent) continue;
+            if (![...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
+            checked += 1;
+            if (getComputedStyle(e).userSelect === 'none') blocked.push(e.className || e.tagName);
+          }
+          const own = document.createElement('div');
+          own.className = 'probe-own-choice';
+          const style = new CSSStyleSheet();
+          style.replaceSync('.probe-own-choice { user-select: none; }');
+          document.adoptedStyleSheets = [style];
+          document.querySelector('.split-view').after(own);
+          return {blocked, checked, own: getComputedStyle(own).userSelect,
+                  frame: getComputedStyle(document.querySelector('#editForm')).userSelect};
+        }"""
+        )
+        assert result["checked"] >= 8, "התנאי של הבדיקה: יש טקסטים מסביב לעורך"
+        assert result["blocked"] == [], result
+        assert result["own"] == "none" and result["frame"] == "none", result
 
 
 #: גובה שורת הכפתורים, ומיקום העורך יחסית לשורה — מה שהודעה זמנית אסור לה להזיז.
@@ -678,6 +756,12 @@ def test_the_paste_button_over_the_whole_document_shows_its_start(edit_page):
     assert head == 0 and state["editorTop"] == 0 and state["previewTop"] == 0, (head, state)
 
 
+def _forget_gutter_choice(page) -> None:
+    """מוחק את הבחירה להסתיר את מספרי השורות (``GUTTER_STORAGE_KEY`` ב-``editor-manager.js``) — משותפת לכל הדפים בהקשר,
+    כמו בחירת העורך (``_forget_editor_choice``)."""
+    page.evaluate("() => localStorage.removeItem('editorGutter')")
+
+
 def _forget_editor_choice(page) -> None:
     """מוחק את בחירת העורך שהחלפת עורך שמרה. ``savePreference`` ב-``editor-manager.js`` כותב אותה ל-``localStorage``,
     שמשותף לכל הדפים בהקשר של ה-fixture — ודף חדש שנפתח אחרי טסט שעבר לעורך הפשוט עלה בעורך הפשוט, בלי
@@ -1124,3 +1208,432 @@ def test_under_the_preview_only_an_error_is_shown(edit_page):
         assert not s["metaShown"], s
     finally:
         broken.close()
+
+
+# ---------------------------------------------------------------------------
+# סבב שישי (27.12.2026): מספרי השורות באמצע הפס, הכפתור שמסתיר אותו, מגירת ההתראות והשוליים.
+# ---------------------------------------------------------------------------
+
+#: המרחק הגדול ביותר של מרכז המספר מאמצע הפס, לכל מספר ספרות; והמרחק הקטן ביותר בין מספר לחץ הקיפול שלידו.
+NUMBERS_IN_THE_STRIP = """() => {
+  const strip = document.querySelector('.cm-gutters').getBoundingClientRect();
+  const fold = document.querySelector('.cm-foldGutter').getBoundingClientRect();
+  const off = {};
+  let gap = Infinity;
+  for (const cell of document.querySelectorAll('.cm-lineNumbers .cm-gutterElement')) {
+    if (!cell.offsetHeight || !cell.firstChild || getComputedStyle(cell).visibility === 'hidden') continue;
+    const range = document.createRange();
+    range.selectNodeContents(cell);
+    const n = range.getBoundingClientRect(), digits = cell.textContent.length;
+    off[digits] = Math.max(off[digits] || 0, Math.abs((n.left + n.right) / 2 - (strip.left + strip.right) / 2));
+    gap = Math.min(gap, Math.max(fold.left - n.right, n.left - fold.right));
+  }
+  return {off, gap};
+}"""
+
+
+def _set_text(page, text):
+    page.evaluate(
+        "(t) => { const v = window.editorManager.cmInstance;"
+        " v.dispatch({changes: {from: 0, to: v.state.doc.length, insert: t}}); }",
+        text,
+    )
+
+
+def test_the_line_numbers_stand_in_the_middle_of_the_strip(edit_page):
+    """מאמצע הפס כולו, כולל עמודת החצים, בספרה אחת, בשתיים ובשלוש. לפני התיקון המספר היה 16.5px מהאמצע בספרה אחת ו-11.6
+    בשתיים. והמספר לא נוגע בחץ, גם בשלוש ספרות."""
+    with _opened(edit_page, "/edit") as page:
+        _set_text(page, "\n".join(f"שורה {i}" for i in range(1, 160)))
+        page.wait_for_timeout(150)
+        # CodeMirror מצייר גם שורות שמתחת לחלון, ולכן שלוש הספרות כבר בעמודה
+        strip = page.evaluate(NUMBERS_IN_THE_STRIP)
+        assert set(strip["off"]) == {"1", "2", "3"}, strip
+        assert max(strip["off"].values()) < 0.5 and strip["gap"] >= 0, strip
+
+
+#: הפס, הכפתור שמעליו, ומה שהסתרה שלו אסור לה לשנות. ``line`` — השורה שמצוירת בראש העורך, ואיפה היא מתחילה. היא נמדדת
+#: מה-DOM ולא מ-CodeMirror: בלי ``requestMeasure`` הוא ממשיך לענות לפי הגבהים שלפני ההסתרה.
+GUTTER = """() => {
+  const v = window.editorManager.cmInstance, btn = document.querySelector('.btn-editor-gutter');
+  const strip = document.querySelector('.cm-gutters'), a = document.activeElement;
+  const top = v.scrollDOM.getBoundingClientRect().top;
+  const line = [...document.querySelectorAll('.cm-line')].find((e) => e.getBoundingClientRect().bottom > top + 3);
+  return {
+    strip: strip.offsetWidth > 0, button: btn.offsetWidth > 0,
+    pressed: btn.getAttribute('aria-pressed'), title: btn.title, name: btn.getAttribute('aria-label'),
+    kept: {
+      line: line && [v.state.doc.lineAt(v.posAtDOM(line)).number, Math.round(line.getBoundingClientRect().top - top)],
+      folded: document.querySelectorAll('.cm-foldPlaceholder').length,
+      undo: window.CodeMirror6.undoDepth(v.state), text: v.state.doc.length,
+      focus: a === document.body ? 'body' : a.className,
+    },
+  };
+}"""
+SHOWN = {"strip": True, "button": True, "pressed": "true", "title": "הסתר מספרי שורות", "name": "מספרי שורות"}
+HIDDEN = {"strip": False, "button": True, "pressed": "false", "title": "הצג מספרי שורות", "name": "מספרי שורות"}
+
+
+def _gutter(page):
+    state = page.evaluate(GUTTER)
+    return state.pop("kept"), state
+
+
+def test_the_gutter_button_hides_the_strip_and_brings_it_back(edit_page):
+    """הסתרה והצגה לא מאבדות כלום: קטע מקופל נשאר מקופל, "בטל" נשמר, השורה שבראש העורך נשארת במקומה — במסמך עם שורות
+    ארוכות באמצע גלילה, שבו הרוחב שהשתנה משנה את הגובה של כל שורה — והפוקוס לא זז."""
+    # באורכים שונים: חלק מהשורות נשברות אחרת כשהרוחב משתנה, ורק אז יש מה שיזוז
+    paragraphs = ["מילים שנשברות לכמה שורות " * (12 + i % 5) + str(i) for i in range(60)]
+    with _opened(edit_page, "/edit", size=(1482, 926)) as page:
+        try:
+            _set_text(page, "# כותרת\n\n" + "\n\n".join(f"## סעיף {i}\n\n{text}" for i, text in enumerate(paragraphs)))
+            page.wait_for_timeout(200)
+            page.evaluate(
+                """() => {
+              const v = window.editorManager.cmInstance, line = v.state.doc.line(63);
+              v.scrollDOM.scrollTop = v.lineBlockAt(line.from).top;
+            }"""
+            )
+            page.wait_for_timeout(200)
+            # קיפול כמו משתמש: לחיצה על החץ של הכותרת השנייה שעל המסך
+            page.evaluate(
+                """() => { const box = document.querySelector('.cm-scroller').getBoundingClientRect();
+              const arrows = [...document.querySelectorAll('.cm-foldGutter .cm-gutterElement span')]
+                .filter((e) => { const r = e.getBoundingClientRect(); return r.top > box.top + 80 && r.bottom < box.bottom; });
+              arrows[0].click(); }"""
+            )
+            page.wait_for_timeout(200)
+            before, state = _gutter(page)
+            assert state == SHOWN and before["folded"] == 1 and before["line"][0] > 50 and before["undo"] == 1, (before, state)
+
+            page.tap(".btn-editor-gutter")
+            page.wait_for_timeout(200)
+            assert _gutter(page) == (before, HIDDEN)
+            page.tap(".btn-editor-gutter")
+            page.wait_for_timeout(400)
+            assert _gutter(page) == (before, SHOWN)
+        finally:
+            _forget_gutter_choice(page)
+
+
+#: אוסף, מהרגע הראשון של העמוד, אם הפס צויר — בכל פריים ובכל שינוי ב-DOM.
+WATCH_THE_STRIP = """
+window.__strip = new Set();
+const look = () => { const g = document.querySelector('.cm-gutters'); if (g) window.__strip.add(getComputedStyle(g).display); };
+new MutationObserver(look).observe(document, {childList: true, subtree: true});
+(function frame() { look(); requestAnimationFrame(frame); })();
+"""
+
+
+def test_the_gutter_choice_is_kept_for_every_document_and_only_for_markdown(edit_page):
+    """הבחירה נשמרת במכשיר: מסמך Markdown אחר נפתח בלי הפס, והוא לא מהבהב בטעינה. קובץ קוד מציג אותו, בלי הכפתור — גם
+    כשהשפה מתחלפת באמצע העבודה."""
+    with _opened(edit_page, "/edit") as page:
+        page.click(".btn-editor-gutter")
+        assert _gutter(page)[1] == HIDDEN
+        # רק הבחירה עוברת הלאה: טיוטה שטסט אחר השאיר הייתה פותחת את עמוד ההעלאה עם שם של קובץ Markdown
+        page.evaluate("() => { const kept = localStorage.getItem('editorGutter'); localStorage.clear(); localStorage.setItem('editorGutter', kept); }")
+    try:
+        with _opened(edit_page, "/upload-page", init=WATCH_THE_STRIP) as page:
+            assert _gutter(page)[1] == {**HIDDEN, "strip": True, "button": False}, "עמוד ההעלאה נפתח בלי שפה"
+            _switch_by_name(page, "markdown")
+            page.wait_for_timeout(200)
+            assert _gutter(page)[1] == HIDDEN
+        with _opened(edit_page, "/edit", init=WATCH_THE_STRIP) as page:
+            page.wait_for_timeout(300)
+            assert page.evaluate("() => [...window.__strip]") == ["none"], "הפס הבהב בטעינה"
+            assert _gutter(page)[1] == HIDDEN
+            _switch_by_select(page, "code")
+            page.wait_for_timeout(200)
+            assert _gutter(page)[1] == {**HIDDEN, "strip": True, "button": False}
+            _switch_by_select(page, "markdown")
+            page.wait_for_timeout(200)
+            assert _gutter(page)[1] == HIDDEN
+            # בעורך הפשוט אין פס, ולכן אין גם כפתור
+            page.click(".btn-switch-editor")
+            page.wait_for_function("window.editorManager.currentEditor === 'simple'", timeout=10000)
+            assert page.evaluate("() => document.querySelector('.btn-editor-gutter').hidden")
+            _forget_editor_choice(page)
+    finally:
+        _forget_gutter_choice(edit_page)
+
+
+def test_the_gutter_button_stands_over_the_strip_in_line_with_the_last_row(edit_page):
+    """הכפתור מעל הפס, מימין לכל הכפתורים, על הקו של "הדבק" ובגובה שלו — כשהכול בשורה אחת, כש"עורך פשוט" בשורה משלו,
+    ובטלפון."""
+    for size, preview in (((1482, 926), False), ((1000, 700), True), ((820, 1000), False), ((412, 860), False), ((360, 760), False)):
+        with _opened(edit_page, "/edit", size=size) as page:
+            _set_preview(page, preview)
+            s = page.evaluate(
+                """() => {
+              const box = (q) => { const r = document.querySelector(q).getBoundingClientRect(); return {left: r.left, right: r.right, top: r.top, height: r.height}; };
+              const others = [...document.querySelectorAll('.editor-switcher button')].filter((b) => b.offsetParent && !b.matches('.btn-editor-gutter, .md-toolbar-dropdown *'));
+              return {btn: box('.btn-editor-gutter'), strip: box('.cm-gutters'), paste: box('.btn-editor-paste'),
+                      others: Math.max(...others.map((b) => b.getBoundingClientRect().right))};
+            }"""
+            )
+            assert s["btn"]["left"] >= s["others"], (size, s)
+            middle = (s["btn"]["left"] + s["btn"]["right"]) / 2
+            assert s["strip"]["left"] < middle < s["strip"]["right"], (size, s)
+            assert abs(s["btn"]["top"] - s["paste"]["top"]) < 1 and abs(s["btn"]["height"] - s["paste"]["height"]) < 0.5, (size, s)
+
+
+#: דוגם פריימים אחרי לחיצה: כמה הפס מוזז מהמקום שלו, ורוחב הטקסט.
+SAMPLE_THE_STRIP = """() => new Promise((done) => {
+  const out = [], start = performance.now();
+  document.querySelector('.btn-editor-gutter').click();
+  (function frame() {
+    const g = document.querySelector('.cm-gutters'), t = getComputedStyle(g).transform;
+    out.push([t === 'none' ? 0 : new DOMMatrixReadOnly(t).m41, Math.round(document.querySelector('.cm-content').getBoundingClientRect().width)]);
+    if (performance.now() - start < 400) requestAnimationFrame(frame); else done(out);
+  })();
+})"""
+
+
+@pytest.mark.parametrize("theme", ["classic", "dark"])
+def test_the_strip_slides_in_from_the_right_and_leaves_at_once(edit_page, theme):
+    """בהצגה הפס נכנס מימין ונוחת במקומו, והטקסט זז פעם אחת; בהסתרה הוא נעלם מיד. גם בערכה כהה, ששם ``dark-mode.css``
+    דורס ``transition`` של מחלקה."""
+    with _opened(edit_page, "/edit") as page:
+        try:
+            page.evaluate("(t) => { document.documentElement.dataset.theme = t; }", theme)
+            hide = page.evaluate(SAMPLE_THE_STRIP)
+            assert {x for x, _ in hide} == {0}, hide
+            show = page.evaluate(SAMPLE_THE_STRIP)
+            assert show[0][0] > 10 and show[-1][0] == 0, show
+            assert len({width for _, width in show[1:]}) == 1, show
+            page.emulate_media(reduced_motion="reduce")
+            page.evaluate(SAMPLE_THE_STRIP)
+            assert {x for x, _ in page.evaluate(SAMPLE_THE_STRIP)} == {0}
+        finally:
+            _forget_gutter_choice(page)
+
+
+#: תפריט ה-MD והמגירה שבתוכו. ``covers`` — המגירה על כל שטח התפריט, עד הגבול שלו.
+SHEET = """() => {
+  const menu = document.querySelector('.md-toolbar-dropdown'), sheet = document.querySelector('.md-toolbar-sheet');
+  const m = menu.getBoundingClientRect(), s = sheet.getBoundingClientRect();
+  const button = document.querySelector('[data-md-action="open-sheet"]');
+  return {
+    menu: getComputedStyle(menu).visibility === 'visible' && menu.classList.contains('is-open'),
+    open: sheet.classList.contains('is-open'), expanded: button.getAttribute('aria-expanded'),
+    covers: Math.abs(s.top - m.top - menu.clientTop) < 0.6 && Math.abs(s.height - menu.clientHeight) < 0.6 && Math.abs(s.width - menu.clientWidth) < 0.6,
+    offset: s.top - m.top - menu.clientTop, menuHeight: menu.clientHeight,
+    inert: [sheet.inert, [...menu.children].filter((e) => e !== sheet).every((e) => e.inert)],
+    onScreen: m.top >= 0 && m.left >= 0 && m.right <= innerWidth && m.bottom <= innerHeight,
+    menuScroll: menu.scrollTop, overflow: getComputedStyle(menu).overflow, still: sheet.getAnimations().length === 0,
+    focus: document.activeElement.textContent.trim().split(/\\s+/).pop(),
+  };
+}"""
+
+
+def _touch(page, selector):
+    """נגיעה במרכז האלמנט, בלי ``page.tap``: על אלמנט שזז הוא מנסה שוב, ובדרך גולל את העמוד בעצמו — ואז אי אפשר לדעת מי
+    הזיז את התפריט."""
+    page.touchscreen.tap(
+        *page.evaluate(
+            "(s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }",
+            selector,
+        )
+    )
+
+
+def _open_the_menu(page):
+    page.evaluate("() => { document.querySelector('.editor-switcher').scrollIntoView({block: 'start'}); document.body.scrollTop -= 90; }")
+    _touch(page, ".md-toolbar-trigger")
+    poll(
+        page,
+        f"() => {{ const s = ({SHEET})(); return s.menu && !document.querySelector('.md-toolbar-dropdown').getAnimations().length ? true : s; }}",
+        "תפריט ה-MD נפתח",
+    )
+
+
+def _sheet(page, opened: bool):
+    """המצב מתחלף מיד; ``still`` — התנועה נגמרה, והמיקום הוא הסופי."""
+    return poll(
+        page,
+        f"(open) => {{ const s = ({SHEET})(); return {{...s, ok: s.open === open && s.still}}; }}",
+        "המגירה במקומה",
+        opened,
+    )
+
+
+def _open_the_sheet(page):
+    _touch(page, '[data-md-action="open-sheet"]')
+    return _sheet(page, True)
+
+
+@pytest.mark.parametrize("size", [(1482, 926), (820, 1100), (412, 860), (360, 760)], ids=lambda s: str(s[0]))
+def test_the_alerts_drawer_covers_the_md_menu_and_stays_on_the_screen(edit_page, size):
+    """המגירה בגודל התפריט בדיוק, והתפריט כולו על המסך — גם בטלפון, ששם הוא היה ``fixed`` שנצמד לכרטיס ונגמר מתחת למסך.
+    מה שמוסתר הוא ``inert``: Tab לא נכנס למגירה סגורה, ולא לפריטים שמתחת למגירה פתוחה."""
+    with _opened(edit_page, "/edit", size=size) as page:
+        _open_the_menu(page)
+        closed = page.evaluate(SHEET)
+        assert closed["onScreen"] and closed["inert"] == [True, False] and closed["expanded"] == "false", closed
+        # מגירה סגורה יושבת מתחת לתפריט, והוא חותך אותה. ``clip`` ולא ``hidden``, שהיה הופך את התפריט לקופסת גלילה
+        assert closed["offset"] >= closed["menuHeight"] - 0.6 and closed["overflow"] == "clip", closed
+
+        opened = _open_the_sheet(page)
+        assert opened["covers"] and opened["onScreen"] and opened["inert"] == [False, True], opened
+        assert opened["expanded"] == "true" and opened["focus"] == "הערה", opened
+        for _ in range(5):  # הפוקוס עובר בין השורות, והתפריט עצמו לא נגלל
+            page.keyboard.press("Tab")
+        assert page.evaluate("() => !!document.activeElement.closest('.md-sheet-list')")
+        assert page.evaluate(SHEET)["menuScroll"] == 0
+
+        _touch(page, '[data-md-action="close-sheet"]')
+        back = _sheet(page, False)
+        assert back["menu"] and back["inert"] == [True, False] and back["focus"] == "התראות", back
+
+
+def test_escape_leaves_the_drawer_first_and_the_menu_second(edit_page):
+    with _opened(edit_page, "/edit") as page:
+        _open_the_menu(page)
+        _open_the_sheet(page)
+        page.keyboard.press("Escape")
+        assert _sheet(page, False)["menu"], "Escape ראשון מחזיר לתפריט"
+        page.keyboard.press("Escape")
+        assert not page.evaluate(SHEET)["menu"], "Escape שני סוגר אותו"
+
+        # נסגר מתוך המגירה (נגיעה מחוץ לתפריט) — הפתיחה הבאה מתחילה מהתפריט
+        _open_the_menu(page)
+        _open_the_sheet(page)
+        page.tap(".split-toolbar-hint")
+        assert not page.evaluate(SHEET)["menu"]
+        _open_the_menu(page)
+        assert not page.evaluate(SHEET)["open"]
+
+
+def _drag_the_handle(page, distance, *, steps=6):
+    """גרירה אמיתית באצבע, עם הידית מתחת לאצבע לכל אורכה. מחזיר כמה המגירה ירדה בסוף הגרירה, לפני העזיבה."""
+    cdp = page.context.new_cdp_session(page)
+    x, y = page.evaluate(
+        "() => { const r = document.querySelector('.md-sheet-grab').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }"
+    )
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+    for i in range(1, steps + 1):
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x, "y": y + distance * i / steps}]})
+        page.wait_for_timeout(16)
+    dragged = page.evaluate(SHEET)["offset"]
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    return dragged
+
+
+@pytest.mark.parametrize("theme", ["classic", "dark"])
+def test_dragging_the_handle_down_closes_the_drawer(edit_page, theme):
+    """המגירה עוקבת אחרי האצבע. גרירה של יותר מ-``SHEET_CLOSE_DRAG_PX`` סוגרת, קצרה ממנה חוזרת למקום, וכלפי מעלה היא לא
+    זזה. אחרי הסוף לא נשאר סגנון על האלמנט."""
+    with _opened(edit_page, "/edit") as page:
+        page.evaluate("(t) => { document.documentElement.dataset.theme = t; }", theme)
+        limit = page.evaluate("() => window.MarkdownToolbar.SHEET_CLOSE_DRAG_PX")
+        _open_the_menu(page)
+        _open_the_sheet(page)
+        for distance, stays in ((-40, True), (limit - 20, True), (limit + 20, False)):
+            dragged = _drag_the_handle(page, distance)
+            assert abs(dragged - max(0, distance)) < 1.5, (distance, dragged)
+            state = _sheet(page, stays)
+            assert state["covers"] == stays and state["menu"], (distance, state)
+            assert page.evaluate("() => document.querySelector('.md-toolbar-sheet').style.transform") == ""
+
+
+#: דוגם פריימים אחרי לחיצה על "התראות": כמה המגירה נמוכה מהמקום שלה, ואם המצב כבר "פתוח".
+SAMPLE_THE_SHEET = f"""() => new Promise((done) => {{
+  const out = [], start = performance.now();
+  document.querySelector('[data-md-action="open-sheet"]').click();
+  (function frame() {{
+    const s = ({SHEET})();
+    out.push([s.open, Math.round(s.offset)]);
+    if (performance.now() - start < 550) requestAnimationFrame(frame); else done(out);
+  }})();
+}})"""
+
+
+@pytest.mark.parametrize("theme", ["classic", "dark"])
+def test_the_drawer_rises_from_the_bottom_of_the_menu(edit_page, theme):
+    """המצב מתחלף מיד, והתנועה מעליו: המגירה מתחילה מתחת לתפריט ונוחתת עליו. בהפחתת תנועה היא לא
+    עוברת באמצע הדרך, והשורות בלי אנימציה."""
+    rows = "() => document.querySelector('.md-sheet-list .md-toolbar-item').getAnimations().length"
+    with _opened(edit_page, "/edit") as page:
+        page.evaluate("(t) => { document.documentElement.dataset.theme = t; }", theme)
+        _open_the_menu(page)
+        frames = page.evaluate(SAMPLE_THE_SHEET)
+        assert all(is_open for is_open, _ in frames), frames
+        assert frames[0][1] > 60 and frames[-1][1] == 0, frames
+        assert [y for _, y in frames] == sorted((y for _, y in frames), reverse=True), frames
+        assert page.evaluate(rows) == 1
+
+        page.emulate_media(reduced_motion="reduce")
+        _touch(page, '[data-md-action="close-sheet"]')
+        still = [y for _, y in page.evaluate(SAMPLE_THE_SHEET)]
+        # בלי תנועה — המגירה סגורה או פתוחה, ואף פעם לא באמצע. בפריים או שניים הראשונים הסגנון עוד הקודם
+        assert set(still) <= {0, page.evaluate(SHEET)["menuHeight"]} and still[-1] == 0, still
+        assert page.evaluate(rows) == 0
+
+
+def test_the_drawer_rows_come_in_with_the_scroll(edit_page):
+    """שורה שמתחת לקצה הרשימה שקופה, ומתבהרת כשגוללים אליה; בסוף הרשימה גם האחרונה גלויה במלואה."""
+    opacity = "() => [...document.querySelectorAll('.md-sheet-list .md-toolbar-item')].map((e) => Number(getComputedStyle(e).opacity))"
+    with _opened(edit_page, "/edit") as page:
+        _open_the_menu(page)
+        _open_the_sheet(page)
+        first = page.evaluate(opacity)
+        assert first[0] == 1 and first[-1] == 0, first
+        page.evaluate("() => { const l = document.querySelector('.md-sheet-list'); l.scrollTop = l.scrollHeight; }")
+        page.wait_for_timeout(150)
+        assert page.evaluate(opacity)[-1] == 1
+        # פתיחה חוזרת מתחילה מראש הרשימה
+        _touch(page, '[data-md-action="close-sheet"]')
+        _sheet(page, False)
+        _open_the_sheet(page)
+        assert page.evaluate("() => document.querySelector('.md-sheet-list').scrollTop") == 0
+
+
+def test_the_drawer_opens_only_by_a_press_and_inserts_with_a_hebrew_name(edit_page):
+    """ריחוף ופוקוס כבר לא פותחים את ההתראות. ההודעה אחרי ההוספה קוראת להתראה בשם שלה במסמך, כמו התפריט."""
+    with _opened(edit_page, "/edit") as page:
+        _open_the_menu(page)
+        page.hover('[data-md-action="open-sheet"]')
+        page.focus('[data-md-action="open-sheet"]')
+        page.wait_for_timeout(300)
+        # גם לא רק למראה, בכלל CSS: המגירה עדיין כולה מתחת לתפריט
+        state = page.evaluate(SHEET)
+        assert not state["open"] and state["offset"] >= state["menuHeight"] - 0.6, state
+        page.keyboard.press("Enter")
+        _sheet(page, True)
+        _touch(page, '[data-md-insert="alert:tip"]')
+        assert page.inner_text(".editor-info-status") == "הוזרק: התראה - טיפ"
+        assert "::: tip" in page.evaluate("() => window.editorManager.cmInstance.state.doc.toString()")
+        assert not page.evaluate(SHEET)["menu"]
+
+
+#: השוליים משני הצדדים: מחוץ לכרטיס, בין הכרטיס ל-Split View, ובינו לבין העורך (תצוגה כבויה). ``fits`` — הכרטיס לא חורג
+#: מהמכל שחותך אותו, ואין גלילה לרוחב.
+MARGINS = """() => {
+  const box = (e) => (typeof e === 'string' ? document.querySelector(e) : e).getBoundingClientRect();
+  const card = box('.glass-card--file-form'), split = box('.split-view'), cm = box('.codemirror-container');
+  const host = box(document.querySelector('.glass-card--file-form').parentElement);
+  const round = (list) => list.map((v) => Math.round(v * 10) / 10);
+  return {
+    outside: round([card.left, innerWidth - card.right]), card: round([split.left - card.left, card.right - split.right]),
+    near: round([cm.left - split.left, split.right - cm.right]),
+    fits: card.left >= host.left && card.right <= host.right && document.documentElement.scrollWidth <= innerWidth && document.body.scrollWidth <= innerWidth,
+  };
+}"""
+
+
+@pytest.mark.parametrize("path", ["/edit", "/upload-page"])
+def test_the_strips_around_the_editor_are_narrow_from_a_tablet_up(edit_page, path):
+    """מרוחב 769 הפסים שסביב העורך הם חצי ממה שהיו, ומה שירד מהם יורד גם מהשטח שמחוץ לכרטיס (ברוחב 1482: 109, ‏33
+    ו-14.6 פיקסלים לפני התיקון). ברוחב 768 ומטה שום דבר לא השתנה, ובאף רוחב הכרטיס לא נחתך ואין גלילה לרוחב."""
+    with _opened(edit_page, path, size=(1482, 926)) as page:
+        for width in (360, 767, 768, 769, 820, 1024, 1330, 1482):
+            page.set_viewport_size({"width": width, "height": 926})
+            page.wait_for_timeout(80)
+            m = page.evaluate(MARGINS)
+            assert m["fits"], (width, m)
+            if width == 768:
+                assert m["card"] == [25, 25] and m["near"] == [14.6, 14.6], m
+            if width >= 769:
+                assert m["card"] == [17, 17] and m["near"] == [7.8, 7.8], (width, m)
+        assert m["outside"] == [86.2, 86.2], m
