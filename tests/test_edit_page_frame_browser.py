@@ -28,7 +28,7 @@ pytest.importorskip("playwright", reason="playwright אינו מותקן")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 import _scroll_sync_harness as sync  # noqa: E402
-from _browser_harness import assert_the_dead_area_is_sealed, poll  # noqa: E402
+from _browser_harness import assert_the_dead_area_is_sealed, finger_tap, poll  # noqa: E402
 
 HOST = "ck.test"
 ORIGIN = f"https://{HOST}"
@@ -253,6 +253,46 @@ def test_a_mouse_click_beside_a_touch_still_works(edit_page):
         assert not page.evaluate("() => document.activeElement.isContentEditable")
         page.mouse.click(*box)
         assert page.evaluate("() => document.activeElement.isContentEditable")
+
+
+def test_one_touch_record_serves_every_editor_on_the_page(edit_page):
+    """איפה האצבע נגעה הוא עובדה אחת של העמוד, ולכן יש מאזין אחד על ``document`` גם כשיש יותר ממכל עורך אחד, והוא משרת
+    את כולם. כל מכל נשמר פעם אחת, גם אם ``initEditor`` נקרא עליו שוב."""
+    with _opened(edit_page, "/edit") as page:
+        result = page.evaluate(
+            """() => {
+          const added = {page: 0, box: 0};
+          const listen = document.addEventListener;
+          document.addEventListener = function (type, ...rest) {
+            if (type === 'pointerdown') added.page += 1;
+            return listen.call(this, type, ...rest);
+          };
+          const boxes = [0, 1].map((i) => {
+            const box = document.createElement('div');
+            box.style.cssText = `position: fixed; z-index: 99999; top: ${200 + i * 100}px; left: 300px; width: 200px;`;
+            box.innerHTML = '<textarea name="code" style="display: block; width: 200px; height: 40px;"></textarea>';
+            document.body.append(box);
+            const own = box.addEventListener;
+            box.addEventListener = function (type, ...rest) { if (type === 'mousedown') added.box += 1; return own.call(this, type, ...rest); };
+            window.editorManager.guardAgainstTouchesOutside(box);
+            window.editorManager.guardAgainstTouchesOutside(box);
+            return box;
+          });
+          document.addEventListener = listen;
+          const at = (box) => { const r = box.firstChild.getBoundingClientRect(); return [r.left, r.top + r.height / 2]; };
+          return {added, at: boxes.map(at)};
+        }"""
+        )
+        assert result["added"] == {"page": 0, "box": 2}, "המאזין של העמוד כבר רשום מהעורך עצמו"
+        cdp = page.context.new_cdp_session(page)
+        for x, y in result["at"]:
+            entered = []
+            for dx in (-5, 5):
+                page.evaluate("() => document.activeElement.blur()")
+                finger_tap(cdp, x + dx, y, 14)
+                page.wait_for_timeout(120)
+                entered.append(page.evaluate("() => document.activeElement.matches('textarea[name=\"code\"]')"))
+            assert entered == [False, True], (x, y)
 
 
 def test_the_text_around_the_editor_can_still_be_selected(edit_page):
@@ -1358,6 +1398,28 @@ def test_the_gutter_choice_is_kept_for_every_document_and_only_for_markdown(edit
         _forget_gutter_choice(edit_page)
 
 
+@pytest.mark.parametrize(
+    "start,to,state",
+    [
+        ("/edit", "python", {"strip": True, "button": False}),
+        ("/edit-code", "markdown", {"strip": False, "button": True}),
+    ],
+    ids=["to-code", "to-markdown"],
+)
+def test_the_strip_and_its_button_change_together_when_the_language_is_slow(edit_page, start, to, state):
+    """כשהעורך נטען מה-CDN, התמיכה בשפה מגיעה מהרשת, ולפעמים לא מגיעה בכלל. הפס לא מחכה לה: אחרת מעבר מ-Markdown לקוד היה
+    מסתיר את הכפתור ומשאיר את הפס מוסתר, בלי דרך להחזיר אותו. התמיכה בשפה כאן לא מגיעה לעולם."""
+    with _opened(edit_page, start, init="localStorage.setItem('editorGutter', 'hidden');") as page:
+        try:
+            page.evaluate("() => { window.editorManager.getLanguageSupport = () => new Promise(() => {}); }")
+            page.select_option("#languageSelect", to)
+            page.wait_for_timeout(200)
+            now = _gutter(page)[1]
+            assert {key: now[key] for key in state} == state, now
+        finally:
+            _forget_gutter_choice(page)
+
+
 def test_the_gutter_button_stands_over_the_strip_in_line_with_the_last_row(edit_page):
     """הכפתור מעל הפס, מימין לכל הכפתורים, על הקו של "הדבק" ובגובה שלו — כשהכול בשורה אחת, כש"עורך פשוט" בשורה משלו,
     ובטלפון."""
@@ -1535,6 +1597,46 @@ def test_dragging_the_handle_down_closes_the_drawer(edit_page, theme):
             state = _sheet(page, stays)
             assert state["covers"] == stays and state["menu"], (distance, state)
             assert page.evaluate("() => document.querySelector('.md-toolbar-sheet').style.transform") == ""
+
+
+def test_a_second_finger_on_the_handle_does_not_take_over_the_drag(edit_page):
+    """הגרירה שייכת לאצבע שהתחילה אותה: אצבע שנייה על הידית לא מזיזה את המגירה, והעזיבה שלה לא מסיימת את הגרירה. ואחרי
+    שהראשונה עזבה, הידית מוכנה לגרירה הבאה."""
+    with _opened(edit_page, "/edit") as page:
+        _open_the_menu(page)
+        _open_the_sheet(page)
+        cdp = page.context.new_cdp_session(page)
+        x, y = page.evaluate(
+            "() => { const r = document.querySelector('.md-sheet-grab').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }"
+        )
+
+        def fingers(kind, *points):
+            """``touchEnd`` מרים רק את האצבעות שברשימה שלו (נמדד: ``touchMove`` שאצבע חסרה בו לא מרים אותה)."""
+            cdp.send(
+                "Input.dispatchTouchEvent",
+                {"type": kind, "touchPoints": [{"x": px, "y": py, "id": i} for i, px, py in points]},
+            )
+            page.wait_for_timeout(40)
+            return page.evaluate(SHEET)
+
+        fingers("touchStart", (1, x, y))
+        assert abs(fingers("touchMove", (1, x, y + 40))["offset"] - 40) < 1.5
+        beside = x + 30
+        fingers("touchStart", (1, x, y + 40), (2, beside, y + 40))
+        moved = fingers("touchMove", (1, x, y + 40), (2, beside, y + 140))
+        assert abs(moved["offset"] - 40) < 1.5, "האצבע השנייה הזיזה את המגירה"
+        page.evaluate(
+            "() => { window.__up = 0; document.addEventListener('pointerup', () => { window.__up += 1; }, true); }"
+        )
+        lifted = fingers("touchEnd", (2, beside, y + 140))
+        assert page.evaluate("() => window.__up") == 1, "התנאי של הבדיקה: האצבע השנייה עזבה"
+        assert lifted["open"] and lifted["still"] and abs(lifted["offset"] - 40) < 1.5, "האצבע השנייה סיימה את הגרירה"
+        assert abs(fingers("touchMove", (1, x, y + 120))["offset"] - 120) < 1.5, "האצבע הראשונה עדיין גוררת"
+        fingers("touchEnd", (1, x, y + 120))
+        assert not _sheet(page, False)["covers"]
+
+        _open_the_sheet(page)
+        assert abs(_drag_the_handle(page, 30) - 30) < 1.5
 
 
 #: דוגם פריימים אחרי לחיצה על "התראות": כמה המגירה נמוכה מהמקום שלה, ואם המצב כבר "פתוח".

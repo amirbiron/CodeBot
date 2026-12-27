@@ -40,6 +40,7 @@
     constructor() {
       this.currentEditor = this.loadPreference();
       this.gutterHidden = this.loadGutterHidden();
+      this._lastTouch = null; // recordTouches
       this.cmInstance = null;
       this.textarea = null;
       this.loadingElement = null;
@@ -257,7 +258,7 @@
         }
       } catch(_) {}
       this.syncHistoryButtons();
-      this.syncGutterButton();
+      this.syncGutter();
     }
 
     async initCodeMirror(container, { language, value, theme }) {
@@ -277,7 +278,7 @@
           this.showLoading(container);
           // עד שהעורך עולה אין לו היסטוריה, ו"בטל" / "בצע שוב" מושבתים (בהחלפה מהעורך הפשוט הם היו פעילים)
           this.syncHistoryButtons();
-          this.syncGutterButton();
+          this.syncGutter();
           try { console.log('[EditorManager] initCodeMirror called'); } catch(_) {}
           try { console.log('[EditorManager] Loading indicator shown'); } catch(_) {}
           // הסתרת textarea
@@ -325,7 +326,7 @@
           const directionExt = this.getTextDirectionExtension(builtLanguage);
           this.markContainerDirection(cmWrapper, directionExt);
           // לפני שה-EditorView נבנה: אחרת הפס מצויר לרגע בכל טעינה, ואז נעלם
-          this.markContainerGutter(cmWrapper, builtLanguage);
+          this.syncGutter(cmWrapper);
 
           const debouncedSync = this.debounce((val) => {
             this.textarea.value = val;
@@ -422,15 +423,9 @@
       return this.gutters && this.textDirection === 'by-language' && this.isRightToLeft(language);
     }
 
-    /** המחלקה שמסתירה את הפס (codemirror-custom.css), לפי הבחירה השמורה ולפי השפה. */
-    markContainerGutter(wrapper, language) {
-      wrapper.classList.toggle('codemirror-container--no-gutter', this.gutterHidden && this.canHideGutter(language));
-    }
-
     /**
      * הכפתור הקטן שמעל הפס: מסתיר את מספרי השורות ומחזיר אותם, והבחירה נשמרת במכשיר לכל המסמכים. חיצי הקיפול יושבים באותו
      * פס, ולכן הם נעלמים וחוזרים איתו. ההסתרה היא מחלקה ולא בנייה מחדש של העורך, ולכן קטעים מקופלים ו"בטל" נשמרים.
-     * בלי requestMeasure העורך לא יודע שרוחב הטקסט השתנה, והשורה שבראש החלון זזה.
      *
      * התנועה: בהצגה הפס נכנס מהצד שלו (MOTION.gutterIn), ובהסתרה הוא נעלם מיד, כדי שהטקסט יזוז פעם אחת ולא בהדרגה. הצד
      * נמדד ולא נגזר מהכיוון: כשהחבילה נטענה מה-CDN העורך משמאל לימין גם ב-Markdown, והפס משמאל.
@@ -438,12 +433,9 @@
     toggleGutter() {
       this.gutterHidden = !this.gutterHidden;
       this.saveGutterHidden(this.gutterHidden);
-      this.syncGutterButton();
+      this.syncGutter();
       const view = this.cmInstance;
-      if (!view) return;
-      this.markContainerGutter(view.dom.parentElement, this.language);
-      view.requestMeasure();
-      if (this.gutterHidden || !window.AnimUtils) return;
+      if (!view || this.gutterHidden || !window.AnimUtils) return;
       const strip = view.dom.querySelector('.cm-gutters');
       if (!strip) return;
       const s = strip.getBoundingClientRect(), e = view.dom.getBoundingClientRect();
@@ -453,13 +445,36 @@
       ], window.AnimUtils.MOTION.gutterIn);
     }
 
-    /** מצב הכפתור של מספרי השורות: מוצג רק כשיש פס להסתיר — מסמך Markdown, ולא בעורך הפשוט — ולחוץ כשהפס מוצג. */
-    syncGutterButton() {
+    /**
+     * הפס והכפתור שלו, לפי השפה של עכשיו ולפי הבחירה השמורה. **שניהם במקום אחד ובאותו רגע:** הכפתור הוא הדרך היחידה
+     * להחזיר פס מוסתר, ולכן כפתור מוסתר ליד פס מוסתר הוא מבוי סתום. בהחלפת שפה זה קורה מיד, בלי לחכות לתמיכה בשפה: מה-CDN
+     * היא מגיעה מהרשת, ולפעמים לא מגיעה. (הכיוון של העורך כן מחכה לה, כי הוא מתחלף יחד עם התוסף — updateLanguage.)
+     *
+     * הפס — מחלקה על המכל של העורך (codemirror-custom.css). הכפתור — מוצג רק כשיש פס להסתיר: מסמך Markdown, ולא בעורך
+     * הפשוט; ולחוץ כשהפס מוצג.
+     */
+    syncGutter(wrapper = this.cmInstance && this.cmInstance.dom.parentElement) {
+      const canHide = this.canHideGutter(this.language);
+      if (wrapper) wrapper.classList.toggle('codemirror-container--no-gutter', this.gutterHidden && canHide);
+      // בלי מדידה מחדש העורך לא יודע שרוחב הטקסט השתנה, והשורה שבראש החלון זזה
+      if (this.cmInstance) this.cmInstance.requestMeasure();
       const btn = this._gutterButton;
       if (!btn) return;
-      btn.hidden = this.currentEditor !== 'codemirror' || !this.canHideGutter(this.language);
+      btn.hidden = this.currentEditor !== 'codemirror' || !canHide;
       btn.setAttribute('aria-pressed', String(!this.gutterHidden));
       btn.title = this.gutterHidden ? 'הצג מספרי שורות' : 'הסתר מספרי שורות';
+    }
+
+    /**
+     * איפה האצבע נגעה באמת בפעם האחרונה (``_lastTouch``), או null אחרי עכבר. עובדה אחת של העמוד, ולכן מאזין אחד על
+     * document לכל העורכים שבו.
+     */
+    recordTouches() {
+      if (this._recordsTouches) return;
+      this._recordsTouches = true;
+      document.addEventListener('pointerdown', (event) => {
+        this._lastTouch = event.pointerType === 'mouse' ? null : { x: event.clientX, y: event.clientY };
+      }, { capture: true, passive: true });
     }
 
     /**
@@ -468,16 +483,15 @@
      * הקרוב" — ב-split-view.css, ליד ``.main-content:has(.split-view)``).
      *
      * ``pointerdown`` מגיע עם הנקודה שהאצבע נגעה בה באמת, ו-``mousedown``, שבו הפוקוס עובר, כבר עם הנקודה המתוקנת. לכן
-     * הראשון נרשם, והשני נעצר כשהנקודה האמיתית מחוץ לעורך. עכבר לא נוגע: אין לו שטח, ומה שהוא מדווח הוא מה שהוא לחץ.
+     * הראשון נרשם (recordTouches), והשני נעצר כשהנקודה האמיתית מחוץ לעורך. עכבר לא נוגע: אין לו שטח, ומה שהוא מדווח הוא
+     * מה שהוא לחץ.
      */
     guardAgainstTouchesOutside(container) {
+      this.recordTouches();
       if (container._touchGuarded) return;
       container._touchGuarded = true;
-      let touch = null;
-      document.addEventListener('pointerdown', (event) => {
-        touch = event.pointerType === 'mouse' ? null : { x: event.clientX, y: event.clientY };
-      }, { capture: true, passive: true });
       container.addEventListener('mousedown', (event) => {
+        const touch = this._lastTouch;
         const surface = touch && event.target.closest('.codemirror-container, textarea[name="code"]');
         if (!surface) return;
         const r = surface.getBoundingClientRect();
@@ -687,7 +701,7 @@
     /**
      * הכפתור של מספרי השורות (toggleGutter), בתחילת שורת הכפתורים — מעל הפס. בעמוד שאין בו מה להסתיר (העורך הציבורי, עמוד
      * שליחת הסניפט) הוא לא נבנה בכלל, והשורה נשארת כמו שהיא. בעמודי העריכה וההעלאה הוא נבנה תמיד ומוסתר לפי השפה
-     * (syncGutterButton), כי היא מתחלפת בזמן העבודה.
+     * (syncGutter), כי היא מתחלפת בזמן העבודה.
      */
     addGutterButton(switcher) {
       if (!this.gutters || this.textDirection !== 'by-language') return;
@@ -709,7 +723,7 @@
       // הלחיצה לא לוקחת את הפוקוס, כמו "בטל" ו"בצע שוב" (ההסבר ב-addSwitcherButton)
       this._gutterButton.addEventListener('mousedown', (event) => event.preventDefault());
       this._gutterButton.addEventListener('click', () => this.toggleGutter());
-      this.syncGutterButton();
+      this.syncGutter();
     }
 
     /**
@@ -1372,7 +1386,7 @@
     async updateLanguage(lang) {
       this.language = lang;
       this.applyTextareaDirection();
-      this.syncGutterButton();
+      this.syncGutter();
       if (!this.cmInstance || !window.CodeMirror6) return;
       try {
         const { languageCompartment } = window.CodeMirror6;
@@ -1382,7 +1396,6 @@
         if (this.language !== lang || !view) return;
         const directionExt = this.getTextDirectionExtension(lang);
         this.markContainerDirection(view.dom.parentElement, directionExt);
-        this.markContainerGutter(view.dom.parentElement, lang);
         view.dispatch({
           effects: [
             languageCompartment.reconfigure(support || []),

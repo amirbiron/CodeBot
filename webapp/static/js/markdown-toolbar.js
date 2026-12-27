@@ -441,36 +441,40 @@ const MarkdownToolbar = {
   },
 
   // גרירת הידית שבראש המגירה: היא עוקבת אחרי האצבע כלפי מטה, ובעזיבה נסגרת או חוזרת למקום (SHEET_CLOSE_DRAG_PX).
+  // הגרירה שייכת לאצבע שהתחילה אותה: נגיעה, תזוזה ועזיבה של אצבע אחרת על הידית לא נוגעות בה.
   bindSheetDrag() {
     const sheet = this._sheet();
     const grab = sheet && sheet.querySelector('.md-sheet-grab');
     if (!grab) return;
-    let startY = null;
+    let drag = null; // {id: האצבע שגוררת, startY: הנקודה שבה המגירה במקומה}
 
+    const isDragging = (e) => drag !== null && e.pointerId === drag.id;
     const follow = (e) => {
-      sheet.style.transform = `translateY(${Math.max(0, e.clientY - startY)}px)`;
+      sheet.style.transform = `translateY(${Math.max(0, e.clientY - drag.startY)}px)`;
     };
     grab.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
+      // לפי הלכידה ולא לפי ``drag`` לבדו: הדפדפן משחרר אותה בכל סיום, ולכן גרירה שנקטעה בלי אירוע לא נועלת את הידית
+      const busy = drag !== null && grab.hasPointerCapture(drag.id);
+      if (e.button !== 0 || busy) return;
       // תפיסה באמצע התנועה: המגירה נעצרת איפה שהיא, מתחת לאצבע
-      startY = e.clientY - this._sheetOffset(sheet);
+      drag = { id: e.pointerId, startY: e.clientY - this._sheetOffset(sheet) };
       sheet.getAnimations().forEach((animation) => animation.cancel());
       grab.setPointerCapture(e.pointerId);
       follow(e);
     });
     grab.addEventListener('pointermove', (e) => {
-      if (startY !== null) follow(e);
+      if (isDragging(e)) follow(e);
     });
     grab.addEventListener('pointerup', (e) => {
-      if (startY === null) return;
+      if (!isDragging(e)) return;
       follow(e);
-      startY = null;
+      drag = null;
       this.setSheet(this._sheetOffset(sheet) <= this.SHEET_CLOSE_DRAG_PX);
     });
     // המערכת לקחה את הנגיעה (למשל מחוות מערכת): לא המשתמש עזב, ולכן המגירה חוזרת למקום
-    grab.addEventListener('pointercancel', () => {
-      if (startY === null) return;
-      startY = null;
+    grab.addEventListener('pointercancel', (e) => {
+      if (!isDragging(e)) return;
+      drag = null;
       this.setSheet(true);
     });
   },
