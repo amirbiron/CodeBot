@@ -135,7 +135,7 @@
 }
 [data-theme="high-contrast"] .cm-content ::selection { background: #ffff00; color: #000000; }
 [data-theme="high-contrast"] .cm-line { caret-color: #ffff00; }
-[data-theme="high-contrast"] .cm-gutters { background-color: #000000 !important; color: #ffffff !important; border-right: 2px solid #ffffff !important; }
+[data-theme="high-contrast"] .cm-gutters { background-color: #000000 !important; color: #ffffff !important; border-inline-end: 2px solid #ffffff !important; }
 [data-theme="high-contrast"] .cm-activeLine { background-color: #1a1a1a !important; }
 
 /* Code tokens - CodeMirror 6 classHighlighter (tok-* classes) */

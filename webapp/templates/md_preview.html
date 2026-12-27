@@ -1787,6 +1787,10 @@ try { if (typeof window !== 'undefined') { window.attachColorSwatches = attachCo
     } else if (!window.MdAutoDirPlugin) {
       console.warn('md-auto-dir-plugin.js לא נטען: קוד בשורה ותאי טבלה יוצגו לפי כיוון העמוד, וסימנים בקצה שלהם יתהפכו');
     }
+    // כותרת של קופסה ופריט בתוכן העניינים: שורה באנגלית נשארת עם הפיסוק בסוף, כמו בגוף המסמך (``lineHtml`` בתוסף).
+    const lineHtml = (text) => (window.MdAutoDirPlugin
+      ? window.MdAutoDirPlugin.lineHtml(text, md.utils.escapeHtml)
+      : md.utils.escapeHtml(text));
     // כותרות רק עד H4: ``#####`` / ``######`` נשארות כמו שנכתבו, כפסקה. המגבלה והסיבה לה — ב-
     // md-heading-level-plugin.js (``DOCUMENT_MAX_LEVEL``), שגם התצוגה החיה בעמודי העורך מתקינה. הפסקה מסומנת,
     // ונשארת יעד לעוגן מפורש (``ANCHOR_TARGETS`` ב-md-anchors.js).
@@ -1845,7 +1849,7 @@ try { if (typeof window !== 'undefined') { window.attachColorSwatches = attachCo
                 const m = (tokens[idx].info || '').trim().match(/^details\b\s*(.*)$/i);
                 const title = (m && m[1] && m[1].trim()) || DETAILS_DEFAULT_TITLE;
                 if (tokens[idx].nesting === 1) {
-                  return `<details class="markdown-details"><summary class="markdown-summary">${md.utils.escapeHtml(title)}</summary><div class="details-content">`;
+                  return `<details class="markdown-details"><summary class="markdown-summary">${lineHtml(title)}</summary><div class="details-content">`;
                 }
                 return `</div></details>\n`;
               }
@@ -1861,7 +1865,7 @@ try { if (typeof window !== 'undefined') { window.attachColorSwatches = attachCo
                 const title = (m && m[1] && m[1].trim()) || defaultTitle(type);
                 if (tokens[idx].nesting === 1) {
                   const icon = ADMONITION_ICONS[type] || '';
-                  return `<div class="admonition admonition-${type}"><div class="admonition-title">${icon}${md.utils.escapeHtml(title)}</div><div class="admonition-content">`;
+                  return `<div class="admonition admonition-${type}"><div class="admonition-title">${icon}${lineHtml(title)}</div><div class="admonition-content">`;
                 }
                 return `</div></div>\n`;
               }
@@ -1872,7 +1876,7 @@ try { if (typeof window !== 'undefined') { window.attachColorSwatches = attachCo
     })();
     if (window.markdownitTocDoneRight) {
       try {
-        md.use(window.markdownitTocDoneRight, { slugify: slugifyHeadingId });
+        md.use(window.markdownitTocDoneRight, { slugify: slugifyHeadingId, format: lineHtml });
       } catch(_) {
         try { md.use(window.markdownitTocDoneRight); } catch(__) {}
       }
@@ -2004,7 +2008,9 @@ try { if (typeof window !== 'undefined') { window.attachColorSwatches = attachCo
         const TRANSFORM_TITLES = (typeof window !== 'undefined' && window.ADMONITION_TITLES) || {};
         const TRANSFORM_DETAILS_TITLE = (typeof window !== 'undefined' && window.DETAILS_DEFAULT_TITLE) || '';
         function defaultTitle(type){ return TRANSFORM_TITLES[type] || type; }
-        function setTitleWithIcon(el, type, titleTxt) { var icon = (typeof ADMONITION_ICONS !== 'undefined' && ADMONITION_ICONS[type]) || ''; el.innerHTML = icon; el.appendChild(document.createTextNode(titleTxt)); }
+        // אותה עטיפה של שורה באנגלית כמו ``lineHtml``, כצמתים (``appendLine`` ב-utils/rtl-code.js)
+        function appendTitle(el, titleTxt) { if (window.RtlCode) window.RtlCode.appendLine(el, titleTxt); else el.appendChild(document.createTextNode(titleTxt)); }
+        function setTitleWithIcon(el, type, titleTxt) { var icon = (typeof ADMONITION_ICONS !== 'undefined' && ADMONITION_ICONS[type]) || ''; el.innerHTML = icon; appendTitle(el, titleTxt); }
         function transformIn(root) {
           let changed = false;
           let node = root.firstElementChild;
@@ -2022,7 +2028,7 @@ try { if (typeof window !== 'undefined') { window.attachColorSwatches = attachCo
                 if (!endP) { node = node.nextElementSibling; continue; }
                 const frag = extractBetween(node, endP);
                 const details = document.createElement('details'); details.className = 'markdown-details';
-                const summary = document.createElement('summary'); summary.className = 'markdown-summary'; summary.textContent = (m[1] && m[1].trim()) || TRANSFORM_DETAILS_TITLE;
+                const summary = document.createElement('summary'); summary.className = 'markdown-summary'; appendTitle(summary, (m[1] && m[1].trim()) || TRANSFORM_DETAILS_TITLE);
                 const content = document.createElement('div'); content.className = 'details-content'; content.appendChild(frag);
                 details.appendChild(summary); details.appendChild(content);
                 const parent = node.parentNode; parent.replaceChild(details, node);

@@ -436,6 +436,40 @@ def test_the_editor_is_right_to_left_except_code_blocks(session):
         assert line and line["direction"] == "ltr", (prefix, line)
 
 
+#: האם התווים של שורה בעורך מצוירים לפי הסדר משמאל לימין, מהתו שבמיקום ``from`` ועד הסוף.
+DRAWN_IN_ORDER = """([text, from]) => {
+  const line = [...document.querySelectorAll('.cm-line')].find((l) => l.textContent === text);
+  const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+  const lefts = [];
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    for (let i = 0; i < n.data.length; i += 1) {
+      const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1);
+      lefts.push(r.getBoundingClientRect().left);
+    }
+  }
+  return lefts.slice(from).every((x, i, all) => !i || x >= all[i - 1]);
+}"""
+
+
+def test_an_english_line_in_the_editor_keeps_its_period_at_the_end(session):
+    """התוסף משותף עם עמודי העריכה וההעלאה, ושם נבדקים גם הסמן, הלחיצה וההקלדה (``tests/test_edit_page_frame_browser.py``).
+    כאן — שהכלל מגיע גם לעורך הציבורי, ושסימני ה-Markdown שבתחילת השורה נשארים מחוץ לבידוד."""
+    session.open()
+    page = session.page
+    lines = {
+        "It is short.": 0, "## What is it?": 3, "1. Step one.": 3, "> - Quote me!": 4,
+        "::: note Read this!": 4, "!!! tip Try it!": 4,
+    }
+    _set_editor(page, "\n\n".join([*lines, "CodeKeeper הוא כלי.", "مرحبا Hello كيف."]) + "\n")
+    page.wait_for_timeout(300)
+    for text, markers in lines.items():
+        assert page.evaluate(DRAWN_IN_ORDER, [text, markers]), text
+        # הסימנים שבתחילת השורה בקצה הימני, ולכן השורה כולה אינה משמאל לימין
+        assert page.evaluate(DRAWN_IN_ORDER, [text, 0]) == (markers == 0), text
+    assert not page.evaluate(DRAWN_IN_ORDER, ["مرحبا Hello كيف.", 0]), "ערבית נקראת מימין לשמאל, כמו עברית"
+    assert not page.evaluate(DRAWN_IN_ORDER, ["CodeKeeper הוא כלי.", 0]), "בקרה: שורה עם עברית לא מסודרת משמאל לימין"
+
+
 #: כל סוג של בלוק, כל אחד אחרי פסקה משלו. הבלוק בלי אותיות לא כאן: בו העורך והתצוגה שונים בכוונה.
 BLOCKS_DOC = """בלוק מספר 1:
 

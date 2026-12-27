@@ -314,9 +314,13 @@ def build_body(template: Path = EDIT_TEMPLATE) -> str:
     assert "code_value" in root, f"מבנה ה-textarea ב-{template.name} השתנה"
     root = _render_fragment(root, code_value="")
 
+    # מה ש-``live-preview.js`` קורא מ-``base.html``: גודל הקובץ, ו"האם זה Markdown"
     base = BASE_TEMPLATE.read_text(encoding="utf-8")
-    size_format = re.search(r"<script[^>]*?js/utils/size-format\.js[^>]*?>\s*</script>", base)
-    assert size_format, "לא נמצא תג הטעינה של size-format.js ב-base.html"
+    from_base = []
+    for name in ("size-format", "markdown-file"):
+        tag = re.search(rf"<script[^>]*?js/utils/{name}\.js[^>]*?>\s*</script>", base)
+        assert tag, f"לא נמצא תג הטעינה של {name}.js ב-base.html"
+        from_base.append(_to_served_paths(tag.group(0)))
 
     return "\n".join(
         [
@@ -325,7 +329,7 @@ def build_body(template: Path = EDIT_TEMPLATE) -> str:
             '<input id="fileNameInput" type="text" name="file_name" value="notes.md">',
             '<select id="languageSelect" name="language"><option value="markdown" selected>markdown</option></select>',
             root,
-            _to_served_paths(size_format.group(0)),
+            *from_base,
             _render_fragment(_block(template, "extra_js")),
         ]
     )

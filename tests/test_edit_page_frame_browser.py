@@ -1,11 +1,13 @@
-"""עמוד העריכה בדפדפן אמיתי: נגיעה במסגרת של העורך, וההודעה הזמנית בשורת הכפתורים.
+"""עמוד העריכה בדפדפן אמיתי: הכיוון של העורך לפי השפה, נגיעה במסגרת שלו, וההודעה הזמנית בשורת הכפתורים.
 
 התיקונים יושבים בקבצים המשותפים לכל עמודי העורך (``split-view.css``, ``editor-manager.js`` ו-
 ``codemirror-custom.css``), ונמדדו קודם בעורך הציבורי (``tests/test_markdown_editor_browser.py``). כאן הם
 נבדקים בעמוד העריכה, כי שם הם נראים במלואם:
 
-- **המסגרת.** בעמוד העריכה העורך משמאל לימין, ושורות הטקסט נמשכות עד הצד הימני שלו. נגיעה במסגרת שמימין
-  לעורך — הריפוד של הפאנל, או הגבול של ה-Split View — הכניסה את הסמן לטקסט, ובנייד פתחה מקלדת: Chrome מציב את
+- **הכיוון.** קובץ Markdown — העורך מימין לשמאל, עם מספרי השורות מימין; קובץ קוד — משמאל לימין. הכיוון מתחלף עם
+  השפה בזמן העבודה, ולכן ההחלפה נבדקת כאן ולא בעורך הציבורי, שבו השפה קבועה. עד 27.12.2026 כל קובץ היה משמאל לימין.
+- **המסגרת.** בעורך משמאל לימין שורות הטקסט נמשכות עד הצד הימני שלו, ובעורך מימין לשמאל — עד השמאלי. נגיעה במסגרת
+  שליד העורך — הריפוד של הפאנל, או הגבול של ה-Split View — הכניסה את הסמן לטקסט, ובנייד פתחה מקלדת: Chrome מציב את
   הסמן בטקסט הקרוב לנגיעה. בעורך הציבורי אין מסגרת כזו: מאז שהוסרו שם מספרי השורות (אוקטובר 2026) הטקסט מתחיל
   9px מהגבול של ה-Split View (נמדד בחלון 1000x620), וכל נגיעה בטווח הזה נכנסת לעורך — כמו נגיעה ליד כל שדה טקסט.
   לכן הבדיקה של המנגנון כאן, בעמוד שבו המסגרת רחבה.
@@ -17,6 +19,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from urllib.parse import urlsplit
 
 import pytest
@@ -34,14 +37,18 @@ CODE = "# כותרת\n\n" + "\n\n".join(
 )
 
 
-def _render_edit_page(wa) -> str:
+#: העמודים של הבדיקות: קובץ Markdown, קובץ קוד, ועמוד ההעלאה הריק.
+LANGUAGES = ["text", "python", "markdown"]
+
+
+def _render_edit_page(wa, file_name="notes.md", language="markdown") -> str:
     from flask import render_template, session
 
     user = {"id": 1, "first_name": "x", "username": "x"}
     file = {
         "id": "1",
-        "file_name": "notes.md",
-        "language": "markdown",
+        "file_name": file_name,
+        "language": language,
         "description": "",
         "tags": [],
         "is_large": False,
@@ -55,10 +62,22 @@ def _render_edit_page(wa) -> str:
             user=user,
             file=file,
             code_value=CODE,
-            languages=["python", "markdown"],
+            languages=LANGUAGES,
             existing_images=[],
             error=None,
             success=None,
+        )
+
+
+def _render_upload_page(wa) -> str:
+    from flask import render_template, session
+
+    user = {"id": 1, "first_name": "x", "username": "x"}
+    with wa.app.test_request_context("/upload"):
+        session["user_id"] = 1
+        session["user_data"] = user
+        return render_template(
+            "upload.html", user=user, languages=LANGUAGES, bot_username="x", error=None, success=None
         )
 
 
@@ -71,7 +90,11 @@ def edit_page(chromium_executable):
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(wa, "get_db", _no_db)
-        html = _render_edit_page(wa)
+        pages = {
+            "/edit": _render_edit_page(wa),
+            "/edit-code": _render_edit_page(wa, "notes.py", "python"),
+            "/upload-page": _render_upload_page(wa),
+        }
         client = wa.app.test_client()
         with sync_playwright() as pw:
             try:
@@ -95,9 +118,9 @@ def edit_page(chromium_executable):
                 u = urlsplit(route.request.url)
                 if u.hostname != HOST:
                     return route.abort()
-                if u.path == "/edit":
+                if u.path in pages:
                     return route.fulfill(
-                        status=200, body=html, content_type="text/html; charset=utf-8"
+                        status=200, body=pages[u.path], content_type="text/html; charset=utf-8"
                     )
                 r = client.get(u.path + (f"?{u.query}" if u.query else ""))
                 route.fulfill(
@@ -116,12 +139,35 @@ def edit_page(chromium_executable):
                 browser.close()
 
 
+@contextlib.contextmanager
+def _opened(edit_page, path):
+    """דף נפרד באותו הקשר, שנסגר בסוף הבדיקה: כל עוד הוא פתוח ``edit_page`` ברקע, ו-Chromium לא מקדם שם מעברי CSS
+    וגלילה."""
+    page = edit_page.context.new_page()
+    try:
+        page.goto(f"{ORIGIN}{path}")
+        page.wait_for_selector(".cm-editor", timeout=30000)
+        yield page
+    finally:
+        page.close()
+
+
 def test_tapping_the_frame_beside_the_editor_does_not_put_the_caret_in_it(edit_page):
     page = edit_page
     page.click('[data-action="toggle-live-preview"]')
     page.wait_for_function(
         "document.querySelector('[data-preview-status]').dataset.state === 'ready'", timeout=30000
     )
+    _tap_the_frame(page, "rtl")
+
+
+def test_tapping_the_frame_of_a_code_file_does_not_put_the_caret_in_it(edit_page):
+    """אותו דבר בקובץ קוד, שבו הטקסט נמשך עד הצד הימני של העורך. אין לו תצוגה חיה."""
+    with _opened(edit_page, "/edit-code") as page:
+        _tap_the_frame(page, "ltr")
+
+
+def _tap_the_frame(page, direction):
     page.evaluate(
         "() => document.getElementById('livePreviewRoot').scrollIntoView({block: 'start'})"
     )
@@ -134,12 +180,14 @@ def test_tapping_the_frame_beside_the_editor_does_not_put_the_caret_in_it(edit_p
     y = int(min(geo["cm"]["y"] + 60, 600))
     assert (
         page.evaluate("() => getComputedStyle(document.querySelector('.cm-content')).direction")
-        == "ltr"
+        == direction
     )
 
+    # משני הצדדים: הטקסט נוגע בצד ימין בעורך משמאל לימין, ובצד שמאל בעורך מימין לשמאל
     points = {
         "split-view border": int(geo["root"]["x"] + geo["root"]["width"] - 1),
-        "editor panel padding": int(geo["panel"]["x"] + geo["panel"]["width"] - 4),
+        "editor panel padding, right": int(geo["panel"]["x"] + geo["panel"]["width"] - 4),
+        "editor panel padding, left": int(geo["panel"]["x"] + 4),
     }
     for name, x in points.items():
         page.evaluate("() => document.activeElement && document.activeElement.blur()")
@@ -152,7 +200,8 @@ def test_tapping_the_frame_beside_the_editor_does_not_put_the_caret_in_it(edit_p
         assert not editable, f"נגיעה ב-{name} ({x}, {y}) הכניסה את הסמן לעורך"
 
     # בקרה: נגיעה בטקסט עצמו כן נכנסת לעורך — אחרת הבדיקה הייתה עוברת גם על עורך שאינו מגיב
-    page.touchscreen.tap(int(geo["cm"]["x"] + 120), y)
+    text_side = 120 if direction == "ltr" else geo["cm"]["width"] - 120
+    page.touchscreen.tap(int(geo["cm"]["x"] + text_side), y)
     page.wait_for_timeout(250)
     assert page.evaluate("() => document.activeElement.isContentEditable")
 
@@ -257,32 +306,325 @@ def _with_preview(page, text):
     )
 
 
+#: הכיוון של העורך והעמודה שבצד הטקסט: מה מוצג, ובאיזה סדר על המסך משמאל לימין.
+EDITOR_SIDES = """() => {
+  const left = (s) => document.querySelector(s).getBoundingClientRect().left;
+  const parts = [['numbers', left('.cm-lineNumbers')], ['fold', left('.cm-foldGutter')], ['text', left('.cm-content')]];
+  return {
+    numbers: document.querySelectorAll('.cm-lineNumbers').length,
+    fold: document.querySelectorAll('.cm-foldGutter').length,
+    direction: getComputedStyle(document.querySelector('.cm-content')).direction,
+    marked: document.querySelector('.codemirror-container').classList.contains('codemirror-container--rtl'),
+    order: parts.sort((a, b) => a[1] - b[1]).map((p) => p[0]),
+  };
+}"""
+
+#: Markdown: המספר בקצה הימני, והחץ בינו לבין הטקסט. קוד: אותו דבר בתמונת ראי.
+MARKDOWN_SIDES = {
+    "numbers": 1, "fold": 1, "direction": "rtl", "marked": True, "order": ["text", "fold", "numbers"],
+}
+CODE_SIDES = {
+    "numbers": 1, "fold": 1, "direction": "ltr", "marked": False, "order": ["numbers", "fold", "text"],
+}
+
+
+def test_a_code_file_keeps_its_editor_left_to_right(edit_page):
+    """קובץ שאינו Markdown נשאר בדיוק כמו שהיה: משמאל לימין, המספרים משמאל והחץ ליד הטקסט — וגם העורך הפשוט."""
+    with _opened(edit_page, "/edit-code") as page:
+        assert page.evaluate(EDITOR_SIDES) == CODE_SIDES
+        assert page.evaluate(TEXTAREA_SIDE) == CODE_TEXTAREA
+
+
 def test_the_edit_page_keeps_its_gutter_direction_and_toggle(edit_page):
-    """מה שהשתנה בעורך הציבורי בלבד נשאר כאן כמו שהיה: מספרי שורות וחיצי קיפול, עורך משמאל לימין, והכפתור
-    "Live Preview" עם ``aria-pressed``. ומה שמשותף השתנה גם כאן: בתצוגה החיה אין ``¶``, ואין קו בין הפאנלים.
+    """מה שהשתנה בעורך הציבורי בלבד נשאר כאן כמו שהיה: מספרי שורות וחיצי קיפול, והכפתור "Live Preview" עם
+    ``aria-pressed``. ומה שמשותף השתנה גם כאן: העורך של קובץ Markdown מימין לשמאל, בתצוגה החיה אין ``¶``, ואין קו
+    בין הפאנלים.
     """
     page = edit_page
     _with_preview(page, "# כותרת\n\n## משנה\n\nטקסט\n")
     state = page.evaluate(
         """() => ({
-      numbers: document.querySelectorAll('.cm-lineNumbers').length,
-      fold: document.querySelectorAll('.cm-foldGutter').length,
-      direction: getComputedStyle(document.querySelector('.cm-content')).direction,
       pressed: document.querySelector('.split-toggle').getAttribute('aria-pressed'),
       label: document.querySelector('.split-toggle__text').textContent.trim(),
       pilcrows: document.querySelectorAll('[data-preview-canvas] .header-anchor').length,
       divider: !!document.querySelector('.split-resizer'),
     })"""
     )
+    assert page.evaluate(EDITOR_SIDES) == MARKDOWN_SIDES
     assert state == {
-        "numbers": 1,
-        "fold": 1,
-        "direction": "ltr",
         "pressed": "true",
         "label": "Live Preview",
         "pilcrows": 0,
         "divider": False,
     }, state
+
+
+#: העורך הפשוט: מה שכתוב עליו, ומה שהדפדפן מחשב. הסגנון שעל האלמנט עצמו גובר על המחלקה, ולכן שניהם.
+TEXTAREA_SIDE = """() => {
+  const ta = document.querySelector('textarea[name="code"]'), s = getComputedStyle(ta);
+  return {dir: ta.getAttribute('dir'), direction: s.direction, align: s.textAlign};
+}"""
+MARKDOWN_TEXTAREA = {"dir": "rtl", "direction": "rtl", "align": "start"}
+CODE_TEXTAREA = {"dir": "ltr", "direction": "ltr", "align": "left"}
+
+
+def _switch_by_select(page, kind):
+    page.select_option("#languageSelect", {"markdown": "markdown", "code": "python"}[kind])
+
+
+def _switch_by_name(page, kind):
+    page.fill("#fileNameInput", {"markdown": "notes.md", "code": "notes.py"}[kind])
+
+
+@pytest.mark.parametrize("switch", [_switch_by_select, _switch_by_name], ids=["language", "file-name"])
+def test_the_direction_follows_the_language_and_keeps_the_editor_state(edit_page, switch):
+    """Markdown ← Python ← Markdown, דרך תיבת השפה ודרך שם הקובץ: הכיוון, צד המספרים והעורך הפשוט מתחלפים יחד, ו"בטל",
+    הסמן והגלילה נשמרים. הטקסט לא משתנה, ולכן אין אירוע ``input`` — הסימן שהטיוטה וההודעה "אין חיבור לשרת" מחכות לו.
+    שם שנגמר ב-``.py`` מחליף את השפה רק כשהמשתמש לא בחר אותה בעצמו, ולכן כל דרך נבדקת בדף משלה."""
+    with _opened(edit_page, "/edit") as page:
+        page.evaluate(
+            """() => {
+          const v = window.editorManager.cmInstance;
+          v.dispatch({changes: {from: 0, insert: 'נוסף. '}, selection: {anchor: 4}, userEvent: 'input.type'});
+        }"""
+        )
+        page.wait_for_timeout(300)  # הסנכרון ל-textarea מושהה ב-100ms, והאירוע שלו לא שייך להחלפה
+        page.evaluate(
+            """() => {
+          window.__inputs = 0;
+          document.querySelector('textarea[name="code"]').addEventListener('input', () => { window.__inputs += 1; });
+          window.editorManager.cmInstance.scrollDOM.scrollTop = 200;
+        }"""
+        )
+        page.wait_for_timeout(100)
+        state = """() => { const v = window.editorManager.cmInstance; return {
+          text: v.state.doc.toString(), caret: v.state.selection.main.head,
+          undo: window.CodeMirror6.undoDepth(v.state), top: Math.round(v.scrollDOM.scrollTop), inputs: window.__inputs }; }"""
+        before = page.evaluate(state)
+        assert before["undo"] == 1 and before["caret"] == 4 and before["top"] == 200, before
+        assert page.evaluate(EDITOR_SIDES) == MARKDOWN_SIDES
+
+        for kind, sides, textarea in (
+            ("code", CODE_SIDES, CODE_TEXTAREA),
+            ("markdown", MARKDOWN_SIDES, MARKDOWN_TEXTAREA),
+        ):
+            switch(page, kind)
+            page.wait_for_timeout(200)
+            assert page.evaluate(EDITOR_SIDES) == sides, kind
+            assert page.evaluate(TEXTAREA_SIDE) == textarea, kind
+            assert page.evaluate(state) == before, kind
+            # והתוסף נכנס ויוצא יחד עם המחלקה: השורות באנגלית שב-``CODE`` מבודדות רק בעורך של Markdown
+            isolated = page.evaluate("() => document.querySelectorAll('.cm-line [dir=\"ltr\"]').length")
+            assert (isolated > 0) == (kind == "markdown"), (kind, isolated)
+        page.click(".btn-editor-undo")
+        assert page.evaluate("() => window.editorManager.cmInstance.state.doc.toString()") == CODE
+
+
+def test_the_simple_editor_changes_its_direction_too(edit_page):
+    """בעורך הפשוט אין CodeMirror, ולכן ``updateLanguage`` יוצא מוקדם — והכיוון של ה-textarea מתעדכן לפני היציאה.
+    ובחזרה לעורך המתקדם הוא נבנה לפי השפה של עכשיו."""
+    with _opened(edit_page, "/edit") as page:
+        try:
+            page.click(".btn-switch-editor")
+            page.wait_for_function("window.editorManager.currentEditor === 'simple'", timeout=10000)
+            assert page.evaluate(TEXTAREA_SIDE) == MARKDOWN_TEXTAREA
+            _switch_by_select(page, "code")
+            assert page.evaluate(TEXTAREA_SIDE) == CODE_TEXTAREA
+            _switch_by_select(page, "markdown")
+            assert page.evaluate(TEXTAREA_SIDE) == MARKDOWN_TEXTAREA
+            _switch_by_select(page, "code")
+            page.click(".btn-switch-editor")
+            page.wait_for_selector(".cm-editor", timeout=10000)
+            assert page.evaluate(EDITOR_SIDES) == CODE_SIDES
+        finally:
+            _forget_editor_choice(page)
+
+
+def test_the_upload_page_turns_right_to_left_with_its_placeholder(edit_page):
+    """עמוד ההעלאה נפתח בלי שפה, ולכן משמאל לימין. שם שנגמר ב-``.md`` הופך את העורך, וגם את ה-placeholder של העורך
+    הפשוט, שהיישור שלו מוצהר בכלל נפרד."""
+    with _opened(edit_page, "/upload-page") as page:
+        placeholder = "() => getComputedStyle(document.querySelector('textarea[name=\"code\"]'), '::placeholder').textAlign"
+        assert page.evaluate(EDITOR_SIDES) == CODE_SIDES
+        assert page.evaluate(placeholder) == "left"
+        page.fill('input[name="file_name"]', "notes.md")
+        page.wait_for_timeout(200)
+        assert page.evaluate("() => document.getElementById('languageSelect').value") == "markdown"
+        assert page.evaluate(EDITOR_SIDES) == MARKDOWN_SIDES
+        assert page.evaluate(TEXTAREA_SIDE) == MARKDOWN_TEXTAREA
+        assert page.evaluate(placeholder) == "start"
+
+
+def test_a_language_picked_while_the_editor_loads_is_not_lost(edit_page):
+    """המשתמש בוחר Markdown לפני ש-``codemirror.local.js`` סיים להיטען. עד 27.12.2026 הבחירה הלכה לאיבוד: הטופס חיבר את
+    תיבת השפה לעורך רק אחרי שהוא עלה, והעורך נשאר בשפה הקודמת — בלי צבעים, ועכשיו גם בכיוון הלא נכון."""
+    page = edit_page.context.new_page()
+    held = []
+    page.route(lambda url: urlsplit(url).path.endswith("/codemirror.local.js"), lambda route: held.append(route))
+    try:
+        page.goto(f"{ORIGIN}/edit-code", wait_until="domcontentloaded")  # ``load`` מחכה לקובץ המעוכב
+        page.wait_for_selector(".editor-loading", timeout=30000)
+        for _ in range(100):
+            if held:
+                break
+            page.wait_for_timeout(50)
+        assert held and page.evaluate("() => !window.editorManager.cmInstance"), "התנאי: העורך עוד נטען"
+        page.select_option("#languageSelect", "markdown")
+        held[0].fallback()
+        page.wait_for_selector(".cm-editor", timeout=30000)
+        page.wait_for_function("window.editorManager.isLoading === false", timeout=10000)
+        assert page.evaluate(EDITOR_SIDES) == MARKDOWN_SIDES
+        # והמנתח של Markdown באמת פעיל, ולא רק הכיוון: כותרת צבועה ככותרת
+        assert page.evaluate("() => !!document.querySelector('.cm-line .tok-heading')")
+    finally:
+        page.close()
+
+
+def test_a_language_that_never_arrives_does_not_hold_the_editor(edit_page):
+    """כשהעורך נטען מה-CDN, גם התמיכה בשפה מגיעה מהרשת. שפה שנבחרה בזמן הבנייה מצטרפת אחרי שהעורך עומד, והאתחול לא מחכה לה:
+    רשת ששותקת הייתה משאירה את "טוען עורך..." לתמיד. וגם לא תקרת זמן שזורקת — היא הייתה מפילה עורך שעובד לעורך הפשוט.
+    ה-CDN מדומה: הערכה מחכה לבדיקה, והתמיכה ב-Markdown לא מגיעה לעולם."""
+    page = edit_page.context.new_page()
+    page.add_init_script(
+        """Object.defineProperty(window, 'CodeMirror6', {configurable: true, get: () => undefined, set: (api) => {
+          const support = api.getLanguageSupport;
+          api.getLanguageSupport = (name) => (name === 'markdown' ? new Promise(() => {}) : support(name));
+          api.getTheme = () => new Promise((resolve) => { window.__theme = () => resolve([]); });
+          Object.defineProperty(window, 'CodeMirror6', {configurable: true, writable: true, value: api});
+        }});"""
+    )
+    try:
+        page.goto(f"{ORIGIN}/edit-code")
+        page.wait_for_function("typeof window.__theme === 'function'", timeout=30000)
+        page.select_option("#languageSelect", "markdown")
+        page.evaluate("() => window.__theme()")
+        page.wait_for_selector(".cm-editor", timeout=10000)
+        page.wait_for_function("window.editorManager.isLoading === false", timeout=5000)
+        state = page.evaluate(
+            """() => ({editor: window.editorManager.currentEditor, loading: !!document.querySelector('.editor-loading'),
+              saved: localStorage.getItem('preferredEditor'), text: window.editorManager.cmInstance.state.doc.length > 0})"""
+        )
+        assert state == {"editor": "codemirror", "loading": False, "saved": None, "text": True}, state
+    finally:
+        page.close()
+
+
+def test_without_the_direction_extension_the_whole_editor_stays_left_to_right(edit_page):
+    """כשהחבילה המקומית לא עלתה והעורך נטען מה-CDN, תוסף הכיוון חסר. אז גם המחלקה לא נכנסת, והעורך כולו משמאל לימין עם
+    אזהרה — ולא עורך מימין לשמאל שבו גם הקוד הפוך. ה-CDN עצמו לא זמין כאן: התוסף נמחק מהחבילה ברגע שהיא נרשמת."""
+    page = edit_page.context.new_page()
+    warnings = []
+    page.on("console", lambda message: warnings.append(message.text) if message.type == "warning" else None)
+    page.add_init_script(
+        """Object.defineProperty(window, 'CodeMirror6', {configurable: true, get: () => undefined, set: (api) => {
+          delete api.rtlExceptCodeBlocks;
+          Object.defineProperty(window, 'CodeMirror6', {configurable: true, writable: true, value: api});
+        }});"""
+    )
+    try:
+        page.goto(f"{ORIGIN}/edit")
+        page.wait_for_selector(".cm-editor", timeout=30000)
+        assert page.evaluate(EDITOR_SIDES) == CODE_SIDES
+        assert page.evaluate(TEXTAREA_SIDE) == MARKDOWN_TEXTAREA, "לעורך הפשוט לא חסר כלום"
+        assert any("rtlExceptCodeBlocks is missing" in text for text in warnings), warnings
+    finally:
+        page.close()
+
+
+#: הקו שבין מספרי השורות לטקסט: העובי והצבע של כל צד, והצד שבו הטקסט.
+GUTTER_LINE = """() => {
+  const g = document.querySelector('.cm-gutters'), s = getComputedStyle(g);
+  const text = document.querySelector('.cm-content').getBoundingClientRect().left < g.getBoundingClientRect().left ? 'Left' : 'Right';
+  const outer = text === 'Left' ? 'Right' : 'Left';
+  return {text: [s['border' + text + 'Width'], s['border' + text + 'Color']], outer: s['border' + outer + 'Width']};
+}"""
+
+
+@pytest.mark.parametrize("theme,width", [("custom", "1px"), ("high-contrast", "2px")])
+def test_the_gutter_line_is_on_the_text_side(edit_page, theme, width):
+    """הקו נכתב ב-CSS כ-``border-right``, ולכן בעורך מימין לשמאל הוא יצא בקצה החיצוני (נמדד). הוא עובר לצד הטקסט, באותו
+    עובי ובאותו צבע כמו בקובץ קוד. ``custom`` בלי משתנים — רק כדי שהערכה המובנית של CodeMirror תהיה זו שמציירת את הקו."""
+    set_theme = """([t, line]) => {
+      const r = document.documentElement;
+      r.setAttribute('data-theme', t);
+      if (line) r.style.setProperty('--code-border', line); else r.style.removeProperty('--code-border');
+      return window.editorManager.updateTheme('dark');
+    }"""
+    colour = "rgb(12, 34, 56)" if theme == "custom" else "rgb(255, 255, 255)"
+    for path in ("/edit", "/edit-code"):
+        with _opened(edit_page, path) as page:
+            page.evaluate(set_theme, [theme, colour if theme == "custom" else None])
+            page.wait_for_timeout(350)  # ה-``transition`` של הצבעים
+            assert page.evaluate(GUTTER_LINE) == {"text": [width, colour], "outer": "0px"}, path
+
+
+#: לכל תו בשורה — המרכז שלו כפי שצויר, המיקום ש-CodeMirror מחשב ללחיצה עליו, והקצה שבו הוא מצייר סמן לפניו.
+LINE_GEOMETRY = """(text) => {
+  const v = window.editorManager.cmInstance;
+  const at = v.state.doc.toString().indexOf(text);
+  const line = v.state.doc.lineAt(at);
+  const el = v.domAtPos(line.from).node;
+  const lineEl = (el.nodeType === 1 ? el : el.parentElement).closest('.cm-line');
+  const walk = document.createTreeWalker(lineEl, NodeFilter.SHOW_TEXT);
+  const chars = [];
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    for (let i = 0; i < n.data.length; i += 1) {
+      const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1);
+      const b = r.getBoundingClientRect();
+      chars.push({c: n.data[i], left: b.left, right: b.right, y: b.top + b.height / 2});
+    }
+  }
+  const box = lineEl.getBoundingClientRect(), pad = getComputedStyle(lineEl);
+  return {
+    from: line.from, text: line.text,
+    chars: chars.map((c, i) => ({...c, caret: v.coordsAtPos(line.from + i, 1).left,
+      hit: v.posAtCoords({x: c.left + (c.right - c.left) * 0.25, y: c.y}) - line.from})),
+    gap: box.right - parseFloat(pad.paddingRight) - Math.max(...chars.map((c) => c.right)),
+  };
+}"""
+
+
+def test_an_english_line_keeps_its_period_and_the_caret_follows_what_is_drawn(edit_page):
+    """שורה באנגלית: הנקודה אחרי המשפט, סימני ה-Markdown בקצה הימני, והשורה מיושרת לימין. והסמן, הלחיצה, החצים
+    וההקלדה לפי מה שמצויר — ``dir`` על האלמנט לבדו היה מסדר את הטקסט, ו-CodeMirror היה ממשיך לחשב לפי הסדר הישן."""
+    with _opened(edit_page, "/edit") as page:
+        doc = "שורה ראשונה\n\n- [x] It is short.\n\nCodeKeeper הוא כלי.\n\n```\nnpm install.\n```\n\n| It is. | b |\n"
+        page.evaluate(
+            "(t) => { const v = window.editorManager.cmInstance;"
+            " v.dispatch({changes: {from: 0, to: v.state.doc.length, insert: t}}); }",
+            doc,
+        )
+        page.wait_for_timeout(300)
+        line = page.evaluate(LINE_GEOMETRY, "It is short.")
+        prefix = len("- [x] ")
+        sentence = line["chars"][prefix:]
+        assert "".join(c["c"] for c in sentence) == "It is short."
+        lefts = [c["left"] for c in sentence]
+        assert lefts == sorted(lefts), "המשפט משמאל לימין, והנקודה בסופו"
+        assert line["chars"][0]["left"] > sentence[-1]["right"], "סימן הרשימה בקצה הימני"
+        assert abs(line["gap"]) <= 1, line["gap"]
+        for i, c in enumerate(sentence):
+            assert abs(c["caret"] - c["left"]) <= 1, (i, c)
+            assert c["hit"] == prefix + i, (i, c)
+
+        # לחיצה אמיתית על תחילת ה-s של short, חץ ימינה, והקלדה
+        s = line["text"].index("short")
+        target = line["chars"][s]
+        page.mouse.click(target["left"] + 1, target["y"])
+        head = "() => window.editorManager.cmInstance.state.selection.main.head"
+        assert page.evaluate(head) == line["from"] + s
+        page.keyboard.press("ArrowRight")
+        assert page.evaluate(head) == line["from"] + s + 1, "חץ ימינה מתקדם במשפט"
+        page.keyboard.press("ArrowLeft")
+        page.keyboard.type("very ")
+        assert "- [x] It is very short." in page.evaluate("() => window.editorManager.cmInstance.state.doc.toString()")
+
+        # אות עברית אחת — השורה כמו שהייתה; בלוק קוד ושורה של טבלה — בלי בידוד
+        isolated = """() => [...document.querySelectorAll('.cm-line')].filter((l) => l.querySelector('span[dir="ltr"]'))
+          .map((l) => l.textContent)"""
+        assert page.evaluate(isolated) == ["- [x] It is very short."]
+        mixed = page.evaluate(LINE_GEOMETRY, "CodeKeeper הוא")["chars"]
+        assert mixed[0]["left"] > mixed[-1]["left"], "שורה עם עברית נשארת מימין לשמאל"
 
 
 PANEL_HEIGHTS = """() => {
@@ -673,7 +1015,7 @@ def test_on_a_phone_the_tabs_come_with_the_preview_and_the_selected_one_stands_o
 
 
 # --- גלילה מסונכרנת בין העורך לתצוגה (``live-preview-scroll-sync.js``) -----------------------------------------
-# בעמוד העריכה העורך משמאל לימין ועם מספרי שורות, בשונה מהעורך הציבורי (``tests/test_markdown_editor_browser.py``,
+# בעמוד העריכה יש מספרי שורות, בשונה מהעורך הציבורי (``tests/test_markdown_editor_browser.py``,
 # שם רוב הבדיקות של הסנכרון). המדידה ב-``tests/_scroll_sync_harness.py``.
 
 #: מסמך שבו היחס בין הגובה בעורך לגובה בתצוגה משתנה לאורכו: בחצי הראשון טבלאות — שורה קצרה בעורך, ושורה עם ריפוד

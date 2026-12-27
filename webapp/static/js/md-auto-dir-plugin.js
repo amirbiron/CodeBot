@@ -1,6 +1,8 @@
 /**
- * md-auto-dir-plugin.js — תוסף markdown-it: כל קוד בתוך שורה וכל תא בטבלה מקבלים ``dir="auto"``, כדי שהכיוון שלהם
- * ייקבע לפי התוכן שלהם ולא לפי העמוד.
+ * md-auto-dir-plugin.js — תוסף markdown-it לכיוון של קטעים בתוך עמוד מימין לשמאל:
+ *
+ * - כל קוד בתוך שורה וכל תא בטבלה מקבלים ``dir="auto"``, כדי שהכיוון שלהם ייקבע לפי התוכן שלהם ולא לפי העמוד.
+ * - שורה שכולה באנגלית נעטפת ב-``<bdi dir="ltr">``, כדי שהפיסוק יישאר בסוף המשפט ("שורה באנגלית" למטה).
  *
  * **מה היה שבור.** העמודים בוובאפ הם ``dir="rtl"`` (``base.html``), וכל אלמנט יורש את הכיוון הזה. קוד בתוך שורה עברית
  * ותא בטבלה הם קטעים שנכתבים לרוב משמאל לימין, ובלי הכרזה משלהם אלגוריתם הכיווניות של הדפדפן מסדר אותם לפי העברית
@@ -38,6 +40,25 @@
  * והמילים היו מתהפכות. ההחלטות, וההסבר, כתובים שם פעם אחת — הן משותפות גם לשמות הקבצים בממשק, ויש להן תאום בשרת. הפתקים והכרטיסים של פתקים בונים את אותו מבנה כצמתים
  * (``RtlCode.fillInlineCode`` ב-``utils/rtl-code.js``), ו-``tests/sticky-notes-target.test.js`` משווה ביניהם.
  *
+ * **שורה באנגלית: ``<bdi dir="ltr">`` סביב התוכן, והפסקה בלי ``dir``.** בפסקה מימין לשמאל הנקודה שבסוף משפט באנגלית
+ * עוברת לצד השני: ``It is short.`` הוצג ``.It is short`` (עד 27.12.2026). העטיפה מסדרת את השורה משמאל לימין, והפסקה,
+ * הכותרת או פריט הרשימה נשארים מימין לשמאל — ולכן השורה מיושרת לימין, והתבליט במקומו. איזו שורה היא "באנגלית" — ``isLatinOnly``
+ * ב-``utils/rtl-code.js``, הכלל שגם העורך שואל. ``dir="auto"`` על הפסקה לא מתאים: ההסבר שם.
+ *
+ * - **כל שורה לבד.** הרנדררים עובדים עם ``breaks: true``, ולכן ירידת שורה בפסקה היא שורה על המסך, ופסקה יכולה להתחיל
+ *   באנגלית ולהמשיך בעברית. הדגשה או קישור שנמשכים על פני כמה שורות — השורות האלה הן יחידה אחת, כי עטיפה של כל שורה לבד
+ *   הייתה שוברת את התגיות: כשאין בהן עברית הן נעטפות יחד, וכשיש הן נשארות כמו שהן.
+ * - **תא בטבלה לא נעטף:** הוא כבר ``dir="auto"``.
+ * - **מה נשאר מחוץ לעטיפה:** ה-``<label>``, הצ'קבוקס של משימה והרווח שאחריו — רווח בתחילת העטיפה היה עובר לצד השני של
+ *   הטקסט, והצ'קבוקס היה נצמד אליו. וגם ה-``¶`` של כותרת, כי ``markdown-it-anchor`` מוסיף אותו אחרי הכלל הזה.
+ * - **טקסט חלופי של תמונה לא נספר**, ולכן פסקה שיש בה רק תמונה לא נעטפת.
+ * - ה-``id`` של כותרת ותוכן העניינים נבנים מהטוקנים ``text`` ו-``code_inline`` (``getTokensText`` ב-markdown-it-anchor 9.2.0,
+ *   ואותו סינון ב-markdown-it-toc-done-right 4.2.0), והעטיפה לא משנה אותם.
+ *
+ * **כותרת של קופסה ותוכן העניינים — ``MdAutoDirPlugin.lineHtml``.** הכותרת של ``::: note Read this!`` והפריטים של ``[[toc]]``
+ * נבנים כמחרוזת בכללי הרינדור, מחוץ לתוכן של בלוק, ולכן הכלל שלמטה לא רואה אותם. מי שבונה אותם (``md_preview.html`` ו-
+ * ``live-preview.js``) מעביר את הטקסט דרך הפונקציה הזו.
+ *
  * **למה קובץ משותף.** כל מקום שיוצר את markdown-it בוובאפ מתקין אותו — ``md_preview.html``, ``live-preview.js``
  * (``ensureRenderer``, שמשמש את התצוגה החיה, את הייצוא המעוצב, את דפדפן הריפו ואת הכרטיסים המרונדרים בחיפוש הגלובלי) ומסלול הגיבוי
  * ב-``repo-browser.js`` (``renderMarkdownFallback``) — ולכן ההחלטה וההסבר כתובים פעם אחת. ``tests/md-auto-dir-plugin.test.js``
@@ -56,6 +77,7 @@
 
   var CELL_OPEN_TYPES = ['th_open', 'td_open'];
   var warnedNoFileName = false;
+  var warnedNoLatinRule = false;
 
   /**
    * ``window.FileName`` (``utils/file-name.js``), שבו גרות ההחלטות על קוד בשורה שהוא שם קובץ: הכיוון (``codeDir``) והפירוק
@@ -73,8 +95,76 @@
     return null;
   }
 
+  /** ``RtlCode.isLatinOnly`` (``utils/rtl-code.js``). כמו ``fileNameApi``: בלעדיו אזהרה אחת, והשורות נשארות בלי עטיפה. */
+  function latinRule() {
+    var api = root && root.RtlCode;
+    if (api && typeof api.isLatinOnly === 'function') return api.isLatinOnly;
+    if (!warnedNoLatinRule && typeof console !== 'undefined') {
+      warnedNoLatinRule = true;
+      console.warn('md-auto-dir-plugin: utils/rtl-code.js לא נטען — שורה באנגלית תוצג עם הנקודה בצד הלא נכון');
+    }
+    return null;
+  }
+
+  /**
+   * הטוקנים של שורה אחת, עטופים ב-``<bdi dir="ltr">`` כשהיא שורה באנגלית; אחרת כמו שהם. ``html_inline`` בקצוות — התגיות
+   * ש-markdown-it-task-lists מוסיף סביב המשימה — נשארות בחוץ, וגם הרווח שאחרי הצ'קבוקס.
+   */
+  function isolateLine(line, Token, isLatinOnly) {
+    var from = 0;
+    var to = line.length;
+    while (from < to && line[from].type === 'html_inline') from += 1;
+    while (to > from && line[to - 1].type === 'html_inline') to -= 1;
+    var text = '';
+    for (var i = from; i < to; i += 1) {
+      if (line[i].type !== 'image' && line[i].type !== 'html_inline') text += line[i].content;
+    }
+    if (!isLatinOnly(text)) return line;
+
+    var before = line.slice(0, from);
+    var first = line[from];
+    var gap = first.type === 'text' ? first.content.length - first.content.trimStart().length : 0;
+    if (gap) {
+      var space = new Token('text', '', 0);
+      space.content = first.content.slice(0, gap);
+      first.content = first.content.slice(gap);
+      before.push(space);
+    }
+    var open = new Token('bdi_open', 'bdi', 1);
+    open.attrSet('dir', 'ltr');
+    return before.concat(open, line.slice(from, to), new Token('bdi_close', 'bdi', -1), line.slice(to));
+  }
+
+  /** מחלק את התוכן של בלוק לשורות על המסך — ירידת שורה שאינה בתוך הדגשה או קישור — ומעביר כל אחת ל-``isolateLine``. */
+  function isolateLatinLines(children, breaks, Token, isLatinOnly) {
+    var out = [];
+    var line = [];
+    var depth = 0;
+    function add(token) { out.push(token); }
+    children.forEach(function (child) {
+      depth += child.nesting;
+      if (depth === 0 && (child.type === 'hardbreak' || (child.type === 'softbreak' && breaks))) {
+        isolateLine(line, Token, isLatinOnly).forEach(add);
+        add(child);
+        line = [];
+      } else {
+        line.push(child);
+      }
+    });
+    isolateLine(line, Token, isLatinOnly).forEach(add);
+    return out;
+  }
+
+  /** שורת טקסט שנבנית כמחרוזת, אחרי ``escapeHtml`` של מי שקורא; שורה באנגלית נעטפת ב-``<bdi dir="ltr">``. */
+  function lineHtml(text, escapeHtml) {
+    var isLatinOnly = latinRule();
+    var html = escapeHtml(text);
+    return isLatinOnly && isLatinOnly(text) ? '<bdi dir="ltr">' + html + '</bdi>' : html;
+  }
+
   function autoDir(state) {
     var tokens = state.tokens;
+    var isLatinOnly = latinRule();
     for (var i = 0; i < tokens.length; i += 1) {
       var token = tokens[i];
       if (CELL_OPEN_TYPES.indexOf(token.type) >= 0) {
@@ -90,6 +180,11 @@
             child.meta = child.meta || {};
             child.meta.fileName = parts;
           }
+        }
+        // הטוקן שלפני התוכן הוא הבלוק שמכיל אותו: פסקה, כותרת או תא. ב-``md.renderInline`` אין בלוק, ולכן גם אין שורה.
+        var host = tokens[i - 1];
+        if (isLatinOnly && host && CELL_OPEN_TYPES.indexOf(host.type) < 0) {
+          token.children = isolateLatinLines(token.children, state.md.options.breaks, state.Token, isLatinOnly);
         }
       }
     }
@@ -112,6 +207,8 @@
         md.utils.escapeHtml(parts.extension) + '</bdi></code>';
     };
   }
+
+  autoDirPlugin.lineHtml = lineHtml;
 
   if (root) {
     root.MdAutoDirPlugin = autoDirPlugin;

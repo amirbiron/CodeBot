@@ -1,4 +1,5 @@
-"""קוד בתוך שורה ותאי טבלה מוצגים לפי הכיוון של התוכן שלהם — בכרומיום אמיתי, בכל המשטחים שמרנדרים Markdown.
+"""קוד בתוך שורה, תאי טבלה ושורות באנגלית מוצגים לפי הכיוון של התוכן שלהם — בכרומיום אמיתי, בכל המשטחים שמרנדרים
+Markdown.
 
 **הבאג.** העמודים הם ``dir="rtl"``, וקוד בשורה ותא בטבלה ירשו את הכיוון הזה: ``--flag`` הוצג ``flag--``, ``foo()``
 הוצג ``()foo``, ובטבלה ``C++`` הוצג ``++C`` ומיושר לימין. כותרת של עמודה קיבלה מהדפדפן יישור למרכז. התיקון הוא
@@ -16,6 +17,8 @@
 
 **מה נבדק:** ``--flag``, ``foo()`` ו-``C++`` מוצגים כמו במקור; ``C++`` מיושר לשמאל ושתי כותרות העמודות לימין; כל קוד
 בשורה וכל תא נושאים ``dir="auto"``, והדפדפן נותן להם ``unicode-bidi: isolate``; ואין בקונסול אזהרה שהתוסף לא נטען.
+**שורה באנגלית:** ``It is short.`` הוצג ``.It is short`` עד 27.12.2026. נבדק שהנקודה מצוירת אחרי המשפט, ושהשורה נשארת
+מיושרת לימין — בפסקה, בכותרת, בפריט רשימה, במשימה, בציטוט ובשורה שנייה של פסקה; ושבשורה שיש בה עברית שום דבר לא זז.
 **ומה לא נשבר:** שם קובץ בעברית, ``הפניות-שלא-חלו.md``, נשאר בסדר הקריאה הטבעי — הסיומת משמאל לשם. ``direction: ltr``
 על כל קוד בשורה, כמו בפתקים, היה מעביר אותה לימין, לפני השם.
 
@@ -65,8 +68,32 @@ MARKDOWN = (
     "|---|---|\n"
     "| שפה | C++ |\n"
     "| פונקציה | foo(bar) |\n"
-    "| עברית | כן |\n"
+    "| עברית | כן |\n\n"
+    "It is short.\n\n"
+    "## Why is it so?\n\n"
+    "- First item, done.\n"
+    "- [x] Ship it now!\n\n"
+    "> Quote me here.\n\n"
+    "שורה בעברית, ואחריה:\nSecond line, too.\n\n"
+    "CodeKeeper הוא כלי לניהול קוד.\n\n"
+    "::: note Read this first!\n\nתוכן\n\n:::\n\n"
+    "::: details Open me, please.\n\nתוכן\n\n:::\n\n"
+    "??? tip Is it open?\n\nתוכן\n\n???\n\n"
+    "::: tip טיפ בעברית!\n\nתוכן\n\n:::\n\n"
+    "[[toc]]\n"
 )
+
+#: כותרות של קופסאות ופריט בתוכן העניינים: הבורר, הטקסט, ובאילו משטחים הם קיימים. במסלול הגיבוי של דפדפן הריפו אין
+#: קופסאות ואין תוכן עניינים, ואת ``???`` מכירה רק תצוגת המסמך.
+TITLES = {
+    "note": (".admonition-note .admonition-title", "Read this first!", ("md_preview", "live_preview", "repo_browser")),
+    "details": ("details > summary", "Open me, please.", ("md_preview", "live_preview", "repo_browser")),
+    "question": (".admonition-tip > summary", "Is it open?", ("md_preview",)),
+    "toc": (".table-of-contents a", "Why is it so?", ("md_preview", "live_preview", "repo_browser")),
+}
+
+#: כל המשפטים באנגלית ב-``MARKDOWN``, אחד לכל סוג של בלוק. כל אחד נגמר בסימן פיסוק.
+ENGLISH_LINES = ["It is short.", "Why is it so?", "First item, done.", "Ship it now!", "Quote me here.", "Second line, too."]
 
 #: האזהרה שהרנדררים כותבים לקונסול כשהתוסף לא נטען.
 MISSING_PLUGIN_WARNING = "md-auto-dir-plugin.js לא נטען"
@@ -85,6 +112,7 @@ LATIN_FIRST_HEBREW = ["pdf-עברי-ל-markdown-אפיון-גרסה-ראשונה
 
 MEASURE_JS = """([root]) => {
   const LATIN_FIRST_HEBREW = """ + json.dumps(LATIN_FIRST_HEBREW, ensure_ascii=False) + """;
+  const ENGLISH_LINES = """ + json.dumps(ENGLISH_LINES) + """;
   const c = document.querySelector(root);
   if (!c) return 'no root';
   const inline = [...c.querySelectorAll('code')].filter((el) => !el.closest('pre'));
@@ -118,6 +146,29 @@ MEASURE_JS = """([root]) => {
       right: Math.round(b.right - t.right - parseFloat(s.paddingRight) - parseFloat(s.borderRightWidth)),
     };
   };
+  // משפט, לפי צומת הטקסט שמכיל אותו ולא לפי העטיפה — כדי שהמדידה תעבוד גם בלעדיה. ``gap`` — המרחק מהקצה הימני של
+  // המשפט לקצה הימני של התוכן בבלוק שלו; במשימה הצ'קבוקס יושב שם, ולכן הוא הקצה.
+  const sentence = (t) => {
+    const w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+    let n = w.nextNode();
+    while (n && !n.data.includes(t)) n = w.nextNode();
+    if (!n) return null;
+    const at = n.data.indexOf(t);
+    const rect = (i) => { const r = document.createRange(); r.setStart(n, at + i); r.setEnd(n, at + i + 1); return r.getBoundingClientRect(); };
+    const all = [...t].map((_, i) => rect(i));
+    const block = n.parentElement.closest('p, li, h1, h2, h3, h4');
+    const box = block.getBoundingClientRect(), s = getComputedStyle(block);
+    const tick = block.querySelector('input[type="checkbox"]');
+    const edge = tick ? tick.getBoundingClientRect().left : box.right - parseFloat(s.paddingRight) - parseFloat(s.borderRightWidth);
+    return { ordered: all.every((r, i) => !i || r.left >= all[i - 1].left - 0.5), one_line: all.every((r) => Math.abs(r.top - all[0].top) < 2),
+      gap: Math.round(edge - Math.max(...all.map((r) => r.right))), dir: block.getAttribute('dir') };
+  };
+  // כותרת של קופסה או פריט בתוכן העניינים: הסדר של התווים כפי שצוירו, משמאל לימין. האייקון הוא SVG ולא תו.
+  const title = ([selector, text]) => {
+    const el = [...c.querySelectorAll(selector)].find((x) => x.textContent.trim() === text);
+    return el ? [...order(el).trim()].reverse().join('') : null;
+  };
+  const mixed = [...c.querySelectorAll('p')].find((el) => el.textContent.startsWith('CodeKeeper הוא'));
   const dot = heb.textContent.indexOf('.');
   const cells = [...ths, ...c.querySelectorAll('td')];
   return {
@@ -135,6 +186,10 @@ MEASURE_JS = """([root]) => {
     latin_first: latinFirst.map((el) => ({ shown: order(el), reference: reference(el.textContent) })),
     code_dirs: Object.fromEntries(inline.map((el) => [el.textContent, el.getAttribute('dir')])),
     cell_dirs: cells.map((el) => el.getAttribute('dir')),
+    english: Object.fromEntries(ENGLISH_LINES.map((t) => [t, sentence(t)])),
+    titles: Object.fromEntries(Object.entries(""" + json.dumps({k: v[:2] for k, v in TITLES.items()}) + """).map(([k, v]) => [k, title(v)])),
+    hebrew_title: title(['.admonition-title', 'טיפ בעברית!']),
+    mixed: { shown: order(mixed), reference: reference(mixed.textContent) },
     isolate: { code: getComputedStyle(flag).unicodeBidi, cell: getComputedStyle(cpp).unicodeBidi },
   };
 }"""
@@ -256,6 +311,33 @@ def test_inline_code_and_table_cells_follow_their_own_direction(site, surface):
     assert set(state["cell_dirs"]) == {"auto"}, state["cell_dirs"]
     assert state["isolate"] == {"code": "isolate", "cell": "isolate"}, state["isolate"]
     assert not [line for line in console if MISSING_PLUGIN_WARNING in line], console
+
+
+@pytest.mark.parametrize("surface", list(ROOTS))
+def test_an_english_line_keeps_its_punctuation_at_the_end_and_stays_on_the_right(site, surface):
+    browser, server = site
+    with opened(surface, browser, server) as (state, console):
+        pass
+    for text, line in state["english"].items():
+        assert line and line["one_line"], (text, line)
+        assert line["ordered"], f"הפיסוק של {text!r} לא בסוף המשפט: {line}"
+        assert line["dir"] is None, f"הבלוק עצמו נשאר בלי dir: {text!r} {line}"
+        # צמוד לימין; במשימה — לצ'קבוקס, ובינו לבין הטקסט הרווח הרגיל והשוליים שלו
+        assert 0 <= line["gap"] <= (14 if text == "Ship it now!" else 1), (text, line)
+    assert state["mixed"]["shown"] == state["mixed"]["reference"], state["mixed"]
+    assert not [line for line in console if "rtl-code.js לא נטען" in line], console
+
+
+@pytest.mark.parametrize("surface", ["md_preview", "live_preview", "repo_browser"])
+def test_an_english_box_title_and_contents_entry_keep_their_punctuation_at_the_end(site, surface):
+    """הכותרת של ``::: note`` / ``::: details`` / ``??? tip`` והפריטים של ``[[toc]]`` נבנים מחוץ לתוכן של בלוק, ולכן הם עוברים
+    דרך ``lineHtml`` / ``appendLine`` ולא דרך הכלל של התוסף. בלעדיהם ``Read this first!`` מוצג ``!Read this first``."""
+    browser, server = site
+    with opened(surface, browser, server) as (state, console):
+        pass
+    expected = {name: text for name, (_selector, text, surfaces) in TITLES.items() if surface in surfaces}
+    assert {name: state["titles"][name] for name in expected} == expected, state["titles"]
+    assert state["hebrew_title"] == "!תירבעב פיט", "כותרת בעברית נשארת מימין לשמאל, והסימן בסופה"
 
 
 @pytest.mark.parametrize("surface", list(ROOTS))

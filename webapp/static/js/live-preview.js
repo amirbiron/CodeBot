@@ -54,20 +54,15 @@
     return parts.pop();
   }
 
-  const isMarkdownLanguage = (value = '') => {
-    const normalized = value.toString().trim().toLowerCase();
-    return normalized === 'markdown' || normalized === 'md';
-  };
+  // "האם זה Markdown" — ``utils/markdown-file.js``, שנטען ב-``base.html``. נקרא ברגע השימוש ולא בזמן הטעינה.
+  const isMarkdownLanguage = (value) => window.MarkdownFile.isLanguage(value);
 
   const isHtmlLanguage = (value = '') => {
     const normalized = value.toString().trim().toLowerCase();
     return normalized === 'html' || normalized === 'htm';
   };
 
-  const isMarkdownExtension = (value = '') => {
-    const ext = getFileExtension(value);
-    return ext === 'md' || ext === 'markdown';
-  };
+  const isMarkdownExtension = (value) => window.MarkdownFile.isFileName(value);
 
   const isHtmlExtension = (value = '') => {
     const ext = getFileExtension(value);
@@ -94,16 +89,16 @@
 
   function resolvePreviewMode(language, fileName) {
     const lang = (language || '').trim().toLowerCase();
-    if (lang === 'markdown' || lang === 'md') {
+    if (isMarkdownLanguage(lang)) {
       return 'markdown';
     }
     if (lang === 'html' || lang === 'htm') {
       return 'html';
     }
-    const ext = getFileExtension(fileName || '');
-    if (ext === 'md' || ext === 'markdown') {
+    if (isMarkdownExtension(fileName)) {
       return 'markdown';
     }
+    const ext = getFileExtension(fileName || '');
     if (ext === 'html' || ext === 'htm') {
       return 'html';
     }
@@ -207,6 +202,10 @@
       } else {
         console.warn('md-auto-dir-plugin.js לא נטען: קוד בשורה ותאי טבלה יוצגו לפי כיוון העמוד, וסימנים בקצה שלהם יתהפכו');
       }
+      // כותרת של קופסה ופריט בתוכן העניינים: שורה באנגלית נשארת עם הפיסוק בסוף, כמו בגוף המסמך (``lineHtml`` בתוסף).
+      const lineHtml = (text) => (window.MdAutoDirPlugin
+        ? window.MdAutoDirPlugin.lineHtml(text, md.utils.escapeHtml)
+        : md.utils.escapeHtml(text));
       if (window.markdownitEmoji) {
         md.use(window.markdownitEmoji);
       }
@@ -265,7 +264,7 @@
               const match = info.match(/^details\b\s*(.*)$/i);
               const title = (match && match[1] && match[1].trim()) || DETAILS_DEFAULT_TITLE;
               if (tokens[idx].nesting === 1) {
-                return `<details class="markdown-details"${slf.renderAttrs(tokens[idx])}><summary class="markdown-summary">${md.utils.escapeHtml(
+                return `<details class="markdown-details"${slf.renderAttrs(tokens[idx])}><summary class="markdown-summary">${lineHtml(
                   title
                 )}</summary><div class="details-content">`;
               }
@@ -286,7 +285,7 @@
                   const title = (match && match[1] && match[1].trim()) || MARKDOWN_DEFAULT_TITLES[type] || type;
                   if (tokens[idx].nesting === 1) {
                     const icon = ADMONITION_ICONS[type] || '';
-                    return `<div class="admonition admonition-${type}"${slf.renderAttrs(tokens[idx])}><div class="admonition-title">${icon}${md.utils.escapeHtml(
+                    return `<div class="admonition admonition-${type}"${slf.renderAttrs(tokens[idx])}><div class="admonition-title">${icon}${lineHtml(
                       title
                     )}</div><div class="admonition-content">`;
                   }
@@ -300,7 +299,7 @@
       }
       if (window.markdownitTocDoneRight) {
         try {
-          md.use(window.markdownitTocDoneRight, { slugify: slugifyHeadingId });
+          md.use(window.markdownitTocDoneRight, { slugify: slugifyHeadingId, format: lineHtml });
         } catch (err) {
           console.warn('markdown-it-toc-done-right failed', err);
         }

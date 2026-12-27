@@ -3098,6 +3098,8 @@
     {# זמן יחסי — אותו שיקול כמו ``size-format.js`` שמעליו: בלי defer, ולפני
        ``block extra_js`` שבו יושבים הצרכנים (``sticky-notes.js``, ``repo-history.js``). #}
     <script src="{{ url_for('static', filename='js/utils/relative-time.js') }}?v={{ static_version }}"></script>
+    {# "האם זה Markdown" (``window.MarkdownFile``) — אותו שיקול: בלי defer, ולפני ``block extra_js`` שבו יושבים הצרכנים. #}
+    <script src="{{ url_for('static', filename='js/utils/markdown-file.js') }}?v={{ static_version }}"></script>
     {# ערכת המסמך — אותו שיקול: בלי defer, ולפני מודאל הערכות שלמטה ו-``block extra_js`` (``theme-importer.js``),
        שני הצרכנים של ``window.CkMdDocTheme``. #}
     <script src="{{ url_for('static', filename='js/utils/md-doc-theme.js') }}?v={{ static_version }}"></script>

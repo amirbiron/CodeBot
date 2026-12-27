@@ -80,7 +80,9 @@ html[dir="rtl"] .editor-info-primary { margin-left:0; margin-right:auto; }
 /* בזמן טעינה – ננעל רק את אזור העורך, לא את כפתור ההחלפה */
 .editor-transitioning .codemirror-container { pointer-events: none; }
 /* Gutters & selection to match theme */
-.cm-gutters { background: rgba(0,0,0,0.3); border-right: 1px solid rgba(255,255,255,0.1); }
+/* הקו שבין מספרי השורות לטקסט כתוב בצד הלוגי (``inline-end``), כאן, בצבעים שבהמשך וב-high-contrast.css: הוא תמיד בצד
+   הטקסט, גם בעורך מימין לשמאל, שבו המספרים מימין. */
+.cm-gutters { background: rgba(0,0,0,0.3); border-inline-end: 1px solid rgba(255,255,255,0.1); }
 .cm-activeLineGutter { background: rgba(100,100,255,0.2); }
 .cm-editor.cm-focused { outline: 2px solid rgba(100,100,255,0.5); }
 .cm-selectionBackground { background-color: rgba(100,100,255,0.3) !important; }
@@ -177,10 +179,10 @@ textarea[name="code"]::placeholder,
   text-align: left;
 }
 
-/* עורך מימין לשמאל — EditorManager עם textDirection: 'rtl' (העורך הציבורי, /markdown-editor).
-   העורך כולו מימין לשמאל; רק השורות של בלוק קוד מקבלות dir="ltr" מהתוסף rtlExceptCodeBlocks שבחבילה, ו-text-align:
-   start מיישר כל שורה לתחילת הכיוון שלה. הכללים שלמעלה, משמאל לימין, נשארים לכל עורך אחר. ובעורך הפשוט, כש-
-   CodeMirror לא עלה, הכול מימין לשמאל: ב-textarea אין כיוון לשורה בודדת. */
+/* עורך מימין לשמאל — העורך הציבורי (/markdown-editor), ועמודי העריכה וההעלאה כשהשפה היא Markdown (``isRightToLeft``
+   ב-editor-manager.js). המחלקה מתחלפת יחד עם השפה. העורך כולו מימין לשמאל; רק השורות של בלוק קוד מקבלות dir="ltr"
+   מהתוסף rtlExceptCodeBlocks שבחבילה, ו-text-align: start מיישר כל שורה לתחילת הכיוון שלה. הכללים שלמעלה, משמאל
+   לימין, נשארים לכל עורך אחר. ובעורך הפשוט הכול מימין לשמאל: ב-textarea אין כיוון לשורה בודדת. */
 .codemirror-container--rtl .cm-editor,
 .codemirror-container--rtl .cm-editor .cm-scroller,
 .codemirror-container--rtl .cm-editor .cm-content {
@@ -200,8 +202,21 @@ textarea[name="code"].editor-textarea--rtl {
   text-align: start;
 }
 
+textarea[name="code"].editor-textarea--rtl::placeholder {
+  text-align: start;
+}
+
 .cm-editor .cm-gutters {
   direction: ltr;
+}
+
+/* מספרי השורות וחיצי הקיפול בעורך מימין לשמאל: המספר בחוץ והחץ ליד הטקסט, כמו בתמונת ראי. ``border-inline-width`` —
+   הקו של CodeMirror עצמו (``borderRightWidth: 1px`` ב-``.cm-gutters-before``, ערכת הבסיס של @codemirror/view 6.38.6)
+   כתוב בצד הפיזי ונשאר מימין, בקצה החיצוני; כאן אותו עובי עובר לצד הטקסט. בערכה שאין בה קו (``border: none`` של
+   one-dark) הכלל לא מצייר כלום. */
+.codemirror-container--rtl .cm-editor .cm-gutters {
+  direction: rtl;
+  border-inline-width: 0 1px;
 }
 
 /* Dark Mode CodeMirror */
@@ -223,7 +238,7 @@ textarea[name="code"].editor-textarea--rtl {
 [data-theme="dim"] .cm-gutters,
 [data-theme="nebula"] .cm-gutters {
   background: var(--bg-tertiary);
-  border-right-color: var(--code-border);
+  border-inline-end-color: var(--code-border);
   color: var(--text-muted);
 }
 
@@ -261,7 +276,7 @@ textarea[name="code"].editor-textarea--rtl {
 [data-theme="custom"] .cm-gutters,
 [data-theme^="shared:"] .cm-gutters {
   background: var(--bg-tertiary, var(--bg-secondary, #252526));
-  border-right-color: var(--code-border, var(--border-color, rgba(255, 255, 255, 0.1)));
+  border-inline-end-color: var(--code-border, var(--border-color, rgba(255, 255, 255, 0.1)));
   color: var(--text-muted, #6d6d6d);
 }
 
