@@ -2,7 +2,7 @@
 
 הכתובת רשומה כקישור למדיניות הפרטיות בפרויקט ה-Google Cloud של חיבור ה-Drive. גוגל ניגש אליה בלי סשן, ולכן העמוד חייב לענות 200 בלי התחברות, ועמוד הבית חייב לקשר אליו.
 
-רוב הטסטים כאן מצמידים **עובדות על הקוד** שהעמוד מצהיר עליהן בפרוזה (``bugbot-rules/prose-restates-code-fact.md``): מי שמשנה את ה-scope, מוסיף הורדה מ-Drive, או מוסיף לעמוד טענה על הצפנה בזמן שהקוד עדיין שומר טוקנים בלי הצפנה — מפיל טסט כאן, ומגיע לעמוד. הרקע: הסעיף ``drive-privacy-page`` ב-``docs/services/google_drive_service.rst``.
+רוב הטסטים כאן מצמידים **עובדות על הקוד** שהעמוד מצהיר עליהן בפרוזה (``bugbot-rules/prose-restates-code-fact.md``): מי שמשנה את ה-scope, מוסיף הורדה מ-Drive או מחיקה סופית שם, או מוסיף לעמוד טענה על הצפנה בזמן שהקוד עדיין שומר טוקנים בלי הצפנה — מפיל טסט כאן, ומגיע לעמוד. הרקע: הסעיף ``drive-privacy-page`` ב-``docs/services/google_drive_service.rst``.
 
 מה **לא** כאן: שהניתוק מוחק את הטוקנים — זה כבר נבדק ב-``tests/test_drive_connection_separation.py`` (``delete_drive_tokens``) וב-``tests/test_webapp_drive_auth_required.py`` (הניתוק של הוובאפ דרך Flask).
 """
@@ -146,7 +146,11 @@ _DRIVE_DOWNLOAD_RE = re.compile(r"\.get_media\(|\.export_media\(|MediaIoBaseDown
 _NOT_PRODUCT_CODE = {"tests", "docs", "node_modules", "__pycache__"}
 
 
-def _drive_download_calls(root: Path) -> list[str]:
+# מחיקה סופית של קובץ ב-Drive: ``files().delete``, גם כשהאוסף נשמר קודם במשתנה (הארגומנט הוא ``fileId``), ו-``files().emptyTrash``.
+_DRIVE_PERMANENT_DELETE_RE = re.compile(r"\bfiles\(\)\s*\.delete\(|\.delete\(\s*fileId|\.emptyTrash\(")
+
+
+def _product_code_lines(pattern: re.Pattern[str], root: Path) -> list[str]:
     hits: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in _NOT_PRODUCT_CODE]
@@ -155,19 +159,38 @@ def _drive_download_calls(root: Path) -> list[str]:
                 continue
             path = Path(dirpath) / name
             for lineno, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                if _DRIVE_DOWNLOAD_RE.search(line):
+                if pattern.search(line):
                     hits.append(f"{path.relative_to(root)}:{lineno}: {line.strip()}")
     return hits
 
 
 def test_no_code_downloads_file_content_from_drive():
-    """העמוד אומר ש-CodeKeeper אף פעם לא מוריד או קורא תוכן של קובץ ב-Drive. היום הקוד רק יוצר תיקיות ומעלה קבצים (``files().create``), וקורא מטא-דאטה של מה שהוא יצר (``files().list`` / ``files().get``).
+    """העמוד אומר ש-CodeKeeper אף פעם לא מוריד או קורא תוכן של קובץ ב-Drive. היום הקוד רק יוצר תיקיות ומעלה קבצים (``files().create``), מעביר גיבויים לפח (``files().update``), וקורא מטא-דאטה של מה שהוא יצר (``files().list`` / ``files().get``).
 
     קוד שמוסיף הורדה — למשל שחזור מגיבוי שב-Drive — מפיל את הטסט הזה, ואז צריך לעדכן את העמוד ("How we use it") לפני שמשנים את הטסט.
     """
     assert "files().create" in (REPO_ROOT / "services" / "google_drive_service.py").read_text(encoding="utf-8")
-    assert _drive_download_calls(REPO_ROOT) == []
+    assert _product_code_lines(_DRIVE_DOWNLOAD_RE, REPO_ROOT) == []
     assert "never downloads or reads the content" in _privacy_text()
+
+
+def test_no_code_permanently_deletes_a_file_in_drive():
+    """העמוד אומר שגיבויים ישנים עוברים לפח של Google Drive, ומשם המשתמש יכול לשחזר אותם. ``files().delete`` מדלגת על הפח ומוחקת סופית, ולכן אין קריאה כזו בקוד.
+
+    קוד שמוסיף מחיקה סופית מפיל את הטסט הזה, ואז צריך לעדכן קודם את העמוד, שרשום אצל גוגל, ואת המשפט "אפשר לשחזר מהפח עד 30 יום" בכרטיס שבהגדרות.
+    """
+    assert "files().update(fileId=file_id, body={\"trashed\": True}" in (REPO_ROOT / "services" / "google_drive_service.py").read_text(encoding="utf-8")
+    assert _product_code_lines(_DRIVE_PERMANENT_DELETE_RE, REPO_ROOT) == []
+    assert "we also use it to move old backups that CodeKeeper created to your Google Drive trash" in _privacy_text()
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["service.files().delete(fileId=old).execute()", "files.delete(fileId=old).execute()", "service.files().emptyTrash().execute()"],
+)
+def test_the_permanent_delete_guard_catches_each_form(line, tmp_path):
+    (tmp_path / "cleanup.py").write_text(f"{line}\n", encoding="utf-8")
+    assert _product_code_lines(_DRIVE_PERMANENT_DELETE_RE, tmp_path) == [f"cleanup.py:1: {line}"]
 
 
 def test_the_page_does_not_claim_encryption_while_tokens_can_be_saved_unencrypted(monkeypatch):

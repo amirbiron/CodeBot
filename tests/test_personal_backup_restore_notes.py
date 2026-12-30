@@ -587,11 +587,14 @@ def test_a_local_note_with_the_same_body_does_not_swallow_a_note_from_the_backup
 
 
 def _export_service(db):
+    # כל מה שהייצוא קורא: קריאה שנכשלת מפילה אותו, ולכן גם החלקים שהטסטים כאן לא בודקים חייבים להיות בדמה
+    db.user_collections, db.collection_items = _Coll(), _Coll()
+    db.file_bookmarks, db.user_preferences = _Coll(), _Coll()
     manager = SimpleNamespace(
         db=db,
         iter_latest_active_snippets=lambda uid, projection=None: iter(()),
         iter_latest_active_large_files=lambda uid, projection=None: iter(()),
-        get_drive_prefs=lambda uid, owner=None: {},
+        read_drive_prefs=lambda uid, *, owner: {},
     )
     return PersonalBackupService(manager)
 

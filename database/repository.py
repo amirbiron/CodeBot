@@ -739,7 +739,7 @@ def _sync_in_memory_user_field(collection: Any, field_name: str, merged: Dict[st
 def _drive_prefs_set_paths(prefs_field: str, prefs: Dict[str, Any]) -> Dict[str, Any]:
     """הופך העדפות Drive לנתיבי ``$set`` (``<prefs_field>.<key>``), כך שכל כתיבה משנה רק את המפתחות שלה.
 
-    המפתח נכנס לנתיב העדכון, ולכן מפתח שאינו מחרוזת, ריק, מכיל נקודה או מתחיל ב-``$`` נדחה ב-``ValueError``: נקודה הייתה הופכת אותו לנתיב מקונן, ו-``$`` לאופרטור. המפתחות מגיעים גם מגיבוי אישי ששוחזר (``PersonalBackupService._restore_drive_prefs``), כלומר מקלט חיצוני. מפתח עליון בלבד — ערך שהוא מילון נכתב כמו שהוא.
+    המפתח נכנס לנתיב העדכון, ולכן מפתח שאינו מחרוזת, ריק, מכיל נקודה או מתחיל ב-``$`` נדחה ב-``ValueError``: נקודה הייתה הופכת אותו לנתיב מקונן, ו-``$`` לאופרטור. מפתח עליון בלבד — ערך שהוא מילון נכתב כמו שהוא.
     """
     paths: Dict[str, Any] = {}
     for key, value in prefs.items():
@@ -3065,6 +3065,16 @@ class Repository:
         except Exception as e:
             emit_event("db_save_drive_prefs_error", severity="error", error=str(e), owner=owner)
             return False
+
+    def read_drive_prefs(self, user_id: int, *, owner: str) -> Dict[str, Any]:
+        """העדפות ה-Drive של ``owner``, ומילון ריק כשאין — **וכשל מסד עולה לקורא**, בניגוד ל-``get_drive_prefs``, שמחזירה ``None`` גם בלי העדפות וגם בכשל.
+
+        למי שאסור לו לקבל כשל כ"אין העדפות": הייצוא של הגיבוי האישי (גיבוי בלי ההעדפות שמדווח כהצלחה), הניקוי ב-Drive (המינימום לשמירה שהמשתמש בחר היה נקרא כברירת המחדל, וגיבויים שביקש לשמור היו עוברים לפח) והרשימה שבכרטיס.
+        """
+        field = drive_fields(owner).prefs
+        user = self.manager.db.users.find_one({"user_id": user_id}, {field: 1})
+        prefs = user.get(field) if isinstance(user, dict) else None
+        return prefs if isinstance(prefs, dict) else {}
 
     def get_drive_prefs(self, user_id: int, *, owner: str) -> Optional[Dict[str, Any]]:
         field = drive_fields(owner).prefs

@@ -1,0 +1,75 @@
+/* ``<select>`` שהרשימה שלו נפתחת בתוך העמוד, והאפשרויות נכנסות בקפיץ — מחלקה אחת לכל הבוררים:
+   שלושת הבוררים של החיפוש הגלובלי (``files.html``), ותדירות הגיבוי ל-Drive ולדיסק (``settings.html``).
+   נטען ב-``base.html``.
+
+   ‏``appearance: base-select`` (כרום 135, גם באנדרואיד — browser-compat-data של MDN,
+   ``css.properties.appearance.base-select``; המדריך "Customizable select elements") מצייר את הרשימה של ``<select>`` כחלק מהעמוד —
+   חלונית צפה שמעוגנת לתיבה — במקום חלון של מערכת ההפעלה, שאת התוכן שלו אי אפשר להנפיש. ה-``<select>``,
+   הערכים ואירועי ה-``change`` נשארים כמו שהם, ולכן ה-JavaScript של מי שמשתמש במחלקה לא משתנה.
+
+   **בתוך ``@supports``:** דפדפן שאינו מכיר ``base-select`` מציג את ה-select הרגיל, כמו בלי המחלקה.
+
+   **המשטח הוא המשטח הקשיח של העמוד** (``--solid-surface-*``) — לבן בכל ערכה. ולאפשרויות צבע מפורש: הן יורשות
+   את צבע התיבה, בהיר בערכת ברירת המחדל ובערכות הכהות, ועל הרשימה הלבנה זה יוצא לבן על לבן (נמדד בכרומיום 153:
+   ניגודיות 1.00). כלל שצובע ``option`` לרשימה של המערכת כותבים בתוך ``@supports not (appearance: base-select)``,
+   אחרת הוא גובר על הצבע שכאן.
+
+   **התנועה היא spring-dropdown** — אותם keyframes ואותם טוקנים ``--motion-menu-*`` (``animations.css``)
+   שתפריטי ה-JS רצים לפיהם דרך ``AnimUtils.cascadeMenu``. ‏``animation`` ולא ``transition``: את
+   ``transition`` דורס ``[data-theme="dark"] *`` ב-``dark-mode.css`` בכל הערכות הכהות. האנימציה מתחילה
+   מחדש בכל פתיחה, כי הרשימה עוברת מ-``display: none`` לתצוגה (נמדד בכרומיום 153). ההשהיה נגזרת מ-
+   ``sibling-index()`` (כרום 138, browser-compat-data ``css.types.sibling-index``); דפדפן שאינו מכיר אותה
+   מוותר על ההצהרה, והאפשרויות נכנסות יחד. */
+@supports (appearance: base-select) {
+  .spring-select,
+  .spring-select::picker(select) {
+    appearance: base-select;
+  }
+
+  /* ה-select הרגיל חותך טקסט שלא נכנס; ``base-select`` שובר אותו לשורה שנייה, ומותח את התיבה לגובה. */
+  .spring-select {
+    white-space: nowrap;
+  }
+
+  /* **תיבה חסומה נראית חסומה.** ה-select הרגיל מקבל אז שקיפות מגיליון ברירת המחדל של כרום, ו-
+     ``base-select`` אינו מקבל אותה (נמדד: 0.7 לפני, 1 אחרי). הערך כאן הוא אותו ערך, כדי שהמראה לא ישתנה. */
+  .spring-select:disabled {
+    opacity: .7;
+  }
+
+  .spring-select::picker(select) {
+    background: var(--solid-surface-bg);
+    color: var(--solid-surface-text);
+    border: 1px solid var(--solid-surface-border);
+    border-radius: 10px;
+    box-shadow: var(--solid-surface-shadow);
+    padding: .5rem;
+    margin-block: 6px;
+  }
+
+  .spring-select option {
+    background: transparent;
+    color: var(--solid-surface-text);
+    padding: .4rem .6rem;
+    border-radius: 8px;
+    animation:
+      menuItemSpringIn var(--motion-menu-duration) var(--motion-menu-ease) backwards,
+      menuItemFadeIn var(--motion-menu-fade-duration) var(--motion-menu-fade-ease) backwards;
+    animation-delay: calc((sibling-index() - 1) * var(--motion-menu-step));
+  }
+
+  .spring-select option:hover {
+    background: color-mix(in srgb, var(--solid-surface-text) 6%, transparent);
+  }
+
+  .spring-select option:checked {
+    font-weight: 600;
+  }
+
+  /* פחות תנועה: גם בלי ההשהיות — הכלל הגלובלי ב-``animations.css`` מקצר רק את המשך. */
+  @media (prefers-reduced-motion: reduce) {
+    .spring-select option {
+      animation: none;
+    }
+  }
+}

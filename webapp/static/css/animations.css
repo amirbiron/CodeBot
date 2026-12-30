@@ -21,7 +21,7 @@
 
   /* כניסה של פריטי תפריט (spring-dropdown מהפתק "אנימציות לCk"): כל פריט נכנס מעט מלמעלה
      ומוקטן, ונוחת בקפיץ, ``step`` אחרי הקודם. **המקור היחיד של התנועה הזו** — גם ה-CSS (האפשרויות
-     של ה-select בחיפוש הגלובלי, ``menuItemSpringIn`` ו-``menuItemFadeIn`` למטה) וגם ה-JS
+     של ``.spring-select``, ``menuItemSpringIn`` ו-``menuItemFadeIn`` למטה) וגם ה-JS
      (``AnimUtils.cascadeMenu`` ב-``utils/animations.js``, שקורא את הטוקנים האלה בזמן ריצה) נשענים
      עליה. עקומה שה-y שלה מעל 1 היא שעושה את הקפיץ. */
   --motion-menu-from: translateY(-14px) scale(.92);

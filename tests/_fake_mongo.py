@@ -507,6 +507,10 @@ class _FakeCursor:
     def __init__(self, docs: list[dict]) -> None:
         self._docs = docs
 
+    def skip(self, n):
+        self._docs = self._docs[n:]
+        return self
+
     def limit(self, n):
         self._docs = self._docs[: max(0, int(n))]
         return self

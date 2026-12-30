@@ -1,0 +1,390 @@
+/* הכרטיס "גיבוי אוטומטי ל-Drive" בעמוד ההגדרות (``components/drive_backup_card.html``, ``drive-backup-card.js``).
+   נטען רק שם. הבורר של הגיבוי לדיסק, בכרטיס שמתחת, משתמש ב-``.backup-select``.
+
+   כל הצבעים מטוקנים. ``--backup-inset`` הוא הרקע השקוע של המשבצות, הרשימות והבוררים: רקע הקוד של הערכה, ובערכה מיובאת
+   בהירה הוו של כרטיס בתוך כרטיס (``--nested-card-bg-override``, ``docs/webapp/custom_themes_guide.rst``). */
+:root {
+  --backup-inset: var(--nested-card-bg-override, var(--code-bg));
+  --backup-quiet: var(--text-secondary);
+}
+
+/* ``--text-secondary`` של הערכה על ``--code-bg`` שלה הוא 4.31:1 (נמדד), מתחת ל-4.5. */
+:root[data-theme="rose-pine-dawn"] {
+  --backup-quiet: color-mix(in srgb, var(--text-secondary) 65%, var(--text-primary));
+}
+
+/* ``base.html`` לא מגדיר לערכה הזו ``--code-bg`` ולא ``--text-*``, ולכן הרקע והקווים כאן במפורש. */
+:root[data-theme="high-contrast"] {
+  --backup-inset: #000000;
+}
+
+.drive-card {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.drive-card [hidden] {
+  display: none;
+}
+
+.drive-card p,
+.drive-card h2,
+.drive-card h3,
+.drive-card ul {
+  margin: 0;
+}
+
+.drive-card svg {
+  flex: none;
+}
+
+.drive-card__ok {
+  color: var(--success);
+}
+
+.drive-card__bad {
+  color: var(--danger);
+}
+
+.drive-card__quiet {
+  font-size: .95rem;
+  color: var(--backup-quiet);
+}
+
+/* --- הכותרת --- */
+.drive-card__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.drive-card__heading {
+  display: flex;
+  flex-direction: column;
+  gap: .4rem;
+  min-width: 0;
+}
+
+.drive-card__title {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  line-height: 1.3;
+}
+
+.drive-card__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem 1.25rem;
+}
+
+.drive-card__fact {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+.drive-card__fact a {
+  color: var(--text-primary);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.drive-card__backup-now {
+  min-height: 48px;
+}
+
+.drive-card__backup-now:disabled {
+  opacity: .6;
+  cursor: default;
+  transform: none;
+}
+
+/* "החיבור ל-Drive פג" — טוקני הסכנה של base.html */
+.drive-reconnect-warning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem;
+  padding: .75rem 1rem;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  border-radius: 10px;
+  color: var(--text-primary);
+}
+
+.drive-reconnect-warning > span {
+  flex: 1 1 16rem;
+}
+
+/* --- מה שמופיע כשיש חיבור --- */
+.drive-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.drive-card__tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 1rem;
+}
+
+.drive-card__tile {
+  display: flex;
+  flex-direction: column;
+  gap: .15rem;
+  padding: 1rem 1.25rem;
+  background: var(--backup-inset);
+  border-radius: 14px;
+  font-size: .95rem;
+  color: var(--text-primary);
+}
+
+.drive-card__tile strong {
+  font-size: 1.3rem;
+  font-weight: 600;
+}
+
+.drive-card__result {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+}
+
+.drive-card__setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .75rem 0;
+}
+
+.drive-card__setting + .drive-card__setting {
+  border-top: 1px solid var(--glass-border);
+}
+
+.drive-card__setting-name {
+  font-weight: 500;
+}
+
+/* --- בורר התדירות: כאן, ובגיבוי לדיסק. הרשימה הנפתחת ב-``spring-select.css`` ---
+   ``select.`` והמכל בבורר: ``dark-mode.css`` ו-``base.html`` צובעים ``select`` לפי ערכה, ובלעדיהם הם גוברים. */
+.glass-card .backup-select-row select.backup-select {
+  min-height: 46px;
+  min-width: 140px;
+  padding: 0 1rem;
+  align-items: center;
+  font: inherit;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: var(--backup-inset);
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+@supports not (appearance: base-select) {
+  .backup-select option {
+    color: var(--solid-surface-text);
+    background: var(--solid-surface-bg);
+  }
+}
+
+@supports (appearance: base-select) {
+  .backup-select option {
+    min-height: 44px;
+    padding: .5rem .75rem;
+    box-sizing: border-box;
+  }
+}
+
+/* --- "לשמור לפחות" --- */
+.drive-card__keep {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--backup-inset);
+  border: 1px solid var(--glass-border);
+  border-radius: 999px;
+}
+
+.drive-card__keep button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--text-primary);
+  background: var(--glass);
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.drive-card__keep button:disabled {
+  opacity: .35;
+  cursor: default;
+}
+
+/* חלון של מספר אחד מעל עמודה של כל המספרים. ``--keep-index`` הוא המקום של המספר שנבחר, וה-JavaScript משנה רק אותו.
+   ה-``transition`` של הגלגול נכתב ב-``style`` של העמודה: כלל כאן היה נדרס בכל הערכות הכהות (``dark-mode.css``). */
+.drive-card__reel {
+  --keep-row: 2.25rem;
+  width: 2.9rem;
+  height: var(--keep-row);
+  overflow: hidden;
+  text-align: center;
+  color: var(--text-primary);
+}
+
+.drive-card__reel > div {
+  display: flex;
+  flex-direction: column;
+  transform: translateY(calc(var(--keep-index, 0) * -1 * var(--keep-row)));
+}
+
+.drive-card__reel span {
+  height: var(--keep-row);
+  line-height: var(--keep-row);
+  font-size: 1.3rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- שתי הרשימות --- */
+.drive-card__group {
+  display: flex;
+  flex-direction: column;
+  gap: .6rem;
+}
+
+.drive-card__group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .25rem 1rem;
+}
+
+.drive-card__group-head h3 {
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.drive-card__list {
+  padding: 4px clamp(12px, 3.4vw, 20px);
+  background: var(--backup-inset);
+  border-radius: 14px;
+  color: var(--text-primary);
+}
+
+.drive-card__list--leaving {
+  background:
+    linear-gradient(color-mix(in srgb, var(--warning) 20%, transparent), color-mix(in srgb, var(--warning) 20%, transparent)),
+    var(--backup-inset);
+}
+
+/* על הגוון של האזהרה הטקסט המשני יורד מתחת ל-4.5:1 ב-rose-pine-dawn וב-dim (נמדד: 3.78 ו-3.97), ולכן כאן גם הוא בצבע הטקסט. */
+.drive-card__list--leaving .drive-card__quiet {
+  color: inherit;
+}
+
+.drive-card__list ul {
+  padding: 0;
+  list-style: none;
+}
+
+.drive-card__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  min-height: 44px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.drive-card__row + .drive-card__row,
+.drive-card__more {
+  border-top: 1px solid var(--glass-border);
+}
+
+.drive-card__when {
+  display: flex;
+  align-items: baseline;
+  gap: .75rem;
+}
+
+.drive-card__more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  font: inherit;
+  font-size: .95rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  background: none;
+  border-width: 1px 0 0;
+  cursor: pointer;
+}
+
+.drive-card__list-message {
+  padding: 1.25rem;
+  text-align: center;
+  background: var(--backup-inset);
+  border-radius: 14px;
+}
+
+.drive-card__footer {
+  padding-top: 1rem;
+  border-top: 1px solid var(--glass-border);
+}
+
+.drive-card__footer .btn {
+  min-height: 44px;
+  padding: 0 1.1rem;
+  font-size: .95rem;
+  font-weight: 500;
+}
+
+/* לקורא מסך בלבד. כלל משלו ולא ``.sr-only``: זה מוגדר בגיליונות של רכיבים אחרים, ולא בכל עמוד. */
+.drive-card__spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ניגודיות גבוהה: בלי שקיפויות ובלי גוון — המשטחים נבדלים במסגרת, והרשימה של מה שעובר לפח במסגרת צהובה. */
+:root[data-theme="high-contrast"] .drive-card__tile,
+:root[data-theme="high-contrast"] .drive-card__list,
+:root[data-theme="high-contrast"] .drive-card__list-message,
+:root[data-theme="high-contrast"] .drive-reconnect-warning {
+  background: #000000;
+  border: 2px solid #ffffff;
+  color: #ffffff;
+}
+
+:root[data-theme="high-contrast"] .drive-card__list--leaving {
+  border-color: #ffff00;
+}
+
+:root[data-theme="high-contrast"] .drive-card__quiet,
+:root[data-theme="high-contrast"] .drive-card__reel,
+:root[data-theme="high-contrast"] .drive-card__setting-name {
+  color: #ffffff;
+}

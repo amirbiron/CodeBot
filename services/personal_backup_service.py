@@ -13,6 +13,7 @@ from typing import Any, Callable, Dict, List, Optional, Set
 from drive_owner import WEBAPP as DRIVE_OWNER_WEBAPP
 from file_dates import parse_backup_time
 from note_boards import MAX_BOARDS_PER_USER
+from services.backup_retention import KEEP_PREFS_KEY, is_valid_keep
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +84,13 @@ class BackupNotRestorable(ValueError):
     """
 
 
+class BackupReadFailed(RuntimeError):
+    """קריאה של חלק מהגיבוי נכשלה, ולכן אין גיבוי.
+
+    נזרקת כשהמקור מדווח כשל בערך החזרה ולא בחריגה (``CollectionsManager``, ``BookmarksManager``), או כשאין מסד לקרוא ממנו. חריגה של המסד עצמו עולה כמו שהיא. ההודעה אומרת איזה חלק, בלי תוכן של המשתמש.
+    """
+
+
 def _check_restorable_members(zf: zipfile.ZipFile) -> None:
     """כל קובץ בארכיון עד ``MAX_SINGLE_FILE_SIZE`` והסך עד ``MAX_UNCOMPRESSED_SIZE`` — בדיוק מה ש-``restore_user_data``
     בודק לפי ה-header, באותו אי-שוויון. הקובץ שבסיכון בפועל הוא ``metadata/sticky_notes.json`` עם שרשורי התגובות:
@@ -117,6 +125,8 @@ class PersonalBackupService:
     def export_user_data(self, user_id: int) -> BytesIO:
         """
         יוצר קובץ ZIP עם כל המידע של המשתמש.
+
+        **או הכול, או חריגה.** כשל בקריאה של כל חלק — קבצים, אוספים, סימניות, לוחות, פתקים, שרשורים או העדפות — עולה לקורא: ההורדה מחזירה שגיאה, והגיבוי המתוזמן לדיסק או ל-Drive נרשם כנכשל. גיבוי חסר שמדווח כהצלחה גרוע מגיבוי שנכשל, כי אחרי כל גיבוי שהצליח רץ ניקוי: גיבויים חסרים היו דוחקים בהדרגה את השלמים. עד דצמבר 2026 כשל באוספים, בסימניות, בלוחות, בפתקים או בהעדפות החזיר חלק ריק, והגיבוי דווח כהצלחה.
 
         Returns:
             BytesIO buffer מוכן לשליחה כ-response
@@ -186,6 +196,13 @@ class PersonalBackupService:
             large_files_count=len(large_files_meta),
         )
         return buffer
+
+    def _source_db(self) -> Any:
+        """המסד שהייצוא קורא ממנו ישירות. בלי מסד אין גיבוי (``BackupReadFailed``) — לא חלק ריק."""
+        raw_db = getattr(self.db, "db", None)
+        if raw_db is None:
+            raise BackupReadFailed("no database to read the backup from")
+        return raw_db
 
     def _export_regular_files(self, zf: zipfile.ZipFile, user_id: int) -> List[Dict]:
         """מייצא את כל קבצי הקוד — הגרסה האחרונה של כל קובץ, תוכן + מטאדאטה.
@@ -265,133 +282,124 @@ class PersonalBackupService:
         return meta_list
 
     def _export_collections(self, user_id: int) -> Dict[str, Any]:
-        """מייצא אוספים + הפריטים שלהם."""
-        try:
-            from database.collections_manager import CollectionsManager
+        """מייצא אוספים + הפריטים שלהם.
 
-            raw_db = getattr(self.db, "db", None)
-            if raw_db is None:
-                return {"collections": [], "items": []}
-            mgr = CollectionsManager(raw_db)
-            # כולל אוספים בארכיון — הגיבוי חייב לשמר גם אותם
-            result = mgr.list_collections(user_id, limit=500, include_archived=True)
-            collections = result.get("collections", []) if result.get("ok") else []
+        ``CollectionsManager`` תופס את כשל המסד בעצמו ומחזיר ``ok: False``, ולכן הערך נבדק כאן והופך ל-``BackupReadFailed``. **אוסף שנמחק בין שתי הקריאות אינו כשל:** הוא מזוהה לפי ``COLLECTION_NOT_FOUND`` ולא לפי טקסט השגיאה, ויוצא גם מרשימת האוספים — אחרת השחזור היה יוצר אוסף ריק במקומו.
+        """
+        from database.collections_manager import COLLECTION_NOT_FOUND, CollectionsManager
 
-            all_items = []
-            for coll in collections:
-                cid = coll.get("id")
-                if not cid:
+        mgr = CollectionsManager(self._source_db())
+        # כולל אוספים בארכיון — הגיבוי חייב לשמר גם אותם
+        result = mgr.list_collections(user_id, limit=500, include_archived=True)
+        if not result.get("ok"):
+            raise BackupReadFailed("could not list the collections")
+
+        collections: List[Dict[str, Any]] = []
+        all_items: List[Dict[str, Any]] = []
+        for coll in result.get("collections", []):
+            cid = coll.get("id")
+            if not cid:
+                continue
+            items_res = mgr.get_collection_items(user_id, cid, page=1, per_page=5000, fetch_all=True)
+            if not items_res.get("ok"):
+                if items_res.get("code") == COLLECTION_NOT_FOUND:
                     continue
-                items_res = mgr.get_collection_items(user_id, cid, page=1, per_page=5000, fetch_all=True)
-                if items_res.get("ok"):
-                    for item in items_res.get("items", []):
-                        item["_collection_id"] = cid
-                        all_items.append(item)
+                raise BackupReadFailed("could not read the items of a collection")
+            collections.append(coll)
+            for item in items_res.get("items", []):
+                item["_collection_id"] = cid
+                all_items.append(item)
 
-            return {"collections": collections, "items": all_items}
-        except Exception as e:
-            logger.error(f"שגיאה בייצוא אוספים: {e}")
-            return {"collections": [], "items": []}
+        return {"collections": collections, "items": all_items}
 
     def _export_bookmarks(self, user_id: int) -> List[Dict]:
-        """מייצא סימניות.
+        """מייצא סימניות: רשימה שטוחה אחת, שקל לשחזר אותה.
 
-        get_user_bookmarks מחזיר מבנה מקובץ לפי קבצים:
-        {"files": [{"file_id", "file_name", "file_path", "bookmarks": [...]}]}
-
-        אנחנו משטחים את המבנה לרשימה אחת שקל לשחזר אותה.
+        קודם מהמסמכים עצמם (``_read_bookmark_documents``), וכשהקריאה הזו נכשלת — מ-``BookmarksManager`` (``_read_grouped_bookmarks``), שלא מחזיר את פרטי העוגן. הנפילה למסלול השני נרשמת בלוג, וכשגם הוא נכשל הייצוא כולו נכשל.
         """
+        raw_db = self._source_db()
         try:
-            raw_db = getattr(self.db, "db", None)
-            if raw_db is None:
-                return []
-            # Prefer raw documents to preserve anchor-based bookmarks metadata.
-            # The grouped API (`get_user_bookmarks`) does not include anchor_id/text/type,
-            # so relying only on it would drop anchor bookmarks details.
-            try:
-                cur = raw_db.file_bookmarks.find(
-                    {"user_id": int(user_id), "valid": {"$ne": False}},
-                    {"_id": 0},
-                )
-                # attempt to sort/limit on cursor; fall back to slicing list in stubs
-                try:
-                    cur = cur.sort([("created_at", -1)])
-                except Exception:
-                    pass
-                try:
-                    cur = cur.limit(int(BOOKMARKS_EXPORT_LIMIT))
-                except Exception:
-                    pass
-                raw_docs = list(cur) if not isinstance(cur, list) else list(cur)[: int(BOOKMARKS_EXPORT_LIMIT)]
-                out: List[Dict[str, Any]] = []
-                for d in raw_docs:
-                    if not isinstance(d, dict):
-                        continue
-                    file_name = str(d.get("file_name") or "")
-                    if not file_name:
-                        continue
-                    try:
-                        line_number = int(d.get("line_number") or 1)
-                    except Exception:
-                        line_number = 1
-                    anchor_id_val = d.get("anchor_id")
-                    anchor_id_str = (
-                        str(anchor_id_val).strip()
-                        if isinstance(anchor_id_val, str) and str(anchor_id_val).strip()
-                        else ""
-                    )
-                    out.append(
-                        {
-                            "file_name": file_name,
-                            "file_path": str(d.get("file_path") or file_name),
-                            "line_number": line_number,
-                            "line_text_preview": str(d.get("line_text_preview") or ""),
-                            "note": str(d.get("note") or ""),
-                            "color": str(d.get("color") or "yellow"),
-                            "created_at": _dt_to_str(d.get("created_at")),
-                            "updated_at": _dt_to_str(d.get("updated_at")),
-                        }
-                    )
-                    # הוסף שדות עוגן רק כאשר קיים anchor_id ממשי (לא ריק)
-                    if anchor_id_str:
-                        out[-1]["anchor_id"] = anchor_id_str
-                        if d.get("anchor_text"):
-                            out[-1]["anchor_text"] = d.get("anchor_text")
-                        if d.get("anchor_type"):
-                            out[-1]["anchor_type"] = d.get("anchor_type")
-                return out
-            except Exception:
-                # Fallback to grouped API (may miss anchor metadata)
-                from database.bookmarks_manager import BookmarksManager
+            return self._read_bookmark_documents(raw_db, user_id)
+        except Exception:
+            logger.warning("personal backup: reading the bookmark documents failed; using the grouped read, without anchor details", exc_info=True)
+        return self._read_grouped_bookmarks(raw_db, user_id)
 
-                mgr = BookmarksManager(raw_db)
-                result = mgr.get_user_bookmarks(user_id, limit=5000)
-                if not result.get("ok"):
-                    return []
-                flat_bookmarks: List[Dict[str, Any]] = []
-                for file_group in result.get("files", []):
-                    file_name = file_group.get("file_name", "")
-                    file_path = file_group.get("file_path", "")
-                    for bm in file_group.get("bookmarks", []):
-                        flat_bookmarks.append(
-                            {
-                                "file_name": file_name,
-                                "file_path": file_path,
-                                "line_number": bm.get("line_number", 1),
-                                "line_text_preview": bm.get("line_text_preview", "") or "",
-                                "note": bm.get("note", ""),
-                                "color": bm.get("color", "yellow"),
-                                "anchor_id": bm.get("anchor_id"),
-                                "anchor_text": bm.get("anchor_text"),
-                                "anchor_type": bm.get("anchor_type"),
-                                "created_at": _dt_to_str(bm.get("created_at")),
-                                "updated_at": _dt_to_str(bm.get("updated_at")),
-                            }
-                        )
-                return flat_bookmarks
-        except Exception as e:
-            logger.error(f"שגיאה בייצוא סימניות: {e}")
-            return []
+    @staticmethod
+    def _read_bookmark_documents(raw_db, user_id: int) -> List[Dict]:
+        """הסימניות מהמסמכים שבמסד, עם פרטי העוגן (``anchor_id``, ``anchor_text``, ``anchor_type``)."""
+        cur = raw_db.file_bookmarks.find(
+            {"user_id": int(user_id), "valid": {"$ne": False}},
+            {"_id": 0},
+        )
+        raw_docs = _read_sorted(cur, "created_at", -1, limit=BOOKMARKS_EXPORT_LIMIT)
+        out: List[Dict[str, Any]] = []
+        for d in raw_docs:
+            if not isinstance(d, dict):
+                continue
+            file_name = str(d.get("file_name") or "")
+            if not file_name:
+                continue
+            try:
+                line_number = int(d.get("line_number") or 1)
+            except Exception:
+                line_number = 1
+            anchor_id_val = d.get("anchor_id")
+            anchor_id_str = (
+                str(anchor_id_val).strip()
+                if isinstance(anchor_id_val, str) and str(anchor_id_val).strip()
+                else ""
+            )
+            out.append(
+                {
+                    "file_name": file_name,
+                    "file_path": str(d.get("file_path") or file_name),
+                    "line_number": line_number,
+                    "line_text_preview": str(d.get("line_text_preview") or ""),
+                    "note": str(d.get("note") or ""),
+                    "color": str(d.get("color") or "yellow"),
+                    "created_at": _dt_to_str(d.get("created_at")),
+                    "updated_at": _dt_to_str(d.get("updated_at")),
+                }
+            )
+            # הוסף שדות עוגן רק כאשר קיים anchor_id ממשי (לא ריק)
+            if anchor_id_str:
+                out[-1]["anchor_id"] = anchor_id_str
+                if d.get("anchor_text"):
+                    out[-1]["anchor_text"] = d.get("anchor_text")
+                if d.get("anchor_type"):
+                    out[-1]["anchor_type"] = d.get("anchor_type")
+        return out
+
+    @staticmethod
+    def _read_grouped_bookmarks(raw_db, user_id: int) -> List[Dict]:
+        """הסימניות דרך ``get_user_bookmarks``, שמחזיר אותן מקובצות לפי קובץ: ``{"files": [{"file_id", "file_name", "file_path", "bookmarks": [...]}]}``. כשל שם חוזר כ-``ok: False``, וכאן הוא הופך ל-``BackupReadFailed``."""
+        from database.bookmarks_manager import BookmarksManager
+
+        mgr = BookmarksManager(raw_db)
+        result = mgr.get_user_bookmarks(user_id, limit=5000)
+        if not result.get("ok"):
+            raise BackupReadFailed("could not read the bookmarks")
+        flat_bookmarks: List[Dict[str, Any]] = []
+        for file_group in result.get("files", []):
+            file_name = file_group.get("file_name", "")
+            file_path = file_group.get("file_path", "")
+            for bm in file_group.get("bookmarks", []):
+                flat_bookmarks.append(
+                    {
+                        "file_name": file_name,
+                        "file_path": file_path,
+                        "line_number": bm.get("line_number", 1),
+                        "line_text_preview": bm.get("line_text_preview", "") or "",
+                        "note": bm.get("note", ""),
+                        "color": bm.get("color", "yellow"),
+                        "anchor_id": bm.get("anchor_id"),
+                        "anchor_text": bm.get("anchor_text"),
+                        "anchor_type": bm.get("anchor_type"),
+                        "created_at": _dt_to_str(bm.get("created_at")),
+                        "updated_at": _dt_to_str(bm.get("updated_at")),
+                    }
+                )
+        return flat_bookmarks
 
     def _export_note_boards(self, user_id: int) -> List[Dict]:
         """מייצא את לוחות הפתקים עצמם.
@@ -402,45 +410,32 @@ class PersonalBackupService:
 
         ה-``_id`` אינו מיוצא: הוא חסר ערך בסביבה אחרת, בדיוק כמו
         ``file_id`` בפתקיות. השם הוא המפתח הקנוני לשיוך מחדש.
+
+        כשל בקריאה עולה לקורא (``export_user_data``).
         """
-        try:
-            from note_boards import board_order
+        from note_boards import board_order
 
-            raw_db = getattr(self.db, "db", None)
-            if raw_db is None:
-                return []
-            cur = raw_db.note_boards.find({"user_id": int(user_id)})
-            try:
-                cur = cur.sort([("order", 1)])
-            except Exception:
-                pass
-            try:
-                cur = cur.limit(int(BOARDS_EXPORT_LIMIT))
-            except Exception:
-                pass
-            raw = list(cur) if not isinstance(cur, list) else list(cur)[: int(BOARDS_EXPORT_LIMIT)]
+        cur = self._source_db().note_boards.find({"user_id": int(user_id)})
+        raw = _read_sorted(cur, "order", 1, limit=BOARDS_EXPORT_LIMIT)
 
-            out: List[Dict[str, Any]] = []
-            for doc in raw:
-                if not isinstance(doc, dict):
-                    continue
-                name = str(doc.get("name") or "")
-                if not name:
-                    continue
-                out.append({
-                    "name": name,
-                    "is_default": bool(doc.get("is_default", False)),
-                    # שדה דליל: נכתב רק ב-PATCH. בלעדיו המשתמש מאבד את
-                    # בורר הלוחות המהיר, שנשען עליו.
-                    "is_pinned": bool(doc.get("is_pinned", False)),
-                    "order": board_order(doc),
-                    "created_at": _dt_to_str(doc.get("created_at")),
-                    "updated_at": _dt_to_str(doc.get("updated_at")),
-                })
-            return out
-        except Exception as e:
-            logger.error(f"שגיאה בייצוא לוחות: {e}")
-            return []
+        out: List[Dict[str, Any]] = []
+        for doc in raw:
+            if not isinstance(doc, dict):
+                continue
+            name = str(doc.get("name") or "")
+            if not name:
+                continue
+            out.append({
+                "name": name,
+                "is_default": bool(doc.get("is_default", False)),
+                # שדה דליל: נכתב רק ב-PATCH. בלעדיו המשתמש מאבד את
+                # בורר הלוחות המהיר, שנשען עליו.
+                "is_pinned": bool(doc.get("is_pinned", False)),
+                "order": board_order(doc),
+                "created_at": _dt_to_str(doc.get("created_at")),
+                "updated_at": _dt_to_str(doc.get("updated_at")),
+            })
+        return out
 
     def _export_sticky_notes(self, user_id: int) -> List[Dict]:
         """מייצא פתקיות.
@@ -454,57 +449,40 @@ class PersonalBackupService:
 
         **שרשורי התגובות** של כל פתק נכנסים לרשומה שלו (``threads``), דרך ``note_threads.threads_for_backup``.
         ה-``_id`` של הפתק נקרא רק כדי למצוא אותם, ואינו נכתב לגיבוי: הוא חסר ערך בחשבון אחר.
+
+        **כל כשל עולה לקורא** (``export_user_data``) — גם כשרק קריאת שמות הלוחות נכשלה: פתקים בלי ``board_name``
+        היו נוחתים כולם על לוח ברירת המחדל בשחזור.
         """
-        try:
-            raw_db = getattr(self.db, "db", None)
-            if raw_db is None:
-                return []
-            cur = raw_db.sticky_notes.find({"user_id": int(user_id)})
-            try:
-                cur = cur.sort([("updated_at", -1)])
-            except Exception:
-                pass
-            try:
-                cur = cur.limit(int(STICKY_NOTES_EXPORT_LIMIT))
-            except Exception:
-                pass
-            notes = list(cur) if not isinstance(cur, list) else list(cur)[: int(STICKY_NOTES_EXPORT_LIMIT)]
-            # פתק לוח מיוצא עם **שם** הלוח ולא רק עם המזהה: ה-``_id`` לא
-            # יהיה תקף אחרי שחזור לסביבה אחרת, והשם הוא מה שמאפשר לשייך
-            # מחדש. בלי זה פתקי לוח היו נופלים בשחזור על ה-``continue``
-            # שדורש ``file_name``.
-            try:
-                board_names = {}
-                for board in raw_db.note_boards.find({"user_id": int(user_id)}, {"name": 1}):
-                    board_names[str(board.get("_id"))] = str(board.get("name") or "")
-                for note in notes:
-                    bid = str(note.get("board_id") or "")
-                    if bid and bid in board_names:
-                        note["board_name"] = board_names[bid]
-            except Exception:
-                pass
-            # המרת datetime ל-string
-            from sticky_notes_target import DECISION_STAMP_FIELDS, FILES_PAGE_PIN_FIELD
+        raw_db = self._source_db()
+        cur = raw_db.sticky_notes.find({"user_id": int(user_id)})
+        notes = _read_sorted(cur, "updated_at", -1, limit=STICKY_NOTES_EXPORT_LIMIT)
+        # פתק לוח מיוצא עם **שם** הלוח ולא רק עם המזהה: ה-``_id`` לא
+        # יהיה תקף אחרי שחזור לסביבה אחרת, והשם הוא מה שמאפשר לשייך
+        # מחדש. בלי זה פתקי לוח היו נופלים בשחזור על ה-``continue``
+        # שדורש ``file_name``.
+        board_names = {}
+        for board in raw_db.note_boards.find({"user_id": int(user_id)}, {"name": 1}):
+            board_names[str(board.get("_id"))] = str(board.get("name") or "")
+        for note in notes:
+            bid = str(note.get("board_id") or "")
+            if bid and bid in board_names:
+                note["board_name"] = board_names[bid]
+        # המרת datetime ל-string
+        from sticky_notes_target import DECISION_STAMP_FIELDS, FILES_PAGE_PIN_FIELD
 
-            for note in notes:
-                # ``archived_at`` — הזמן שבו הפתק הועבר לארכיון, ושדה היעד שלו
-                # (``sticky_notes_target``). ``_restore_archive_note`` קורא אותו בחזרה.
-                # ``FILES_PAGE_PIN_FIELD`` — מתי פתק הלוח ננעץ לעמוד הקבצים;
-                # ``_restore_files_page_pins`` קורא אותו בחזרה.
-                # ``DECISION_STAMP_FIELDS`` — החותמת "הוחלט בלעדיך" ו"נראתה"; ``_restored_note_doc`` קורא אותם בחזרה.
-                # האסימון של ההדלקה אינו תאריך ויוצא כמו שהוא; השחזור נותן אסימון חדש
-                # (``decision_stamp_restored_fields``).
-                for key in ("created_at", "updated_at", "remind_at", "archived_at", FILES_PAGE_PIN_FIELD,
-                            *DECISION_STAMP_FIELDS):
-                    if key in note and isinstance(note[key], datetime):
-                        note[key] = note[key].isoformat()
-        except Exception as e:
-            logger.error(f"שגיאה בייצוא פתקיות: {e}")
-            return []
+        for note in notes:
+            # ``archived_at`` — הזמן שבו הפתק הועבר לארכיון, ושדה היעד שלו
+            # (``sticky_notes_target``). ``_restore_archive_note`` קורא אותו בחזרה.
+            # ``FILES_PAGE_PIN_FIELD`` — מתי פתק הלוח ננעץ לעמוד הקבצים;
+            # ``_restore_files_page_pins`` קורא אותו בחזרה.
+            # ``DECISION_STAMP_FIELDS`` — החותמת "הוחלט בלעדיך" ו"נראתה"; ``_restored_note_doc`` קורא אותם בחזרה.
+            # האסימון של ההדלקה אינו תאריך ויוצא כמו שהוא; השחזור נותן אסימון חדש
+            # (``decision_stamp_restored_fields``).
+            for key in ("created_at", "updated_at", "remind_at", "archived_at", FILES_PAGE_PIN_FIELD,
+                        *DECISION_STAMP_FIELDS):
+                if key in note and isinstance(note[key], datetime):
+                    note[key] = note[key].isoformat()
 
-        # שני הצעדים האלה מחוץ ל-``except`` הגורף שלמעלה, במכוון: הוא מחליף כל כשל ברשימה ריקה — כלומר גיבוי
-        # בלי אף פתק שמדווח כהצלחה. כאן כל כשל, גם של המסד, מכשיל את הגיבוי כולו בקול — כמו
-        # ``_export_regular_files``: גיבוי חלקי שמדווח כהצלחה גרוע מגיבוי שנכשל.
         self._attach_note_files(raw_db, int(user_id), notes)
         self._attach_note_threads(raw_db, int(user_id), notes)
         return notes
@@ -563,30 +541,22 @@ class PersonalBackupService:
                 note["threads"] = thread_records
 
     def _export_preferences(self, user_id: int) -> Dict[str, Any]:
-        """מייצא העדפות משתמש."""
-        try:
-            raw_db = getattr(self.db, "db", None)
-            if raw_db is None:
-                return {}
-            doc = raw_db.user_preferences.find_one({"user_id": user_id}, {"_id": 0})
-            if not doc or not isinstance(doc, dict):
-                return {}
-            # המרת datetime
-            for key, val in doc.items():
-                if isinstance(val, datetime):
-                    doc[key] = val.isoformat()
-            return doc
-        except Exception as e:
-            logger.error(f"שגיאה בייצוא העדפות: {e}")
+        """מייצא העדפות משתמש. משתמש בלי העדפות הוא מילון ריק; כשל בקריאה עולה לקורא."""
+        doc = self._source_db().user_preferences.find_one({"user_id": user_id}, {"_id": 0})
+        if not doc or not isinstance(doc, dict):
             return {}
+        # המרת datetime
+        for key, val in doc.items():
+            if isinstance(val, datetime):
+                doc[key] = val.isoformat()
+        return doc
 
     def _export_drive_prefs(self, user_id: int) -> Dict[str, Any]:
-        """מייצא העדפות Drive — של הוובאפ, השירות היחיד שמריץ את הגיבוי האישי (ראו drive_owner.py)."""
-        try:
-            prefs = self.db.get_drive_prefs(user_id, owner=DRIVE_OWNER_WEBAPP)
-            return prefs if isinstance(prefs, dict) else {}
-        except Exception:
-            return {}
+        """מייצא העדפות Drive — של הוובאפ, השירות היחיד שמריץ את הגיבוי האישי (ראו drive_owner.py).
+
+        ``read_drive_prefs`` ולא ``get_drive_prefs``: השנייה מחזירה ``None`` גם כשאין העדפות וגם כשהקריאה נכשלה.
+        """
+        return self.db.read_drive_prefs(user_id, owner=DRIVE_OWNER_WEBAPP)
 
     # ================================================================
     #  שחזור
@@ -2135,22 +2105,36 @@ class PersonalBackupService:
             return False
 
     def _restore_drive_prefs(self, user_id: int, prefs: Dict[str, Any], errors: List[str]) -> bool:
-        """משחזר העדפות Drive.
+        """משחזר מהעדפות ה-Drive רק את מה שהמשתמש בחר: התדירות, והמינימום לשמירה. מחזיר ``True`` כשמשהו מהם נכתב.
 
-        משתמש ב-save_drive_prefs שעושה merge עם הקיים (לא דריסה מלאה).
+        כל השאר — זמני הגיבויים, המועד הבא, התיקייה ב-Drive, הסימון שהחיבור נדחה — מתאר את החשבון שממנו יצא הגיבוי ולא את זה שמשחזרים אליו. עד דצמבר 2026 ההעדפות נכתבו כמו שהן: חשבון שלא מחובר ל-Drive קיבל תדירות פעילה, והגיבוי שלו נכשל ונוסה שוב בלי סוף, ו"גיבוי אחרון" הציג תאריך מהחשבון המקורי.
+
+        - **התדירות** נכתבת דרך ``write_drive_schedule``, כמו בחירה במסך: רק לחשבון מחובר, ועם מועד חדש. "כבוי" אינו משוחזר: גם ניתוק כותב אותו, ושחזור שלו היה מכבה בשקט גיבוי שפועל בחשבון.
+        - **המינימום** נכתב רק כשהוא תקין (``is_valid_keep``).
+
         השחזור כותב להעדפות של הוובאפ בלבד — שחזור שרץ בוובאפ לא נוגע בתזמון של הבוט.
         """
-        try:
-            if not prefs:
-                return False
-            return self.db.save_drive_prefs(user_id, prefs, owner=DRIVE_OWNER_WEBAPP)
-        except Exception as e:
+        from webapp.backup_scheduler import SCHEDULE_INTERVALS, write_drive_schedule
+
+        restored = False
+        schedule_key = prefs.get("schedule_key")
+        if isinstance(schedule_key, str) and schedule_key in SCHEDULE_INTERVALS:
             try:
-                logger.exception("שגיאה בשחזור העדפות Drive", exc_info=True)
-            except Exception:
-                pass
-            errors.append("שגיאה בשחזור העדפות Drive")
-            return False
+                if write_drive_schedule(self.db, user_id, schedule_key):
+                    restored = True
+                else:
+                    errors.append("תדירות הגיבוי ל-Drive לא שוחזרה, כי החשבון הזה לא מחובר ל-Google Drive")
+            except PyMongoError:
+                logger.exception("שגיאה בשחזור תדירות הגיבוי ל-Drive")
+                errors.append("שגיאה בשחזור תדירות הגיבוי ל-Drive")
+        keep = prefs.get(KEEP_PREFS_KEY)
+        if is_valid_keep(keep):
+            # save_drive_prefs אינו זורק בכשל מסד — הוא מחזיר False
+            if self.db.save_drive_prefs(user_id, {KEEP_PREFS_KEY: keep}, owner=DRIVE_OWNER_WEBAPP):
+                restored = True
+            else:
+                errors.append('שגיאה בשחזור הבחירה "לשמור לפחות" של הגיבוי ל-Drive')
+        return restored
 
     # ================================================================
     #  עזרים
@@ -2182,6 +2166,13 @@ class PersonalBackupService:
 
 
 # ==================== פונקציות עזר ====================
+
+
+def _read_sorted(cursor: Any, field: str, direction: int, *, limit: int) -> List[Any]:
+    """קורא מה-cursor עד ``limit`` מסמכים, ממוינים לפי ``field``. כל כשל עולה. דמות בדיקה שמחזירה רשימה במקום cursor נחתכת בלי מיון."""
+    if isinstance(cursor, list):
+        return cursor[:limit]
+    return list(cursor.sort([(field, direction)]).limit(limit))
 
 
 def _to_json(obj: Any) -> str:

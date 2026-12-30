@@ -311,6 +311,8 @@ def drive_callback():
 def drive_status():
     """מחזיר סטטוס חיבור Drive — של הוובאפ בלבד.
 
+    למי שמחובר מצורף גם מה שהכרטיס בהגדרות מציג (``card_status`` ב-``webapp/drive_backup_card.py``), והכול מההעדפות השמורות: הקריאה הזו לא פונה לגוגל.
+
     ``needs_reconnect`` אומר שגוגל דחה את החיבור השמור (הסימון ``auth_required_at``, שכותב ``webapp/backup_scheduler.py``): הטוקנים עדיין במסד, ולכן ``connected`` אמת, אבל הגיבויים לא יעלו עד שמתחברים מחדש. הוא נבדק רק כשיש חיבור.
     """
     user_id = int(session["user_id"])
@@ -323,7 +325,10 @@ def drive_status():
     if not isinstance(prefs, dict):
         prefs = {}
 
+    from webapp.drive_backup_card import card_status
+
     return jsonify({
+        **(card_status(prefs, now=datetime.now(timezone.utc)) if connected else {}),
         "ok": True,
         "connected": connected,
         "needs_reconnect": bool(connected and prefs.get("auth_required_at")),

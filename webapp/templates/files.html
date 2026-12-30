@@ -88,7 +88,7 @@
         <!-- עמודת הפילטרים -->
         <div class="col-lg-4 col-md-12">
           <div class="filter-container d-flex gap-2 flex-wrap justify-content-lg-end justify-content-center">
-            <select id="searchType" class="form-control form-control-sm">
+            <select id="searchType" class="form-control form-control-sm spring-select">
               <option value="content" selected>תוכן</option>
               <option value="semantic">חיפוש חכם</option>
               <option value="text">טקסט</option>
@@ -106,14 +106,14 @@
               {% endif %}
             </select>
 
-            <select id="resultsPerPage" class="form-control form-control-sm">
+            <select id="resultsPerPage" class="form-control form-control-sm spring-select">
               <option value="5">5</option>
               <option value="10" selected>10</option>
               <option value="20">20</option>
               <option value="50">50</option>
             </select>
 
-            <select id="sortOrder" class="form-control form-control-sm">
+            <select id="sortOrder" class="form-control form-control-sm spring-select">
               <option value="relevance" selected>רלוונטיות</option>
               <option value="date_desc">תאריך ↓</option>
               <option value="date_asc">תאריך ↑</option>

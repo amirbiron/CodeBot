@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import time
@@ -16,7 +17,9 @@ import requests  # for precise exception handling
 try:
     from googleapiclient.discovery import build  # type: ignore
     from googleapiclient.errors import HttpError  # type: ignore
-    from googleapiclient.http import MediaIoBaseUpload, MediaFileUpload  # type: ignore
+    from googleapiclient.http import HttpRequest, MediaIoBaseUpload, MediaFileUpload, build_http  # type: ignore
+    from google_auth_httplib2 import AuthorizedHttp  # type: ignore
+    from httplib2 import HttpLib2Error  # type: ignore
     from google.oauth2.credentials import Credentials  # type: ignore
     from google.auth.transport.requests import Request  # type: ignore
     from google.auth.exceptions import RefreshError, TransportError  # type: ignore
@@ -32,6 +35,9 @@ except Exception:  # pragma: no cover - optional dependency
 
     class TransportError(Exception):  # type: ignore[no-redef]
         """תחליף כשאין google-auth: לא נזרק לעולם."""
+
+    class HttpLib2Error(Exception):  # type: ignore[no-redef]
+        """תחליף כשאין httplib2: לא נזרק לעולם."""
 
     class _HttpErrorStub(Exception):
         """Fallback HttpError replacement when googleapiclient is unavailable."""
@@ -49,6 +55,9 @@ except Exception:  # pragma: no cover - optional dependency
             self.content = content
 
     HttpError = _HttpErrorStub  # type: ignore[assignment]
+    HttpRequest = None  # type: ignore[assignment]
+    AuthorizedHttp = None  # type: ignore[assignment]
+    build_http = None  # type: ignore[assignment]
     MediaIoBaseUpload = None  # type: ignore[assignment]
     MediaFileUpload = None  # type: ignore[assignment]
     Credentials = None  # type: ignore[assignment]
@@ -56,6 +65,8 @@ except Exception:  # pragma: no cover - optional dependency
 
 from config import config
 from database import db
+from drive_owner import drive_fields
+from file_dates import parse_backup_time
 import hashlib
 from file_manager import backup_manager
 import logging
@@ -106,6 +117,19 @@ def _refresh_error_code(error: Optional[BaseException]) -> Optional[str]:
     return oauth_error_code(payload.get("error"))
 
 
+def _drive_error_code(error: Optional[Exception]) -> Optional[str]:
+    """קוד השגיאה של Drive שבתוך ``error`` — ``storageQuotaExceeded`` וכדומה — או ``None`` כשאין. קוד שאינו מילה אחת הופך ל-``unrecognized``.
+
+    זה מה שנרשם בלוג (``_log_drive_call_failed``) וגם מה שמוחזר לקורא (``UploadOutcome.drive_reason``).
+    """
+    if error is None:
+        return None
+    _status, raw_reason = _parse_http_error_status_reason(error, include_message=False)
+    if raw_reason is None:
+        return None
+    return raw_reason if _DRIVE_ERROR_CODE_RE.fullmatch(raw_reason) else "unrecognized"
+
+
 def _log_drive_call_failed(op: str, user_id: int, *, owner: str, error: Optional[Exception] = None) -> None:
     """רושם פעולת Drive שנכשלה ומחזירה ``None`` בלי לזרוק, כדי שהסיבה לא תיעלם יחד עם החריגה שנבלעה.
 
@@ -113,12 +137,7 @@ def _log_drive_call_failed(op: str, user_id: int, *, owner: str, error: Optional
 
     ``oauth_error`` הוא הקוד שבתוך ``RefreshError`` (``_refresh_error_code``) — מה שמבדיל בין ``invalid_grant``, חיבור שמת ושצריך להתחבר מחדש, לבין ``invalid_client``, תקלת הגדרות שחיבור מחדש לא יתקן. בלעדיו השורה אמרה רק ``error_type=RefreshError``, ושני המקרים נראו זהים.
     """
-    status: Optional[int] = None
-    reason: Optional[str] = None
-    if error is not None:
-        status, raw_reason = _parse_http_error_status_reason(error, include_message=False)
-        if raw_reason is not None:
-            reason = raw_reason if _DRIVE_ERROR_CODE_RE.fullmatch(raw_reason) else "unrecognized"
+    status = _parse_http_error_status_reason(error, include_message=False)[0] if error is not None else None
     logging.getLogger(__name__).warning(
         "drive_call_failed op=%s owner=%s user_id=%s error_type=%s http_status=%s drive_reason=%s oauth_error=%s",
         op,
@@ -126,7 +145,7 @@ def _log_drive_call_failed(op: str, user_id: int, *, owner: str, error: Optional
         user_id,
         type(error).__name__ if error is not None else None,
         status,
-        reason,
+        _drive_error_code(error),
         _refresh_error_code(error),
     )
 
@@ -427,13 +446,26 @@ def _credentials_fingerprint(creds: Any) -> str:
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
+def _request_builder_with_own_http(creds: Any):
+    """בונה בקשות ל-``build(requestBuilder=...)``, כשלכל בקשה חיבור HTTP משלה.
+
+    ``httplib2.Http`` אינו thread-safe, ולכן *"each thread that you are making requests from must have its own instance of httplib2.Http()"* — זו הדרך הראשונה מהשתיים שמוצעות שם (google-api-python-client 2.185.0, ``docs/thread_safety.md``). ``_SERVICE_CACHE`` מחזיק שירות אחד לכל משתמש, והוא משרת כמה חוטים יחד: גיבוי שרץ ברקע, "גבה עכשיו" ורשימת הגיבויים שהכרטיס בהגדרות מבקש. בקשת העלאה היא בקשה אחת לכל אורך ההעלאה (``next_chunk``), ולכן כל החלקים שלה עוברים באותו חיבור.
+
+    ``build_http`` ולא ``httplib2.Http()`` ישירות: הוא מוציא את 308 מקודי ההפניה, ו-308 היא התשובה של Drive לכל חלק בהעלאה שממשיכה (``googleapiclient/http.py``).
+    """
+    def _build_request(_shared_http, *args, **kwargs):
+        return HttpRequest(AuthorizedHttp(creds, http=build_http()), *args, **kwargs)
+
+    return _build_request
+
+
 def _publish_drive_service(user_id: int, creds: Any, fingerprint: str, *, owner: str):
     """בונה שירות Drive מ-``creds``, שומר אותו ב-``_SERVICE_CACHE`` עם ``fingerprint`` ומחזיר אותו. בנייה שנכשלה מחזירה ``None`` ונרשמת (``_log_drive_call_failed``).
 
     ``fingerprint`` הוא הטביעה של הטוקנים שבמסד שהשירות עונה עליהם — מה ש-``get_drive_service`` ישווה אליו בקריאה הבאה (ראו ``_credentials_fingerprint``).
     """
     try:
-        svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+        svc = build("drive", "v3", credentials=creds, cache_discovery=False, requestBuilder=_request_builder_with_own_http(creds))
     except Exception as e:
         _log_drive_call_failed("build_service", user_id, owner=owner, error=e)
         return None
@@ -464,12 +496,51 @@ def get_drive_service(user_id: int, *, owner: str):
     return _publish_drive_service(user_id, creds, fingerprint, owner=owner)
 
 
-def _get_file_metadata(service, file_id: str, fields: str = "id, name, trashed, mimeType, parents") -> Optional[Dict[str, Any]]:
-    """Return file metadata or None if not found/inaccessible."""
+_FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
+
+#: מה שקריאה ל-Drive זורקת כשהקריאה עצמה נכשלה: תשובת שגיאה של גוגל, רענון טוקן שנכשל (``RefreshError`` — לא ``HttpError``, ראו "הערות OAuth" ב-``docs/services/google_drive_service.rst``), ותקלת רשת — של google-auth, של httplib2, או של השכבות שמתחתיה. חריגה אחרת היא באג, ולכן היא לא כאן.
+_DRIVE_CALL_ERRORS = (HttpError, RefreshError, TransportError, HttpLib2Error, http.client.HTTPException, OSError)
+
+
+class DriveCallFailed(Exception):
+    """קריאה ל-Drive שנכשלה, אחרי שנרשמה (``_log_drive_call_failed``).
+
+    ``oauth_error`` הוא קוד השגיאה של OAuth כשהחיבור עצמו נדחה (``_refresh_error_code``), ו-``http_status`` הוא הסטטוס שגוגל ענה, או ``None`` כשלא הגיעה תשובה — תקלת רשת או רענון שנכשל. הטקסט הוא שם הפעולה בלבד: הודעת השגיאה של גוגל לא יוצאת מכאן.
+    """
+
+    def __init__(self, op: str, *, http_status: Optional[int] = None, oauth_error: Optional[str] = None):
+        super().__init__(op)
+        self.op = op
+        self.http_status = http_status
+        self.oauth_error = oauth_error
+
+
+def _drive_call_failed(op: str, user_id: int, *, owner: str, error: Optional[Exception] = None) -> DriveCallFailed:
+    """רושם את הכשל ומחזיר את החריגה שהקורא זורק."""
+    _log_drive_call_failed(op, user_id, owner=owner, error=error)
+    status = _parse_http_error_status_reason(error, include_message=False)[0] if error is not None else None
+    return DriveCallFailed(op, http_status=status, oauth_error=_refresh_error_code(error))
+
+
+def _active_folder(service, folder_id: str, fields: str = "id, trashed, mimeType") -> Optional[Dict[str, Any]]:
+    """המטא-דאטה של תיקייה שקיימת ואינה בפח, או ``None`` כשאין כזו: גוגל ענה 404, היא בפח, או שזו אינה תיקייה.
+
+    **כשל אחר עולה לקורא.** 404 הוא תשובה ("אין קובץ כזה, או שהוא לא נראה לחיבור הזה"), ותקלת רשת אינה תשובה. עד דצמבר 2026 שתיהן הפכו כאן ל-``None``, ותקלה חולפת אחת הספיקה כדי שתיקייה תיחשב חסרה.
+    """
     try:
-        return service.files().get(fileId=file_id, fields=fields).execute()
-    except Exception:
+        meta = service.files().get(fileId=folder_id, fields=fields).execute()
+    except HttpError as e:
+        if _parse_http_error_status_reason(e, include_message=False)[0] == 404:
+            return None
+        raise
+    if not isinstance(meta, dict) or meta.get("trashed") or meta.get("mimeType") != _FOLDER_MIME_TYPE:
         return None
+    return meta
+
+
+def _escape_query_value(value: str) -> str:
+    """ערך בתוך גרשיים ב-``q`` של ``files().list``: לוכסן הפוך וגרש מקבלים לוכסן הפוך לפניהם (https://developers.google.com/workspace/drive/api/guides/search-files)."""
+    return str(value).replace("\\", "\\\\").replace("'", "\\'")
 
 
 def ensure_folder(user_id: int, name: str, parent_id: Optional[str] = None, *, owner: str) -> Optional[str]:
@@ -478,18 +549,16 @@ def ensure_folder(user_id: int, name: str, parent_id: Optional[str] = None, *, o
         if not service:
             return None
         try:
-            safe_name = name.replace("'", "\\'")
-            q = "name = '{0}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false".format(safe_name)
+            q = f"name = '{_escape_query_value(name)}' and mimeType = '{_FOLDER_MIME_TYPE}' and trashed = false"
             if parent_id:
-                safe_parent = str(parent_id).replace("'", "\\'")
-                q += f" and '{safe_parent}' in parents"
+                q += f" and '{_escape_query_value(parent_id)}' in parents"
             results = service.files().list(q=q, fields="files(id, name)").execute()
             files = results.get("files", [])
             if files:
                 return files[0]["id"]
             metadata = {
                 "name": name,
-                "mimeType": "application/vnd.google-apps.folder",
+                "mimeType": _FOLDER_MIME_TYPE,
             }
             if parent_id:
                 metadata["parents"] = [parent_id]
@@ -507,16 +576,24 @@ def ensure_folder(user_id: int, name: str, parent_id: Optional[str] = None, *, o
 
 
 def get_or_create_default_folder(user_id: int, *, owner: str) -> Optional[str]:
+    """המזהה של תיקיית היעד של ``owner``: השמורה בהעדפות שלו כל עוד היא קיימת, ואחרת תיקייה בשם ברירת המחדל שלו (``drive_owner.DriveFields``), שנמצאת לפי השם או נוצרת — והמזהה שלה נשמר.
+
+    **התיקייה השמורה נזכרת לפי מזהה**, ולכן היא ממשיכה לקבל את הגיבויים גם אחרי שהמשתמש שינה לה שם או הזיז אותה. מחליפים אותה רק כשגוגל ענה שאינה (``_active_folder``). כשהקריאה עצמה נכשלה מחזירים את המזהה השמור: ההעלאה תיפול על אותה תקלה ותנוסה שוב, במקום שתקלת רשת חולפת תפתח תיקייה חדשה ותשאיר את הגיבויים הקודמים מאחור.
+    """
+    fields = drive_fields(owner)
     prefs = db.get_drive_prefs(user_id, owner=owner) or {}
-    folder_id = prefs.get("target_folder_id")
+    folder_id = prefs.get(fields.folder_id_key)
     # Validate existing folder id is not trashed/deleted
     try:
         service = get_drive_service(user_id, owner=owner)
     except Exception:
         service = None
     if service and folder_id:
-        meta = _get_file_metadata(service, folder_id, fields="id, trashed, mimeType")
-        if meta and not bool(meta.get("trashed")) and str(meta.get("mimeType")) == "application/vnd.google-apps.folder":
+        try:
+            if _active_folder(service, folder_id) is not None:
+                return folder_id
+        except _DRIVE_CALL_ERRORS as e:
+            _log_drive_call_failed("default_folder.get", user_id, owner=owner, error=e)
             return folder_id
         # stale/trashed id — ignore and recreate below
         folder_id = None
@@ -524,9 +601,9 @@ def get_or_create_default_folder(user_id: int, *, owner: str) -> Optional[str]:
         # No service to validate — optimistically return; upload will validate again
         return folder_id
     # Create or find non-trashed default root folder at Drive
-    fid = ensure_folder(user_id, "גיבויי_קודלי", None, owner=owner)
+    fid = ensure_folder(user_id, fields.folder_name, None, owner=owner)
     if fid:
-        db.save_drive_prefs(user_id, {"target_folder_id": fid}, owner=owner)
+        db.save_drive_prefs(user_id, {fields.folder_id_key: fid}, owner=owner)
     return fid
 
 
@@ -541,7 +618,7 @@ def ensure_path(user_id: int, path: str, *, owner: str) -> Optional[str]:
         if not parent:
             return None
     # Save as target folder
-    db.save_drive_prefs(user_id, {"target_folder_id": parent}, owner=owner)
+    db.save_drive_prefs(user_id, {drive_fields(owner).folder_id_key: parent}, owner=owner)
     return parent
 
 
@@ -813,12 +890,35 @@ class DriveUpload:
     web_view_link: Optional[str] = None
 
 
+@dataclass(frozen=True)
+class UploadOutcome:
+    """התוצאה של ``upload_bytes_outcome``: ``uploaded`` כשהקובץ עלה, ואחרת ``None``. ``drive_reason`` הוא קוד השגיאה של Drive כשיש (``_drive_error_code``) — למשל ``DRIVE_STORAGE_FULL``."""
+    uploaded: Optional[DriveUpload]
+    drive_reason: Optional[str] = None
+
+
+#: קוד השגיאה של Drive כשנגמר המקום בחשבון (*"This error occurs when the user reaches their storage limit"*, https://developers.google.com/workspace/drive/api/guides/handle-errors).
+DRIVE_STORAGE_FULL = "storageQuotaExceeded"
+
+#: סוגי הקבצים שמסומנים ב-``appProperties`` (``_app_properties``): הגיבוי האישי המלא של הוובאפ, וכל העלאה אחרת שלא אמרה מה היא.
+KIND_PERSONAL_BACKUP = "personal_backup"
+KIND_OTHER = "other"
+
+
+def _app_properties(user_id: int, *, owner: str, kind: str) -> Dict[str, str]:
+    """הסימון שכל קובץ שעולה מקבל, ולפיו ``list_backups`` מזהה אותו: סוג, שירות ומשתמש.
+
+    ``appProperties`` הם *"key-value pairs which are private to the requesting app"* (``drive.v3.json``, google-api-python-client 2.185.0): המשתמש לא רואה אותם ולא יכול לשנות אותם מ-Drive, בניגוד לשם הקובץ. המשתמש נכנס לסימון כי שני משתמשים של CodeKeeper יכולים לחבר את אותו חשבון Google, ואז הגיבויים של שניהם יושבים באותה תיקייה. המפתח והערך יחד עד 124 בתים (https://developers.google.com/workspace/drive/api/guides/properties).
+    """
+    return {"ckKind": kind, "ckOwner": owner, "ckUserId": str(int(user_id))}
+
+
 def _web_view_link(response: Dict[str, Any]) -> Optional[str]:
-    """הקישור לפתיחת הקובץ בדפדפן מתוך התשובה של ``files().create``, או ``None``.
+    """הקישור לפתיחת הקובץ או התיקייה בדפדפן מתוך תשובה של ``files().create`` או ``files().get``, או ``None``.
 
     ``webViewLink`` הוא שדה של משאב ה-File ב-Drive v3: *"A link for opening the file in a relevant Google editor or viewer in a browser"* (``drive.v3.json`` ב-google-api-python-client 2.185.0). הוא מגיע מבחוץ, ולכן מתקבל רק כמחרוזת שהיא כתובת ``https`` עם מארח. הקורא בבוט משבץ אותו ב-``<a href>`` של הודעת HTML, וערך אחר היה מפיל את ההודעה במקום להציג אותה בלי קישור.
 
-    הפונקציה רצה אחרי שהקובץ כבר עלה, ולכן קישור פגום לא מכשיל את ההעלאה: הוא נחשב לקישור שלא חזר.
+    קישור פגום אינו כשל של הפעולה שהחזירה אותו — קובץ שכבר עלה, או תיקייה שקיימת: הוא נחשב לקישור שלא חזר.
     """
     link = response.get("webViewLink")
     if not isinstance(link, str):
@@ -861,6 +961,7 @@ def upload_bytes_with_link(
     *,
     owner: str,
     mimetype: str = _DEFAULT_UPLOAD_MIMETYPE,
+    kind: str = KIND_OTHER,
 ) -> Optional[DriveUpload]:
     """מעלה ``data`` כקובץ ל-Drive של ``owner`` ומחזיר ``DriveUpload``: המזהה, והקישור לפתיחה בדפדפן.
 
@@ -868,16 +969,36 @@ def upload_bytes_with_link(
 
     הקישור נלקח מהתשובה של גוגל ולא נבנה מהמזהה, והרשאות השיתוף של הקובץ לא משתנות: הקובץ נמצא ב-Drive של מי שהתחבר, ולכן הקישור אמור להיפתח לו בלי שהקובץ נפתח לאחרים (לא נבדק מול Drive חי).
 
-    העלאה שנכשלה מחזירה ``None``, וכל ``return None`` כאן נרשם (``_log_drive_call_failed``) — הקורא בודק את הערך, והסיבה נמצאת בלוג. קישור שלא חזר, או שאינו כתובת ``https``, אינו כשל: ``web_view_link`` הוא אז ``None``.
+    ``kind`` הוא סוג הקובץ שנכנס לסימון שלו (``_app_properties``).
+
+    העלאה שנכשלה מחזירה ``None``, והסיבה נמצאת בלוג. קורא שצריך את הסיבה קורא ל-``upload_bytes_outcome``, שבה המימוש. קישור שלא חזר, או שאינו כתובת ``https``, אינו כשל: ``web_view_link`` הוא אז ``None``.
+    """
+    return upload_bytes_outcome(user_id, filename, data, folder_id, sub_path, owner=owner, mimetype=mimetype, kind=kind).uploaded
+
+
+def upload_bytes_outcome(
+    user_id: int,
+    filename: str,
+    data: bytes,
+    folder_id: Optional[str] = None,
+    sub_path: Optional[str] = None,
+    *,
+    owner: str,
+    mimetype: str = _DEFAULT_UPLOAD_MIMETYPE,
+    kind: str = KIND_OTHER,
+) -> UploadOutcome:
+    """המימוש של ``upload_bytes_with_link``, עם הסיבה של Drive כשההעלאה נכשלה (``UploadOutcome``).
+
+    כל יציאה בלי קובץ נרשמת (``_log_drive_call_failed``). ``drive_reason`` מלא רק כשגוגל ענה עם קוד שגיאה; תקלת רשת או תיקייה שלא נמצאה הן כשל בלי קוד.
     """
     if MediaIoBaseUpload is None:
         _log_drive_call_failed("upload_bytes.unavailable", user_id, owner=owner)
-        return None
+        return UploadOutcome(None)
     for auth_attempt in range(0, 2):
         service = get_drive_service(user_id, owner=owner)
         if not service:
             _log_drive_call_failed("upload_bytes.no_service", user_id, owner=owner)
-            return None
+            return UploadOutcome(None)
 
         folder_id_eff = folder_id
         if sub_path:
@@ -886,7 +1007,7 @@ def upload_bytes_with_link(
             folder_id_eff = _get_root_folder(user_id, owner=owner)
         if not folder_id_eff:
             _log_drive_call_failed("upload_bytes.no_folder", user_id, owner=owner)
-            return None
+            return UploadOutcome(None)
 
         # Use resumable upload with chunks to improve reliability for larger files
         try:
@@ -899,7 +1020,7 @@ def upload_bytes_with_link(
             resumable=True,
             chunksize=chunksize if isinstance(chunksize, int) else None,  # type: ignore[arg-type]
         )
-        body: Dict[str, Any] = {"name": filename}
+        body: Dict[str, Any] = {"name": filename, "appProperties": _app_properties(user_id, owner=owner, kind=kind)}
         if folder_id_eff:
             body["parents"] = [folder_id_eff]
         try:
@@ -909,10 +1030,10 @@ def upload_bytes_with_link(
             if auth_attempt == 0 and _is_auth_http_error(e) and _force_refresh_credentials(user_id, owner=owner):
                 continue
             _log_drive_call_failed("upload_bytes.create", user_id, owner=owner, error=e)
-            return None
+            return UploadOutcome(None, _drive_error_code(e))
         except Exception as e:
             _log_drive_call_failed("upload_bytes.create", user_id, owner=owner, error=e)
-            return None
+            return UploadOutcome(None, _drive_error_code(e))
 
         response = None
         consecutive_failures = 0
@@ -935,7 +1056,7 @@ def upload_bytes_with_link(
                     consecutive_failures += 1
                     continue
                 _log_drive_call_failed("upload_bytes.chunk", user_id, owner=owner, error=e)
-                return None
+                return UploadOutcome(None, _drive_error_code(e))
             except Exception as e:
                 # Network/transport hiccups — retry a couple of times
                 if consecutive_failures < 3:
@@ -943,19 +1064,121 @@ def upload_bytes_with_link(
                     consecutive_failures += 1
                     continue
                 _log_drive_call_failed("upload_bytes.chunk", user_id, owner=owner, error=e)
-                return None
+                return UploadOutcome(None, _drive_error_code(e))
 
         if auth_retry:
             continue
         if not isinstance(response, dict):
             _log_drive_call_failed("upload_bytes.response", user_id, owner=owner)
-            return None
+            return UploadOutcome(None)
         file_id = response.get("id")
         if not isinstance(file_id, str) or not file_id:
             _log_drive_call_failed("upload_bytes.response", user_id, owner=owner)
-            return None
-        return DriveUpload(file_id=file_id, web_view_link=_web_view_link(response))
-    return None
+            return UploadOutcome(None)
+        return UploadOutcome(DriveUpload(file_id=file_id, web_view_link=_web_view_link(response)))
+    return UploadOutcome(None)
+
+
+@dataclass(frozen=True)
+class DriveBackupFile:
+    """גיבוי אחד שנמצא עכשיו ב-Drive. ``size`` בבתים, או ``None`` כשגוגל לא החזיר גודל תקין."""
+    id: str
+    created_at: datetime
+    size: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class DriveFolder:
+    """תיקייה ב-Drive: השם הנוכחי שלה, והקישור לפתיחה בדפדפן כשגוגל החזיר קישור תקין."""
+    name: str
+    web_view_link: Optional[str] = None
+
+
+#: תקרה למספר העמודים ב-``list_backups``. בכל עמוד עד 1,000 קבצים, ולכן רשימה אמיתית נגמרת הרבה לפניה; היא רק עוצרת לולאה מול תשובה שתמיד מחזירה עוד ``nextPageToken``.
+_LIST_MAX_PAGES = 50
+
+
+def _parse_drive_size(value: Any) -> Optional[int]:
+    """``size`` של קובץ מגיע מ-Drive כמחרוזת (``"type": "string", "format": "int64"`` ב-``drive.v3.json``). ערך שאינו מחרוזת של ספרות הוא ``None``."""
+    return int(value) if isinstance(value, str) and value.isascii() and value.isdigit() else None
+
+
+def list_backups(user_id: int, *, owner: str, kind: str, folder_id: str, num_retries: int = 0) -> List[DriveBackupFile]:
+    """הגיבויים שיושבים עכשיו ישירות בתיקייה ``folder_id``, לא בפח, ושיש עליהם הסימון של ``owner``, ``kind`` והמשתמש (``_app_properties``).
+
+    גם הרשימה בכרטיס וגם הניקוי נשענים על הפונקציה הזו. הסימון נבדק פעמיים: בשאילתה, ושוב על כל קובץ שחזר — כי מה שחוזר מכאן הוא מה שאפשר להעביר לפח.
+
+    **או הרשימה השלמה, או חריגה.** עוברים על ``nextPageToken`` עד הסוף — עמוד ריק באמצע אינו הסוף (*"Partial or empty result pages are possible even before the end of the files list has been reached"*, ``drive.v3.json``). כשל באמצע, או תשובה שאי אפשר לקרוא, זורקים ``DriveCallFailed``: רשימה חלקית הייתה משנה את המקום של כל גיבוי בה.
+    """
+    op = "list_backups"
+    marker = _app_properties(user_id, owner=owner, kind=kind)
+    service = get_drive_service(user_id, owner=owner)
+    if not service:
+        raise _drive_call_failed(f"{op}.no_service", user_id, owner=owner)
+    clauses = [f"'{_escape_query_value(folder_id)}' in parents", "trashed = false"]
+    clauses += [f"appProperties has {{ key='{key}' and value='{_escape_query_value(value)}' }}" for key, value in marker.items()]
+    backups: List[DriveBackupFile] = []
+    page_token: Optional[str] = None
+    for _page in range(_LIST_MAX_PAGES):
+        params: Dict[str, Any] = {"q": " and ".join(clauses), "fields": "nextPageToken, files(id, createdTime, size, appProperties)", "pageSize": 1000}
+        if page_token:
+            params["pageToken"] = page_token
+        try:
+            response = service.files().list(**params).execute(num_retries=num_retries)
+        except _DRIVE_CALL_ERRORS as e:
+            raise _drive_call_failed(op, user_id, owner=owner, error=e) from e
+        files = response.get("files") if isinstance(response, dict) else None
+        if not isinstance(files, list):
+            raise _drive_call_failed(f"{op}.response", user_id, owner=owner)
+        for item in files:
+            file_id = item.get("id") if isinstance(item, dict) else None
+            created_at = parse_backup_time(item.get("createdTime")) if isinstance(item, dict) else None
+            if not isinstance(file_id, str) or not file_id or created_at is None:
+                raise _drive_call_failed(f"{op}.response", user_id, owner=owner)
+            properties = item.get("appProperties")
+            if not isinstance(properties, dict) or any(properties.get(key) != value for key, value in marker.items()):
+                continue
+            backups.append(DriveBackupFile(id=file_id, created_at=created_at, size=_parse_drive_size(item.get("size"))))
+        page_token = response.get("nextPageToken")
+        if not page_token:
+            return backups
+    raise _drive_call_failed(f"{op}.too_many_pages", user_id, owner=owner)
+
+
+def get_folder(user_id: int, folder_id: str, *, owner: str) -> Optional[DriveFolder]:
+    """התיקייה ``folder_id`` כפי שהיא עכשיו ב-Drive, או ``None`` כשהיא איננה או בפח (``_active_folder``). קריאה בלבד: לא יוצרת תיקייה ולא כותבת להעדפות. קריאה שנכשלה זורקת ``DriveCallFailed``."""
+    service = get_drive_service(user_id, owner=owner)
+    if not service:
+        raise _drive_call_failed("get_folder.no_service", user_id, owner=owner)
+    try:
+        meta = _active_folder(service, folder_id, fields="id, name, trashed, mimeType, webViewLink")
+    except _DRIVE_CALL_ERRORS as e:
+        raise _drive_call_failed("get_folder", user_id, owner=owner, error=e) from e
+    if meta is None:
+        return None
+    name = meta.get("name")
+    return DriveFolder(name=name if isinstance(name, str) and name else drive_fields(owner).folder_name, web_view_link=_web_view_link(meta))
+
+
+def move_to_trash(user_id: int, file_id: str, *, owner: str, num_retries: int = 0) -> bool:
+    """מעביר קובץ לפח של Drive. ``True`` כשגוגל ענה שהקובץ בפח, ו-``False`` כשהוא כבר איננו (404) — וזה לא כשל.
+
+    ``files().update`` עם ``trashed``, ולא ``files().delete``, שמוחקת סופית (*"Permanently deletes a file owned by the user without moving it to the trash"*, ``drive.v3.json``). מהפח אפשר לשחזר עד 30 יום (https://developers.google.com/workspace/drive/api/guides/delete).
+
+    התשובה היא מצב הקובץ אחרי העדכון, ולכן ``trashed`` נבדק בה ולא מונח שהקריאה הצליחה. כל כשל אחר זורק ``DriveCallFailed``.
+    """
+    service = get_drive_service(user_id, owner=owner)
+    if not service:
+        raise _drive_call_failed("move_to_trash.no_service", user_id, owner=owner)
+    try:
+        response = service.files().update(fileId=file_id, body={"trashed": True}, fields="id, trashed").execute(num_retries=num_retries)
+    except _DRIVE_CALL_ERRORS as e:
+        if _parse_http_error_status_reason(e, include_message=False)[0] == 404:
+            return False
+        raise _drive_call_failed("move_to_trash", user_id, owner=owner, error=e) from e
+    if not isinstance(response, dict) or response.get("trashed") is not True:
+        raise _drive_call_failed("move_to_trash.response", user_id, owner=owner)
+    return True
 
 
 def upload_file(
@@ -997,7 +1220,7 @@ def upload_file(
                 resumable=True,
                 chunksize=8 * 1024 * 1024,  # 8MB
             )
-            body: Dict[str, Any] = {"name": filename}
+            body: Dict[str, Any] = {"name": filename, "appProperties": _app_properties(user_id, owner=owner, kind=KIND_OTHER)}
             if folder_id_eff:
                 body["parents"] = [folder_id_eff]
             request = service.files().create(body=body, media_body=media, fields="id")
@@ -1082,7 +1305,7 @@ def _upload_all_saved_zip_backups_detailed(user_id: int, *, owner: str) -> Uploa
         uploaded_set = set()
 
     # Resolve/validate root; if it changed, drop uploaded_set to allow re‑upload
-    old_root_id = prefs.get('target_folder_id')
+    old_root_id = prefs.get(drive_fields(owner).folder_id_key)
     try:
         current_root_id = _get_root_folder(user_id, owner=owner)
     except Exception:

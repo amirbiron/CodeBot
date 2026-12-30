@@ -152,6 +152,9 @@ DEFAULT_WORKSPACE_STATE: str = WORKSPACE_STATES[0]
 #: מערכת, ולכן **הזיהוי שלו הוא השוואת השם הזה**. בתוך המודול ובבדיקה
 #: :func:`user_has_own_collection` הקבוע הוא המקור; העותקים שעוד מוקלדים מחוץ
 #: למודול, וההצעה לדגל אמיתי כמו ``is_default`` של הלוחות — Issue #3594.
+#: ה-``code`` בתשובה של ``get_collection_items`` כשהאוסף איננו — בניגוד לקריאה שנכשלה, שחוזרת בלי ``code``.
+COLLECTION_NOT_FOUND: str = "not_found"
+
 WORKSPACE_COLLECTION_NAME: str = "שולחן עבודה"
 
 
@@ -1406,7 +1409,8 @@ class CollectionsManager:
                 col = self.collections.find_one({"_id": cid, "user_id": user_id})
             t_find_collection = max(0.0, time.perf_counter() - t0)
             if not col:
-                return {"ok": False, "error": "האוסף לא נמצא"}
+                # ``code`` ולא הטקסט: הייצוא של הגיבוי האישי מבדיל לפיו בין אוסף שנמחק לבין קריאה שנכשלה
+                return {"ok": False, "error": "האוסף לא נמצא", "code": COLLECTION_NOT_FOUND}
             mode = str(col.get("mode") or "manual").lower()
             rules = dict(col.get("rules") or {})
 

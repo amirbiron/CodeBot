@@ -175,7 +175,7 @@
    * אחד בלי לשנות את האחרים.
    *
    * **הכניסה של פריטי תפריט (``spring-dropdown``) אינה כאן.** היא רצה גם מ-CSS (האפשרויות של
-   * ה-select בחיפוש הגלובלי), ולכן התזמון שלה כתוב בטוקנים ``--motion-menu-*`` ב-``animations.css``,
+   * ``.spring-select``), ולכן התזמון שלה כתוב בטוקנים ``--motion-menu-*`` ב-``animations.css``,
    * ו-``menuMotion`` קורא אותם משם.
    */
   const MOTION = Object.freeze({
@@ -314,6 +314,11 @@
     // ``--t-fast`` וב-``--ease-out``. בלי פס הזמן שמתרוקן: ההודעה הזו לא נעלמת לפי זמן.
     restoreRise: Object.freeze({ duration: 380, easing: 'cubic-bezier(.34, 1.45, .64, 1)' }),
     restoreFade: Object.freeze({ duration: 180, easing: 'cubic-bezier(.22, 1, .36, 1)' }),
+    // **הכרטיס "גיבוי אוטומטי ל-Drive"** (``drive-backup-card.js``), שני ערכים מהמוקאפ שאמיר אישר (30.12.2026).
+    // ``driveKeepRoll`` — המספר ב"לשמור לפחות" מתגלגל בכיוון השינוי. ``driveRowLeave`` — גיבוי שעבר לפח של Drive יוצא
+    // הצידה ונמוג; ``shift`` — כמה פיקסלים, בכיוון סוף השורה: מה שאפשר לשחזר זז, ולא מתפורר (``מילון_התנועה.html`` ב-Ck).
+    driveKeepRoll: Object.freeze({ duration: 320, easing: 'cubic-bezier(.34, 1.4, .64, 1)' }),
+    driveRowLeave: Object.freeze({ duration: 360, easing: 'ease', shift: 32 }),
   });
 
   /**
