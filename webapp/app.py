@@ -2431,8 +2431,14 @@ def _request_user_doc(user_id: Any) -> Optional[Dict[str, Any]]:
     return doc
 
 
-#: עמודים שנראים אותו דבר לכל מבקר, והקבצים שהם טוענים (``static``, ``favicon``), ולכן הבקשה אליהם לא נוגעת במסד — גם כשהמבקר מחובר, כשיש לו cookie של "זכור אותי", או כשבחר ערכה ציבורית. :func:`inject_globals` נותן לתבנית שלהם רק את ``static_version``, ו-:func:`try_persistent_login` לא משחזר בהם התחברות (היא תשוחזר בעמוד הבא). בלי הקבצים ברשימה, ה-CSS של העמוד היה משחזר את ההתחברות במקומו, ופונה למסד. לפי שם ה-endpoint.
-VISITOR_INDEPENDENT_ENDPOINTS = frozenset({'about', 'explore', 'static', 'favicon'})
+#: ראוטים שמגישים קובץ מ-``static/``: זה של Flask, ו-:func:`favicon`. קובץ שחסר בהם מקבל 404 קצר בטקסט ולא עמוד מעוצב (:func:`not_found`). לפי שם ה-endpoint.
+STATIC_FILE_ENDPOINTS = frozenset({'static', 'favicon'})
+
+#: עמודים שנראים אותו דבר לכל מבקר, והקבצים שהם טוענים (:data:`STATIC_FILE_ENDPOINTS`), ולכן הבקשה אליהם לא נוגעת במסד — גם כשהמבקר מחובר, כשיש לו cookie של "זכור אותי", או כשבחר ערכה ציבורית. :func:`inject_globals` נותן לתבנית שלהם רק את ``static_version``, ו-:func:`try_persistent_login` לא משחזר בהם התחברות (היא תשוחזר בעמוד הבא). בלי הקבצים ברשימה, ה-CSS של העמוד היה משחזר את ההתחברות במקומו, ופונה למסד. עמוד שגיאה מעוצב הוא החריג: הוא מקבל את כל המשתנים, גם כשהבקשה שנכשלה היא לאחד מאלה (:func:`_render_error_page`). לפי שם ה-endpoint.
+VISITOR_INDEPENDENT_ENDPOINTS = frozenset({'about', 'explore'}) | STATIC_FILE_ENDPOINTS
+
+#: המפתח על ``g`` שאומר ל-:func:`inject_globals` שמה שמרונדר עכשיו הוא עמוד שגיאה, ולא העמוד שהתבקש.
+_ERROR_PAGE_ATTR = '_rendering_error_page'
 
 
 def _request_static_version() -> str:
@@ -2452,7 +2458,7 @@ def _request_static_version() -> str:
 @app.context_processor
 def inject_globals():
     """הזרקת משתנים גלובליים לכל התבניות"""
-    if request.endpoint in VISITOR_INDEPENDENT_ENDPOINTS:
+    if request.endpoint in VISITOR_INDEPENDENT_ENDPOINTS and not g.get(_ERROR_PAGE_ATTR):
         return {'static_version': _request_static_version()}
 
     user_id = session.get('user_id')
@@ -23491,14 +23497,27 @@ def public_shared_files(token: str):
     return render_template('shared_files.html', items=view_items)
 
 # Error handlers
+def _render_error_page(template: str, status: int):
+    """עמוד שגיאה מעוצב, עם כל המשתנים של :func:`inject_globals`. כל handler שמציג עמוד שיורש מ-``base.html`` עובר כאן.
+
+    ה-handler רץ בתוך הבקשה שנכשלה, ולכן ``request.endpoint`` הוא עדיין של מה שהתבקש. ב-:data:`VISITOR_INDEPENDENT_ENDPOINTS` זה היה משאיר לתבנית רק את ``static_version``, ו-``base.html`` היה קורס — ב-404, ואז שוב ב-500 שאמור היה להציג את הקריסה, כך שהמבקר קיבל תשובה ריקה (CODEKEEPER-3V בסנטרי).
+    """
+    setattr(g, _ERROR_PAGE_ATTR, True)
+    return render_template(template), status
+
+
 @app.errorhandler(404)
 def not_found(e):
-    return render_template('404.html'), 404
+    if request.endpoint in STATIC_FILE_ENDPOINTS:
+        # מי שביקש סקריפט, עיצוב או תמונה לא מציג את העמוד המעוצב, והרינדור שלו פונה למסד כשהמבקר מחובר.
+        # ``no-cache``: בלי הכותרת מותר למטמון לשמור 404 (RFC 9110, סעיף 15.5.5), וקובץ שעלה בינתיים היה נשאר "חסר".
+        return Response('404 - הקובץ לא נמצא\n', status=404, mimetype='text/plain', headers={'Cache-Control': 'no-cache'})
+    return _render_error_page('404.html', 404)
 
 @app.errorhandler(500)
 def server_error(e):
     logger.exception("Server error")
-    return render_template('500.html'), 500
+    return _render_error_page('500.html', 500)
 
 @app.errorhandler(Exception)
 def handle_exception(e):
@@ -23508,7 +23527,7 @@ def handle_exception(e):
     logger.exception("Unhandled exception")
     import traceback
     traceback.print_exc()
-    return render_template('500.html'), 500
+    return _render_error_page('500.html', 500)
 
 # --- OpenAPI/Swagger/Redoc documentation endpoints ---
 OPENAPI_SPEC_PATH = Path(ROOT_DIR) / 'docs' / 'openapi.yaml'

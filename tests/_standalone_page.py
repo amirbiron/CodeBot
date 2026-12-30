@@ -89,7 +89,8 @@ def count_database_calls(wa, monkeypatch) -> list[str]:
     return calls
 
 
-def _visitor(wa, kind: str):
+def visitor(wa, kind: str):
+    """client של אחד מ-:data:`VISITORS`."""
     client = wa.app.test_client()
     if kind == "logged in":
         with client.session_transaction() as session:
@@ -106,7 +107,7 @@ def _visitor(wa, kind: str):
 def check_no_database(wa, monkeypatch, path: str, kind: str, assets: tuple[str, ...]) -> None:
     """העמוד עולה בלי לפנות למסד, וגם הקבצים מהאתר שהדפדפן מבקש בעקבותיו. המשתנה הגלובלי היחיד שהתבנית צריכה, ``static_version``, עדיין מגיע אל ``assets``."""
     calls = count_database_calls(wa, monkeypatch)
-    client = _visitor(wa, kind)
+    client = visitor(wa, kind)
     resp = client.get(path)
 
     assert resp.status_code == 200, resp.status_code
@@ -123,7 +124,7 @@ def check_no_database(wa, monkeypatch, path: str, kind: str, assets: tuple[str, 
         assert calls == [], url
 
     # בקרה: אותו מבקר, בעמוד רגיל, כן מגיע למסד — כלומר הספירה עובדת
-    _visitor(wa, kind).get("/gallery")
+    visitor(wa, kind).get("/gallery")
     assert bool(calls) is (kind != "guest"), calls
 
 
