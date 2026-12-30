@@ -387,7 +387,7 @@ var routineRun = 0;
 function stopRoutine(){ routineRun++; }
 /* הקובץ להורדה יושב מתחת לקצה המסך, ומה שמעליו נראה כמו סוף העמוד. לכן העמוד גולל אליו לבד, פעם אחת, אחרי שהצ'קליסט נגמר.
    מי שכבר נגע, גלל או הקליד מחליט בעצמו. וכשהסוף רחוק (טלפון) לא גוללים, כי הפרומפט היה נעלם מהמסך. */
-var REST = 1500, touched = false;
+var REST = 500, touched = false;
 ["pointerdown","wheel","keydown"].forEach(function(e){ window.addEventListener(e, function(){ touched = true; }, {capture:true, passive:true}); });
 function showTheEnd(){
   var rest = document.documentElement.scrollHeight - window.innerHeight;

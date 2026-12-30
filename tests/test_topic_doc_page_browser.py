@@ -243,12 +243,16 @@ _DOWNLOAD_SEEN = "() => { const r = document.querySelector('.take .key').getBoun
 @pytest.mark.parametrize(("width", "height"), [(1480, 830), (1280, 720), (1024, 768), (800, 1280)])
 def test_the_last_step_scrolls_to_the_download_after_the_checklist_is_done(open_page, width, height):
     page = open_page(width=width, height=height)
+    # נרשם בתוך העמוד, ברגע שהסעיף האחרון מסומן: הגלילה מתחילה מיד אחריו, ודגימה מבחוץ הייתה יכולה לאחר
+    page.evaluate(
+        f"""() => new MutationObserver((_, o) => {{ if (({_CHECKED})()) {{ window.__atDone = scrollY; o.disconnect(); }} }})
+          .observe(document.getElementById('checks'), {{ subtree: true, attributes: true, attributeFilter: ['class'] }})"""
+    )
     _last_step(page)
     assert not page.evaluate(_DOWNLOAD_SEEN), "התנאי של הבדיקה: הכפתור מתחת לקצה המסך"
 
-    poll(page, _CHECKED, "הצ'קליסט הושלם")
-    assert page.evaluate("scrollY") == 0, "הגלילה חיכתה לסוף הצ'קליסט"
     poll(page, _DOWNLOAD_SEEN, "העמוד גלל אל הכפתור")
+    assert page.evaluate("window.__atDone") == 0, "הגלילה חיכתה לסוף הצ'קליסט"
     # משהו ממה שקראו נשאר על המסך
     assert page.evaluate("() => document.querySelector('#checks li:last-child').getBoundingClientRect().bottom > document.getElementById('bar').offsetHeight")
 
