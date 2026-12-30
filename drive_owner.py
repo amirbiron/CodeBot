@@ -22,22 +22,39 @@ WEBAPP = "webapp"
 
 @dataclass(frozen=True)
 class DriveFields:
-    """שמות השדות של שירות אחד במסמך המשתמש באוסף ``users``."""
+    """מה ששייך לשירות אחד: שמות השדות שלו במסמך המשתמש באוסף ``users``, ותיקיית הגיבויים שלו ב-Drive.
+
+    ``folder_id_key`` הוא המפתח, בתוך ``prefs``, של המזהה השמור של תיקיית היעד, ו-``folder_name`` הוא השם שבו היא נוצרת. המזהה קובע ולא השם: המשתמש יכול לשנות את שם התיקייה ב-Drive, והגיבויים ממשיכים להגיע אליה.
+    """
 
     tokens: str
     prefs: str
+    folder_id_key: str
+    folder_name: str
 
 
 # docs:drive-owner-fields:start — הקטע מוטמע בתיעוד (docs/services/google_drive_service.rst); אל תסיר את הסימון
 _FIELDS = {
-    BOT: DriveFields(tokens="drive_tokens", prefs="drive_prefs"),
-    WEBAPP: DriveFields(tokens="webapp_drive_tokens", prefs="webapp_drive_prefs"),
+    BOT: DriveFields(
+        tokens="drive_tokens",
+        prefs="drive_prefs",
+        folder_id_key="target_folder_id",
+        folder_name="גיבויי_קודלי",
+    ),
+    # מפתח תיקייה משלו ולא target_folder_id: עד דצמבר 2026 גם הוובאפ שמר שם מזהה, של התיקייה "גיבויי_קודלי".
+    # מפתח חדש הוא מה שמעביר לתיקייה החדשה גם את מי שכבר גיבה — לפי שם התיקייה אי אפשר היה לדעת, כי המשתמש יכול לשנות אותו.
+    WEBAPP: DriveFields(
+        tokens="webapp_drive_tokens",
+        prefs="webapp_drive_prefs",
+        folder_id_key="backup_folder_id",
+        folder_name="גיבויי CodeKeeper",
+    ),
 }
 # docs:drive-owner-fields:end
 
 
 def drive_fields(owner: str) -> DriveFields:
-    """מחזיר את שמות השדות של השירות ``owner`` (``BOT`` או ``WEBAPP``).
+    """מחזיר את השדות והתיקייה של השירות ``owner`` (``BOT`` או ``WEBAPP``).
 
     הבדיקה ש-``owner`` הוא מחרוזת קודמת לחיפוש במילון: ערך שאינו hashable היה זורק ``TypeError`` מתוך החיפוש עצמו, במקום שגיאה שאומרת מה לא תקין.
     """

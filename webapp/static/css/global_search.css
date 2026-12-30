@@ -592,42 +592,22 @@
   max-width: 100%;
   box-sizing: border-box;
 }
-.search-and-filters select.form-control option{ background: var(--card-bg); color: var(--text-primary); }
+/* הרשימה של מערכת ההפעלה, בדפדפן שאינו מכיר ``base-select``. בדפדפן שמכיר, הרשימה והתנועה שלה הן של
+   ``.spring-select`` (``spring-select.css``), וכלל על ``option`` כאן היה גובר על הצבעים שלה. */
+@supports not (appearance: base-select) {
+  .search-and-filters select.form-control option{ background: var(--card-bg); color: var(--text-primary); }
+}
 
-/* **סוג החיפוש, מספר התוצאות והמיון: הרשימה נפתחת בתוך העמוד, והאפשרויות נכנסות בקפיץ.**
-   ‏``appearance: base-select`` (כרום 135, גם באנדרואיד — browser-compat-data של MDN,
-   ``css.properties.appearance.base-select``; המדריך "Customizable select elements") מצייר את הרשימה של ``<select>`` כחלק מהעמוד —
-   חלונית צפה שמעוגנת לתיבה — במקום חלון של מערכת ההפעלה, שאת התוכן שלו אי אפשר להנפיש. ה-``<select>``,
-   הערכים ואירועי ה-``change`` נשארים כמו שהם, ולכן ``global_search.js`` לא משתנה.
-
-   **בתוך ``@supports``, והכלל הישן שמעליו נשאר:** דפדפן שאינו מכיר ``base-select`` מציג את ה-select
-   הרגיל בדיוק כמו קודם, כולל צבעי האפשרויות שהכלל שמעל קובע לו.
-
-   **המשטח הוא המשטח הקשיח של העמוד** (``--solid-surface-*``), כמו רשימת "שפות" שליד שלוש התיבות
-   והצעות החיפוש — לבן בכל ערכה. ולאפשרויות צבע מפורש: הכלל שמעל, שנכתב לרשימה של המערכת, צובע אותן
-   ב-``--text-primary`` — בהיר בערכת ברירת המחדל ובערכות הכהות — ועל הרשימה הלבנה זה יצא לבן על לבן
-   (נמדד בכרומיום 153: ניגודיות 1.00).
-
-   **התנועה היא spring-dropdown** — אותם keyframes ואותם טוקנים ``--motion-menu-*`` (``animations.css``)
-   שתפריטי ה-JS רצים לפיהם דרך ``AnimUtils.cascadeMenu``. ‏``animation`` ולא ``transition``: את
-   ``transition`` דורס ``[data-theme="dark"] *`` ב-``dark-mode.css`` בכל הערכות הכהות. האנימציה מתחילה
-   מחדש בכל פתיחה, כי הרשימה עוברת מ-``display: none`` לתצוגה (נמדד בכרומיום 153). ההשהיה נגזרת מ-
-   ``sibling-index()`` (כרום 138, browser-compat-data ``css.types.sibling-index``); דפדפן שאינו מכיר אותה
-   מוותר על ההצהרה, והאפשרויות נכנסות יחד. */
+/* **סוג החיפוש, מספר התוצאות והמיון** — הרשימה הנפתחת עצמה ב-``spring-select.css``. כאן רק מה ששורת החיפוש צריכה
+   כשהתיבות הן ``base-select``. */
 @supports (appearance: base-select) {
-  .search-and-filters .filter-container select.form-control,
-  .search-and-filters .filter-container select.form-control::picker(select) {
-    appearance: base-select;
-  }
-
-  /* **ברוחב התוכן ובשורה אחת, ולא ``min(180px, 100%)`` של הכלל שמעל.** ה-select הרגיל מתכווץ לכל רוחב
+  /* **ברוחב התוכן, ולא ``min(180px, 100%)`` של הכלל שמעל.** ה-select הרגיל מתכווץ לכל רוחב
      וחותך את הטקסט בתוכו ("רלוונ"); ``base-select`` אינו חותך ואינו מתכווץ מתחת למילים שלו. בתיבה צרה
      מהתוכן החץ צויר מחוץ למסגרת, ו"חיפוש חכם" נשבר לשתי שורות — ואז שאר התיבות נמתחו לאותו גובה, עם
      שורה ריקה (נמדד בכרומיום 153, ברוחב 1250). לכן התיבה ברוחב התוכן, והטקסט בה אינו נשבר.
      ‏``max-width: 100%`` שבכלל שמעל ממשיך לחסום תיבה רחבה מהשורה כולה. */
   .search-and-filters .filter-container select.form-control {
     width: auto;
-    white-space: nowrap;
   }
 
   /* **והשורה נשברת לשורה נוספת כשאין מקום.** ``flex-wrap``, ‏``w-100`` ו-``d-lg-block`` שבתבנית הן מחלקות
@@ -637,49 +617,6 @@
      הרגיל, בדפדפן שאינו מכיר ``base-select``, עדיין מתכווץ, ושבירה הייתה מזיזה אצלו את הפריסה. */
   .search-and-filters .filter-container {
     flex-wrap: wrap;
-  }
-
-  /* **תיבה חסומה נראית חסומה** — כשנבחר "תיעוד", ``syncFiltersWithSearchType`` ב-``global_search.js``
-     חוסם את מספר התוצאות ואת המיון. ה-select הרגיל קיבל אז שקיפות מגיליון ברירת המחדל של כרום, ו-
-     ``base-select`` אינו מקבל אותה (נמדד: 0.7 לפני, 1 אחרי). הערך כאן הוא אותו ערך, כדי שהמראה לא ישתנה. */
-  .search-and-filters .filter-container select.form-control:disabled {
-    opacity: .7;
-  }
-
-  .search-and-filters .filter-container select.form-control::picker(select) {
-    background: var(--solid-surface-bg);
-    color: var(--solid-surface-text);
-    border: 1px solid var(--solid-surface-border);
-    border-radius: 10px;
-    box-shadow: var(--solid-surface-shadow);
-    padding: .5rem;
-    margin-block: 6px;
-  }
-
-  .search-and-filters .filter-container select.form-control option {
-    background: transparent;
-    color: var(--solid-surface-text);
-    padding: .4rem .6rem;
-    border-radius: 8px;
-    animation:
-      menuItemSpringIn var(--motion-menu-duration) var(--motion-menu-ease) backwards,
-      menuItemFadeIn var(--motion-menu-fade-duration) var(--motion-menu-fade-ease) backwards;
-    animation-delay: calc((sibling-index() - 1) * var(--motion-menu-step));
-  }
-
-  .search-and-filters .filter-container select.form-control option:hover {
-    background: color-mix(in srgb, var(--solid-surface-text) 6%, transparent);
-  }
-
-  .search-and-filters .filter-container select.form-control option:checked {
-    font-weight: 600;
-  }
-
-  /* פחות תנועה: גם בלי ההשהיות — הכלל הגלובלי ב-``animations.css`` מקצר רק את המשך. */
-  @media (prefers-reduced-motion: reduce) {
-    .search-and-filters .filter-container select.form-control option {
-      animation: none;
-    }
   }
 }
 

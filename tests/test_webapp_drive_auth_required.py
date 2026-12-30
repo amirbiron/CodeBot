@@ -43,7 +43,7 @@ class _DBM:
         self._repo = Repository(SimpleNamespace(db=self.db))
 
     def __getattr__(self, name):
-        if name in {"get_drive_tokens", "save_drive_tokens", "delete_drive_tokens", "get_drive_prefs", "save_drive_prefs"}:
+        if name in {"get_drive_tokens", "save_drive_tokens", "delete_drive_tokens", "get_drive_prefs", "read_drive_prefs", "save_drive_prefs"}:
             return getattr(self._repo, name)
         raise AttributeError(name)
 
@@ -197,7 +197,10 @@ def scheduler(dbm, monkeypatch):
 
     monkeypatch.setattr(gds, "check_connection", _check)
     monkeypatch.setattr(pbs.PersonalBackupService, "export_user_data", lambda self, uid: calls.exports.append(uid) or io.BytesIO(b"PK-zip"))
-    monkeypatch.setattr(gds, "upload_bytes", lambda uid, filename, data, folder_id=None, sub_path=None, *, owner: calls.uploads.append(owner) or "file-id")
+    monkeypatch.setattr(gds, "upload_bytes_outcome", lambda uid, filename, data, *, owner, kind: calls.uploads.append(owner) or gds.UploadOutcome(gds.DriveUpload("file-id")))
+    # התיקייה שההעלאה האמיתית שומרת, והרשימה שהניקוי שאחריה מבקש
+    assert dbm.save_drive_prefs(USER_ID, {"backup_folder_id": "folder-id"}, owner=drive_owner.WEBAPP)
+    monkeypatch.setattr(gds, "list_backups", lambda *a, **k: [])
     monkeypatch.setattr(bs, "emit_event", lambda event, severity="info", **fields: calls.events.append((event, fields)))
     monkeypatch.setitem(__import__("sys").modules, "database", SimpleNamespace(db=dbm))
 
@@ -305,7 +308,7 @@ NEXT_AT = "webapp_drive_prefs.schedule_next_at"
 
 
 def test_a_pause_is_never_written_without_the_reconnect_mark(scheduler, dbm, monkeypatch):
-    """הסימון נכתב קודם בכתיבה משלו (``_record_drive_auth_required``), שכשל בה רק נרשם. עד כאן ההשהיה נכתבה בכל זאת: התזמון נעצר, ``needs_reconnect`` נשאר כבוי, והמסך הציג "מחובר" על גיבוי שלא ירוץ עד חיבור מחדש שאיש לא ידע שצריך."""
+    """הסימון נכתב קודם בכתיבה משלו (``record_drive_auth_required``), שכשל בה רק נרשם. עד כאן ההשהיה נכתבה בכל זאת: התזמון נעצר, ``needs_reconnect`` נשאר כבוי, והמסך הציג "מחובר" על גיבוי שלא ירוץ עד חיבור מחדש שאיש לא ידע שצריך."""
     s = scheduler
     _fail_writes(dbm, monkeypatch, lambda q, u: set(u.get("$set", {})) == {MARK})
     s.answer["check"] = s.gds.ConnectionCheck(s.gds.CONNECTION_AUTH_REQUIRED, "invalid_grant")
@@ -359,14 +362,14 @@ def test_a_reconnect_during_the_check_is_not_paused(scheduler, dbm, monkeypatch)
     s = scheduler
     s.answer["check"] = s.gds.ConnectionCheck(s.gds.CONNECTION_AUTH_REQUIRED, "invalid_grant")
     s.due()
-    real_record = s.bs._record_drive_auth_required
+    real_record = s.bs.record_drive_auth_required
 
     def _record_then_the_user_reconnects(db, uid):
         real_record(db, uid)
         assert dbm.save_drive_tokens(uid, {"access_token": "ya29.reconnected", "refresh_token": "1//new-refresh", "expires_in": 3599}, owner=drive_owner.WEBAPP)
         s.bs.resume_drive_schedule_after_reconnect(db, uid)
 
-    monkeypatch.setattr(s.bs, "_record_drive_auth_required", _record_then_the_user_reconnects)
+    monkeypatch.setattr(s.bs, "record_drive_auth_required", _record_then_the_user_reconnects)
 
     s.scan()
 
@@ -549,28 +552,30 @@ def test_writing_a_schedule_starts_the_failure_count_from_zero(webapp, dbm, pref
     assert (doc.get(prefs_key) or {}).get("consecutive_failures") == 0
 
 
-# --- שומר טקסטואלי על מסך ההגדרות ---
+# --- שומר טקסטואלי על הכרטיס בהגדרות ---
 #
-# ההתנהגות בדפדפן נמדדה ב-Playwright מול הוובאפ האמיתי ומונגו מקומי (תיאור ה-PR): האזהרה מוצגת והשורה הירוקה
-# מוסתרת כש-``needs_reconnect``, ו"גבה עכשיו" אומר "נדרש להתחבר מחדש". ל-CI אין דפדפן (``docs/testing.rst``),
-# ולכן מה שנשאר בריפו הוא שומר על ההחלטות עצמן — לא מדידה חוזרת.
+# ההתנהגות עצמה נבדקת בדפדפן ב-``tests/test_drive_backup_card_browser.py``. ל-CI אין דפדפן (``docs/testing.rst``),
+# ולכן כאן יש שומר על ההחלטות עצמן — לא מדידה חוזרת. הכרטיס מחולק לשלושה קבצים, והשומר קורא את שלושתם.
 
 
-def _reconnect_ui_problems(html):
+def _reconnect_ui_problems(card):
     import re
 
     problems = []
-    if 'id="drive-reconnect-warning"' not in html or 'class="drive-reconnect-warning"' not in html:
+    warning = card["html"].split('id="drive-reconnect-warning"', 1)
+    if len(warning) == 1 or not warning[1].lstrip().startswith('class="drive-reconnect-warning"'):
         problems.append("אין אזהרת חיבור מחדש")
-    if "/api/drive/auth" not in html.split('id="drive-reconnect-warning"', 1)[-1].split("</div>", 1)[0]:
+    if "/api/drive/auth" not in warning[-1].split("</div>", 1)[0]:
         problems.append("לאזהרה אין כפתור חיבור מחדש")
-    if "okLine.style.display = data.needs_reconnect ? 'none'" not in html:
+    if "const expired = !!status.needs_reconnect;" not in card["js"]:
+        problems.append("הכרטיס לא קורא את needs_reconnect")
+    if "show('drive-connected-ok', connected && !expired);" not in card["js"]:
         problems.append("השורה הירוקה לא מוסתרת כשצריך להתחבר מחדש")
-    if "reconnectWarning.style.display = data.needs_reconnect ? 'flex'" not in html:
+    if "show('drive-reconnect-warning', expired);" not in card["js"]:
         problems.append("האזהרה לא מוצגת לפי needs_reconnect")
-    if "statusData.manual_backup_error === 'auth_required'" not in html:
-        problems.append('"גבה עכשיו" לא מבדיל בין חיבור שפג לכשל אחר')
-    rule = re.search(r"\.drive-reconnect-warning\s*\{(.*?)\}", html, re.S)
+    if "auth_required: 'נדרש להתחבר מחדש ל-Google Drive'," not in card["js"]:
+        problems.append('"גיבוי אחרון" לא מבדיל בין חיבור שפג לכשל אחר')
+    rule = re.search(r"^\.drive-reconnect-warning\s*\{(.*?)\}", card["css"], re.S | re.M)
     if not rule:
         problems.append("אין כלל CSS לאזהרה")
     else:
@@ -582,28 +587,33 @@ def _reconnect_ui_problems(html):
     return problems
 
 
-def _settings_html():
+def _card_sources():
     from pathlib import Path
 
-    return (Path(__file__).resolve().parents[1] / "webapp/templates/settings.html").read_text(encoding="utf-8")
+    webapp_dir = Path(__file__).resolve().parents[1] / "webapp"
+    return {
+        "html": (webapp_dir / "templates/components/drive_backup_card.html").read_text(encoding="utf-8"),
+        "js": (webapp_dir / "static/js/drive-backup-card.js").read_text(encoding="utf-8"),
+        "css": (webapp_dir / "static/css/drive-backup-card.css").read_text(encoding="utf-8"),
+    }
 
 
-def test_the_settings_page_shows_the_reconnect_warning_from_the_status():
-    assert _reconnect_ui_problems(_settings_html()) == []
+def test_the_card_shows_the_reconnect_warning_from_the_status():
+    assert _reconnect_ui_problems(_card_sources()) == []
 
 
 @pytest.mark.parametrize(
-    ("old", "new", "expected"),
+    ("source", "old", "new", "expected"),
     [
-        ("      if (okLine) okLine.style.display = data.needs_reconnect ? 'none' : 'flex';\n", "", "השורה הירוקה לא מוסתרת כשצריך להתחבר מחדש"),
-        ("statusData.manual_backup_error === 'auth_required'", "false", '"גבה עכשיו" לא מבדיל בין חיבור שפג לכשל אחר'),
-        ("      background: var(--danger-bg);\n", "      background: #ffe4e6;\n", "האזהרה לא משתמשת בטוקני הסכנה"),
+        ("js", "show('drive-connected-ok', connected && !expired);", "show('drive-connected-ok', connected);", "השורה הירוקה לא מוסתרת כשצריך להתחבר מחדש"),
+        ("js", "    auth_required: 'נדרש להתחבר מחדש ל-Google Drive',\n", "", '"גיבוי אחרון" לא מבדיל בין חיבור שפג לכשל אחר'),
+        ("css", "  background: var(--danger-bg);\n", "  background: #ffe4e6;\n", "האזהרה לא משתמשת בטוקני הסכנה"),
+        ("html", 'id="drive-reconnect-warning" ', "", "אין אזהרת חיבור מחדש"),
     ],
 )
-def test_the_guard_catches_a_reverted_decision(old, new, expected):
+def test_the_guard_catches_a_reverted_decision(source, old, new, expected):
     """השומר עצמו מסוגל להיכשל: כל מוטציה מבטלת החלטה אחת, והשומר נוקב בה."""
-    html = _settings_html()
-    assert html.count(old) == 1, "המוטציה לא תפסה — השומר התיישן מול התבנית"
-    mutated = html.replace(old, new, 1)
-    assert mutated != html
-    assert expected in _reconnect_ui_problems(mutated)
+    card = _card_sources()
+    assert card[source].count(old) == 1, "המוטציה לא תפסה — השומר התיישן מול הכרטיס"
+    card[source] = card[source].replace(old, new, 1)
+    assert expected in _reconnect_ui_problems(card)

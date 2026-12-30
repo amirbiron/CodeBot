@@ -39,7 +39,7 @@ def env(monkeypatch):
 
     fdb = FakeDB()
     repo = Repository(SimpleNamespace(db=fdb))
-    dbm = SimpleNamespace(db=fdb, get_drive_prefs=repo.get_drive_prefs)
+    dbm = SimpleNamespace(db=fdb, get_drive_prefs=repo.get_drive_prefs, read_drive_prefs=repo.read_drive_prefs)
     clock = _Clock(T0)
     events = []
     answer = {"check": gds.ConnectionCheck(gds.CONNECTION_TRANSIENT), "disk_ok": False}
@@ -52,7 +52,8 @@ def env(monkeypatch):
     monkeypatch.setattr(bs, "SCAN_INTERVAL_SECONDS", 300)
     monkeypatch.setattr(gds, "check_connection", _check)
     monkeypatch.setattr(pbs.PersonalBackupService, "export_user_data", lambda self, uid: io.BytesIO(b"PK-zip"))
-    monkeypatch.setattr(gds, "upload_bytes", lambda *a, **k: "file-id")
+    monkeypatch.setattr(gds, "upload_bytes_outcome", lambda *a, **k: gds.UploadOutcome(gds.DriveUpload("file-id")))
+    monkeypatch.setattr(gds, "list_backups", lambda *a, **k: [])
     monkeypatch.setattr(bs, "_perform_disk_backup", lambda uid: answer["disk_ok"])
     monkeypatch.setattr(bs, "emit_event", lambda event, severity="info", **fields: events.append((event, fields)))
     monkeypatch.setitem(sys.modules, "database", SimpleNamespace(db=dbm))
