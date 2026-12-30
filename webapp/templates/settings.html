@@ -349,7 +349,10 @@
      המחברים ש-Claude Code מושך בעצמו, כלומר בטרמינל (נקרא ב-29.10.2026).
    - אפליקציית Claude למחשב מעבירה את המחברים לצ'אט ולסשנים המקומיים וה-SSH של טאב ה-Code;
      לסשנים של WSL עדיין לא (אותו עמוד, הסעיף How connectors reach Claude Code, ו-
-     support.claude.com, Get started with custom connectors using remote MCP; נקראו ב-29.10.2026). #}
+     support.claude.com, Get started with custom connectors using remote MCP; נקראו ב-29.10.2026).
+   - הצעד הראשון בלשונית של Claude.ai הוא קישור לעמוד המחברים, ולא שמות של תפריטים: Anthropic מחליפה
+     את השמות, והקישור הוא מה שעמוד העזרה שלהם נותן. המקורות והמקומות האחרים שכתוב בהם אותו נתיב:
+     ``docs/mcp-server.rst``, הסעיף ``mcp-clients-claude-ai``. #}
 {% macro ai_connect_url_row(key) %}
   <div class="ai-connect__url">
     <code class="ai-connect__code" dir="ltr" id="ai-connect-url-{{ key }}">{{ mcp_connect_url }}</code>
@@ -381,11 +384,14 @@
       <i class="fas fa-check-circle" aria-hidden="true"></i>
       לא צריך טוקן. ההתחברות עוברת דרך הטלגרם.
     </p>
-    {# כל שם תפריט באנגלית מבודד ב-``<bdi>``, כדי שהחצים יישארו בזרימה העברית:
-       בלי הבידוד, שלוש המילים והחצים שביניהן הופכים לרצף אחד משמאל לימין,
-       והחצים מצביעים אחורה. #}
+    {# כל שם של כפתור באנגלית מבודד ב-``<bdi>``, כדי שהחץ יישאר בזרימה העברית:
+       בלי הבידוד, השמות והחץ שביניהם הופכים לרצף אחד משמאל לימין, והחץ
+       מצביע אחורה. #}
     <ol class="ai-connect__steps">
-      <li>ב-Claude.ai פותחים <bdi>Settings</bdi> ← <bdi>Connectors</bdi> ← <bdi>Add custom connector</bdi>.</li>
+      <li>
+        פותחים את עמוד המחברים, <a href="https://claude.ai/customize/connectors" target="_blank" rel="noopener" dir="ltr">claude.ai/customize/connectors</a>,
+        ולוחצים <bdi>Add</bdi> ← <bdi>Add custom connector</bdi>.
+      </li>
       <li>
         מדביקים את כתובת השרת{% if mcp_connect_url %}:{{ ai_connect_url_row('claude-web') }}{% else %}.{% endif %}
       </li>
@@ -556,8 +562,9 @@
      ``tests/test_settings_ai_connect.py`` מצמיד אותם לקבועים שמצטטים את הסקריפט: ה-CI של
      הריפו הזה לא רואה את ריפו הפלאגין. הפקודה ``/connect_claude`` היא ``connect_claude_command``
      ב-``main.py``.
-   - הדרך לפלאגין ב-claude.ai (Customize > Plugins > Add > Add marketplace):
-     claude.com/docs/plugins/overview, הסעיף Find and add a plugin (נקרא ב-28.10.2026). והתנאי
+   - הדרך לפלאגין ב-claude.ai (עמוד הפלאגינים, ואז Add > Add marketplace):
+     claude.com/docs/plugins/overview, הסעיף Find and add a plugin (נקרא ב-30.12.2026). קישור ולא שם
+     של תפריט, מאותה סיבה כמו בלשונית של Claude.ai למעלה: Customize הוחלף ב-Plugins. והתנאי
      לטעינה בטרמינל — התחברות עם חשבון claude.ai, ולא ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN
      או apiKeyHelper: code.claude.com/docs/en/plugins/loading, הסעיף Plugins synced from claude.ai
      (נקרא ב-28.10.2026). הרשימה המלאה, עם הגרסה המינימלית, ב-README של הפלאגין ולא כאן.
@@ -584,8 +591,9 @@
     </summary>
     <ol class="agent-primer-setup__steps">
       <li>
-        מוסיפים לחשבון ב-claude.ai את הפלאגין של CodeKeeper: ב-<bdi>Customize &gt; Plugins</bdi> בוחרים
-        <bdi>Add &gt; Add marketplace</bdi>, מזינים <code dir="ltr">amirbiron/codekeeper-plugin</code>, ומוסיפים ממנו את
+        מוסיפים לחשבון ב-claude.ai את הפלאגין של CodeKeeper: בעמוד הפלאגינים,
+        <a href="https://claude.ai/customize/plugins" target="_blank" rel="noopener" dir="ltr">claude.ai/customize/plugins</a>,
+        בוחרים <bdi>Add &gt; Add marketplace</bdi>, מזינים <code dir="ltr">amirbiron/codekeeper-plugin</code>, ומוסיפים ממנו את
         <code dir="ltr">codekeeper-memory</code>. ההוק שבפלאגין מושך את ההוראות בכל סשן של Claude Code בענן, בכל ריפו.
         בטרמינל במחשב שלכם הוא נטען רק כשמחוברים שם עם החשבון ב-claude.ai, ולא דרך טוקן או מפתח שמוגדרים
         בסביבה, ו-<code dir="ltr">CODEKEEPER_PAT</code> צריך להיות גם בסביבה של הטרמינל.
@@ -2291,6 +2299,11 @@
       display: grid;
       gap: 0.6rem;
       padding-inline-start: 1.5rem;
+    }
+    /* קישור בתוך ההוראות בצבע של הטקסט שסביבו: בלי זה הוא בכחול של הדפדפן, שלא נקרא על רקע הערכה */
+    .ai-connect__steps a:not(.btn),
+    .agent-primer-setup a {
+      color: inherit;
     }
     .ai-connect__subtitle {
       font-size: 1rem;

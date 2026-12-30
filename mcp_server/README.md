@@ -242,8 +242,8 @@ curl -fsS -H "Authorization: Bearer $CODEKEEPER_PAT" -o script.py \
 
 ## חיבור מ‑Claude.ai (OAuth)
 
-ב‑Claude.ai → Settings → Connectors → **Add custom connector**: הזן **Name** ו‑
-**Remote MCP server URL** = `https://<mcp-host>/mcp`. זהו — Claude יבצע DCR + OAuth
+בעמוד המחברים, <https://claude.ai/customize/connectors>, לוחצים **Add** ואז **Add custom connector**,
+ומזינים את הכתובת `https://<mcp-host>/mcp`. זהו — Claude יבצע DCR + OAuth
 לבד, יפנה אותך להתחברות טלגרם ולמסך אישור, ויתחבר. (אין צורך למלא OAuth Client
 ID/Secret.) דורש שמצב OAuth יהיה מוגדר בפריסה — ראו למטה.
 

@@ -1,0 +1,194 @@
+{#
+  עמוד השיטה — עמוד ציבורי (``/topic-doc``, ``topic_doc`` ב-``webapp/app.py``). התיעוד: ``docs/webapp/topic-doc-page.rst``.
+
+  - **עצמאי, לא יורש מ-``base.html``**. העיצוב ב-``static/css/topic-doc.css``, והתוכן של השלבים והתנועה ב-``static/js/topic-doc.js``.
+  - **בלי סקריפט inline ובלי ``data:``.** ה-CSP של העמוד (``_STANDALONE_PAGE_CSP``) חוסם את שניהם בלי עקבה בשרת.
+#}
+{%- set page_title = 'איך גורמים לסוכן לזכור את מה שכבר למד' -%}
+{%- set page_description = 'הדגמה אינטראקטיבית של שיטת מסמכי הנושא: מסמך קצר אחד לכל נושא מורכב, שהסוכן קורא לפני שהוא מתחיל ומעדכן כשהוא מסיים.' -%}
+{%- set page_url = base_url ~ url_for('topic_doc') -%}
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>{{ page_title }}</title>
+<meta name="description" content="{{ page_description }}">
+<link rel="canonical" href="{{ page_url }}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="CodeKeeper">
+<meta property="og:locale" content="he_IL">
+<meta property="og:title" content="{{ page_title }}">
+<meta property="og:description" content="{{ page_description }}">
+<meta property="og:url" content="{{ page_url }}">
+<meta property="og:image" content="{{ base_url }}{{ static_url_by_content('og/topic-doc.jpg') }}">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="שלט כביש ירוק מעל דרך, ועליו הכותרת: איך גורמים לסוכן לזכור את מה שכבר למד.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{{ {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    "name": page_title,
+    "url": page_url,
+    "description": page_description,
+    "inLanguage": "he",
+    "about": {"@type": "WebApplication", "name": "CodeKeeper", "url": base_url ~ url_for('index')}
+} | tojson }}
+</script>
+<link rel="icon" type="image/x-icon" href="{{ url_for('favicon') }}?v={{ static_version }}">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Open+Sans:wdth,wght@75..100,400..800&display=swap">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/topic-doc.css') }}?v={{ static_version }}">
+<script src="{{ url_for('static', filename='js/topic-doc.js') }}?v={{ static_version }}" defer></script>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <!-- שלושת השלטים -->
+  <symbol id="sg-decision" viewBox="0 0 64 64"><circle cx="32" cy="32" r="31" fill="#1F5FD0"/><circle cx="32" cy="32" r="26.6" fill="none" stroke="#fff" stroke-width="2.4"/><path d="M46 32H20M30.5 21 19.5 32l11 11" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="sg-trap" viewBox="0 0 64 64"><path d="M32 8.5 58.5 54.5H5.5Z" fill="#fff" stroke="#D62B39" stroke-width="8" stroke-linejoin="round"/><path d="M32 25v13" stroke="#13261E" stroke-width="5.6" stroke-linecap="round"/><circle cx="32" cy="46.6" r="3.2" fill="#13261E"/></symbol>
+  <symbol id="sg-rejected" viewBox="0 0 64 64"><rect x="2" y="2" width="60" height="60" rx="13" fill="#2F3A44"/><rect x="6.4" y="6.4" width="51.2" height="51.2" rx="9" fill="none" stroke="#fff" stroke-width="2.4"/><path d="M32 51V28" stroke="#fff" stroke-width="9"/><path d="M18 23.5h28" stroke="#FF5B63" stroke-width="9.5"/></symbol>
+  <!-- הקובץ להורדה -->
+  <symbol id="sg-file" viewBox="0 0 64 64"><path d="M15 3h24l14 14v41a3 3 0 0 1-3 3H15a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3Z" fill="#fff"/><path d="M39 3v11a3 3 0 0 0 3 3h11Z" fill="#A9C4B4"/><circle cx="45" cy="30" r="3.600" fill="#1F5FD0"/><circle cx="45" cy="41" r="3.600" fill="#D62B39"/><circle cx="45" cy="52" r="3.600" fill="#2F3A44"/><path d="M20 30h17M20 41h17M20 52h17" stroke="#A9C4B4" stroke-width="4" stroke-linecap="round"/></symbol>
+  <!-- סמלי פעולה -->
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.500v15A1.500 1.500 0 0 0 6.500 21h11a1.500 1.500 0 0 0 1.500-1.500V8zM12 10v7M9 14.200l3 3 3-3"/></symbol>
+  <symbol id="i-skip" viewBox="0 0 24 24"><path d="M5 6l6 6-6 6M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M20 12H4.500M11 5.500 4.500 12l6.500 6.500"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M4 12h15.500M13 5.500l6.500 6.500-6.500 6.500"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.800l4.600 4.600L19.500 7"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="4" y="8" width="12" height="13" rx="2"/><path d="M8.500 4.500h9.500a2 2 0 0 1 2 2V17"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11M7 10.500l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-again" viewBox="0 0 24 24"><path d="M19.500 12a7.500 7.500 0 1 1-2.400-5.500M19.800 3.200v4.300h-4.300"/></symbol>
+</svg>
+
+<header class="bar" id="bar" hidden>
+  <button class="key small" id="back" type="button"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg><span>חזרה</span></button>
+  <ol class="steps" id="steps" aria-label="שלבים">
+    <li><b>1</b><span>ממיינים</span></li>
+    <li><b>2</b><span>משווים</span></li>
+    <li><b>3</b><span>לוקחים</span></li>
+  </ol>
+</header>
+
+<main>
+  <!-- ================= פתיחה ================= -->
+  <section class="stage intro" id="stage0">
+    <svg class="hills" viewBox="0 0 1200 200" preserveAspectRatio="none" aria-hidden="true"><path d="M0 96C130 40 250 34 380 92S640 150 790 78 1060 26 1200 84V200H0Z" fill="var(--hill)"/><path d="M0 150C160 104 300 128 460 152S760 176 900 138 1110 112 1200 142V200H0Z" fill="var(--hill-2)"/></svg>
+    <div class="gantry posts">
+      <div class="hwy">
+        <div class="trio" aria-hidden="true"><svg><use href="#sg-decision"/></svg><svg><use href="#sg-trap"/></svg><svg><use href="#sg-rejected"/></svg></div>
+        <h1>איך גורמים לסוכן לזכור את מה שכבר למד</h1>
+        <p class="lead">כותבים לו <b>מסמך נושא</b>: מסמך קצר אחד לכל נושא מורכב בפרויקט. הסוכן קורא אותו לפני שהוא נוגע בנושא, ומעדכן אותו כשהוא מסיים.</p>
+        <ol class="exits" aria-label="כך עוברים על המסמך">
+          <li><b aria-hidden="true">1</b><strong>ממיינים</strong><span>שישה דברים קרו בסשן. מה מהם נכנס למסמך?</span></li>
+          <li><b aria-hidden="true">2</b><strong>משווים</strong><span>אותה משימה, פעם בלי המסמך ופעם איתו.</span></li>
+          <li><b aria-hidden="true">3</b><strong>לוקחים</strong><span>פרומפט אחד, ומכאן זה קורה לבד.</span></li>
+        </ol>
+      </div>
+    </div>
+    <div class="road"><div class="lane3d" aria-hidden="true"><i></i></div></div>
+    <div class="start">
+      <button class="key next" id="go1" type="button">יוצאים לדרך<svg class="ic" aria-hidden="true"><use href="#i-next"/></svg></button>
+      <p>הכפתור הכתום תמיד ממשיך לשלב הבא</p>
+    </div>
+  </section>
+
+  <!-- ================= שלב 1 ================= -->
+  <section class="stage split sorting" id="stage1" aria-labelledby="t1" hidden>
+    <div class="lane">
+      <div id="play">
+        <h2 id="t1" tabindex="-1">זה ישנה את מה שהסשן הבא יעשה?</h2>
+        <p class="help">אם כן, שומרים את זה במסמך. אם לא, מדלגים.</p>
+        <div class="ticks" id="ticks"></div>
+        <div class="scene">
+          <div class="sign" id="sign">
+            <svg class="face" aria-hidden="true"><path id="faceOut" fill="#13261E"/><path id="faceIn" fill="#fff" stroke="none"/></svg>
+            <p class="what" id="what"></p>
+            <p class="why" id="why"></p>
+          </div>
+        </div>
+        <div class="choice">
+          <button class="key save" id="keep" type="button"><svg class="ic" aria-hidden="true"><use href="#i-save"/></svg>שמור</button>
+          <button class="key" id="skip" type="button"><svg class="ic" aria-hidden="true"><use href="#i-skip"/></svg>דלג</button>
+        </div>
+        <p class="note" id="note" role="status">אפשר גם לגרור את השלט: שמאלה למסמך, ימינה החוצה.</p>
+      </div>
+      <div id="done1" hidden>
+        <h2 id="t1b" tabindex="-1">המסמך מוכן: שלוש שורות, בלי רעש</h2>
+        <div class="finish">
+          <p class="help">שלושת הדברים האחרים נשארו בחוץ, כי הם לא היו משנים כלום לסשן הבא. עכשיו נראה מה המסמך שווה.</p>
+          <button class="key next" id="go2" type="button">עבר חודש, נפתח סשן חדש<svg class="ic" aria-hidden="true"><use href="#i-next"/></svg></button>
+        </div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="doc" id="doc1"><article class="sheet" aria-label="מסמך הנושא">
+        <header><p>מסמך נושא</p><h3>מערכת התחברות</h3></header>
+        <ol id="rows1"></ol>
+      </article></div>
+    </div>
+  </section>
+
+  <!-- ================= שלב 2 ================= -->
+  <section class="stage trip" id="stage2" aria-labelledby="t2" hidden>
+    <div class="top">
+      <h2 id="t2" tabindex="-1"></h2>
+      <p class="help task"><b>המשימה שלו:</b> <span>משתמשים מתלוננים שהם נזרקים החוצה. תקן את ההתחברות.</span></p>
+    </div>
+    <div class="map" id="map">
+      <svg id="mapSvg" role="img" aria-label="מפת הדרך של הסוכן אל הפתרון"></svg>
+      <div class="stops" id="stops" aria-live="polite">
+        <div class="stop"></div><div class="stop"></div><div class="stop"></div>
+      </div>
+    </div>
+    <div class="end" id="end" aria-live="polite"></div>
+  </section>
+
+  <!-- ================= שלב 3 ================= -->
+  <section class="stage split" id="stage3" aria-labelledby="t3" hidden>
+    <div class="lane">
+      <h2 id="t3" tabindex="-1">מכאן זה קורה לבד</h2>
+      <p class="help">שמים את הפרומפט בהוראות הקבועות של הסוכן, והוא רץ בכל סשן.</p>
+      <div class="prompt">
+        <div class="cap"><h3>הפרומפט</h3><button class="key small" id="copy" type="button"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span>העתק</span></button></div>
+        <ol id="checks">
+          <li class="check"><span class="box" aria-hidden="true"><svg class="ic"><use href="#i-check"/></svg></span><p>לפני שאתה נוגע בנושא, קרא את מסמך הנושא שלו.</p><small>קרא שלוש שורות</small></li>
+          <li class="check"><span class="box" aria-hidden="true"><svg class="ic"><use href="#i-check"/></svg></span><p>כשאתה מסיים, עדכן אותו,</p><small>הוסיף שורה אחת</small></li>
+          <li class="check"><span class="box" aria-hidden="true"><svg class="ic"><use href="#i-check"/></svg></span><p>ורק במה שישנה פעולה עתידית: החלטה והסיבה שלה, מלכודת שכבר נפלו בה, או דרך שנפסלה ולמה.</p><small>השאיר את הרעש בחוץ</small></li>
+        </ol>
+      </div>
+      <div class="links">
+        <a class="key next" href="{{ url_for('explore') }}">עוד על השיטה<svg class="ic" aria-hidden="true"><use href="#i-next"/></svg></a>
+        <button class="key" id="restart" type="button"><svg class="ic" aria-hidden="true"><use href="#i-again"/></svg>מההתחלה</button>
+        <a href="{{ url_for('index') }}">לפתוח את CodeKeeper</a>
+      </div>
+    </div>
+    <div class="panel agent">
+      <div class="doc" id="doc3"><article class="sheet" aria-label="מסמך הנושא אחרי סשן נוסף">
+        <header><p>מסמך נושא</p><h3>מערכת התחברות</h3></header>
+        <ol id="rows3"></ol>
+        <span class="beam" id="beam" aria-hidden="true"></span>
+      </article></div>
+    </div>
+    <aside class="take" aria-labelledby="t4">
+      <div class="hwy">
+        <svg class="file" aria-hidden="true"><use href="#sg-file"/></svg>
+        <div>
+          <h3 id="t4">השיטה המלאה, בקובץ אחד</h3>
+          <p>הסברים מלאים והנחיות מוכנות לסוכן שלכם. בפנים גם: איך מחברים אותו <bdi>ל־CodeKeeper</bdi>.</p>
+        </div>
+        <a class="key" href="{{ url_for('static', filename='downloads/topic-doc-method.md') }}?v={{ static_version }}" download="topic-doc-method.md"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg>להורדת קובץ md</a>
+      </div>
+    </aside>
+  </section>
+</main>
+<div class="sr" id="say" role="status"></div>
+
+</body>
+</html>

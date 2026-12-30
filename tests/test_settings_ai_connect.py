@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import re
+from pathlib import Path
 
 import pytest
 
@@ -31,6 +32,19 @@ URL_ROW = re.compile(r'<code class="ai-connect__code" dir="ltr" id="ai-connect-u
 PRIMER_HOOK_TOKEN_VARIABLE = "CODEKEEPER_PAT"
 PRIMER_HOOK_DEFAULT_HOST = "codekeepermcp.onrender.com"
 PLUGIN_REPO = "amirbiron/codekeeper-plugin"
+
+#: העמוד שבו מוסיפים מחבר ב-Claude.ai, ושמות הכפתורים שבו — support.claude.com, "Get started with custom connectors using
+#: remote MCP" (נקרא ב-30.12.2026). הבעלים הוא Anthropic, ולכן הם מוקלדים כאן: שינוי אצלם לא יפיל טסט.
+CLAUDE_CONNECTORS_PAGE = "claude.ai/customize/connectors"
+CLAUDE_CONNECTOR_BUTTONS = ("Add", "Add custom connector")
+#: כל המקומות שמסבירים איך מוסיפים את המחבר.
+CONNECTOR_INSTRUCTIONS = (
+    "webapp/templates/settings.html",
+    "main.py",
+    "docs/mcp-server.rst",
+    "mcp_server/README.md",
+    "webapp/static/downloads/topic-doc-method.md",
+)
 
 
 class _CacheDisabled:
@@ -104,6 +118,21 @@ def test_the_bot_link_is_built_from_the_configured_username(monkeypatch, usernam
     assert '<code dir="ltr">/connect_claude</code>' in panel
 
 
+@pytest.mark.parametrize("path", CONNECTOR_INSTRUCTIONS)
+def test_every_place_sends_to_the_same_connectors_page(path):
+    """מקום שנשאר מאחור כשהכתובת מתעדכנת שולח את המשתמש לעמוד שזז (``bugbot-rules/prose-restates-code-fact.md``)."""
+    text = (Path(webapp_app.__file__).resolve().parents[1] / path).read_text(encoding="utf-8")
+
+    assert set(re.findall(r"claude\.ai/[\w/-]*connectors[\w/-]*", text)) == {CLAUDE_CONNECTORS_PAGE}
+    assert CLAUDE_CONNECTOR_BUTTONS[-1] in text
+
+
+def test_the_first_step_links_to_the_connectors_page(monkeypatch):
+    panel = _render(monkeypatch, BASE).split('id="ai-connect-panel-claude-web"', 1)[1].split("</ol>", 1)[0]
+    assert f'href="https://{CLAUDE_CONNECTORS_PAGE}"' in panel
+    assert re.findall(r"<bdi>([^<]+)</bdi>", panel) == list(CLAUDE_CONNECTOR_BUTTONS)
+
+
 def test_the_anchor_and_the_help_link_are_rendered_once(monkeypatch):
     html = _render(monkeypatch, BASE)
     assert html.count('id="ai-connect"') == 1
@@ -133,6 +162,8 @@ def test_the_primer_setup_sends_to_the_plugin_and_not_to_a_copy_of_this_repo(mon
     block = _primer_setup(_render(monkeypatch, BASE))
     assert f'<code dir="ltr">{PLUGIN_REPO}</code>' in block
     assert '<code dir="ltr">codekeeper-memory</code>' in block
+    # קישור לעמוד הפלאגינים ולא שם של תפריט: "Customize" הוחלף ב-"Plugins" (claude.com/docs/plugins/overview, נקרא ב-30.12.2026)
+    assert 'href="https://claude.ai/customize/plugins"' in block and "Customize" not in block
     assert f'href="https://github.com/{PLUGIN_REPO}"' in block
     assert "github.com/amirbiron/CodeBot" not in block
     assert ".claude" not in block

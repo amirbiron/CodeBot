@@ -4,8 +4,9 @@
 לפי ``sys.argv[0]`` בלבד. בתהליך הטסטים ``webapp.app`` כבר מיובא, ולכן כל טעינה כאן רצה בתת-תהליך עם ``-B`` (בלי
 ``__pycache__`` בריפו) ועם ``sys.argv[0]`` שנבחר. ההבדל בין המקרים הוא רק הערך הזה.
 
-שני קבצים נשענים על זה: ``tests/test_push_sender_runs_only_in_the_webapp.py`` ו-
-``tests/test_embedding_health_check_runs_only_in_the_webapp.py``. המנגנון והמקרים כאן, ולא עותק בכל קובץ.
+נשענים על זה ``tests/test_push_sender_runs_only_in_the_webapp.py``,
+``tests/test_embedding_health_check_runs_only_in_the_webapp.py`` ו-``tests/test_topic_doc_page.py`` (הסוג של קובץ סטטי,
+שהייבוא רושם). המנגנון והמקרים כאן, ולא עותק בכל קובץ.
 """
 
 from __future__ import annotations

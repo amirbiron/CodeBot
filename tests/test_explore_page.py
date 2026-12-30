@@ -5,17 +5,14 @@
 
 from __future__ import annotations
 
-import json
-import unicodedata
-from urllib.parse import urlsplit
-
 import pytest
-from _link_preview import check_preview_image, read_preview_tags
+from _link_preview import read_preview_tags, reads_from_right_to_left
 from _standalone_page import (
     FOOTER_PAGES,
     VISITORS,
     check_exempt_from_the_default_rate_limit,
     check_in_the_sitemap,
+    check_link_preview,
     check_no_database,
     check_one_strict_csp,
     follow_footer_link,
@@ -84,28 +81,14 @@ def test_the_page_links_to_this_site_and_keeps_its_own_footer(wa):
 
 
 def test_link_preview_and_structured_data(wa):
-    resp = get(wa, "/explore")
-    tags = read_preview_tags(resp.get_data())
-    check_preview_image(wa.app.test_client(), tags)
-    assert tags["og:title"] == "הסשן נגמר. הידע נשאר."
-    assert tags["og:description"] == tags["description"]
-    with wa.app.test_request_context():
-        # וואטסאפ וטלגרם שומרים את התצוגה לפי הכתובת, ולכן היא לא מתחלפת בכל דיפלוי
-        assert tags["og:image"] == wa._webapp_base_url() + wa.static_url_by_content("og/explore.jpg")
-
-    data = json.loads("".join(parse(resp).ld_json))
-    assert data["@type"] == "WebPage"
-    assert urlsplit(data["url"]).path == "/explore"
-    assert data["description"] == tags["description"]
+    check_link_preview(wa, "/explore", title="הסשן נגמר. הידע נשאר.", image="og/explore.jpg")
 
 
 @pytest.mark.parametrize("key", ["og:title", "og:description"])
 def test_the_preview_lines_read_from_right_to_left(wa, key):
-    """הכיוון של שורה בתצוגה המקדימה נקבע לפי האות החזקה הראשונה, ו-"AI" באמצע שורה שמתחילה באנגלית מפרק אותה. נוסח שמתחיל באנגלית צריך RLM בהתחלה, שגם הוא ``R``."""
     text = read_preview_tags(get(wa, "/explore").get_data())[key]
 
-    first_strong = next(kind for kind in map(unicodedata.bidirectional, text) if kind in ("L", "R", "AL"))
-    assert first_strong == "R", text
+    assert reads_from_right_to_left(text), text
 
 
 def test_the_primer_reaches_a_new_session_as_fast_as_the_page_says(wa):

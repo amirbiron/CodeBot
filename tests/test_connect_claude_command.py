@@ -29,9 +29,11 @@ TOKEN = "ck_test_token"
 class _Message:
     def __init__(self):
         self.replies: list[str] = []
+        self.options: list[dict] = []
 
     async def reply_text(self, text, **kwargs):
         self.replies.append(text)
+        self.options.append(kwargs)
 
 
 class _Facade:
@@ -57,7 +59,7 @@ async def _run(monkeypatch, args):
     context = types.SimpleNamespace(args=args)
     await m.connect_claude_command(update, context)
     assert len(message.replies) == 1, message.replies
-    return message.replies[0], facade
+    return message, facade
 
 
 def _add_command(reply: str) -> list[str]:
@@ -70,9 +72,9 @@ def _add_command(reply: str) -> list[str]:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("args", "scopes"), [([], ("read",)), (["write"], ("read", "write"))])
 async def test_the_add_command_saves_codekeeper_for_all_projects(monkeypatch, args, scopes):
-    reply, facade = await _run(monkeypatch, args)
+    message, facade = await _run(monkeypatch, args)
     assert facade.scopes == scopes
-    words = _add_command(reply)
+    words = _add_command(message.replies[0])
     assert words.count("--scope") == 1, words
     assert words[words.index("--scope") + 1] == "user", words
     # שאר הפקודה לא השתנה: אותו שם שרת, אותה כתובת ואותו טוקן.
@@ -81,3 +83,11 @@ async def test_the_add_command_saves_codekeeper_for_all_projects(monkeypatch, ar
         "claude", "mcp", "add", "--transport", "http", "codekeeper", f"{BASE}/mcp",
         "--header", f"Authorization: Bearer {TOKEN}",
     ]
+
+
+@pytest.mark.asyncio
+async def test_the_message_links_to_the_connectors_page_without_a_preview_card(monkeypatch):
+    """הקישור בשורה משלו ולא בתוך ``<code>``, כדי שטלגרם יהפוך אותו ללחיץ. ובלי תצוגה מקדימה: היא הייתה מוסיפה כרטיס של claude.ai מתחת לטוקן."""
+    message, _facade = await _run(monkeypatch, [])
+    assert "\nhttps://claude.ai/customize/connectors\n" in message.replies[0]
+    assert message.options[0]["disable_web_page_preview"] is True

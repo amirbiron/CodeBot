@@ -889,6 +889,8 @@ app = Flask(__name__)
 app.secret_key = os.getenv('SECRET_KEY', 'dev-secret-key-change-in-production')
 app.permanent_session_lifetime = timedelta(days=30)  # סשן נשמר ל-30 יום
 app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 31536000  # שנה לסטטיקה
+# הקובץ להורדה (``static/downloads/``) מוגש כ-``text/markdown``. Flask לוקח את הסוג של קובץ סטטי מ-``mimetypes`` (``send_file``, נקרא ב-Werkzeug 3.1.9), וב-Python 3.11 הסיומת ``.md`` לא נמצאת בטבלה המובנית שלו: בלי השורה הזו הסוג תלוי בקובץ ``mime.types`` של השרת, וכשאין כזה הוא ``application/octet-stream``.
+mimetypes.add_type('text/markdown', '.md')
 app.config['COMPRESS_ALGORITHM'] = ['br', 'gzip']
 app.config['COMPRESS_LEVEL'] = 6
 app.config['COMPRESS_BR_LEVEL'] = 5
@@ -2435,7 +2437,7 @@ def _request_user_doc(user_id: Any) -> Optional[Dict[str, Any]]:
 STATIC_FILE_ENDPOINTS = frozenset({'static', 'favicon'})
 
 #: עמודים שנראים אותו דבר לכל מבקר, והקבצים שהם טוענים (:data:`STATIC_FILE_ENDPOINTS`), ולכן הבקשה אליהם לא נוגעת במסד — גם כשהמבקר מחובר, כשיש לו cookie של "זכור אותי", או כשבחר ערכה ציבורית. :func:`inject_globals` נותן לתבנית שלהם רק את ``static_version``, ו-:func:`try_persistent_login` לא משחזר בהם התחברות (היא תשוחזר בעמוד הבא). בלי הקבצים ברשימה, ה-CSS של העמוד היה משחזר את ההתחברות במקומו, ופונה למסד. עמוד שגיאה מעוצב הוא החריג: הוא מקבל את כל המשתנים, גם כשהבקשה שנכשלה היא לאחד מאלה (:func:`_render_error_page`). לפי שם ה-endpoint.
-VISITOR_INDEPENDENT_ENDPOINTS = frozenset({'about', 'explore'}) | STATIC_FILE_ENDPOINTS
+VISITOR_INDEPENDENT_ENDPOINTS = frozenset({'about', 'explore', 'topic_doc'}) | STATIC_FILE_ENDPOINTS
 
 #: המפתח על ``g`` שאומר ל-:func:`inject_globals` שמה שמרונדר עכשיו הוא עמוד שגיאה, ולא העמוד שהתבקש.
 _ERROR_PAGE_ATTR = '_rendering_error_page'
@@ -12157,7 +12159,7 @@ def privacy_policy():
 #: הערכה של עמוד האודות, מתוך ``EXPORT_PRESETS`` — ערכה שבקוד, ולא הערכה הציבורית שבמסד (``MARKDOWN_EDITOR_THEME_ID``): העיצוב של העמוד נבנה עליה, וכשהמסד לא זמין הוא היה עולה בצבעים אחרים.
 ABOUT_THEME_ID = 'everforest-dark'
 
-#: ה-CSP של העמודים העצמאיים, שלא יורשים מ-``base.html``: עמוד האודות ועמוד הנחיתה. מחמיר מהמדיניות הגורפת (``_add_default_csp``, שלא דורסת כותרת קיימת). אין בהם סקריפט inline, טופס, מסגרת או קריאה לשרת, והם טוענים רק קבצים מהאתר וגופנים מ-Google Fonts. ``'unsafe-inline'`` ב-``style-src`` הוא בשביל בלוק משתני הערכה ב-``about.html`` ומאפייני ה-``style`` ש-``explore.js`` כותב ב-HTML שהוא בונה. עמוד שיוסיף טופס, תמונה מאתר אחר או ``fetch`` — ההיתר נכתב כאן, אחרת הדפדפן חוסם בלי שום עקבה בשרת.
+#: ה-CSP של העמודים העצמאיים, שלא יורשים מ-``base.html``: עמוד האודות, עמוד הנחיתה ועמוד השיטה. מחמיר מהמדיניות הגורפת (``_add_default_csp``, שלא דורסת כותרת קיימת). אין בהם סקריפט inline, טופס, מסגרת או קריאה לשרת, והם טוענים רק קבצים מהאתר וגופנים מ-Google Fonts. ``'unsafe-inline'`` ב-``style-src`` הוא בשביל בלוק משתני הערכה ב-``about.html``, ומאפייני ה-``style`` ש-``explore.js``, ``topic-doc.js`` והתבנית ``topic_doc.html`` כותבים ב-HTML וב-SVG. עמוד שיוסיף טופס, תמונה מאתר אחר או ``fetch`` — ההיתר נכתב כאן, אחרת הדפדפן חוסם בלי שום עקבה בשרת.
 _STANDALONE_PAGE_CSP = (
     "default-src 'none'; "
     "script-src 'self'; "
@@ -12194,6 +12196,18 @@ def explore():
     רשום כאן ולא ב-Blueprint, מאותה סיבה כמו :func:`privacy_policy`. פטור ממגבלת הקצב הגורפת מאותה סיבה כמו :func:`gallery`. המספרים שהעמוד מצהיר עליהם מוצמדים ב-``tests/test_explore_page.py``; התיעוד ב-``docs/webapp/explore-page.rst``.
     """
     response = make_response(render_template('explore.html', base_url=_webapp_base_url()))
+    response.headers['Content-Security-Policy'] = _STANDALONE_PAGE_CSP
+    return response
+
+
+@app.route('/topic-doc', methods=['GET'])
+@_limiter_exempt()
+def topic_doc():
+    """עמוד השיטה — הדגמה אינטראקטיבית של מסמכי הנושא, וקובץ עם השיטה המלאה להורדה. ציבורי, בלי התחברות ובלי מסד (:data:`VISITOR_INDEPENDENT_ENDPOINTS`).
+
+    רשום כאן ולא ב-Blueprint, מאותה סיבה כמו :func:`privacy_policy`. פטור ממגבלת הקצב הגורפת מאותה סיבה כמו :func:`gallery`. העובדות שהקובץ להורדה מצהיר עליהן מוצמדות ב-``tests/test_topic_doc_page.py``; התיעוד ב-``docs/webapp/topic-doc-page.rst``.
+    """
+    response = make_response(render_template('topic_doc.html', base_url=_webapp_base_url()))
     response.headers['Content-Security-Policy'] = _STANDALONE_PAGE_CSP
     return response
 
@@ -12695,7 +12709,7 @@ def admin_delete_styled_share():
 
 
 #: הדפים הציבוריים שמופיעים ב-``sitemap.xml``, לפי שם ה-endpoint.
-SITEMAP_ENDPOINTS = ('index', 'markdown_editor', 'gallery', 'about', 'explore')
+SITEMAP_ENDPOINTS = ('index', 'markdown_editor', 'gallery', 'about', 'explore', 'topic_doc')
 
 
 @app.route('/robots.txt', methods=['GET'])
