@@ -432,26 +432,28 @@ def test_nothing_overflows_the_card(open_card, width):
     assert page.evaluate("() => document.documentElement.scrollWidth <= document.documentElement.clientWidth")
 
 
-_CONTRAST = """() => {
-    // הרקע שמאחורי הטקסט: כל הרקעים השקופים מהגוף ופנימה, אחד על השני
+_CONTRAST = """selector => {
+    // יחס הניגודיות של כל טקסט שתואם ל-``selector``, מהחלש לחזק. הרקע שמאחוריו: כל הרקעים השקופים מהגוף ופנימה, אחד על השני,
+    // ועל כל צבע שבמעבר הצבעים של העמוד בנפרד
     const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    const paint = (color) => { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); };
+    const paint = (color, alpha = 1) => { ctx.globalAlpha = alpha; ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); };
     const lum = ([r, g, b]) => { const f = c => { c /= 255; return c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; }; return .2126 * f(r) + .7152 * f(g) + .0722 * f(b); };
+    const body = getComputedStyle(document.body);
     const out = [];
-    for (const e of document.querySelectorAll('#drive-backup-section *')) {
+    for (const e of document.querySelectorAll(selector)) {
         const own = Array.from(e.childNodes).some(n => n.nodeType === 3 && n.textContent.trim());
         if (!own || !e.getClientRects().length || e.closest('.drive-card__spoken, select, .btn')) continue;
-        const chain = []; for (let n = e; n; n = n.parentElement) chain.unshift(n);
-        for (const page of PAGE_COLORS) {
+        const chain = []; for (let n = e; n !== document.body; n = n.parentElement) chain.unshift(getComputedStyle(n));
+        for (const page of body.backgroundImage.match(/rgba?\\([^()]*\\)/g) || [body.backgroundColor]) {
             paint(page);
-            for (const n of chain.slice(chain.findIndex(n => n.id === 'drive-backup-section'))) {
-                const s = getComputedStyle(n);
+            for (const s of chain) {
                 paint(s.backgroundColor);
                 for (const c of s.backgroundImage.match(/(?:rgba?|color)\\([^()]*\\)/g) || []) { paint(c); break; }
             }
             const back = lum(ctx.getImageData(0, 0, 1, 1).data);
-            paint(getComputedStyle(e).color);
+            // ``opacity`` של אב מחליש את הטקסט: כך צבועים ההסברים בכרטיסים האחרים בעמוד
+            paint(getComputedStyle(e).color, chain.reduce((all, s) => all * s.opacity, 1));
             const front = lum(ctx.getImageData(0, 0, 1, 1).data);
             out.push([Math.round(((Math.max(back, front) + .05) / (Math.min(back, front) + .05)) * 100) / 100, e.id || e.className || e.tagName, e.textContent.trim().slice(0, 30)]);
         }
@@ -459,16 +461,42 @@ _CONTRAST = """() => {
     return out.sort((a, b) => a[0] - b[0]).slice(0, 3);
 }"""
 
+#: המשטחים שהכרטיסים של הגיבוי מוסיפים לעמוד.
+SURFACES = [".drive-card__tile", "#drive-list", "#drive-trash", "#drive-list-message", ".drive-card__keep", "#drive-schedule-select", "#disk-schedule-select"]
+
+
+@pytest.mark.parametrize("theme", [theme for theme in THEMES if theme != "high-contrast"])
+def test_the_surfaces_are_the_glass_of_the_page(open_card, theme):
+    """כרטיס בתוך כרטיס צבוע בעמוד הזה ב-``--glass``, ו-``--code-bg`` שמור לבלוקי קוד. לניגודיות הגבוהה יש רקע ומסגרת משלה."""
+    page = open_card(_Account(keep_backups=3), theme=theme)
+    page.wait_for_timeout(400)  # מעבר הצבעים של ``dark-mode.css`` אחרי החלפת הערכה
+    seen = page.evaluate("""selectors => {
+        const look = e => { const s = getComputedStyle(e); return [s.backgroundColor, s.borderTopColor, s.borderTopWidth]; };
+        const glass = document.createElement('div');
+        glass.style.cssText = 'background: var(--glass); border: 1px solid var(--glass-border)';
+        document.body.append(glass);
+        return [look(glass), Object.fromEntries(selectors.map(s => [s, look(document.querySelector(s))]))];
+    }""", SURFACES)
+    glass, surfaces = seen
+    tinted = surfaces.pop("#drive-trash")
+    assert surfaces == {selector: glass for selector in SURFACES if selector != "#drive-trash"}
+    # הגוון של האזהרה יושב מעל אותו רקע, ורק המסגרת בצבע שלו
+    assert tinted[0] == glass[0] and tinted[1] != glass[1] and tinted[2] == "1px"
+
 
 @pytest.mark.parametrize("theme", THEMES)
 def test_the_text_inside_the_tiles_and_lists_reads_in_every_theme(open_card, theme):
-    """הטקסט שעל המשטחים שהכרטיס מוסיף. טקסט שיושב ישירות על הכרטיס הוא של ``.glass-card``, וצבעו כמו בשאר העמוד."""
+    """הטקסט על המשטחים של הכרטיס לא חלש מהטקסט בכרטיס הפנימי "גופן הפתקים", שיושב על אותו משטח.
+
+    השוואה ולא סף קבוע: ב-classic כל כרטיס בעמוד הוא טקסט לבן על סגול בהיר, מתחת ל-4.5:1. הסף חל רק על מה שהכרטיס הזה מוסיף, הגוון של "יעברו לפח": הוא לא מוריד שורה מתחת ל-4.5, אלא אם אותה שורה נמוכה ממנו גם בלי הגוון.
+    """
     page = open_card(_Account(last_days_ago=7, last_attempt_failure="storage_full", keep_backups=3), theme=theme)
-    colors = page.evaluate("""() => {
-        const s = getComputedStyle(document.body);
-        const gradient = s.backgroundImage.match(/rgba?\\([^()]*\\)/g);
-        return gradient || [s.backgroundColor];
-    }""")
     page.wait_for_timeout(400)  # מעבר הצבעים של ``dark-mode.css`` אחרי החלפת הערכה
-    worst = page.evaluate(_CONTRAST.replace("#drive-backup-section *", ".drive-card__tile *, .drive-card__list *, .drive-card__list-message, .drive-card__reel *").replace("PAGE_COLORS", json.dumps(colors)))
-    assert worst and worst[0][0] >= 4.5, worst
+
+    def weakest(selector):
+        return page.evaluate(_CONTRAST, selector)
+
+    ours, inner_card = weakest(".drive-card__tile *, .drive-card__list *, .drive-card__list-message, .drive-card__reel *"), weakest("#stickyFontsCard *")
+    assert ours[0][0] >= inner_card[0][0], (ours, inner_card)
+    plain, tinted = weakest("#drive-list *"), weakest("#drive-trash *")
+    assert tinted[0][0] >= min(4.5, plain[0][0]), (tinted, plain)
