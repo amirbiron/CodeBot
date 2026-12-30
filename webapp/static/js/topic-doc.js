@@ -385,7 +385,17 @@ narrow.addEventListener("change", function(){ shape(); if(here === 2) trip(mode)
 /* ================= שלב 3 ================= */
 var routineRun = 0;
 function stopRoutine(){ routineRun++; }
+/* הקובץ להורדה יושב מתחת לקצה המסך, ומה שמעליו נראה כמו סוף העמוד. לכן העמוד גולל אליו לבד, פעם אחת, אחרי שהצ'קליסט נגמר.
+   מי שכבר נגע, גלל או הקליד מחליט בעצמו. וכשהסוף רחוק (טלפון) לא גוללים, כי הפרומפט היה נעלם מהמסך. */
+var REST = 1500, touched = false;
+["pointerdown","wheel","keydown"].forEach(function(e){ window.addEventListener(e, function(){ touched = true; }, {capture:true, passive:true}); });
+function showTheEnd(){
+  var rest = document.documentElement.scrollHeight - window.innerHeight;
+  if(touched || window.scrollY > 0 || rest > window.innerHeight*.75) return;
+  window.scrollTo({top:rest, behavior:"smooth"});
+}
 async function routine(){
+  touched = false;
   var me = ++routineRun, live = function(){ return me === routineRun; }, checks = $("checks").children;
   Array.prototype.forEach.call(checks, function(c){ c.classList.remove("in"); });
   var old = $("rows3").querySelector(".fold"); if(old) old.remove();
@@ -405,6 +415,8 @@ async function routine(){
   if(!q) await wait(750); if(!live()) return;
   /* 3: רק מה שחשוב */
   checks[2].classList.add("in");
+  if(q) return;
+  await wait(REST); if(live()) showTheEnd();
 }
 $("restart").onclick = function(){
   at = 0; busy = false;

@@ -60,8 +60,10 @@ def open_page(browser, admin_live_server):
     """פותח עמוד ציבורי כמבקר בלי סשן."""
     contexts = []
 
-    def _open(path: str = "/topic-doc", *, width: int = 1280, reduced: bool = True):
-        page = open_visitor_page(browser, f"{admin_live_server.base_url}{path}", width=width, reduced=reduced)
+    def _open(path: str = "/topic-doc", *, width: int = 1280, height: int = 800, reduced: bool = True):
+        page = open_visitor_page(
+            browser, f"{admin_live_server.base_url}{path}", width=width, height=height, reduced=reduced
+        )
         contexts.append(page.context)
         return page
 
@@ -217,6 +219,66 @@ def test_with_reduced_motion_nothing_moves(open_page):
     assert page.evaluate(running) == 0
     # בקרה: בלי ההעדפה, הפתיחה זזה
     assert open_page(reduced=False).evaluate(running) > 0
+
+
+def _last_step(page, *, reduced: bool = False) -> None:
+    """מגיע לשלב האחרון מהר, בלי תנועה. התנועה חוזרת רגע לפניו, חוץ מב-``reduced``."""
+    page.click("#go1")
+    _sort(page, _click)
+    page.click("#go2")
+    _wait_for_end(page, "with")
+    page.click('#end [data-to="with"]')
+    _wait_for_end(page, "3")
+    if not reduced:
+        page.emulate_media(reduced_motion="no-preference")
+    page.click('#end [data-to="3"]')
+
+
+_CHECKED = "() => document.querySelectorAll('#checks .in').length === 3"
+
+#: הכפתור של ההורדה, כולו על המסך
+_DOWNLOAD_SEEN = "() => { const r = document.querySelector('.take .key').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }"
+
+
+@pytest.mark.parametrize(("width", "height"), [(1480, 830), (1280, 720), (1024, 768), (800, 1280)])
+def test_the_last_step_scrolls_to_the_download_after_the_checklist_is_done(open_page, width, height):
+    page = open_page(width=width, height=height)
+    _last_step(page)
+    assert not page.evaluate(_DOWNLOAD_SEEN), "התנאי של הבדיקה: הכפתור מתחת לקצה המסך"
+
+    poll(page, _CHECKED, "הצ'קליסט הושלם")
+    assert page.evaluate("scrollY") == 0, "הגלילה חיכתה לסוף הצ'קליסט"
+    poll(page, _DOWNLOAD_SEEN, "העמוד גלל אל הכפתור")
+    # משהו ממה שקראו נשאר על המסך
+    assert page.evaluate("() => document.querySelector('#checks li:last-child').getBoundingClientRect().bottom > document.getElementById('bar').offsetHeight")
+
+
+@pytest.mark.parametrize("act", ["press", "wheel", "key"])
+def test_whoever_already_touched_the_page_is_not_scrolled(open_page, act):
+    page = open_page(width=1480, height=830)
+    _last_step(page)
+    if act == "press":
+        page.click("#t3")
+    elif act == "wheel":
+        page.mouse.wheel(0, 30)
+        poll(page, "() => scrollY === 30", "הגלגלת גללה")
+    else:
+        page.keyboard.press("Shift")
+    at = page.evaluate("scrollY")
+
+    poll(page, _CHECKED, "הצ'קליסט הושלם")
+    page.wait_for_timeout(2500)
+    assert page.evaluate("scrollY") == at
+
+
+@pytest.mark.parametrize(("width", "height", "reduced"), [(390, 844, False), (1480, 830, True)])
+def test_a_phone_and_reduced_motion_are_not_scrolled(open_page, width, height, reduced):
+    """בטלפון הסוף רחוק יותר ממסך, והגלילה הייתה מדלגת מעל הפרומפט."""
+    page = open_page(width=width, height=height)
+    _last_step(page, reduced=reduced)
+    poll(page, _CHECKED, "הצ'קליסט הושלם")
+    page.wait_for_timeout(2500)
+    assert page.evaluate("scrollY") == 0
 
 
 def test_starting_over_empties_the_document(open_page):
