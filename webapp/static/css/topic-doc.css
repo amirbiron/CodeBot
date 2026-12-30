@@ -290,8 +290,9 @@ svg{display:block}
   .start p{font-size:.95rem; padding:2px 10px}
   .bar{grid-template-columns:auto 1fr}
   .bar .steps{justify-self:end}
-  .bar .key span{display:none} .bar .key{padding:0 14px}
-  .steps li:not(.on) span{position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%)}
+  .bar .key{padding:0 14px}
+  /* מוסתר מהעין בלבד: הטקסט הוא השם של הכפתור ושל השלב בקורא מסך */
+  .bar .key span,.steps li:not(.on) span{position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%)}
   .steps li{gap:8px} .steps li+li::before{width:20px; margin-inline:8px 2px} .steps b{width:32px; height:32px}
   .lane{padding-top:16px}
   .lane .help{margin-top:8px}

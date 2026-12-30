@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -251,6 +252,20 @@ def test_the_button_downloads_the_file(open_page, path):
     assert info.value.suggested_filename == METHOD_FILE.name
     assert Path(info.value.path()).read_bytes() == METHOD_FILE.read_bytes()
     assert page.evaluate("window.__csp") == [] and page.errors == []
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_every_button_and_link_has_a_name_for_a_screen_reader(open_page, width):
+    """בטלפון הטקסט של "חזרה" מוסתר מהעין, והוא השם היחיד של הכפתור: החץ שלידו מוסתר מקורא מסך. ``display: none`` היה מוחק גם את השם."""
+    page = open_page(width=width)
+    trees = {}
+    _walk(page, on_step=lambda step: trees.update({step: page.locator("body").aria_snapshot()}))
+
+    nameless = {step: re.findall(r"^\s*- (?:button|link)(?![^\n]*\").*$", tree, flags=re.M) for step, tree in trees.items()}
+    assert {step: found for step, found in nameless.items() if found} == {}
+    assert all('- button "חזרה"' in tree for step, tree in trees.items() if step != "intro"), trees
+    # בקרה: בטלפון המילה באמת לא נראית, ובמסך רחב כן
+    assert (page.locator("#back span").bounding_box()["width"] <= 1) is (width == 390)
 
 
 @pytest.mark.parametrize("width", [390, 1280])

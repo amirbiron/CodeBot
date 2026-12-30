@@ -23,6 +23,7 @@ from _standalone_page import (
     get,
     parse,
 )
+from _webapp_import_probe import NOT_THE_SERVER, import_webapp_as
 
 pytest.importorskip("flask")
 
@@ -115,6 +116,26 @@ def test_both_pages_offer_the_same_file(wa):
         assert resp.status_code == 200, resp.status_code
         assert resp.content_type == "text/markdown; charset=utf-8"
         assert resp.get_data() == METHOD_FILE.read_bytes()
+
+
+def test_the_file_type_does_not_depend_on_the_server_the_app_runs_on():
+    """תהליך נפרד שבו ``mimetypes`` לא מכיר ``.md``, כמו Python 3.11 על שרת בלי ``mime.types``. בתהליך של הבדיקות הטבלה כבר נטענה, והאפליקציה כבר רשמה את הסוג."""
+    proc = import_webapp_as(
+        NOT_THE_SERVER["script"],
+        before=(
+            "import mimetypes\n"
+            "mimetypes.knownfiles = []\n"
+            "mimetypes.init()\n"
+            "mimetypes.types_map.pop('.md', None)\n"
+            "assert mimetypes.guess_type('a.md') == (None, None)"
+        ),
+        after=(
+            f"with webapp.app.app.test_client().get('/static/downloads/{METHOD_FILE.name}') as resp:\n"
+            "    print('TYPE=' + resp.content_type)"
+        ),
+    )
+
+    assert re.findall(r"^TYPE=(.*)$", proc.stdout, flags=re.M) == ["text/markdown; charset=utf-8"], proc.stderr[-2000:]
 
 
 # ---------------------------------------------------------------------------

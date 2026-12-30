@@ -162,6 +162,8 @@ def test_the_primer_setup_sends_to_the_plugin_and_not_to_a_copy_of_this_repo(mon
     block = _primer_setup(_render(monkeypatch, BASE))
     assert f'<code dir="ltr">{PLUGIN_REPO}</code>' in block
     assert '<code dir="ltr">codekeeper-memory</code>' in block
+    # קישור לעמוד הפלאגינים ולא שם של תפריט: "Customize" הוחלף ב-"Plugins" (claude.com/docs/plugins/overview, נקרא ב-30.12.2026)
+    assert 'href="https://claude.ai/customize/plugins"' in block and "Customize" not in block
     assert f'href="https://github.com/{PLUGIN_REPO}"' in block
     assert "github.com/amirbiron/CodeBot" not in block
     assert ".claude" not in block

@@ -889,6 +889,8 @@ app = Flask(__name__)
 app.secret_key = os.getenv('SECRET_KEY', 'dev-secret-key-change-in-production')
 app.permanent_session_lifetime = timedelta(days=30)  # סשן נשמר ל-30 יום
 app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 31536000  # שנה לסטטיקה
+# הקובץ להורדה (``static/downloads/``) מוגש כ-``text/markdown``. Flask לוקח את הסוג של קובץ סטטי מ-``mimetypes`` (``send_file``, נקרא ב-Werkzeug 3.1.9), וב-Python 3.11 הסיומת ``.md`` לא נמצאת בטבלה המובנית שלו: בלי השורה הזו הסוג תלוי בקובץ ``mime.types`` של השרת, וכשאין כזה הוא ``application/octet-stream``.
+mimetypes.add_type('text/markdown', '.md')
 app.config['COMPRESS_ALGORITHM'] = ['br', 'gzip']
 app.config['COMPRESS_LEVEL'] = 6
 app.config['COMPRESS_BR_LEVEL'] = 5

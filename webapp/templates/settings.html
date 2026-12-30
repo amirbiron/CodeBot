@@ -631,8 +631,9 @@
      ``tests/test_settings_ai_connect.py`` מצמיד אותם לקבועים שמצטטים את הסקריפט: ה-CI של
      הריפו הזה לא רואה את ריפו הפלאגין. הפקודה ``/connect_claude`` היא ``connect_claude_command``
      ב-``main.py``.
-   - הדרך לפלאגין ב-claude.ai (Customize > Plugins > Add > Add marketplace):
-     claude.com/docs/plugins/overview, הסעיף Find and add a plugin (נקרא ב-28.10.2026). והתנאי
+   - הדרך לפלאגין ב-claude.ai (עמוד הפלאגינים, ואז Add > Add marketplace):
+     claude.com/docs/plugins/overview, הסעיף Find and add a plugin (נקרא ב-30.12.2026). קישור ולא שם
+     של תפריט, מאותה סיבה כמו בלשונית של Claude.ai למעלה: Customize הוחלף ב-Plugins. והתנאי
      לטעינה בטרמינל — התחברות עם חשבון claude.ai, ולא ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN
      או apiKeyHelper: code.claude.com/docs/en/plugins/loading, הסעיף Plugins synced from claude.ai
      (נקרא ב-28.10.2026). הרשימה המלאה, עם הגרסה המינימלית, ב-README של הפלאגין ולא כאן.
@@ -659,8 +660,9 @@
     </summary>
     <ol class="agent-primer-setup__steps">
       <li>
-        מוסיפים לחשבון ב-claude.ai את הפלאגין של CodeKeeper: ב-<bdi>Customize &gt; Plugins</bdi> בוחרים
-        <bdi>Add &gt; Add marketplace</bdi>, מזינים <code dir="ltr">amirbiron/codekeeper-plugin</code>, ומוסיפים ממנו את
+        מוסיפים לחשבון ב-claude.ai את הפלאגין של CodeKeeper: בעמוד הפלאגינים,
+        <a href="https://claude.ai/customize/plugins" target="_blank" rel="noopener" dir="ltr">claude.ai/customize/plugins</a>,
+        בוחרים <bdi>Add &gt; Add marketplace</bdi>, מזינים <code dir="ltr">amirbiron/codekeeper-plugin</code>, ומוסיפים ממנו את
         <code dir="ltr">codekeeper-memory</code>. ההוק שבפלאגין מושך את ההוראות בכל סשן של Claude Code בענן, בכל ריפו.
         בטרמינל במחשב שלכם הוא נטען רק כשמחוברים שם עם החשבון ב-claude.ai, ולא דרך טוקן או מפתח שמוגדרים
         בסביבה, ו-<code dir="ltr">CODEKEEPER_PAT</code> צריך להיות גם בסביבה של הטרמינל.
