@@ -1,22 +1,8 @@
 /* הכרטיס "גיבוי אוטומטי ל-Drive" בעמוד ההגדרות (``components/drive_backup_card.html``, ``drive-backup-card.js``).
    נטען רק שם. הבורר של הגיבוי לדיסק, בכרטיס שמתחת, משתמש ב-``.backup-select``.
 
-   כל הצבעים מטוקנים. ``--backup-inset`` הוא הרקע השקוע של המשבצות, הרשימות והבוררים: רקע הקוד של הערכה, ובערכה מיובאת
-   בהירה הוו של כרטיס בתוך כרטיס (``--nested-card-bg-override``, ``docs/webapp/custom_themes_guide.rst``). */
-:root {
-  --backup-inset: var(--nested-card-bg-override, var(--code-bg));
-  --backup-quiet: var(--text-secondary);
-}
-
-/* ``--text-secondary`` של הערכה על ``--code-bg`` שלה הוא 4.31:1 (נמדד), מתחת ל-4.5. */
-:root[data-theme="rose-pine-dawn"] {
-  --backup-quiet: color-mix(in srgb, var(--text-secondary) 65%, var(--text-primary));
-}
-
-/* ``base.html`` לא מגדיר לערכה הזו ``--code-bg`` ולא ``--text-*``, ולכן הרקע והקווים כאן במפורש. */
-:root[data-theme="high-contrast"] {
-  --backup-inset: #000000;
-}
+   הצבעים מטוקנים, חוץ מהבלוק של הניגודיות הגבוהה שבסוף. המשבצות, הרשימות והבוררים הם כרטיס בתוך כרטיס, ולכן הם באותו משטח של ``.glass-card``:
+   ``--glass`` ומסגרת ``--glass-border``. ``--code-bg`` שמור בעמוד הזה לבלוקי קוד. */
 
 .drive-card {
   display: flex;
@@ -49,7 +35,7 @@
 
 .drive-card__quiet {
   font-size: .95rem;
-  color: var(--backup-quiet);
+  color: var(--text-secondary);
 }
 
 /* --- הכותרת --- */
@@ -122,6 +108,14 @@
 }
 
 /* --- מה שמופיע כשיש חיבור --- */
+.drive-card__tile,
+.drive-card__keep,
+.drive-card__list,
+.drive-card__list-message {
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+}
+
 .drive-card__body {
   display: flex;
   flex-direction: column;
@@ -139,7 +133,6 @@
   flex-direction: column;
   gap: .15rem;
   padding: 1rem 1.25rem;
-  background: var(--backup-inset);
   border-radius: 14px;
   font-size: .95rem;
   color: var(--text-primary);
@@ -182,7 +175,7 @@
   font: inherit;
   font-weight: 600;
   color: var(--text-primary);
-  background: var(--backup-inset);
+  background: var(--glass);
   border: 1px solid var(--glass-border);
   border-radius: 10px;
   box-shadow: none;
@@ -211,8 +204,6 @@
   align-items: center;
   gap: 2px;
   padding: 3px;
-  background: var(--backup-inset);
-  border: 1px solid var(--glass-border);
   border-radius: 999px;
 }
 
@@ -281,7 +272,6 @@
 
 .drive-card__list {
   padding: 4px clamp(12px, 3.4vw, 20px);
-  background: var(--backup-inset);
   border-radius: 14px;
   color: var(--text-primary);
 }
@@ -289,10 +279,12 @@
 .drive-card__list--leaving {
   background:
     linear-gradient(color-mix(in srgb, var(--warning) 20%, transparent), color-mix(in srgb, var(--warning) 20%, transparent)),
-    var(--backup-inset);
+    var(--glass);
+  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
 }
 
-/* על הגוון של האזהרה הטקסט המשני יורד מתחת ל-4.5:1 ב-rose-pine-dawn וב-dim (נמדד: 3.78 ו-3.97), ולכן כאן גם הוא בצבע הטקסט. */
+/* השעה כאן בצבע הטקסט ולא ב-``--text-secondary``: על הגוון הוא יורד מתחת ל-4.5:1 ב-rose-pine-dawn, ב-dark, ב-dim
+   וב-nebula (נמדד ב-30.12.2026: 4.09, 4.21, 3.24, 4.39). ``test_the_text_inside_the_tiles_and_lists_reads_in_every_theme``. */
 .drive-card__list--leaving .drive-card__quiet {
   color: inherit;
 }
@@ -343,7 +335,6 @@
 .drive-card__list-message {
   padding: 1.25rem;
   text-align: center;
-  background: var(--backup-inset);
   border-radius: 14px;
 }
 
@@ -377,6 +368,10 @@
   background: #000000;
   border: 2px solid #ffffff;
   color: #ffffff;
+}
+
+:root[data-theme="high-contrast"] .drive-card__keep {
+  background: #000000;
 }
 
 :root[data-theme="high-contrast"] .drive-card__list--leaving {
