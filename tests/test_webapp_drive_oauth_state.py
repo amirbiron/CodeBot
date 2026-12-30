@@ -606,10 +606,11 @@ def test_the_events_catalog_lists_every_drive_event_the_code_emits():
                 names.add(name)
                 reasons |= _reason_constants(call, constants)
         # עוטף שמקבל את הסיבה ומעביר אותה ל-emit_event
-        for call in _calls(path, "_emit_drive_backup_failed"):
-            reasons |= _reason_constants(call, constants)
+        for wrapper in ("_emit_drive_backup_failed", "_emit_drive_cleanup_failed"):
+            for call in _calls(path, wrapper):
+                reasons |= _reason_constants(call, constants)
     assert {"drive_handler_ready", "webapp_drive_backup_failed"} <= names, "לא נמצאו אירועי Drive של הבוט ושל הוובאפ — הסריקה התיישנה"
-    assert {"upload_failed", "exception", "auth_required", "connection_failed"} <= reasons, "הסיבות של webapp_drive_backup_failed לא נמצאו — הסריקה התיישנה"
+    assert {"upload_failed", "storage_full", "exception", "auth_required", "connection_failed", "list_failed", "trash_failed"} <= reasons, "הסיבות של webapp_drive_backup_failed לא נמצאו — הסריקה התיישנה"
 
     catalog = _catalog()
     missing = sorted(n for n in names | reasons if f"``{n}``" not in catalog)

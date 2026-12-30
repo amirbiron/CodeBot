@@ -290,9 +290,10 @@ def test_the_anchor_scrolls_to_the_section(browser, admin_live_server, monkeypat
     context, page, errors = _open(browser, admin_live_server, height=700)
     try:
         # מה שמעל הסעיף נטען ברקע ויכול להזיז אותו אחרי הגלילה, ולכן נדגם עד שהוא בתצוגה.
+        # ‏``top > -1`` ולא ``>= 0``: הדפדפן גולל לפיקסל שלם, והסעיף יכול לשבת בגובה שבור (נמדד: 2115.59, גלילה ל-2116).
         poll(page, """() => {
             const top = document.getElementById('ai-connect').getBoundingClientRect().top;
-            return {ok: top >= 0 && top < window.innerHeight / 2, top};
+            return {ok: top > -1 && top < window.innerHeight / 2, top};
         }""", "ראש הסעיף בחצי העליון של המסך")
     finally:
         context.close()

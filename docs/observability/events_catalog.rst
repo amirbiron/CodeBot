@@ -220,12 +220,20 @@ Google Drive
 
   - ``auth_required`` — גוגל דחה את החיבור (``invalid_grant``, או חיבור בלי refresh token), עם ``oauth_error``. זה מצב סופי: מסך ההגדרות מבקש להתחבר מחדש, והתזמון מושהה עד שמתחברים (:ref:`drive-check-connection`).
   - ``connection_failed`` — בדיקת החיבור לא עברה מסיבה אחרת: ``connection_status`` הוא ``transient`` (תקלת רשת או תשובה שגוגל סימן לניסיון חוזר) או ``unknown`` (למשל ``invalid_client``, תקלת הגדרות), ו-``oauth_error`` כשיש.
-  - ``upload_failed`` — ההעלאה לא החזירה מזהה קובץ. הסיבה בשורת הלוג ``drive_call_failed`` של ``services/google_drive_service.py``.
-  - ``exception`` — חריגה לא צפויה, עם ``error_type``.
+  - ``storage_full`` — אין מקום ב-Google Drive של המשתמש (``storageQuotaExceeded``). הכרטיס בהגדרות מציג "אין מקום ב-Google Drive".
+  - ``upload_failed`` — ההעלאה לא החזירה מזהה קובץ, מכל סיבה אחרת. הסיבה בשורת הלוג ``drive_call_failed`` של ``services/google_drive_service.py``.
+  - ``exception`` — חריגה לא צפויה, עם ``error_type``. גם ייצוא שלא הצליח לקרוא את כל הנתונים נכנס לכאן, למשל ``BackupReadFailed``.
 
   ברמת ``warn``: בגיבוי מתוזמן, כשל שאינו ``auth_required`` מנוסה שוב אחרי המתנה שגדלה (``_record_failed_attempt``), עד ``RETRY_MAX_ATTEMPTS`` ניסיונות. ב"גבה עכשיו" אין ניסיון חוזר: התוצאה מוצגת למשתמש (``manual_backup_error`` ב-``/api/drive/backup-status``).
 
 - ``webapp_backup_retries_exhausted`` — גיבוי מתוזמן של הוובאפ נכשל ``attempts`` פעמים ברצף (``RETRY_MAX_ATTEMPTS``), ועבר למועד הרגיל הבא של התזמון במקום לנסות שוב. ``target`` הוא ``drive`` או ``disk``. נשלח פעם אחת לכל רצף כשלים, כשהמונה (``consecutive_failures``) מתאפס.
+- ``webapp_drive_backups_trashed`` — אחרי גיבוי שעלה, ``trashed`` גיבויים ישנים עברו לפח של Drive (:ref:`backup-flow-drive-cleanup`). לא נשלח כשלא היה מה להעביר.
+- ``webapp_drive_cleanup_failed`` — הניקוי שאחרי הגיבוי נכשל, ברמת ``warn``. הגיבוי עצמו עלה ותוצאתו לא משתנה, והגיבוי הבא מנסה לנקות שוב. ``reason`` הוא אחד מ-``CLEANUP_*`` ב-``webapp/backup_scheduler.py``:
+
+  - ``prefs_read_failed`` — העדפות ה-Drive של המשתמש לא נקראו מהמסד, או שאין בהן מזהה תיקייה. בלעדיהן לא יודעים כמה לשמור ואיפה, ולכן לא נוגעים בכלום.
+  - ``list_failed`` — הרשימה מ-Drive לא הושלמה, ולכן לא נוגעים בכלום. הסיבה בשורת הלוג ``drive_call_failed``.
+  - ``trash_failed`` — ``failed`` גיבויים לא עברו לפח. אחרים באותו סבב אולי כן, ואז נשלח גם ``webapp_drive_backups_trashed``.
+  - ``exception`` — חריגה לא צפויה; ה-traceback בלוג.
 
 התפריט והגיבוי המתוזמן בבוט (``handlers/drive/menu.py``, ‏``main.py``). ה-jobs של הגיבוי המתוזמן נוצרים בזיכרון בלבד, ו-``drive_reschedule`` ב-``main.py`` בונה מחדש מהתזמון השמור במסד כל job שחסר — בכל עלייה, כשכולם חסרים, ושוב בכל סבב שלו:
 

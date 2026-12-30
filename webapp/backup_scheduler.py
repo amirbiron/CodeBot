@@ -20,6 +20,8 @@ from typing import Any, Dict, Optional, Tuple
 from pymongo.errors import PyMongoError
 
 from drive_owner import WEBAPP as DRIVE_OWNER, drive_fields
+from file_dates import parse_backup_time
+from services.backup_retention import KEEP_PREFS_KEY, backups_to_remove, stored_keep
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +50,9 @@ DISK_BACKUP_DIR = os.getenv("WEBAPP_BACKUPS_DIR", "/var/data/repos/backups")
 # Retention
 DISK_BACKUP_RETENTION_DAYS = int(os.getenv("DISK_BACKUP_RETENTION_DAYS", "30"))
 DISK_BACKUP_MAX_PER_USER = int(os.getenv("DISK_BACKUP_MAX_PER_USER", "10"))
+
+DRIVE_BACKUP_RETENTION_DAYS = int(os.getenv("DRIVE_BACKUP_RETENTION_DAYS", "30"))
+DRIVE_BACKUP_MAX_PER_USER = int(os.getenv("DRIVE_BACKUP_MAX_PER_USER", "10"))
 
 # מקסימום גיבויים לכל סוג בסריקה אחת — מונע הרעבה של disk כש-drive תקוע
 MAX_BACKUPS_PER_SCAN = int(os.getenv("MAX_BACKUPS_PER_SCAN", "10"))
@@ -83,13 +88,33 @@ _FAILURES_KEY = "consecutive_failures"
 def user_schedule_values(schedule_key: str) -> Dict[str, Any]:
     """מה שכתיבה של תזמון על ידי המשתמש כותבת להעדפות — הפעלה, שינוי, כיבוי (``"off"``) וניתוק: התזמון, המועד הבא (``None`` כשהוא כבוי), ומונה כשלים שמתאפס.
 
-    המונה סופר כשלים **רצופים של התזמון הנוכחי**. תזמון שהמשתמש כתב מחדש מתחיל לספור מאפס: בלי האיפוס, כשלים מלפני כיבוי היו נספרים אחרי הפעלה מחדש, והגיבוי היה מוותר אחרי פחות מ-``RETRY_MAX_ATTEMPTS`` ניסיונות. הכותבים: ``/api/drive/schedule`` ו-``/api/disk-backup/schedule`` ב-``webapp/drive_backup_api.py``, והניתוק ב-``webapp/drive_auth.py`` — כל אחד בנתיב ההעדפות שלו.
+    המונה סופר כשלים **רצופים של התזמון הנוכחי**. תזמון שהמשתמש כתב מחדש מתחיל לספור מאפס: בלי האיפוס, כשלים מלפני כיבוי היו נספרים אחרי הפעלה מחדש, והגיבוי היה מוותר אחרי פחות מ-``RETRY_MAX_ATTEMPTS`` ניסיונות. הכותבים: ``write_drive_schedule``, ‏``/api/disk-backup/schedule`` ב-``webapp/drive_backup_api.py``, והניתוק ב-``webapp/drive_auth.py`` — כל אחד בנתיב ההעדפות שלו.
     """
     return {
         "schedule_key": schedule_key,
         "schedule_next_at": _compute_next_at(schedule_key) if schedule_key in SCHEDULE_INTERVALS else None,
         _FAILURES_KEY: 0,
     }
+
+
+def connected_user_filter(user_id: int) -> Dict[str, Any]:
+    """פילטר שתואם את מסמך המשתמש רק כשיש לו חיבור Drive של הוובאפ (``access_token`` שמור ולא ריק).
+
+    התנאי הזה יושב בפילטר של העדכון עצמו, ולא בקריאה שלפניו: ניתוק שנכנס בין בדיקה לכתיבה היה משאיר תזמון או גיבוי בלי חיבור. כשהעדכון לא תאם אף מסמך (``matched_count`` אפס), המשתמש לא מחובר.
+    """
+    return {"user_id": int(user_id), f"{drive_fields(DRIVE_OWNER).tokens}.access_token": {"$nin": [None, ""]}}
+
+
+def write_drive_schedule(db, user_id: int, schedule_key: str) -> bool:
+    """כותב את תדירות הגיבוי ל-Drive שהמשתמש בחר (``user_schedule_values``). תדירות פעילה נכתבת רק למשתמש מחובר (``connected_user_filter``), וכיבוי נכתב תמיד.
+
+    מחזיר ``False`` כשאין מסמך שתאם — כלומר, בתדירות פעילה, החשבון לא מחובר והיא לא נכתבה. שגיאת מסד עולה כ-``PyMongoError``. הקוראים: ``/api/drive/schedule``, והשחזור של גיבוי אישי (``PersonalBackupService._restore_drive_prefs``).
+    """
+    prefs_field = drive_fields(DRIVE_OWNER).prefs
+    query = connected_user_filter(user_id) if schedule_key != "off" else {"user_id": int(user_id)}
+    # $set ישיר על שדות ספציפיים — לא read-modify-write שיכול לדרוס sentinel
+    res = db.db.users.update_one(query, {"$set": {f"{prefs_field}.{key}": value for key, value in user_schedule_values(schedule_key).items()}})
+    return bool(res.matched_count)
 
 
 def _retry_delay_seconds(attempt: int) -> int:
@@ -100,7 +125,7 @@ def _retry_delay_seconds(attempt: int) -> int:
 def _stored_failures(prefs: Any) -> int:
     """מונה הכשלים כפי שנקרא מהמסמך שהתפיסה (``find_one_and_update``) החזירה — קריאה טרייה מהמסד, לא מקאש.
 
-    ההעדפות יכולות להגיע גם מגיבוי אישי ששוחזר (``PersonalBackupService._restore_drive_prefs`` כותב אותן כמו שהן), ולכן ערך שאינו מספר שלם אי-שלילי — חסר, ``bool`` (שהוא ``int`` בפייתון), מחרוזת — נקרא כאפס.
+    ערך שאינו מספר שלם אי-שלילי — חסר, ``bool`` (שהוא ``int`` בפייתון), מחרוזת — נקרא כאפס. עד דצמבר 2026 שחזור של גיבוי אישי כתב את ההעדפות כמו שהן, ולכן ערך כזה יכול להיות במסד.
     """
     value = prefs.get(_FAILURES_KEY) if isinstance(prefs, dict) else None
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
@@ -160,6 +185,7 @@ def _record_failed_attempt(db, user_id: int, prefs_field: str, held_sentinel: st
 FAILURE_AUTH_REQUIRED = "auth_required"
 FAILURE_CONNECTION = "connection_failed"
 FAILURE_UPLOAD = "upload_failed"
+FAILURE_STORAGE_FULL = "storage_full"
 FAILURE_EXCEPTION = "exception"
 
 
@@ -170,6 +196,13 @@ class DriveBackupOutcome:
     ok: bool
     failure: Optional[str] = None
 
+
+#: הניסיון האחרון לגבות ל-Drive, מתוזמן או "גבה עכשיו": מתי הוא נגמר, וסיבת הכשל שלו (אחד מ-``FAILURE_*``, ‏``None`` בהצלחה). נכתבים רק ב-``_record_drive_attempt``.
+LAST_ATTEMPT_AT_KEY = "last_attempt_at"
+LAST_ATTEMPT_FAILURE_KEY = "last_attempt_failure"
+
+#: הסנטינל שהסריקה כתבה בתפיסה, לצד ``schedule_next_at``. כל עוד שניהם שווים, המועד השמור אינו מועד אלא סימון שגיבוי רץ. כל כתיבה של מועד אמיתי משנה רק את ``schedule_next_at``, ולכן הסימון מתבטל מעצמו ואין מי שצריך למחוק אותו.
+_CLAIM_KEY = "schedule_claim"
 
 #: הסימון בהעדפות של הוובאפ שגוגל דחה את החיבור — זמן הדחייה הראשונה, או ``None``. הממשק קורא אותו כ-``needs_reconnect`` (``/api/drive/status``).
 _AUTH_REQUIRED_KEY = "auth_required_at"
@@ -185,7 +218,7 @@ def _emit_drive_backup_failed(
 ) -> None:
     """אירוע ``webapp_drive_backup_failed`` — גיבוי Drive של הוובאפ (מתוזמן או "גבה עכשיו") שלא הועלה.
 
-    ``reason`` הוא אחד מ-``FAILURE_*``: ``FAILURE_AUTH_REQUIRED`` כשגוגל דחה את החיבור (``oauth_error``), ``FAILURE_CONNECTION`` כשבדיקת החיבור לא עברה מסיבה אחרת (``connection_status`` מ-``check_connection``, ו-``oauth_error`` כשיש), ``FAILURE_UPLOAD`` כשההעלאה החזירה ``None`` (הסיבה בשורת ``drive_call_failed`` של ``services/google_drive_service.py``), או ``FAILURE_EXCEPTION`` עם ``error_type``. רמת ``warn`` ולא ``error``: כשל מתוזמן שאינו חיבור שמת מנוסה שוב אחרי המתנה שגדלה (``_record_failed_attempt``).
+    ``reason`` הוא אחד מ-``FAILURE_*``: ``FAILURE_AUTH_REQUIRED`` כשגוגל דחה את החיבור (``oauth_error``), ``FAILURE_CONNECTION`` כשבדיקת החיבור לא עברה מסיבה אחרת (``connection_status`` מ-``check_connection``, ו-``oauth_error`` כשיש), ``FAILURE_STORAGE_FULL`` כש-Drive ענה שנגמר המקום בחשבון (``DRIVE_STORAGE_FULL``), ``FAILURE_UPLOAD`` כשההעלאה נכשלה מסיבה אחרת (בשורת ``drive_call_failed`` של ``services/google_drive_service.py``), או ``FAILURE_EXCEPTION`` עם ``error_type``. רמת ``warn`` ולא ``error``: כשל מתוזמן שאינו חיבור שמת מנוסה שוב אחרי המתנה שגדלה (``_record_failed_attempt``).
 
     המטען נבנה כאן עם מפתחות קבועים — ``tests/test_event_alert_dispatch.py`` אוסר להעביר ל-``emit_event`` ב-``**`` מטען שאי אפשר לקרוא את המפתחות שלו בנקודת הקריאה. שדה בלי ערך לא נכנס לאירוע.
     """
@@ -203,7 +236,7 @@ def _auth_required_field() -> str:
     return f"{drive_fields(DRIVE_OWNER).prefs}.{_AUTH_REQUIRED_KEY}"
 
 
-def _record_drive_auth_required(db, user_id: int) -> None:
+def record_drive_auth_required(db, user_id: int) -> None:
     """רושם בהעדפות של הוובאפ שגוגל דחה את החיבור (``_AUTH_REQUIRED_KEY``), כדי שהממשק יבקש להתחבר מחדש.
 
     נכתב רק כשאין כבר סימון — ``None`` בפילטר של מונגו תואם גם שדה חסר — ולכן הזמן הוא של הדחייה הראשונה. כשל מסד נרשם ולא עולה: הגיבוי כבר נכשל, ו"גבה עכשיו" אומר למשתמש להתחבר מחדש גם בלי הסימון. ההשהיה של גיבוי מתוזמן אינה נשענת על הכתיבה הזו: ``_pause_drive_schedule`` כותב את הסימון בעצמו, באותה כתיבה, כך שכשל כאן לא משאיר תזמון מושהה שהממשק מציג כ"מחובר".
@@ -260,7 +293,7 @@ def _pause_drive_schedule(db, user_id: int, held_sentinel: str, held_tokens_obta
 
     זה המצב הסופי שחסר עד כאן: גיבוי כזה נוסה שוב בכל סריקה, בלי סוף, וכל ניסיון בנה ZIP מלא. הכתיבה מותנית בסנטינל שהסריקה הזו כתבה בתפיסה (``held_sentinel``) — אם המשתמש שינה את התזמון בזמן שהבדיקה רצה, הערך שלו נשאר, והוא ייבדק במועד שלו בקריאה אחת לגוגל, בלי ZIP.
 
-    **אין השהיה בלי סימון.** תזמון מושהה רץ שוב רק אחרי חיבור מחדש, והמשתמש יודע שצריך להתחבר מחדש רק מהסימון (``_AUTH_REQUIRED_KEY``, שהממשק קורא כ-``needs_reconnect``). לכן כל כתיבה של השהיה גם כותבת את הסימון, או דורשת בפילטר שהוא כבר שם — בלי להישען על ``_record_drive_auth_required``, שכשל בו רק נרשם. הכתיבה הראשונה משהה ומסמנת כשאין סימון; השנייה, כשיש, משהה ומשאירה את זמן הדחייה הראשונה. כל אחת מהן אטומית עם התנאי שלה, ולכן גם חיבור מחדש שמוחק את הסימון בין שתיהן לא משאיר השהיה בלי סימון: אז שתיהן לא תואמות, הסנטינל נשאר עד שהוא פג (``SENTINEL_TTL_SECONDS``), והבדיקה הבאה רואה חיבור חי.
+    **אין השהיה בלי סימון.** תזמון מושהה רץ שוב רק אחרי חיבור מחדש, והמשתמש יודע שצריך להתחבר מחדש רק מהסימון (``_AUTH_REQUIRED_KEY``, שהממשק קורא כ-``needs_reconnect``). לכן כל כתיבה של השהיה גם כותבת את הסימון, או דורשת בפילטר שהוא כבר שם — בלי להישען על ``record_drive_auth_required``, שכשל בו רק נרשם. הכתיבה הראשונה משהה ומסמנת כשאין סימון; השנייה, כשיש, משהה ומשאירה את זמן הדחייה הראשונה. כל אחת מהן אטומית עם התנאי שלה, ולכן גם חיבור מחדש שמוחק את הסימון בין שתיהן לא משאיר השהיה בלי סימון: אז שתיהן לא תואמות, הסנטינל נשאר עד שהוא פג (``SENTINEL_TTL_SECONDS``), והבדיקה הבאה רואה חיבור חי.
 
     **ההשהיה היא על הטוקנים שנדחו.** שתי הכתיבות מותנות גם ב-``obtained_at`` של הטוקנים, כפי שהסריקה ראתה אותו בתפיסה (``held_tokens_obtained_at``) — ``save_drive_tokens`` כותב ערך חדש בכל שמירה. חיבור מחדש בזמן הבדיקה שומר טוקנים חדשים, ``resume_drive_schedule_after_reconnect`` לא מוצא תזמון מושהה (הסנטינל עוד שם) ומוחק את הסימון; בלי התנאי הזה ההשהיה הייתה נכתבת אחריו, עם סימון חדש, על חיבור שכבר חי — והמשתמש היה מתבקש להתחבר שוב. עם התנאי שתי הכתיבות לא תואמות, הסנטינל פג, והבדיקה הבאה רצה עם הטוקנים החדשים.
 
@@ -285,23 +318,39 @@ def _pause_drive_schedule(db, user_id: int, held_sentinel: str, held_tokens_obta
     return bool(marked.matched_count)
 
 
-def _perform_drive_backup(user_id: int) -> DriveBackupOutcome:
-    """מבצע גיבוי מלא אישי ל-Drive (קבצים, אוספים, סימניות, הגדרות). כל כשל נשלח גם כאירוע (``_emit_drive_backup_failed``).
+def _perform_drive_backup(user_id: int, *, planned_at: Optional[datetime] = None) -> DriveBackupOutcome:
+    """גיבוי מלא אישי ל-Drive: מעלה (``_upload_drive_backup``), רושם את הניסיון (``_record_drive_attempt``), ואחרי העלאה שהצליחה מנקה גיבויים ישנים (``_cleanup_drive_backups``).
 
-    **קודם החיבור, אחר כך ה-ZIP.** ``check_connection`` מחדש את הטוקן מול גוגל לפני שנבנה משהו, כך שחיבור שמת עולה קריאה אחת לשרת הטוקנים ולא ייצוא מלא שנזרק אחרי שההעלאה נכשלה. כשגוגל דוחה את החיבור נכתב הסימון לממשק (``_record_drive_auth_required``) ומוחזר ``FAILURE_AUTH_REQUIRED``; כשהבדיקה עוברת, סימון ישן נמחק (``clear_drive_auth_required``).
+    כל יציאה של ההעלאה עוברת ברישום. הרישום קודם לניקוי: הגיבוי כבר ב-Drive, ותהליך שנופל באמצע הניקוי לא צריך להשאיר אותו לא רשום. הניקוי לא משנה את התוצאה שמוחזרת.
 
-    החריגה הכללית בסוף היא גבול של ג'וב: היא נרשמת עם traceback ומובילה ל-``FAILURE_EXCEPTION``, מצב משלה, ולא לאחד ממצבי החיבור.
+    ``planned_at`` הוא המועד שבו הגיבוי היה אמור לרוץ, כשהסריקה מריצה אותו. "גבה עכשיו" לא מעביר אותו.
+    """
+    from database import db
+
+    uid = int(user_id)
+    outcome, file_id = _upload_drive_backup(db, uid)
+    _record_drive_attempt(db, uid, outcome)
+    if file_id is not None:
+        _cleanup_drive_backups(db, uid, uploaded_id=file_id, planned_at=planned_at)
+    return outcome
+
+
+def _upload_drive_backup(db, user_id: int) -> Tuple[DriveBackupOutcome, Optional[str]]:
+    """בונה את הגיבוי ומעלה אותו. מחזיר את התוצאה, ואת המזהה של הקובץ שעלה (``None`` בכשל). כל כשל נשלח גם כאירוע (``_emit_drive_backup_failed``).
+
+    **קודם החיבור, אחר כך ה-ZIP.** ``check_connection`` מחדש את הטוקן מול גוגל לפני שנבנה משהו, כך שחיבור שמת עולה קריאה אחת לשרת הטוקנים ולא ייצוא מלא שנזרק אחרי שההעלאה נכשלה. כשגוגל דוחה את החיבור נכתב הסימון לממשק (``record_drive_auth_required``) ומוחזר ``FAILURE_AUTH_REQUIRED``; כשהבדיקה עוברת, סימון ישן נמחק (``clear_drive_auth_required``).
+
+    החריגה הכללית בסוף היא גבול של ג'וב: היא נרשמת עם traceback ומובילה ל-``FAILURE_EXCEPTION``, מצב משלה, ולא לאחד ממצבי החיבור. גם ייצוא שלא הצליח לקרוא את כל הנתונים מגיע לשם (``PersonalBackupService.export_user_data``).
     """
     try:
         from services.personal_backup_service import PersonalBackupService
-        from services.google_drive_service import CONNECTION_AUTH_REQUIRED, CONNECTION_OK, check_connection, upload_bytes
-        from database import db
+        from services.google_drive_service import CONNECTION_AUTH_REQUIRED, CONNECTION_OK, DRIVE_STORAGE_FULL, KIND_PERSONAL_BACKUP, check_connection, upload_bytes_outcome
 
-        check = check_connection(int(user_id), owner=DRIVE_OWNER)
+        check = check_connection(user_id, owner=DRIVE_OWNER)
         if check.status == CONNECTION_AUTH_REQUIRED:
-            _record_drive_auth_required(db, int(user_id))
+            record_drive_auth_required(db, user_id)
             _emit_drive_backup_failed(user_id, reason=FAILURE_AUTH_REQUIRED, oauth_error=check.oauth_error)
-            return DriveBackupOutcome(False, FAILURE_AUTH_REQUIRED)
+            return DriveBackupOutcome(False, FAILURE_AUTH_REQUIRED), None
         if check.status != CONNECTION_OK:
             _emit_drive_backup_failed(
                 user_id,
@@ -309,36 +358,118 @@ def _perform_drive_backup(user_id: int) -> DriveBackupOutcome:
                 connection_status=check.status,
                 oauth_error=check.oauth_error,
             )
-            return DriveBackupOutcome(False, FAILURE_CONNECTION)
-        clear_drive_auth_required(db, int(user_id))
+            return DriveBackupOutcome(False, FAILURE_CONNECTION), None
+        clear_drive_auth_required(db, user_id)
 
         service = PersonalBackupService(db)
-        buffer = service.export_user_data(int(user_id))
+        buffer = service.export_user_data(user_id)
         zip_bytes = buffer.getvalue()
 
         ts = _now_utc().strftime("%Y%m%d_%H%M%S")
         filename = f"codebot_full_backup_{user_id}_{ts}.zip"
 
-        file_id = upload_bytes(int(user_id), filename, zip_bytes, owner=DRIVE_OWNER)
-        if file_id:
+        result = upload_bytes_outcome(user_id, filename, zip_bytes, owner=DRIVE_OWNER, kind=KIND_PERSONAL_BACKUP)
+        if result.uploaded is not None:
             logger.info("Drive full backup uploaded for user %s (%d bytes)", user_id, len(zip_bytes))
-            # עדכון last_backup_at — best-effort, כשל DB לא אמור לגרום לretry ושכפול גיבוי
-            try:
-                db.db.users.update_one(
-                    {"user_id": int(user_id)},
-                    {"$set": {f"{drive_fields(DRIVE_OWNER).prefs}.last_backup_at": _now_utc().isoformat()}},
-                )
-            except Exception:
-                logger.warning("Failed to update Drive last_backup_at for user %s", user_id, exc_info=True)
-            return DriveBackupOutcome(True)
-        else:
-            logger.warning("Drive full backup upload failed for user %s", user_id)
-            _emit_drive_backup_failed(user_id, reason=FAILURE_UPLOAD)
-            return DriveBackupOutcome(False, FAILURE_UPLOAD)
+            return DriveBackupOutcome(True), result.uploaded.file_id
+        logger.warning("Drive full backup upload failed for user %s (drive_reason=%s)", user_id, result.drive_reason)
+        if result.drive_reason == DRIVE_STORAGE_FULL:
+            _emit_drive_backup_failed(user_id, reason=FAILURE_STORAGE_FULL)
+            return DriveBackupOutcome(False, FAILURE_STORAGE_FULL), None
+        _emit_drive_backup_failed(user_id, reason=FAILURE_UPLOAD)
+        return DriveBackupOutcome(False, FAILURE_UPLOAD), None
     except Exception as e:
         logger.exception("Drive backup error for user %s", user_id)
         _emit_drive_backup_failed(user_id, reason=FAILURE_EXCEPTION, error_type=type(e).__name__)
-        return DriveBackupOutcome(False, FAILURE_EXCEPTION)
+        return DriveBackupOutcome(False, FAILURE_EXCEPTION), None
+
+
+def _record_drive_attempt(db, user_id: int, outcome: DriveBackupOutcome) -> None:
+    """רושם בהעדפות ה-Drive של הוובאפ איך נגמר הניסיון: מתי, ולמה נכשל (``None`` בהצלחה). בהצלחה גם ``last_backup_at``, באותה כתיבה.
+
+    זה המקום היחיד שהממשק יודע ממנו על גיבוי מתוזמן שנכשל: ``manual_backup_status`` מתאר רק את "גבה עכשיו", ומונה הכשלים מתאפס כשהניסיונות נגמרים. כשל מסד נרשם ולא עולה — הגיבוי עצמו כבר הצליח או נכשל, וחריגה כאן הייתה מעלה אותו שוב.
+    """
+    now_iso = _now_utc().isoformat()
+    values: Dict[str, Any] = {LAST_ATTEMPT_AT_KEY: now_iso, LAST_ATTEMPT_FAILURE_KEY: outcome.failure}
+    if outcome.ok:
+        values["last_backup_at"] = now_iso
+    prefs_field = drive_fields(DRIVE_OWNER).prefs
+    try:
+        db.db.users.update_one({"user_id": user_id}, {"$set": {f"{prefs_field}.{key}": value for key, value in values.items()}})
+    except PyMongoError:
+        logger.warning("Failed to record the Drive backup attempt of user %s", user_id, exc_info=True)
+
+
+def drive_backups_to_keep(prefs: Any) -> int:
+    """"לשמור לפחות" של המשתמש, או ``DRIVE_BACKUP_MAX_PER_USER`` כשלא בחר או כשהערך השמור פגום (``stored_keep``)."""
+    return stored_keep(prefs.get(KEEP_PREFS_KEY) if isinstance(prefs, dict) else None, default=DRIVE_BACKUP_MAX_PER_USER)
+
+
+#: סיבות הכשל של ``_cleanup_drive_backups`` — ה-``reason`` של ``webapp_drive_cleanup_failed``.
+CLEANUP_PREFS = "prefs_read_failed"
+CLEANUP_LIST = "list_failed"
+CLEANUP_TRASH = "trash_failed"
+CLEANUP_EXCEPTION = "exception"
+
+
+def _emit_drive_cleanup_failed(user_id: int, *, reason: str, failed: int = 0) -> None:
+    """אירוע ``webapp_drive_cleanup_failed``: ``reason`` הוא אחד מ-``CLEANUP_*``, ו-``failed`` הוא כמה גיבויים לא עברו לפח ב-``CLEANUP_TRASH``."""
+    emit_event("webapp_drive_cleanup_failed", severity="warn", user_id=user_id, reason=reason, failed=failed)
+
+
+def _cleanup_drive_backups(db, user_id: int, *, uploaded_id: str, planned_at: Optional[datetime]) -> None:
+    """מעביר לפח של Drive את הגיבויים שהמדיניות מסירה (``backups_to_remove``). רץ רק אחרי העלאה שהצליחה.
+
+    **לא זורק, ולא משנה את תוצאת הגיבוי.** הגיבוי כבר עלה; חריגה שהייתה יוצאת מכאן הייתה מדווחת כשל, והניסיון החוזר היה מעלה אותו שוב. כל כשל נשלח כ-``webapp_drive_cleanup_failed``, והגיבוי הבא מנסה שוב.
+
+    **בלי תמונה מלאה לא נוגעים בכלום:** כשאי אפשר לקרוא את ההעדפות (הבחירה של המשתמש הייתה נקראת כברירת המחדל), או כשהרשימה לא הושלמה (``list_backups`` זורקת), אין ניקוי בסבב הזה.
+
+    **הקובץ שעלה עכשיו נספר תמיד**, גם אם הרשימה של Drive עוד לא מכירה אותו: בלעדיו גיבוי ישן היה תופס את המקום שלו.
+
+    **הגיל נבדק נכון למועד שתוכנן** (``planned_at``) ולא לרגע שבו הניקוי רץ, כמה דקות אחריו. זה המועד שהכרטיס בהגדרות חישב לפיו מה יעבור לפח (``drive_backup_rows`` ב-``webapp/drive_backup_card.py``), ולכן מה שהוצג שם הוא מה שעובר.
+    """
+    from services.google_drive_service import KIND_PERSONAL_BACKUP, DriveCallFailed, list_backups, move_to_trash
+
+    trashed = failed = 0
+    try:
+        prefs = db.read_drive_prefs(user_id, owner=DRIVE_OWNER)
+        folder_id = prefs.get(drive_fields(DRIVE_OWNER).folder_id_key)
+        if not isinstance(folder_id, str) or not folder_id:
+            # ההעלאה שמרה כאן את התיקייה שלה; בלי מזהה אין איפה לחפש
+            _emit_drive_cleanup_failed(user_id, reason=CLEANUP_PREFS)
+            return
+        now = _now_utc()
+        created = {backup.id: backup.created_at for backup in list_backups(user_id, owner=DRIVE_OWNER, kind=KIND_PERSONAL_BACKUP, folder_id=folder_id, num_retries=2)}
+        created.setdefault(uploaded_id, now)
+        old = backups_to_remove(
+            created.items(),
+            keep=drive_backups_to_keep(prefs),
+            retention_days=DRIVE_BACKUP_RETENTION_DAYS,
+            now=min(planned_at, now) if planned_at is not None else now,
+        )
+        for file_id in old:
+            try:
+                trashed += move_to_trash(user_id, file_id, owner=DRIVE_OWNER, num_retries=2)
+            except DriveCallFailed as e:
+                failed += 1
+                if e.http_status is None:
+                    # גוגל לא ענה, או שהחיבור נדחה — הקובץ הבא ייפול על אותו דבר, אחרי אותה המתנה
+                    break
+        if failed:
+            _emit_drive_cleanup_failed(user_id, reason=CLEANUP_TRASH, failed=failed)
+    except PyMongoError:
+        logger.exception("Drive cleanup could not read the prefs of user %s", user_id)
+        _emit_drive_cleanup_failed(user_id, reason=CLEANUP_PREFS)
+    except DriveCallFailed:
+        # הסיבה כבר נרשמה בשורת drive_call_failed
+        _emit_drive_cleanup_failed(user_id, reason=CLEANUP_LIST)
+    except Exception:
+        # גבול של ג'וב, עם מצב משלו: באג בניקוי לא הופך גיבוי שעלה לגיבוי שנכשל
+        logger.exception("Drive cleanup error for user %s", user_id)
+        _emit_drive_cleanup_failed(user_id, reason=CLEANUP_EXCEPTION)
+    if trashed:
+        logger.info("Moved %d old Drive backups of user %s to the Drive trash", trashed, user_id)
+        emit_event("webapp_drive_backups_trashed", user_id=user_id, trashed=trashed)
 
 
 def _perform_disk_backup(user_id: int) -> bool:
@@ -372,26 +503,14 @@ def _perform_disk_backup(user_id: int) -> bool:
 
 
 def _cleanup_disk_backups(user_id: int, backup_dir: Path):
-    """מנקה גיבויים ישנים לפי retention ו-max per user.
-
-    לוגיקה: ה-N הכי חדשים (עד DISK_BACKUP_MAX_PER_USER) נשמרים תמיד.
-    מעבר ל-max — נמחקים רק אם גם עברו את ה-retention.
-    """
+    """מוחק מהדיסק את הגיבויים שהמדיניות מסירה (``backups_to_remove``): מעבר ל-``DISK_BACKUP_MAX_PER_USER`` החדשים, ורק אם עברו גם ``DISK_BACKUP_RETENTION_DAYS`` ימים. הזמן של גיבוי הוא זמן השינוי של הקובץ."""
     try:
         pattern = f"webapp_backup_{user_id}_*.zip"
-        user_backups = sorted(backup_dir.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True)
-
-        cutoff = _now_utc() - timedelta(days=DISK_BACKUP_RETENTION_DAYS)
-        for i, bp in enumerate(user_backups):
+        created = [(bp, datetime.fromtimestamp(bp.stat().st_mtime, tz=timezone.utc)) for bp in backup_dir.glob(pattern)]
+        for bp in backups_to_remove(created, keep=DISK_BACKUP_MAX_PER_USER, retention_days=DISK_BACKUP_RETENTION_DAYS, now=_now_utc()):
             try:
-                # ה-N הכי חדשים נשמרים תמיד
-                if i < DISK_BACKUP_MAX_PER_USER:
-                    continue
-                # מעבר ל-max — מוחקים אם עברו retention
-                mtime = datetime.fromtimestamp(bp.stat().st_mtime, tz=timezone.utc)
-                if mtime < cutoff:
-                    bp.unlink()
-                    logger.info("Cleaned up old backup: %s", bp.name)
+                bp.unlink()
+                logger.info("Cleaned up old backup: %s", bp.name)
             except Exception:
                 logger.exception("Error cleaning up backup: %s", bp)
     except Exception:
@@ -452,10 +571,45 @@ def _drive_claim_filter(now_iso: str) -> dict:
     }
 
 
+#: המצבים של "הבא בתור" (``drive_schedule_state``).
+NEXT_OFF = "off"
+NEXT_PAUSED = "paused"
+NEXT_RUNNING = "running"
+NEXT_DUE = "due"
+NEXT_RETRY = "retry"
+NEXT_SCHEDULED = "scheduled"
+
+
+def drive_schedule_state(prefs: Dict[str, Any], now: datetime) -> Tuple[str, Optional[datetime]]:
+    """מה אומר ``schedule_next_at`` השמור: אחד מ-``NEXT_*``, והמועד עצמו כשהוא באמת מועד.
+
+    השדה מחזיק כמה דברים שונים, ומי שקורא רק אותו לא יכול לדעת איזה:
+
+    - ``NEXT_OFF`` — אין תדירות פעילה.
+    - ``NEXT_PAUSED`` — גוגל דחה את החיבור, והגיבויים ממתינים לחיבור מחדש (``_pause_drive_schedule``).
+    - ``NEXT_RUNNING`` — סריקה מחזיקה בתזמון, והערך הוא הסנטינל שלה (``_CLAIM_KEY``). סנטינל שפג אומר שהתהליך נפל באמצע, והסריקה הבאה תתפוס את הגיבוי שוב — כלומר ``NEXT_DUE``.
+    - ``NEXT_DUE`` — המועד הגיע, והגיבוי ירוץ בסריקה הבאה.
+    - ``NEXT_RETRY`` — ניסיון חוזר אחרי כשל (``_record_failed_attempt``).
+    - ``NEXT_SCHEDULED`` — המועד הרגיל.
+    """
+    schedule_key = prefs.get("schedule_key")
+    if not isinstance(schedule_key, str) or schedule_key not in SCHEDULE_INTERVALS:
+        return NEXT_OFF, None
+    stored = prefs.get("schedule_next_at")
+    at = parse_backup_time(stored)
+    if prefs.get(_AUTH_REQUIRED_KEY) or at is None:
+        return NEXT_PAUSED, None
+    if at <= now:
+        return NEXT_DUE, at
+    if prefs.get(_CLAIM_KEY) == stored:
+        return NEXT_RUNNING, None
+    return (NEXT_RETRY if _stored_failures(prefs) else NEXT_SCHEDULED), at
+
+
 def _scan_drive_backups(db, now_iso: str):
     """סורק ומריץ גיבויי Drive עם atomic claiming — רק תזמונים של הוובאפ.
 
-    הוובאפ כותב את התזמון שלו כ-``schedule_key`` (``/api/drive/schedule``) ומחזיר אותו מאותו שדה (``/api/drive/status``), ולכן התפיסה מסננת עליו בלבד, כמו בגיבויי הדיסק. הצורות האחרות (``schedule``, ``schedule.key`` וכו') הן של הבוט — הבוט כותב ``schedule`` (``handlers/drive/menu.py``) ומריץ את התזמון שלו בעצמו — וסריקה שתפסה גם אותן היא שגרמה לשני המתזמנים להריץ את אותו תזמון. העדפות ששוחזרו מגיבוי אישי (``PersonalBackupService._restore_drive_prefs``) נכתבות כמו שהן; תזמון שנשמר שם בצורה של הבוט לא ירוץ כאן, וגם ``/api/drive/status`` לא יחזיר אותו.
+    הוובאפ כותב את התזמון שלו כ-``schedule_key`` (``/api/drive/schedule``) ומחזיר אותו מאותו שדה (``/api/drive/status``), ולכן התפיסה מסננת עליו בלבד, כמו בגיבויי הדיסק. הצורות האחרות (``schedule``, ``schedule.key`` וכו') הן של הבוט — הבוט כותב ``schedule`` (``handlers/drive/menu.py``) ומריץ את התזמון שלו בעצמו — וסריקה שתפסה גם אותן היא שגרמה לשני המתזמנים להריץ את אותו תזמון. שחזור של גיבוי אישי כותב תדירות דרך ``write_drive_schedule``, כמו הממשק.
     """
     prefs_field = drive_fields(DRIVE_OWNER).prefs
     tokens_field = drive_fields(DRIVE_OWNER).tokens
@@ -468,7 +622,7 @@ def _scan_drive_backups(db, now_iso: str):
         claimed = db.db.users.find_one_and_update(
             _drive_claim_filter(now_iso),
             # מזיז את next_at קדימה כ-placeholder עד שנחשב את הזמן האמיתי
-            {"$set": {next_at_field: sentinel}},
+            {"$set": {next_at_field: sentinel, f"{prefs_field}.{_CLAIM_KEY}": sentinel}},
             # obtained_at של הטוקנים (לא הטוקנים עצמם): ההשהיה מותנית בו, כדי שחיבור מחדש בזמן הבדיקה לא יושהה
             projection={"user_id": 1, prefs_field: 1, f"{tokens_field}.obtained_at": 1},
         )
@@ -487,7 +641,8 @@ def _scan_drive_backups(db, now_iso: str):
         failures = _stored_failures(prefs)
         logger.info("Running scheduled Drive backup for user %s", uid)
         # הגבול של הגיבוי עצמו: _perform_drive_backup אינו זורק, וכל כשל בו חוזר כ-outcome.failure
-        outcome = _perform_drive_backup(uid)
+        # המסמך שהתפיסה מחזירה הוא מלפני הכתיבה שלה, ולכן schedule_next_at שבו הוא המועד שתוכנן ולא הסנטינל
+        outcome = _perform_drive_backup(uid, planned_at=parse_backup_time(prefs.get("schedule_next_at")))
         try:
             if outcome.failure == FAILURE_AUTH_REQUIRED:
                 # מצב סופי: לא מנסים שוב עם חיבור שגוגל דחה — ממתינים לחיבור מחדש
@@ -608,7 +763,7 @@ def start_backup_scheduler():
 def trigger_drive_backup_now(user_id: int) -> dict:
     """מבצע גיבוי מיידי ל-Drive, ומחזיר ``{"ok": ..., "failure": ...}`` — ``failure`` הוא ``None`` או אחד מ-``FAILURE_*``, כדי ש"גבה עכשיו" יבקש להתחבר מחדש כשזו הסיבה.
 
-    הערה: ``_perform_drive_backup`` כבר מעדכן את last_backup_at של הוובאפ אחרי העלאה מוצלחת,
+    הערה: ``_perform_drive_backup`` כבר רושם את הניסיון ואת last_backup_at של הוובאפ,
     אז לא מעדכנים שוב כאן. גם כשהחיבור נדחה, התזמון אינו מושהה מכאן: אין כאן תפיסה של הסורק, והגיבוי המתוזמן הבא יגלה את הדחייה בעצמו, בקריאה אחת לגוגל, וישהה את עצמו.
     """
     outcome = _perform_drive_backup(user_id)

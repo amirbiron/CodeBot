@@ -118,7 +118,7 @@ def mock_db():
     }
 
     # Drive prefs
-    db.get_drive_prefs.return_value = {}
+    db.read_drive_prefs.return_value = {}
 
     # השחזור שואל אם הקובץ הגדול כבר קיים
     db.get_large_file.return_value = None

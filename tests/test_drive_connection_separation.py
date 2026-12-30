@@ -41,7 +41,7 @@ class _DBM:
         self._repo = Repository(SimpleNamespace(db=self.db))
 
     def __getattr__(self, name):
-        if name in {"get_drive_tokens", "save_drive_tokens", "delete_drive_tokens", "get_drive_prefs", "save_drive_prefs"}:
+        if name in {"get_drive_tokens", "save_drive_tokens", "delete_drive_tokens", "get_drive_prefs", "read_drive_prefs", "save_drive_prefs"}:
             return getattr(self._repo, name)
         raise AttributeError(name)
 
@@ -91,16 +91,16 @@ def test_a_prefs_key_that_would_become_a_path_or_an_operator_is_refused_before_a
     assert dbm.user_doc() == before
 
 
-def test_restoring_drive_prefs_with_a_key_that_is_not_a_plain_name_is_reported_as_an_error(dbm):
-    """ההעדפות בגיבוי אישי הן קלט חיצוני (קובץ ZIP). מפתח לא תקין שם לא נכתב, והשחזור מדווח שגיאה במקום "שוחזר"."""
+def test_restoring_drive_prefs_never_writes_a_key_the_backup_brought(dbm):
+    """ההעדפות בגיבוי אישי הן קלט חיצוני (קובץ ZIP). השחזור כותב רק את שתי הבחירות של המשתמש, ולכן מפתח אחר — כולל אחד שהיה הופך לנתיב מקונן — לא נכתב."""
     from services.personal_backup_service import PersonalBackupService
 
     errors = []
 
-    assert PersonalBackupService(dbm)._restore_drive_prefs(USER_ID, {"schedule_key": "daily", "x.y": 1}, errors) is False
+    assert PersonalBackupService(dbm)._restore_drive_prefs(USER_ID, {"keep_backups": 12, "x.y": 1, "$set": 2, "last_backup_at": "2026-01-01"}, errors) is True
 
-    assert errors == ["שגיאה בשחזור העדפות Drive"]
-    assert dbm.get_drive_prefs(USER_ID, owner=drive_owner.WEBAPP) is None
+    assert errors == []
+    assert dbm.get_drive_prefs(USER_ID, owner=drive_owner.WEBAPP) == {"keep_backups": 12}
 
 
 def test_each_owner_reads_and_writes_only_its_own_fields(dbm):
@@ -414,7 +414,7 @@ def test_the_webapp_scheduler_runs_only_webapp_schedules(dbm, monkeypatch):
     bot_before = _bot_snapshot(dbm)
 
     ran = []
-    monkeypatch.setattr(bs, "_perform_drive_backup", lambda uid: ran.append(uid) or bs.DriveBackupOutcome(True))
+    monkeypatch.setattr(bs, "_perform_drive_backup", lambda uid, *, planned_at: ran.append(uid) or bs.DriveBackupOutcome(True))
 
     bs._scan_drive_backups(dbm, datetime.now(timezone.utc).isoformat())
 
@@ -431,7 +431,10 @@ def test_a_scheduled_webapp_backup_uploads_with_the_webapp_connection(dbm, monke
 
     uploads = []
     monkeypatch.setattr(pbs.PersonalBackupService, "export_user_data", lambda self, uid: io.BytesIO(b"PK-zip"))
-    monkeypatch.setattr(gds, "upload_bytes", lambda uid, filename, data, folder_id=None, sub_path=None, *, owner: uploads.append(owner) or "fid")
+    monkeypatch.setattr(gds, "upload_bytes_outcome", lambda uid, filename, data, *, owner, kind: uploads.append(owner) or gds.UploadOutcome(gds.DriveUpload("fid")))
+    listed = []
+    monkeypatch.setattr(gds, "list_backups", lambda uid, *, owner, kind, folder_id, num_retries: listed.append((owner, folder_id)) or [])
+    assert dbm.save_drive_prefs(USER_ID, {"backup_folder_id": "web-folder"}, owner=drive_owner.WEBAPP)
     checked = []
     monkeypatch.setattr(gds, "check_connection", lambda uid, *, owner: checked.append(owner) or gds.ConnectionCheck(gds.CONNECTION_OK))
     monkeypatch.setitem(__import__("sys").modules, "database", SimpleNamespace(db=dbm))
@@ -442,6 +445,8 @@ def test_a_scheduled_webapp_backup_uploads_with_the_webapp_connection(dbm, monke
     assert checked == [drive_owner.WEBAPP]
 
     assert uploads == [drive_owner.WEBAPP]
+    # גם הניקוי עובד מול החיבור והתיקייה של הוובאפ
+    assert listed == [(drive_owner.WEBAPP, "web-folder")]
     assert dbm.get_drive_prefs(USER_ID, owner=drive_owner.WEBAPP)["last_backup_at"]
     assert _bot_snapshot(dbm) == bot_before
 
@@ -459,13 +464,13 @@ def test_a_webapp_drive_backup_that_was_not_uploaded_is_sent_as_an_event(dbm, mo
     monkeypatch.setattr(gds, "check_connection", lambda uid, *, owner: gds.ConnectionCheck(gds.CONNECTION_OK))
     monkeypatch.setitem(__import__("sys").modules, "database", SimpleNamespace(db=dbm))
     if failure == "upload_failed":
-        monkeypatch.setattr(gds, "upload_bytes", lambda uid, filename, data, folder_id=None, sub_path=None, *, owner: None)
+        monkeypatch.setattr(gds, "upload_bytes_outcome", lambda uid, filename, data, *, owner, kind: gds.UploadOutcome(None))
         expected = {"user_id": USER_ID, "reason": "upload_failed"}
     else:
         def _network_down(*_a, **_k):
             raise ConnectionError("network down")
 
-        monkeypatch.setattr(gds, "upload_bytes", _network_down)
+        monkeypatch.setattr(gds, "upload_bytes_outcome", _network_down)
         expected = {"user_id": USER_ID, "reason": "exception", "error_type": "ConnectionError"}
 
     assert bs._perform_drive_backup(USER_ID) == bs.DriveBackupOutcome(False, failure)
@@ -480,24 +485,24 @@ def test_the_personal_backup_exports_and_restores_the_webapp_drive_prefs():
     from services.personal_backup_service import PersonalBackupService
 
     db = MagicMock()
-    db.get_drive_prefs.return_value = {"schedule_key": "weekly"}
+    db.read_drive_prefs.return_value = {"schedule_key": "weekly"}
     db.save_drive_prefs.return_value = True
     service = PersonalBackupService(db)
 
     assert service._export_drive_prefs(USER_ID) == {"schedule_key": "weekly"}
-    assert service._restore_drive_prefs(USER_ID, {"schedule_key": "daily"}, []) is True
+    assert service._restore_drive_prefs(USER_ID, {"keep_backups": 12}, []) is True
 
-    db.get_drive_prefs.assert_called_once_with(USER_ID, owner=drive_owner.WEBAPP)
-    db.save_drive_prefs.assert_called_once_with(USER_ID, {"schedule_key": "daily"}, owner=drive_owner.WEBAPP)
+    db.read_drive_prefs.assert_called_once_with(USER_ID, owner=drive_owner.WEBAPP)
+    db.save_drive_prefs.assert_called_once_with(USER_ID, {"keep_backups": 12}, owner=drive_owner.WEBAPP)
 
 
 # --- המבנה: כל קורא נוקב ב-owner, וכל שירות בשדות שלו ---
 
 #: שיטות האחסון של Drive — בשכבת המסד, במנהל וב-facade.
-_STORAGE_METHODS = frozenset({"get_drive_tokens", "save_drive_tokens", "delete_drive_tokens", "get_drive_prefs", "save_drive_prefs"})
+_STORAGE_METHODS = frozenset({"get_drive_tokens", "save_drive_tokens", "delete_drive_tokens", "get_drive_prefs", "read_drive_prefs", "save_drive_prefs"})
 
 #: נקודות הכניסה שחייבות לדרוש owner. השאר נגזר מהחתימות בשירות — ראו ``_owner_functions``.
-_REQUIRED_ENTRY_POINTS = frozenset({"save_tokens", "get_drive_service", "upload_bytes", "upload_bytes_with_link", "upload_file", "perform_scheduled_backup", "compute_friendly_name", "get_or_create_default_folder", "ensure_path"})
+_REQUIRED_ENTRY_POINTS = frozenset({"save_tokens", "get_drive_service", "upload_bytes", "upload_bytes_with_link", "upload_bytes_outcome", "upload_file", "list_backups", "get_folder", "move_to_trash", "perform_scheduled_backup", "compute_friendly_name", "get_or_create_default_folder", "ensure_path"})
 
 
 def _owner_functions():

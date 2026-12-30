@@ -5,7 +5,7 @@
 
   הכתובת רשומה כקישור למדיניות הפרטיות בפרויקט ה-Google Cloud של חיבור ה-Drive, ונמסרת גם בהגשה של שרת ה-MCP לספריית המחברים של Anthropic, ולכן הנתיב לא משתנה והעמוד לא דורש התחברות.
 
-  כל משפט כאן הוא עובדה על הקוד, ולכן ``tests/test_privacy_page.py`` מצמיד את העובדות שהעמוד נשען עליהן: ה-scope שהוא נוקב בו מול כל מקום בקוד שמגדיר אותו, ושאין בקוד הורדה מ-Drive; ובסעיף של המחבר (``#mcp``) — אורך החיים של טוקנים והעלאות, שנשמר רק hash, מה ש-PostHog מקבל, שהמקום היחיד שבו המחבר מבקש מהסוכן לתאר את המשימה הוא ``working_on`` של תגובה על פתק, ושאין כלי מחיקה; ובסעיף של העורך הציבורי (``#public-editor``) — מה יש בעוגייה של אורח, שהכתובת נשמרת רק כ-HMAC, ומתי הספירה נמחקת; ובסעיף על דיווחי השגיאות (``#error-reports``) — מה לא יוצא מהוובאפ ל-Sentry (``tests/test_webapp_sentry.py`` מריץ את האתר ובודק). מי שמשנה אחת מהן מפיל את הטסט, ומשם מגיע לכאן. הרקע: הסעיף ``drive-privacy-page`` ב-``docs/services/google_drive_service.rst``, ולסעיף המחבר ``mcp-privacy-page`` ב-``docs/mcp-server.rst``.
+  כל משפט כאן הוא עובדה על הקוד, ולכן ``tests/test_privacy_page.py`` מצמיד את העובדות שהעמוד נשען עליהן: ה-scope שהוא נוקב בו מול כל מקום בקוד שמגדיר אותו, ושאין בקוד הורדה מ-Drive ולא מחיקה סופית שם; ובסעיף של המחבר (``#mcp``) — אורך החיים של טוקנים והעלאות, שנשמר רק hash, מה ש-PostHog מקבל, שהמקום היחיד שבו המחבר מבקש מהסוכן לתאר את המשימה הוא ``working_on`` של תגובה על פתק, ושאין כלי מחיקה; ובסעיף של העורך הציבורי (``#public-editor``) — מה יש בעוגייה של אורח, שהכתובת נשמרת רק כ-HMAC, ומתי הספירה נמחקת; ובסעיף על דיווחי השגיאות (``#error-reports``) — מה לא יוצא מהוובאפ ל-Sentry (``tests/test_webapp_sentry.py`` מריץ את האתר ובודק). מי שמשנה אחת מהן מפיל את הטסט, ומשם מגיע לכאן. הרקע: הסעיף ``drive-privacy-page`` ב-``docs/services/google_drive_service.rst``, ולסעיף המחבר ``mcp-privacy-page`` ב-``docs/mcp-server.rst``.
 
   העמוד באנגלית בתוך אתר בעברית: ``lang``/``dir`` על ה-``article`` בלבד. הצבעים לא נקבעים כאן — הכרטיס (``glass-card``) והטקסט יורשים מערכת הנושא, וקישור מקבל ``color: inherit`` — צבע הטקסט שסביבו. בלעדיו, ב-Classic וב-Rose Pine Dawn הוא כחול-דפדפן (``rgb(0, 0, 238)``), כי שם אין כלל שצובע קישורים. ב-High Contrast הצהוב של ``high-contrast.css`` גובר, כי הוא ``!important``. שלושתם נמדדו ב-Chromium. כך אין כאן צבע שצריך override באף ערכה. הרוחב והמרכוז על עוטף ולא על הכרטיס, כמו ב-``login.html``: ``.main-content .glass-card`` ב-``base.html`` קובע לכרטיס שוליים ורוחב, והוא ספציפי יותר ממחלקה אחת.
 #}
@@ -16,7 +16,7 @@
 <div class="privacy-policy-container">
 <article class="glass-card privacy-policy" lang="en" dir="ltr">
     <h1 class="page-title">Privacy Policy — CodeKeeper</h1>
-    <p class="privacy-policy__updated">Last updated: December 25, 2026</p>
+    <p class="privacy-policy__updated">Last updated: December 30, 2026</p>
 
     <section id="who-we-are">
         <h2>Who we are</h2>
@@ -61,15 +61,15 @@
 
     <section>
         <h2>How we use it</h2>
-        <p>We use this access only to upload backup ZIP files of your own CodeKeeper content to a folder that CodeKeeper creates in your Drive, when you ask for a backup or on a schedule you choose. A backup contains your saved files; a backup from the web app also contains your collections, bookmarks, notes and settings.</p>
-        <p>To find its backup folder and to avoid uploading the same backup twice, CodeKeeper reads the names and basic details (such as checksums) of the files and folders it created. CodeKeeper never downloads or reads the content of any file in your Drive.</p>
+        <p>We use this access to upload backup ZIP files of your own CodeKeeper content to a folder that CodeKeeper creates in your Drive, when you ask for a backup or on a schedule you choose. In the web app, we also use it to move old backups that CodeKeeper created to your Google Drive trash. A backup contains your saved files; a backup from the web app also contains your collections, bookmarks, notes and settings.</p>
+        <p>To find its backup folder and to avoid uploading the same backup twice, CodeKeeper reads the names and basic details (such as checksums) of the files and folders it created. In the web app, these details (the name of the backup folder, and the date and size of each backup) are also used to show you the list of your backups and to choose which old ones to move to the trash. CodeKeeper never downloads or reads the content of any file in your Drive.</p>
     </section>
 
     <section>
         <h2>What we store</h2>
         <ul>
             <li>The OAuth access token and refresh token that Google issues for the connection, with their type, expiry time and the permission that was granted.</li>
-            <li>Your backup preferences and status: the schedule you chose, the ID of the backup folder, and the time and result of the last backup.</li>
+            <li>Your backup preferences and status: the schedule you chose, how many backups you chose to keep, the ID of the backup folder, and the time and result of the last backup.</li>
         </ul>
         <p>We do not store copies of your Drive files. This data is kept in CodeKeeper's database, hosted on MongoDB Atlas; the bot and the web app run on servers hosted by Render.</p>
     </section>

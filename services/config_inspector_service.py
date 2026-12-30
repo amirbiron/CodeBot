@@ -3211,6 +3211,20 @@ class ConfigService:
             description="כמה גיבויי דיסק אחרונים נשמרים תמיד לכל משתמש; מעבר לזה נמחקים רק אלו שעברו את DISK_BACKUP_RETENTION_DAYS",
             category="backups",
         ),
+        "DRIVE_BACKUP_RETENTION_DAYS": ConfigDefinition(
+            key="DRIVE_BACKUP_RETENTION_DAYS",
+            services=("webapp",),
+            default="30",
+            description="גיל (בימים) שממנו גיבוי של הוובאפ ב-Google Drive נחשב ישן. עובר לפח של Drive רק אם הוא גם מעבר למינימום שהמשתמש בחר לשמור",
+            category="backups",
+        ),
+        "DRIVE_BACKUP_MAX_PER_USER": ConfigDefinition(
+            key="DRIVE_BACKUP_MAX_PER_USER",
+            services=("webapp",),
+            default="10",
+            description="ברירת המחדל של 'לשמור לפחות' בכרטיס של גיבוי Drive בהגדרות, למי שלא בחר מספר. ערך מחוץ לטווח 3 עד 30 נחתך אליו",
+            category="backups",
+        ),
         "BACKUP_SCAN_INTERVAL": ConfigDefinition(
             key="BACKUP_SCAN_INTERVAL",
             services=("webapp",),

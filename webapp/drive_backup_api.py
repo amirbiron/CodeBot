@@ -3,6 +3,8 @@ Drive & Disk Backup API — ניהול גיבויים אוטומטיים מהו�
 
 Endpoints:
 - POST /api/drive/schedule       — הגדרת תזמון גיבוי ל-Drive
+- POST /api/drive/keep           — כמה גיבויים לשמור לפחות ב-Drive
+- GET  /api/drive/backups        — הגיבויים שב-Drive עכשיו, ומה יעבור לפח בגיבוי הבא
 - POST /api/drive/backup-now     — גיבוי מיידי ל-Drive
 - GET  /api/drive/backup-status  — סטטוס גיבוי Drive
 - POST /api/disk-backup/schedule — הגדרת תזמון גיבוי לדיסק
@@ -23,6 +25,7 @@ from flask import Blueprint, jsonify, request, send_file, session
 from pymongo.errors import PyMongoError
 
 from drive_owner import WEBAPP as DRIVE_OWNER, drive_fields
+from services.backup_retention import KEEP_MAX, KEEP_MIN, KEEP_PREFS_KEY, is_valid_keep
 
 logger = logging.getLogger(__name__)
 
@@ -62,14 +65,6 @@ _DRIVE_FIELDS = drive_fields(DRIVE_OWNER)
 _NOT_CONNECTED_ERROR = "יש לחבר Google Drive קודם"
 
 
-def _connected_user_filter(user_id: int) -> dict:
-    """פילטר שתואם את מסמך המשתמש רק כשיש לו חיבור Drive של הוובאפ (``access_token`` שמור ולא ריק).
-
-    התנאי הזה יושב בפילטר של העדכון עצמו, ולא בקריאה שלפניו: ניתוק שנכנס בין בדיקה לכתיבה היה משאיר תזמון או גיבוי בלי חיבור. כשהעדכון לא תאם אף מסמך (``matched_count`` אפס), המשתמש לא מחובר.
-    """
-    return {"user_id": user_id, f"{_DRIVE_FIELDS.tokens}.access_token": {"$nin": [None, ""]}}
-
-
 @drive_backup_bp.route("/api/drive/schedule", methods=["POST"])
 @_require_auth
 def set_drive_schedule():
@@ -88,24 +83,50 @@ def set_drive_schedule():
     if not isinstance(schedule, str) or schedule not in VALID_SCHEDULES:
         return jsonify({"ok": False, "error": "תדירות לא חוקית"}), 400
 
-    from webapp.backup_scheduler import user_schedule_values
-    # הפעלת תזמון דורשת חיבור, ולכן היא נכתבת רק למסמך של משתמש מחובר; כיבוי נכתב תמיד
-    query = _connected_user_filter(user_id) if schedule != "off" else {"user_id": user_id}
+    from webapp.backup_scheduler import write_drive_schedule
     try:
-        # $set ישיר על שדות ספציפיים — לא read-modify-write שיכול לדרוס sentinel. מונה הכשלים מתאפס: תזמון חדש מתחיל לספור מאפס
-        res = db.db.users.update_one(
-            query,
-            {"$set": {f"{_DRIVE_FIELDS.prefs}.{key}": value for key, value in user_schedule_values(schedule).items()}},
-        )
+        written = write_drive_schedule(db, user_id, schedule)
     except PyMongoError:
         logger.exception("Error setting Drive schedule")
         return jsonify({"ok": False, "error": "שגיאה בהגדרת תזמון"}), 500
-    if not res.matched_count and schedule != "off":
+    if not written and schedule != "off":
         # אין מסמך של משתמש מחובר — התזמון לא נשמר. כיבוי בלי מסמך הוא כבר המצב המבוקש.
         return jsonify({"ok": False, "error": _NOT_CONNECTED_ERROR}), 400
 
     emit_event("webapp_drive_schedule_set", user_id=user_id, schedule=schedule)
     return jsonify({"ok": True, "schedule": schedule})
+
+
+@drive_backup_bp.route("/api/drive/keep", methods=["POST"])
+@_require_auth
+def set_drive_keep():
+    """כמה גיבויים לשמור לפחות ב-Drive (``KEEP_MIN``–``KEEP_MAX``). שינוי המספר לא מעביר כלום לפח: הניקוי רץ רק אחרי הגיבוי המוצלח הבא, וקורא אז את הבחירה מחדש."""
+    user_id = int(session["user_id"])
+    data = request.get_json(silent=True)
+    keep = data.get("keep") if isinstance(data, dict) else None
+    if not is_valid_keep(keep):
+        return jsonify({"ok": False, "error": f"אפשר לשמור לפחות בין {KEEP_MIN} ל-{KEEP_MAX} גיבויים"}), 400
+    # save_drive_prefs אינו זורק בכשל מסד — הוא מחזיר False
+    if not _get_db().save_drive_prefs(user_id, {KEEP_PREFS_KEY: keep}, owner=DRIVE_OWNER):
+        return jsonify({"ok": False, "error": "הבחירה לא נשמרה"}), 500
+    return jsonify({"ok": True, "keep": keep})
+
+
+@drive_backup_bp.route("/api/drive/backups")
+@_require_auth
+def drive_backups():
+    """הגיבויים שב-Drive עכשיו (``load_drive_backups``). קריאה נפרדת מ-``/api/drive/status``, כי היא מחכה לגוגל."""
+    from webapp.drive_backup_card import LIST_AUTH_REQUIRED, LIST_UNAVAILABLE, BackupListUnavailable, load_drive_backups
+
+    user_id = int(session["user_id"])
+    try:
+        listing = load_drive_backups(_get_db(), user_id, now=datetime.now(timezone.utc))
+    except BackupListUnavailable as e:
+        return jsonify({"ok": False, "error": e.reason}), 409 if e.reason == LIST_AUTH_REQUIRED else 502
+    except PyMongoError:
+        logger.exception("Error reading the Drive prefs for the backup list")
+        return jsonify({"ok": False, "error": LIST_UNAVAILABLE}), 500
+    return jsonify({"ok": True, **listing})
 
 
 def _run_drive_backup_bg(user_id: int):
@@ -146,10 +167,11 @@ def drive_backup_now():
     user_id = int(session["user_id"])
     db = _get_db()
 
-    # סימון "running" ב-DB והפעלה ברקע — רק למשתמש מחובר (``_connected_user_filter``)
+    # סימון "running" ב-DB והפעלה ברקע — רק למשתמש מחובר (``connected_user_filter``)
+    from webapp.backup_scheduler import connected_user_filter
     try:
         res = db.db.users.update_one(
-            _connected_user_filter(user_id),
+            connected_user_filter(user_id),
             {"$set": {
                 f"{_DRIVE_FIELDS.prefs}.manual_backup_status": "running",
                 f"{_DRIVE_FIELDS.prefs}.manual_backup_error": None,

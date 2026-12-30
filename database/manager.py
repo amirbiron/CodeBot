@@ -3510,6 +3510,9 @@ class DatabaseManager:
     def get_drive_prefs(self, user_id: int, *, owner: str) -> Optional[Dict[str, Any]]:
         return self._get_repo().get_drive_prefs(user_id, owner=owner)
 
+    def read_drive_prefs(self, user_id: int, *, owner: str) -> Dict[str, Any]:
+        return self._get_repo().read_drive_prefs(user_id, owner=owner)
+
     def get_users_with_active_drive_schedule(self) -> List[Dict[str, Any]]:
         """Return all users who have an active drive backup schedule (של הבוט בלבד)."""
         return self._get_repo().get_users_with_active_drive_schedule()

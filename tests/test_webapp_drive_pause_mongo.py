@@ -2,7 +2,7 @@
 
 ``tests/test_webapp_drive_auth_required.py`` בודק את הזרימה מעל ``_fake_mongo``. מה שהוא לא יכול להוכיח הוא איך השרת מפרש את המסננים שהזרימה נשענת עליהם:
 
-- ``{field: None}`` — תואם גם שדה שחסר במסמך (תיעוד MongoDB, "Query for Null or Missing Fields"). ``_record_drive_auth_required`` נשען על זה כדי לרשום רק את הדחייה הראשונה, ו-``resume_drive_schedule_after_reconnect`` כדי לזהות תזמון מושהה.
+- ``{field: None}`` — תואם גם שדה שחסר במסמך (תיעוד MongoDB, "Query for Null or Missing Fields"). ``record_drive_auth_required`` נשען על זה כדי לרשום רק את הדחייה הראשונה, ו-``resume_drive_schedule_after_reconnect`` כדי לזהות תזמון מושהה.
 - ``$ne: None`` — מחריג גם שדה שחסר. מסנן התפיסה (``_drive_claim_filter``) נשען על זה כדי לדלג על תזמון מושהה.
 - הכתיבה המותנית בסנטינל (``_pause_drive_schedule``) — ``matched_count`` אפס כשהמשתמש שינה את התזמון בינתיים.
 
@@ -73,7 +73,7 @@ def flow(mongo_client, monkeypatch):
     name = f"{_TEST_DB_PREFIX}{uuid.uuid4().hex[:12]}"
     mongo_db = mongo_client[name]
     repo = Repository(SimpleNamespace(db=mongo_db))
-    dbm = SimpleNamespace(db=mongo_db, get_drive_prefs=repo.get_drive_prefs)
+    dbm = SimpleNamespace(db=mongo_db, get_drive_prefs=repo.get_drive_prefs, read_drive_prefs=repo.read_drive_prefs)
     calls = SimpleNamespace(checks=0, exports=0)
     answer = {"check": gds.ConnectionCheck(gds.CONNECTION_OK)}
 
@@ -88,7 +88,8 @@ def flow(mongo_client, monkeypatch):
 
     monkeypatch.setattr(gds, "check_connection", _check)
     monkeypatch.setattr(pbs.PersonalBackupService, "export_user_data", _export)
-    monkeypatch.setattr(gds, "upload_bytes", lambda *a, **k: "file-id")
+    monkeypatch.setattr(gds, "upload_bytes_outcome", lambda *a, **k: gds.UploadOutcome(gds.DriveUpload("file-id")))
+    monkeypatch.setattr(gds, "list_backups", lambda *a, **k: [])
     monkeypatch.setattr(bs, "emit_event", lambda *a, **k: None)
     monkeypatch.setitem(sys.modules, "database", SimpleNamespace(db=dbm))
 
@@ -145,7 +146,7 @@ def test_the_first_rejection_keeps_its_time(flow):
     first = "2026-10-12T12:37:45+00:00"
     f.db.users.insert_one({"user_id": USER_ID, PREFS: {"auth_required_at": first}})
 
-    f.bs._record_drive_auth_required(f.dbm, USER_ID)
+    f.bs.record_drive_auth_required(f.dbm, USER_ID)
 
     assert f.prefs()["auth_required_at"] == first
 
@@ -154,7 +155,7 @@ def test_the_pause_writes_the_reconnect_mark_itself(flow, monkeypatch):
     """הכתיבה הנפרדת של הסימון יכולה להיכשל (היא רק נרשמת). ההשהיה כותבת אותו בעצמה — כאן מול מונגו אמיתי, כש-``{field: None}`` צריך לתפוס שדה שחסר לגמרי."""
     f = flow
     f.db.users.insert_one({"user_id": USER_ID, PREFS: {"schedule_key": "weekly", "schedule_next_at": f.due}})
-    monkeypatch.setattr(f.bs, "_record_drive_auth_required", lambda db, uid: None)
+    monkeypatch.setattr(f.bs, "record_drive_auth_required", lambda db, uid: None)
     f.answer["check"] = f.gds.ConnectionCheck(f.gds.CONNECTION_AUTH_REQUIRED, "invalid_grant")
 
     f.scan()
@@ -192,14 +193,14 @@ def test_a_reconnect_during_the_check_is_not_paused(flow, monkeypatch):
     f = flow
     f.db.users.insert_one({"user_id": USER_ID, PREFS: {"schedule_key": "weekly", "schedule_next_at": f.due}, TOKENS: {"obtained_at": "2026-10-17T01:00:00+00:00"}})
     f.answer["check"] = f.gds.ConnectionCheck(f.gds.CONNECTION_AUTH_REQUIRED, "invalid_grant")
-    real_record = f.bs._record_drive_auth_required
+    real_record = f.bs.record_drive_auth_required
 
     def _record_then_the_user_reconnects(db, uid):
         real_record(db, uid)
         f.db.users.update_one({"user_id": uid}, {"$set": {f"{TOKENS}.obtained_at": "2026-10-17T01:00:05+00:00"}})
         f.bs.resume_drive_schedule_after_reconnect(db, uid)
 
-    monkeypatch.setattr(f.bs, "_record_drive_auth_required", _record_then_the_user_reconnects)
+    monkeypatch.setattr(f.bs, "record_drive_auth_required", _record_then_the_user_reconnects)
 
     f.scan()
 
