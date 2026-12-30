@@ -1,13 +1,16 @@
 """עמוד ציבורי עצמאי — עמוד שלא יורש מ-``base.html``, ונראה אותו דבר לכל מבקר (``VISITOR_INDEPENDENT_ENDPOINTS`` ב-``webapp/app.py``).
 
-מה שנכון לכל עמוד כזה, במקום אחד: ``tests/test_about_page.py`` ו-``tests/test_explore_page.py`` קוראים לאותן פונקציות. מה שייחודי לעמוד נבדק בקובץ שלו. התצוגה המקדימה של הקישור ב-``tests/_link_preview.py``, וההתנהגות בדפדפן בקובצי ``*_browser.py``.
+מה שנכון לכל עמוד כזה, במקום אחד: ``tests/test_about_page.py``, ``tests/test_explore_page.py`` ו-``tests/test_topic_doc_page.py`` קוראים לאותן פונקציות, ו-``tests/test_error_pages.py`` משתמש בסוגי המבקרים ובספירת הפניות למסד. מה שייחודי לעמוד נבדק בקובץ שלו. התצוגה המקדימה של הקישור ב-``tests/_link_preview.py``, וההתנהגות בדפדפן בקובצי ``*_browser.py``.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
+
+from _link_preview import check_preview_image, read_preview_tags
 
 #: סוגי המבקרים ש-:func:`check_no_database` בודק. כל אחד מהם, חוץ מהאורח, מגיע למסד בעמוד רגיל.
 VISITORS = ("guest", "logged in", "remember me", "public theme")
@@ -155,6 +158,23 @@ def check_one_strict_csp(wa, path: str) -> Page:
     page = parse(resp)
     assert page.inline_scripts == []
     return page
+
+
+def check_link_preview(wa, path: str, *, title: str, image: str) -> None:
+    """התצוגה המקדימה של עמוד שיש לו תמונת שיתוף משלו (``image``, תחת ``webapp/static/``), והנתונים המובנים שלו."""
+    resp = get(wa, path)
+    tags = read_preview_tags(resp.get_data())
+    check_preview_image(wa.app.test_client(), tags)
+    assert tags["og:title"] == title
+    assert tags["og:description"] == tags["description"]
+    with wa.app.test_request_context():
+        # וואטסאפ וטלגרם שומרים את התצוגה לפי הכתובת, ולכן היא לא מתחלפת בכל דיפלוי
+        assert tags["og:image"] == wa._webapp_base_url() + wa.static_url_by_content(image)
+
+    data = json.loads("".join(parse(resp).ld_json))
+    assert data["@type"] == "WebPage"
+    assert urlsplit(data["url"]).path == path
+    assert data["description"] == tags["description"]
 
 
 def follow_footer_link(wa, path: str, text: str) -> Page:

@@ -1,6 +1,6 @@
 """עמוד הנחיתה בדפדפן, מול האפליקציה האמיתית ותחת ה-CSP שלה (``_STANDALONE_PAGE_CSP``).
 
-מה שרק דפדפן רואה: שה-CSP לא חוסם דבר שהעמוד צריך, שאין גלילה לרוחב, הכותרת שמתפוררת והשכבות שנשמרות בין ביקורים, הפחתת תנועה, הצד של ה-💫 והניגודיות. מדולג כשאין Chromium (``chromium_executable`` ב-``tests/conftest.py``), ולכן אינו רץ ב-CI. הרקע: ``docs/webapp/explore-page.rst``.
+מה שרק דפדפן רואה: שה-CSP לא חוסם דבר שהעמוד צריך, שאין גלילה לרוחב, הכותרת שמתפוררת והשכבות שנשמרות בין ביקורים, הפחתת תנועה, הצד של ה-💫, הרווחים בפוטר והניגודיות. מדולג כשאין Chromium (``chromium_executable`` ב-``tests/conftest.py``), ולכן אינו רץ ב-CI. הרקע: ``docs/webapp/explore-page.rst``.
 
 הגופנים מ-Google Fonts לא נטענים כאן (``open_visitor_page``), והטקסט בגופן החלופי — כמו אצל מבקר שהם נחסמו אצלו.
 """
@@ -14,6 +14,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 
 from _browser_harness import (  # noqa: E402 - ``poll``, כי ``wait_for_function`` נחסם ב-CSP של העמוד
+    CHAR_RECT_JS,
     LOW_CONTRAST_JS,
     open_visitor_page,
     poll,
@@ -240,6 +241,19 @@ def test_the_emoji_is_to_the_right_of_the_name(open_explore, width):
     )
 
     assert state["gap"] > 50 and state["same"], state
+
+
+def test_there_is_a_space_before_the_english_name_in_the_footer(open_explore):
+    """ "הקוד ב-GitHub", ולא "הקודב-GitHub": ב-HTML הרווח תמיד שם, ומי שמוחק אותו הוא ``display: inline-flex`` על הקישור. לכן נמדד המרחק על המסך, מול הרווח שבין "ב-GitHub," ל"רישיון"."""
+    gaps = open_explore(1280).evaluate(
+        """() => {
+      const link = [...document.querySelectorAll('footer a')].find((a) => a.textContent.startsWith('הקוד')), text = link.textContent;
+      const box = (""" + CHAR_RECT_JS + """);
+      const before = text.indexOf(' '), after = text.indexOf(' ', before + 1);
+      return [before, after].map((i) => box(link, i - 1).left - box(link, i + 1).right); }"""
+    )
+
+    assert gaps[0] > 2 and abs(gaps[0] - gaps[1]) < 2, gaps
 
 
 @pytest.mark.parametrize("width", [390, 1280])

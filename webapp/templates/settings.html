@@ -418,7 +418,10 @@
      המחברים ש-Claude Code מושך בעצמו, כלומר בטרמינל (נקרא ב-29.10.2026).
    - אפליקציית Claude למחשב מעבירה את המחברים לצ'אט ולסשנים המקומיים וה-SSH של טאב ה-Code;
      לסשנים של WSL עדיין לא (אותו עמוד, הסעיף How connectors reach Claude Code, ו-
-     support.claude.com, Get started with custom connectors using remote MCP; נקראו ב-29.10.2026). #}
+     support.claude.com, Get started with custom connectors using remote MCP; נקראו ב-29.10.2026).
+   - הצעד הראשון בלשונית של Claude.ai הוא קישור לעמוד המחברים, ולא שמות של תפריטים: Anthropic מחליפה
+     את השמות, והקישור הוא מה שעמוד העזרה שלהם נותן. המקורות והמקומות האחרים שכתוב בהם אותו נתיב:
+     ``docs/mcp-server.rst``, הסעיף ``mcp-clients-claude-ai``. #}
 {% macro ai_connect_url_row(key) %}
   <div class="ai-connect__url">
     <code class="ai-connect__code" dir="ltr" id="ai-connect-url-{{ key }}">{{ mcp_connect_url }}</code>
@@ -450,11 +453,14 @@
       <i class="fas fa-check-circle" aria-hidden="true"></i>
       לא צריך טוקן. ההתחברות עוברת דרך הטלגרם.
     </p>
-    {# כל שם תפריט באנגלית מבודד ב-``<bdi>``, כדי שהחצים יישארו בזרימה העברית:
-       בלי הבידוד, שלוש המילים והחצים שביניהן הופכים לרצף אחד משמאל לימין,
-       והחצים מצביעים אחורה. #}
+    {# כל שם של כפתור באנגלית מבודד ב-``<bdi>``, כדי שהחץ יישאר בזרימה העברית:
+       בלי הבידוד, השמות והחץ שביניהם הופכים לרצף אחד משמאל לימין, והחץ
+       מצביע אחורה. #}
     <ol class="ai-connect__steps">
-      <li>ב-Claude.ai פותחים <bdi>Settings</bdi> ← <bdi>Connectors</bdi> ← <bdi>Add custom connector</bdi>.</li>
+      <li>
+        פותחים את עמוד המחברים, <a href="https://claude.ai/customize/connectors" target="_blank" rel="noopener" dir="ltr">claude.ai/customize/connectors</a>,
+        ולוחצים <bdi>Add</bdi> ← <bdi>Add custom connector</bdi>.
+      </li>
       <li>
         מדביקים את כתובת השרת{% if mcp_connect_url %}:{{ ai_connect_url_row('claude-web') }}{% else %}.{% endif %}
       </li>
@@ -2377,6 +2383,11 @@
       display: grid;
       gap: 0.6rem;
       padding-inline-start: 1.5rem;
+    }
+    /* קישור בתוך ההוראות בצבע של הטקסט שסביבו: בלי זה הוא בכחול של הדפדפן, שלא נקרא על רקע הערכה */
+    .ai-connect__steps a:not(.btn),
+    .agent-primer-setup a {
+      color: inherit;
     }
     .ai-connect__subtitle {
       font-size: 1rem;

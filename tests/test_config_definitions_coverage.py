@@ -153,12 +153,13 @@ _OLD_WEBAPP_HOST = "code-keeper-webapp" + ".onrender.com"
 _FRANKFURT_WEBAPP_HOST = "codekeeper-webapp" + ".onrender.com"
 
 #: הקבצים שהוובאפ והבוט טוענים בזמן ריצה ואינם פייתון: תבניות, JS, קובץ הידע של היועץ (נכנס לפרומפט), מדריך
-#: המשתמש (מוגש כשיתוף מובנה), וסקריפטי ה-shell שהשירותים עולים איתם (``docker/prometheus/entrypoint.sh`` החזיק את
+#: המשתמש (מוגש כשיתוף מובנה), הקבצים שמורידים מהעמודים הציבוריים, וסקריפטי ה-shell שהשירותים עולים איתם (``docker/prometheus/entrypoint.sh`` החזיק את
 #: כתובת הוובאפ כברירת מחדל). שאר הריפו — תיעוד, README, ``render.yaml`` — נבדק ב-
 #: ``test_retired_hosts_appear_only_in_the_changelog``.
 _RUNTIME_TEXT_GLOBS = (
     "webapp/templates/**/*.html",
     "webapp/static/**/*.js",
+    "webapp/static/downloads/*.md",
     "services/advisor_knowledge/*.md",
     "webapp/USER_GUIDE.md",
     "docker/**/*.sh",

@@ -889,7 +889,8 @@ async def connect_claude_command(update: Update, context: ContextTypes.DEFAULT_T
             )
         # מחבר שנוסף ב-Claude.ai שייך לחשבון ומגיע לבד ל-Claude Desktop ול-Claude Code שמחובר
         # עם החשבון; הטוקן נחוץ ל-MCP רק כש-Claude Code מחובר בדרך אחרת. המקורות והתנאים
-        # המלאים: ``docs/mcp-server.rst``, הסעיף ``mcp-clients-claude-code``.
+        # המלאים: ``docs/mcp-server.rst``, הסעיף ``mcp-clients-claude-code``. לעמוד המחברים שולחים
+        # בקישור ולא בשמות של תפריטים, שמתחלפים (הסעיף ``mcp-clients-claude-ai``, שם).
         text = (
             "🔌 <b>חיבור הקבצים שלך ל‑Claude (MCP)</b>\n\n"
             "הטוקן האישי שלך (יוצג פעם אחת בלבד — שמור אותו):\n"
@@ -898,14 +899,16 @@ async def connect_claude_command(update: Update, context: ContextTypes.DEFAULT_T
             "(העתק‑הדבק; CodeKeeper יהיה זמין בכל הפרויקטים):\n"
             f"<code>{add_cmd}</code>\n\n"
             "💡 ל‑Claude.ai, ל‑Claude Desktop ול‑Claude Code שמחובר עם החשבון "
-            "<b>אין צורך בטוקן</b>: ב‑Settings → Connectors → "
-            "Add custom connector הזינו את הכתובת\n"
+            "<b>אין צורך בטוקן</b>: פתחו את עמוד המחברים\n"
+            "https://claude.ai/customize/connectors\n"
+            "לחצו Add ואז Add custom connector, והזינו את הכתובת\n"
             f"<code>{base}/mcp</code>\n"
             "וההתחברות תתבצע אוטומטית (דרך התחברות טלגרם). המחבר שייך לחשבון, ומגיע לכל אלה לבד.\n\n"
             f"{access_line}"
         )
         try:
-            await message.reply_text(text, parse_mode=ParseMode.HTML)
+            # בלי תצוגה מקדימה: כרטיס של claude.ai היה מופיע מתחת לטוקן
+            await message.reply_text(text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
         except Exception:
             # נפילת פרסום HTML לא תגרום לאובדן הטוקן — שולחים גרסת טקסט.
             plain = (
@@ -914,7 +917,7 @@ async def connect_claude_command(update: Update, context: ContextTypes.DEFAULT_T
                 .replace("<code>", "")
                 .replace("</code>", "")
             )
-            await message.reply_text(plain)
+            await message.reply_text(plain, disable_web_page_preview=True)
     except Exception:
         logger.error("connect_claude_command failed", exc_info=True)
         try:

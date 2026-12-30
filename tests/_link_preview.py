@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import re
+import unicodedata
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
@@ -80,6 +81,11 @@ def read_preview_tags(body: bytes) -> dict[str, str]:
             offset = body.find(f'{attr}="{key}"'.encode())
             assert 0 < offset < WHATSAPP_HEAD_WINDOW_BYTES, (key, offset)
     return tags
+
+
+def reads_from_right_to_left(text: str) -> bool:
+    """הכיוון של שורה בתצוגה המקדימה נקבע לפי האות החזקה הראשונה, ו-"AI" באמצע שורה שמתחילה באנגלית מפרק אותה. נוסח שמתחיל באנגלית צריך RLM בהתחלה, שגם הוא ``R``."""
+    return next(kind for kind in map(unicodedata.bidirectional, text) if kind in ("L", "R", "AL")) != "L"
 
 
 def check_preview_image(client, tags: dict[str, str]) -> None:

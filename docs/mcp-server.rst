@@ -1323,9 +1323,11 @@ WARNING אחד לזהות לחלון, כדי שסוכן שממשיך לדפוק 
 Claude.ai (Custom Connector)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Settings → Connectors → **Add custom connector** → הזינו את הכתובת::
+פותחים את עמוד המחברים, https://claude.ai/customize/connectors, לוחצים **Add** ואז **Add custom connector**, ומזינים את הכתובת::
 
    https://<mcp-host>/mcp
+
+**קישור, ולא שמות של תפריטים.** Anthropic מחליפה את השמות: עד 30.12.2026 היה כתוב כאן Settings ואז Connectors, בינתיים התפריט נקרא Customize, ובתוכניות האישיות הוא כבר נקרא Plugins. עמודי העזרה שלהם שולחים לעמוד עצמו (``support.claude.com``, "Get started with custom connectors using remote MCP" ו-"Manage plugins, skills, and connectors from one Plugins page", נקראו ב-30.12.2026). אותן הוראות כתובות גם בעמוד ההגדרות של הוובאפ, בהודעה של ``connect_claude_command`` ב-``main.py``, ב-``mcp_server/README.md`` ובקובץ שמורידים מ-:ref:`webapp-topic-doc`, ו-``tests/test_settings_ai_connect.py`` נכשל כשאחד מהם שולח למקום אחר.
 
 זהו — Claude מבצע DCR + OAuth לבד, מפנה להתחברות טלגרם ולמסך אישור. אין צורך
 ב-Client ID/Secret. כדי לקבל **write**, ה-connector צריך להירשם עם ההרשאה — אם

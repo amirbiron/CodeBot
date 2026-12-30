@@ -28,6 +28,7 @@ pytest.importorskip("playwright", reason="playwright אינו מותקן")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 from _browser_harness import poll  # noqa: E402
+from test_settings_ai_connect import CLAUDE_CONNECTOR_BUTTONS  # noqa: E402
 
 MCP_BASE = "https://mcp.example.test"
 PANELS = ("claude-web", "gemini", "claude-code")
@@ -133,11 +134,11 @@ def test_clicking_a_tab_shows_its_panel_only(browser, admin_live_server, monkeyp
     assert errors.relevant() == []
 
 
-def test_the_menu_path_reads_right_to_left(browser, admin_live_server, monkeypatch):
-    """שמות התפריט באנגלית מבודדים ב-``<bdi>``, ולכן החצים שביניהם נשארים בזרימה העברית.
+def test_the_buttons_path_reads_right_to_left(browser, admin_live_server, monkeypatch):
+    """שמות הכפתורים באנגלית מבודדים ב-``<bdi>``, ולכן החץ שביניהם נשאר בזרימה העברית.
 
-    בלי הבידוד שלוש המילים והחצים הופכים לרצף אחד משמאל לימין, ו-Settings יושב משמאל —
-    כלומר החצים מצביעים אחורה. נמדד במיקום: כל שם יושב משמאל לשם שלפניו.
+    בלי הבידוד השמות והחץ הופכים לרצף אחד משמאל לימין, ו-Add יושב משמאל — כלומר החץ
+    מצביע אחורה. נמדד במיקום: השם השני יושב משמאל לראשון.
     """
     monkeypatch.setenv("MCP_SERVER_URL", MCP_BASE)
     context, page, errors = _open(browser, admin_live_server)
@@ -146,9 +147,22 @@ def test_the_menu_path_reads_right_to_left(browser, admin_live_server, monkeypat
             .map(b => ({text: b.textContent, right: b.getBoundingClientRect().right}))""")
     finally:
         context.close()
-    assert [i["text"] for i in items] == ["Settings", "Connectors", "Add custom connector"]
-    rights = [i["right"] for i in items]
-    assert rights[0] > rights[1] > rights[2], items
+    assert [i["text"] for i in items] == list(CLAUDE_CONNECTOR_BUTTONS)
+    assert items[0]["right"] > items[1]["right"], items
+    assert errors.relevant() == []
+
+
+@pytest.mark.parametrize("selector", ["#ai-connect-panel-claude-web li a", "#agent-primer-setup li a"])
+def test_a_link_in_the_steps_has_the_colour_of_the_text_around_it(browser, admin_live_server, monkeypatch, selector):
+    """בלי כלל משלו הקישור מקבל את הכחול של הדפדפן, שכמעט לא נקרא על הרקע של הערכה."""
+    monkeypatch.setenv("MCP_SERVER_URL", MCP_BASE)
+    context, page, errors = _open(browser, admin_live_server)
+    try:
+        colours = page.evaluate("""(s) => [...document.querySelectorAll(s)]
+            .map((a) => [getComputedStyle(a).color, getComputedStyle(a.closest('li')).color])""", selector)
+    finally:
+        context.close()
+    assert colours and all(link == text for link, text in colours), colours
     assert errors.relevant() == []
 
 

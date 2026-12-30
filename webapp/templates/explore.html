@@ -159,6 +159,10 @@
     <h2 id="h-last">ידע שנשאר גם אחרי שהחיבור נגמר</h2>
     <p id="keep">זה הבקבוק שמילאתם למעלה, שכבה לכל סשן שהסתיים.</p>
     <div class="row"><a class="btn" href="{{ url_for('index') }}">לפתוח את CodeKeeper</a><span>פתוח לכולם, בחינם. הכניסה דרך הבוט בטלגרם.</span></div>
+    <div class="take">
+      <p>הסברים מלאים על שיטת התיעוד והנחיות מוכנות לסוכן שלכם, בקובץ אחד. בפנים גם: איך מחברים אותו <bdi>ל-CodeKeeper</bdi>.</p>
+      <a href="{{ url_for('static', filename='downloads/topic-doc-method.md') }}?v={{ static_version }}" download="topic-doc-method.md">להורדת קובץ md</a>
+    </div>
   </div>
   <div id="mine" role="img" aria-label="בקבוק חול צבעוני עם השכבות שנאספו בדף"></div>
 </section>
@@ -169,6 +173,7 @@
   <a href="https://github.com/amirbiron/CodeBot">הקוד <bdi>ב-GitHub</bdi>, רישיון MIT</a>
   <a href="https://t.me/+nh9skKRgTEVkZmJk">קבוצת הטלגרם</a>
   <a href="{{ url_for('about') }}">מי בנה את זה</a>
+  <a class="method" href="{{ url_for('topic_doc') }}">עוד על השיטה</a>
 </footer>
 
 </body>
