@@ -281,7 +281,7 @@ def test_each_protection_is_what_keeps_its_secret_in(tmp_path, without, leaks):
 
 
 @pytest.mark.parametrize("without, leaks", [("as-is", set()), ("redis", {"search"})])
-def test_the_bot_does_not_send_redis_keys_either(tmp_path, without, leaks):
+def test_the_bot_does_not_record_redis_commands_either(tmp_path, without, leaks):
     result, _output = _run(without, tmp_path, BOT_SCRIPT, statuses=())
     assert result["started"], "Sentry לא נדלק"
     assert {kind for kind, _event in result["sent"]} == {"event", "transaction"}

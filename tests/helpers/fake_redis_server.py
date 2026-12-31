@@ -34,12 +34,17 @@ class FakeRedis(socketserver.ThreadingTCPServer):
         super().__init__(("127.0.0.1", 0), _Connection)
         self.commands: List[List[str]] = []
         self.keys: Dict[str, None] = {}  # לפי סדר הכתיבה, בלי כפילויות
+        self._answering = threading.Lock()  # כל חיבור ב-thread משלו: כתיבה באמצע ``SCAN`` הייתה מפילה את המעבר על המפתחות
 
     @property
     def url(self) -> str:
         return "redis://127.0.0.1:%d/0" % self.server_address[1]
 
     def answer(self, command: List[str]) -> bytes:
+        with self._answering:
+            return self._answer(command)
+
+    def _answer(self, command: List[str]) -> bytes:
         self.commands.append(command)
         name = command[0].upper()
         if name in ("SET", "SETEX"):

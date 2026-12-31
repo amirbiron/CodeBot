@@ -63,6 +63,16 @@ def test_the_same_long_text_hits_and_a_different_ending_does_not():
     assert fn(LONG + "b") == 3
 
 
+def test_short_text_that_looks_like_the_key_of_a_long_one_is_a_different_entry(local_store):
+    fn = _counting()
+    assert fn(LONG) == 1
+    (key,) = local_store
+    lookalike = key.split(":", 2)[2]  # מה שהטקסט הארוך הפך אליו, אחרי הקידומת ושם הפונקציה
+    assert len(lookalike) < MAX_KEY_TEXT_CHARS
+    assert fn(lookalike) == 2
+    assert fn(LONG) == 1
+
+
 def test_long_text_that_cannot_be_encoded_still_gets_a_key():
     fn = _counting()
     assert fn(LONG + "\ud800") == 1

@@ -3,7 +3,7 @@
 ``sentry_sdk.init`` ב-``webapp/app.py`` משתמש בשלוש הפונקציות הראשונות לכל האתר, ובנתיב שמקבל טקסט פרטי נוספת הרביעית:
 
 - **פרטי הבקשה** — :func:`without_visitor_details`, על כל אירוע.
-- **הודעות של ספק המודל, והמפתחות של Redis** — :func:`unwanted_integrations`.
+- **הודעות של ספק המודל, והמעקב אחרי פקודות של Redis** — :func:`unwanted_integrations`.
 - **גוף הבקשה וערכי המשתנים של ה-stack** — ``max_request_body_size`` ו-``include_local_variables`` ב-``init`` עצמו.
 - **הודעת השגיאה, בנתיב אחד** — :func:`hide_request_text`.
 
