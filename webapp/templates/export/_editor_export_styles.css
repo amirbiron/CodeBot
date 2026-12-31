@@ -11,6 +11,8 @@
     ``tests/test_markdown_editor_export.py`` משווה בין השניים.
   - **בלוק קוד** (``md-code-blocks.js``): פס כותרת עם שם השפה מעל ה-``pre``. כפתור ההעתקה הוא של התבנית
     (``COPY_CODE_SCRIPT``), כי הכפתור של התצוגה לא נבנה בייצוא.
+  - **טבלה** (``wrapTables`` ב-``live-preview.js``): יושבת בעטיפה שנגללת לרוחב, והתאים שלה מסומנים ב-``data-md-cell``
+    (``md-auto-dir-plugin.js``).
 -#}
 {%- set alert_colors = {
     "info": ("var(--alert-info-border, var(--primary))", "var(--alert-info-bg, rgba(0, 136, 204, 0.08))"),
@@ -106,6 +108,35 @@
 
         pre code.hljs {
             display: block;
+        }
+
+        /* טבלה רחבה נגללת בתוך המסגרת שלה, והעמוד לא נמתח. **עטיפה, ולא ``display: block`` על הטבלה** כמו בתצוגה: כאן לטבלה
+           יש רקע וצל על כל הרוחב, ועם ``display: block`` השורות של טבלה צרה לא היו ממלאות אותו. הצל והפינות עוברים לעטיפה. */
+        .md-table-scroll {
+            overflow-x: auto;
+            margin: 1.5rem 0;
+            border-radius: 10px;
+            box-shadow: 0 4px 15px var(--shadow-color, rgba(0, 0, 0, 0.1));
+        }
+
+        .md-table-scroll > table {
+            margin: 0;
+            box-shadow: none;
+        }
+
+        /* מה אסור לשבור בתא: אותם כללים כמו ב-``md-content-layout.css``, שההסבר המלא שלהם שם. */
+        [data-md-cell="number"] {
+            white-space: nowrap;
+        }
+
+        @media (min-width: 768px) {
+            [data-md-cell="short"] {
+                white-space: nowrap;
+            }
+
+            [data-md-cell="long"] {
+                min-width: 18rem;
+            }
         }
 
         /* מארקר (==טקסט==) */

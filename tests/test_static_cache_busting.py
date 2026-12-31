@@ -61,9 +61,11 @@ GUARDED = (
     # משני עמודים, אחד עם מזהה ואחד בלעדיו, היה עובד בעמוד אחד בלבד אחרי דיפלוי.
     # ``markdown-deps.js`` גוזר מה-``?v=`` של התגית שלו גם את הכתובת של הבאנדל, ולכן
     # תגית שלו בלי מזהה הייתה מגישה באנדל ישן. ``md_preview.html`` מרכיב את כתובת הבאנדל
-    # בתוך מחרוזת JS, ו-``URL_FOR_RE`` תופס גם אותה.
+    # בתוך מחרוזת JS, ו-``URL_FOR_RE`` תופס גם אותה. ל-``mermaid.bundle.js`` אין היום תגית:
+    # ``markdown-deps.js`` בונה את הכתובת שלו, והוא כאן למקרה שתתווסף.
     "js/markdown-deps.js",
     "js/md_preview.bundle.js",
+    "js/mermaid.bundle.js",
     "css/md_preview.bundle.css",
     "js/live-preview.js",
     "js/md-anchors.js",

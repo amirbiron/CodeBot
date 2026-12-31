@@ -446,29 +446,46 @@
     let mermaidQueue = Promise.resolve();
     let mermaidPassCount = 0;
 
-    // ``mermaidTheme`` — ערכה מפורשת (הייצוא, לפי ערכת הקובץ); בלעדיה — לפי העמוד.
-    // ``isCurrent`` — האם הרינדור עדיין רלוונטי. התצוגה החיה מעבירה אותו: רינדור שרינדור חדש כבר החליף לא מצייר את
-    // התרשימים שנשארו לו, וכך לא מעכב בתור את הרינדור החדש, ואת הייצוא, בעבודה שאיש לא יראה.
-    function renderMermaid(root, mermaidTheme, isCurrent) {
-      if (!root || typeof window === 'undefined' || typeof window.mermaid === 'undefined') {
-        return Promise.resolve();
-      }
-      const blocks = root.querySelectorAll('code.language-mermaid, pre code.language-mermaid');
-      if (!blocks.length) {
-        return Promise.resolve();
-      }
-      const stillCurrent = typeof isCurrent === 'function' ? isCurrent : () => true;
-      const run = mermaidQueue.then(() => renderMermaidBlocks(blocks, mermaidTheme || pageMermaidTheme(), stillCurrent));
-      // התור ממשיך גם אחרי רינדור שנכשל: הכשל עצמו חוזר לקורא דרך ``run``, ורק השרשרת לא נעצרת בגללו.
-      mermaidQueue = run.catch(() => {});
-      return run;
+    function mermaidIsLoaded() {
+      return !!window.mermaid && typeof window.mermaidSiteConfig === 'function';
     }
 
-    async function renderMermaidBlocks(blocks, mermaidTheme, isCurrent) {
+    // Mermaid יושב בקובץ משלו, ונטען רק כשיש תרשים לצייר (``loadMermaid`` ב-``markdown-deps.js``). נדחה כשהוא לא נטען.
+    async function ensureMermaid() {
+      if (mermaidIsLoaded()) return;
+      if (typeof window.loadMermaid !== 'function') {
+        throw new Error('mermaid_loader_missing');
+      }
+      await window.loadMermaid();
+    }
+
+    // בלוק ה-mermaid מוחלף במקום של התרשים, ריק. מחזיר את המקום ואת הקוד של התרשים.
+    function replaceWithHolder(block) {
+      const holder = document.createElement('div');
+      holder.className = 'mermaid-diagram';
+      // שורות המקור של הבלוק (``md-source-lines-plugin.js``, על ה-``<code>``) עוברות לתרשים שמחליף אותו — בלעדיהן
+      // לתרשים אין מקום בטבלת ההתאמה של הגלילה המסונכרנת.
+      ['data-source-line', 'data-source-line-end'].forEach((name) => {
+        if (block.hasAttribute(name)) holder.setAttribute(name, block.getAttribute(name));
+      });
+      const code = block.textContent || '';
+      (block.closest('pre') || block).replaceWith(holder);
+      return { holder, code };
+    }
+
+    function showDiagramFailure(holder, err) {
+      holder.innerHTML = '<div class="alert alert-warning">Mermaid render failed</div>';
+      holder.style.minHeight = '';
+      console.warn('mermaid render failed', err);
+    }
+
+    // ``items`` — מקומות שמורים (``replaceWithHolder``), או בלוקי mermaid: בלוק מוחלף רק כשמגיע תורו, ועד אז הקורא רואה את
+    // הקוד ולא מקום ריק.
+    async function drawDiagrams(items, mermaidTheme, isCurrent) {
       if (!isCurrent()) return;
       try {
-        // התצורה של האתר (רוחב הגלישה של התוויות, ``securityLevel``) — ``window.mermaidSiteConfig`` מהבאנדל,
-        // ``webapp/static_build/mermaid-site-config.mjs``. אותה תצורה כמו בתצוגת המסמך.
+        // התצורה של האתר (רוחב הגלישה של התוויות, ``securityLevel``) — ``window.mermaidSiteConfig``, מאותו קובץ של Mermaid
+        // (``webapp/static_build/mermaid-site-config.mjs``). אותה תצורה כמו בתצוגת המסמך.
         window.mermaid.initialize(window.mermaidSiteConfig(mermaidTheme));
       } catch (err) {
         console.warn('mermaid initialize failed', err);
@@ -476,32 +493,150 @@
       mermaidPassCount += 1;
       const pass = mermaidPassCount;
       let counter = 0;
-      for (const block of blocks) {
+      for (const item of items) {
         if (!isCurrent()) return;
-        const code = block.textContent || '';
-        const parent = block.closest('pre') || block.parentElement;
-        const wrapper = document.createElement('div');
-        wrapper.className = 'mermaid-diagram';
-        // שורות המקור של הבלוק (``md-source-lines-plugin.js``, על ה-``<code>``) עוברות לתרשים שמחליף אותו — בלעדיהן
-        // לתרשים אין מקום בטבלת ההתאמה של הגלילה המסונכרנת.
-        ['data-source-line', 'data-source-line-end'].forEach((name) => {
-          if (block.hasAttribute(name)) wrapper.setAttribute(name, block.getAttribute(name));
-        });
-        if (parent && parent.parentNode) {
-          parent.parentNode.replaceChild(wrapper, parent);
-        } else if (parent) {
-          parent.replaceWith(wrapper);
-        } else {
-          block.replaceWith(wrapper);
-        }
+        const { holder, code } = item.holder ? item : replaceWithHolder(item);
         try {
           const { svg } = await window.mermaid.render(`mmd_live_${pass}_${counter++}`, code);
-          wrapper.innerHTML = svg;
+          holder.innerHTML = svg;
+          holder.style.minHeight = '';
         } catch (err) {
-          wrapper.innerHTML = '<div class="alert alert-warning">Mermaid render failed</div>';
-          console.warn('mermaid render failed', err);
+          showDiagramFailure(holder, err);
         }
       }
+    }
+
+    function queueDiagrams(items, mermaidTheme, isCurrent) {
+      const run = mermaidQueue.then(() => drawDiagrams(items, mermaidTheme, isCurrent));
+      // התור ממשיך גם אחרי רינדור שנכשל: הכשל עצמו חוזר לקורא דרך ``run``, ורק השרשרת לא נעצרת בגללו.
+      mermaidQueue = run.catch(() => {});
+      return run;
+    }
+
+    // **תרשים שמצויר רק כשמתקרבים אליו — התצוגה החיה בלבד** (``options.diagramsOnApproach``). ציור של תרשים הוא העבודה
+    // הכבדה ביותר ברינדור, והיא עוצרת את העמוד: בעורך הציבורי שלושת התרשימים של ההדגמה יושבים בתחתית, ובכל זאת צוירו
+    // בכניסה. לכן בלוק ה-mermaid מוחלף מיד במקום שמור, והתרשים מצויר כשהמקום מתקרב לחלון של התצוגה.
+    // - **מה שכבר ליד החלון מצויר מיד, והרינדור מחכה לו**, כמו קודם: בהקלדה בתוך תרשים הצדדים מתיישרים פעם אחת, אחרי
+    //   שהוא במקומו. חוץ מהפעם הראשונה, כש-Mermaid עוד לא נטען: שם הטקסט, הצ'קבוקסים והגלילה לא מחכים לרשת.
+    // - **הגובה נזכר** (``diagramHeights``) לפי הקוד של התרשים, והמקום השמור של הרינדור הבא מקבל אותו. בלי זה כל הקלדה
+    //   הייתה מזיזה את מה שמתחת לתרשימים.
+    // - ``DIAGRAM_AHEAD_PX`` — כמה לפני החלון, למעלה ולמטה. ``DIAGRAM_HEIGHT_PX`` — המקום של תרשים שעוד לא צויר מעולם.
+    const DIAGRAM_AHEAD_PX = 600;
+    const DIAGRAM_HEIGHT_PX = 240;
+    const diagramObservers = new WeakMap();
+    const diagramHeights = new WeakMap();
+
+    function stopWatchingDiagrams(root) {
+      const observer = diagramObservers.get(root);
+      if (observer) observer.disconnect();
+      diagramObservers.delete(root);
+    }
+
+    async function drawOnApproach(root, blocks, options, isCurrent) {
+      const known = diagramHeights.get(root) || new Map();
+      const heights = new Map();
+      diagramHeights.set(root, heights);
+      const items = blocks.map((block) => {
+        const item = replaceWithHolder(block);
+        // רק מה שעוד במסמך נזכר, כדי שהמפה לא תגדל עם כל גרסה של תרשים שעורכים.
+        if (known.has(item.code)) heights.set(item.code, known.get(item.code));
+        item.holder.style.minHeight = `${heights.get(item.code) || DIAGRAM_HEIGHT_PX}px`;
+        return item;
+      });
+
+      // כולל הקצה, ובפיקסל נוסף: ``IntersectionObserver`` סופר גם נגיעה בקצה, ותשובה הפוכה כאן הייתה מחזירה אליו את
+      // אותו תרשים שוב ושוב.
+      const isNear = ({ holder }) => {
+        if (!holder.getClientRects().length) return false;
+        const box = holder.getBoundingClientRect();
+        const view = root.getBoundingClientRect();
+        return box.bottom >= view.top - DIAGRAM_AHEAD_PX - 1 && box.top <= view.bottom + DIAGRAM_AHEAD_PX + 1;
+      };
+      const draw = async (batch) => {
+        await queueDiagrams(batch, options.mermaidTheme || pageMermaidTheme(), isCurrent);
+        if (!isCurrent()) return;
+        batch.forEach(({ holder, code }) => {
+          const height = holder.getBoundingClientRect().height;
+          if (height > 0) heights.set(code, height);
+        });
+      };
+
+      const watchable = typeof IntersectionObserver === 'function';
+      const now = watchable ? items.filter((item) => mermaidIsLoaded() && isNear(item)) : items;
+      const waiting = new Map(items.filter((item) => !now.includes(item)).map((item) => [item.holder, item]));
+      if (waiting.size) {
+        const observer = new IntersectionObserver((entries) => {
+          const due = entries.filter((entry) => entry.isIntersecting && waiting.has(entry.target)).map((entry) => {
+            const item = waiting.get(entry.target);
+            waiting.delete(entry.target);
+            observer.unobserve(entry.target);
+            return item;
+          });
+          if (due.length) drawDue(due, observer);
+        }, { root, rootMargin: `${DIAGRAM_AHEAD_PX}px 0px` });
+        waiting.forEach((_item, holder) => observer.observe(holder));
+        diagramObservers.set(root, observer);
+      }
+
+      // תרשים אחד בכל פעם, עם נשימה לדפדפן ביניהם. תרשים שצויר גבוה מהמקום ששמרנו לו יכול לדחוף את הבא רחוק מהחלון, ואז
+      // הבא חוזר לחכות.
+      async function drawDue(due, observer) {
+        try {
+          await ensureMermaid();
+        } catch (err) {
+          due.forEach(({ holder }) => showDiagramFailure(holder, err));
+          return;
+        }
+        for (const item of due) {
+          await new Promise((resolve) => { setTimeout(resolve, 0); });
+          if (!isCurrent()) return;
+          if (!isNear(item)) {
+            waiting.set(item.holder, item);
+            observer.observe(item.holder);
+            continue;
+          }
+          await draw([item]);
+          if (isCurrent() && options.onDiagramDrawn) options.onDiagramDrawn();
+        }
+      }
+
+      if (now.length) {
+        try {
+          await ensureMermaid();
+        } catch (err) {
+          now.forEach(({ holder }) => showDiagramFailure(holder, err));
+          return;
+        }
+        await draw(now);
+      }
+    }
+
+    // ``options.mermaidTheme`` — ערכה מפורשת (הייצוא, לפי ערכת הקובץ); בלעדיה — לפי העמוד.
+    // ``options.isCurrent`` — האם הרינדור עדיין רלוונטי. התצוגה החיה מעבירה אותו: רינדור שרינדור חדש כבר החליף לא מצייר את
+    // התרשימים שנשארו לו, וכך לא מעכב בתור את הרינדור החדש, ואת הייצוא, בעבודה שאיש לא יראה.
+    // ``options.diagramsOnApproach`` — ``drawOnApproach`` שלמעלה. בלעדיו כל התרשימים מצוירים כאן, לפני שהפונקציה חוזרת.
+    // כש-Mermaid לא נטען, התרשימים נשארים בלוקי קוד, כמו בתצוגת המסמך. הייצוא לא מגיע לכאן בלעדיו: ``renderForExport`` נכשל
+    // קודם, כי קובץ עם קוד במקום תרשים נראה תקין למי שהוריד אותו.
+    async function renderMermaid(root, options) {
+      if (!root || typeof window === 'undefined') return;
+      stopWatchingDiagrams(root);
+      // לפני כל המתנה: בלי ``isCurrent`` (דפדפן הריפו) התוכן של ``root`` יכול להתחלף בזמן ש-Mermaid נטען, והבלוקים כאן הם
+      // של הרינדור הזה.
+      const blocks = Array.from(root.querySelectorAll('code.language-mermaid'));
+      if (!blocks.length) return;
+      const isCurrent = typeof options.isCurrent === 'function' ? options.isCurrent : () => true;
+      if (options.diagramsOnApproach) {
+        await drawOnApproach(root, blocks, options, isCurrent);
+        return;
+      }
+      try {
+        await ensureMermaid();
+      } catch (err) {
+        console.warn('live-preview: Mermaid לא נטען, והתרשימים נשארים בלוקי קוד', err);
+        return;
+      }
+      if (!isCurrent()) return;
+      await queueDiagrams(blocks, options.mermaidTheme || pageMermaidTheme(), isCurrent);
     }
 
     // ``options.documentCodeBlocks`` — בלוקי קוד של תצוגת המסמך (``md-code-blocks.js``): מסגרת, פס
@@ -509,8 +644,7 @@
     // והעיצוב של הכפתור הקטן שלהם ב-``markdown-preview.css``. הבנייה אחרי ה-Mermaid, כמו בתצוגת המסמך:
     // בלוק ```mermaid כבר הוחלף בתרשים ולא נעטף במסגרת.
     // ``options.copyButtons: false`` — בלי שום כפתור העתקה, לא הקטן ולא זה שבפס הכותרת; ``options.mermaidTheme`` —
-    // ערכת Mermaid מפורשת. שתיהן של הייצוא (``renderForExport``). ``options.isCurrent`` — של התצוגה החיה: רינדור שהוחלף
-    // מפסיק לצייר תרשימים (``renderMermaid``).
+    // ערכת Mermaid מפורשת. שתיהן של הייצוא (``renderForExport``). שאר האפשרויות של התרשימים — ליד ``renderMermaid``.
     async function enhance(root, anchors, options) {
       const documentCodeBlocks = !!(options && options.documentCodeBlocks);
       const copyButtons = !(options && options.copyButtons === false);
@@ -518,7 +652,7 @@
       highlightBlocks(root, { copyButtons: copyButtons && !documentCodeBlocks });
       enhanceTaskLists(root, !!(options && options.interactiveTasks));
       lazyLoadImages(root);
-      await renderMermaid(root, options && options.mermaidTheme, options && options.isCurrent);
+      await renderMermaid(root, options || {});
       if (documentCodeBlocks) {
         if (window.MdCodeBlocks) {
           window.MdCodeBlocks.enhance(root, { copyButton: copyButtons });
@@ -526,6 +660,17 @@
           console.warn('live-preview: md-code-blocks.js לא נטען — בלוקי הקוד בלי מסגרת וכפתור העתקה');
         }
       }
+    }
+
+    // הייצוא בלבד: כל טבלה בעטיפה שנגללת לרוחב. בתצוגה הטבלה עצמה היא הגולל (``md-content-layout.css``); בקובץ המיוצא יש
+    // לה רקע וצל על כל הרוחב, ולכן הגולל הוא העטיפה (ההסבר ב-``export/_editor_export_styles.css``).
+    function wrapTables(root) {
+      root.querySelectorAll('table').forEach((table) => {
+        const scroller = document.createElement('div');
+        scroller.className = 'md-table-scroll';
+        table.replaceWith(scroller);
+        scroller.appendChild(table);
+      });
     }
 
     // החלת עוגני ה-HTML שנשלפו מהמקור (`## סעיף <a id="x"></a>`). ה-renderer רץ עם
@@ -568,7 +713,23 @@
       return { html: md.render(source, { sourceLineMap }), anchors: anchors };
     }
 
+    // המנוע — markdown-it עם התוספים, highlight.js ו-KaTeX (``md_preview.bundle.js``). בעמודי העורך הוא לא נטען עם העמוד, אלא
+    // כשצריך אותו, דרך ``markdown-deps.js``; בעמוד שטוען אותו בתגית אין כאן מה לעשות. נדחה כשהטעינה נכשלה. כל מי שמחכה
+    // חולק המתנה אחת, ולכן גם דדליין אחד: בהקלדה כל עדכון מצטרף להמתנה הקיימת, ולא מתחיל אותה מחדש.
+    let engineLoading = null;
+    function loadEngine() {
+      if (typeof window.markdownit === 'function') return Promise.resolve();
+      if (!engineLoading) {
+        const load = typeof window.loadMarkdownDependencies === 'function'
+          ? window.loadMarkdownDependencies()
+          : Promise.reject(new Error('markdown_loader_missing'));
+        engineLoading = load.finally(() => { engineLoading = null; });
+      }
+      return engineLoading;
+    }
+
     return {
+      loadEngine,
       isSupported() {
         return !!ensureRenderer();
       },
@@ -591,17 +752,22 @@
       // הייצוא ל-HTML מעוצב מהעורך הציבורי (``markdown-editor-export.js``): רינדור נפרד מהתצוגה החיה, באותו מנוע,
       // לתוך אלמנט שאינו בעמוד. לא העתקה של מה שמוצג — כי התצוגה יכולה להיות כבויה (ואז מוצג בה רק טקסט
       // הסבר), באמצע רינדור, או עם תרשימים בערכה של העמוד. מחזיר את האלמנט אחרי שכל התרשימים צוירו.
-      // ``options.mermaidTheme`` — ערכת ה-Mermaid של ערכת הקובץ.
+      // ``options.mermaidTheme`` — ערכת ה-Mermaid של ערכת הקובץ. **המנוע ו-Mermaid נטענים כאן אם צריך:** בטלפון אפשר לייצא בלי
+      // לפתוח את התצוגה, ואז איש עוד לא טען אותם. כשאחד מהם לא נטען — ``engine_load_failed``, שההודעה שלו ב-``describeError``.
       async renderForExport(text, options) {
+        const orEngineFailure = (err) => { throw new Error('engine_load_failed', { cause: err }); };
+        await loadEngine().catch(orEngineFailure);
         const rendered = renderMarkdownSource(text, 'export');
         const box = document.createElement('div');
         box.innerHTML = rendered.html || '';
+        if (box.querySelector('code.language-mermaid')) await ensureMermaid().catch(orEngineFailure);
         await enhance(box, rendered.anchors, {
           documentCodeBlocks: true,
           copyButtons: false,
           interactiveTasks: false,
           mermaidTheme: options && options.mermaidTheme,
         });
+        wrapTables(box);
         // הסימון של highlight.js ש"הבלוק כבר הודגש" — שייך לעמוד שמדגיש, ואין לו משמעות בקובץ.
         box.querySelectorAll('[data-highlighted]').forEach((el) => el.removeAttribute('data-highlighted'));
         return box;
@@ -654,6 +820,11 @@
         taskSourceContent: null,
         // עולה בכל פעם שהתוכן בתצוגה מוחלף (``invalidateRenderedContent``).
         renderGeneration: 0,
+        // עולה בכל ``fetchPreview``: קריאה שחיכתה למנוע ובינתיים הגיעה חדשה ממנה — לא מרנדרת.
+        fetchTurn: 0,
+        // יש מה לרנדר, והפאנל מוסתר (``previewIsShown``).
+        waitingToBeShown: false,
+        warmed: false,
       };
       this.init();
     }
@@ -713,6 +884,7 @@
       }
       this.setupScrollSync();
       this.setupTabs();
+      this.renderWhenShown();
       this.updatePreviewAvailability({ silentDisable: true });
       this.setStatus(STATUS.IDLE);
       if (this.options.autostart && this.state.previewAllowed) {
@@ -761,23 +933,93 @@
       this.state.inflightHash = null;
     }
 
-    async fetchPreview() {
-      if (!this.textarea) {
-        return;
-      }
+    // הטקסט והשדות שלידו, כמו שהם עכשיו.
+    readPayload() {
       const payload = {
         content: this.textarea.value || '',
         language: this.languageSelect ? this.languageSelect.value : '',
         file_name: this.fileNameInput ? this.fileNameInput.value : '',
       };
       payload.mode = this.options.fixedMode || resolvePreviewMode(payload.language, payload.file_name);
-      const payloadHash = JSON.stringify(payload);
-      this.cancelPending();
-      if (
-        payloadHash === this.state.lastRenderedHash ||
-        payloadHash === this.state.inflightHash
-      ) {
+      return payload;
+    }
+
+    // **כשהפאנל מוסתר לא טוענים את המנוע ולא מרנדרים.** בטלפון רואים פאנל אחד בכל פעם, והתצוגה מוסתרת עד שעוברים אליה
+    // (``split-view.css``). הבדיקה היא על הפאנל עצמו ולא על הלשונית שנבחרה, כדי שגם סיבוב של הטלפון ייתפס. דפדפן בלי
+    // ``ResizeObserver`` לא היה יודע מתי הפאנל הוצג, ולכן שם מרנדרים תמיד, כמו קודם.
+    previewIsShown() {
+      if (typeof ResizeObserver !== 'function') return true;
+      return this.previewContent.getClientRects().length > 0;
+    }
+
+    renderWhenShown() {
+      if (typeof ResizeObserver !== 'function') return;
+      new ResizeObserver(() => {
+        if (!this.state.waitingToBeShown || !this.previewIsShown()) return;
+        // אחרי הקריאה ולא בתוכה: הרינדור משנה את הגובה של הפאנל, ושינוי בתוך הקריאה נרשם בדפדפן כשגיאה ("ResizeObserver loop").
+        setTimeout(() => this.scheduleUpdate(true), 0);
+      }).observe(this.previewContent);
+    }
+
+    // הקובץ של המנוע יורד בשקט אחרי שהעורך עלה, בלי לרוץ (``warmMarkdownDependencies`` ב-``markdown-deps.js``), כדי שהמעבר
+    // לתצוגה יהיה מהיר. אחרי העורך ולא יחד איתו: ברשת איטית הם היו מתחרים על אותו רוחב פס. בלי העזרים האלה התצוגה עובדת כרגיל,
+    // והקובץ יורד במעבר אליה.
+    warmWhenEditorIsUp() {
+      if (this.state.warmed || typeof window.markdownit === 'function') return;
+      if (!window.EditorPageUtils || typeof window.warmMarkdownDependencies !== 'function') return;
+      this.state.warmed = true;
+      const editorIsUp = () => {
+        const manager = window.editorManager;
+        return !!manager && !!manager.textarea && !manager.isLoading
+          && (!!manager.cmInstance || manager.currentEditor === 'simple');
+      };
+      // התקרה ארוכה מזו של ``initCodeMirror`` (30 שניות), שאחריה עולה העורך הפשוט.
+      window.EditorPageUtils.waitFor(editorIsUp, { timeoutMs: 35000, intervalMs: 250 })
+        .then(() => window.warmMarkdownDependencies());
+    }
+
+    // ``true`` כשהפאנל מוסתר, והרינדור נדחה עד שיוצג.
+    waitUntilShown() {
+      if (this.previewIsShown()) {
+        this.state.waitingToBeShown = false;
+        return false;
+      }
+      this.state.waitingToBeShown = true;
+      return true;
+    }
+
+    async fetchPreview() {
+      if (!this.textarea) {
         return;
+      }
+      this.state.fetchTurn += 1;
+      const turn = this.state.fetchTurn;
+      if (this.waitUntilShown()) {
+        if (this.readPayload().mode === 'markdown') this.warmWhenEditorIsUp();
+        return;
+      }
+      let payload = this.readPayload();
+      let payloadHash = JSON.stringify(payload);
+      this.cancelPending();
+      if (payloadHash === this.state.lastRenderedHash) {
+        // הטקסט חזר להיות מה שמוצג. עדכון קודם שהתבטל בדרך השאיר את "טוען תצוגה חיה...".
+        if (this.statusEl && this.statusEl.dataset.state === STATUS.LOADING) this.setStatus(STATUS.READY);
+        return;
+      }
+      if (payload.mode === 'markdown' && typeof window.markdownit !== 'function') {
+        this.setStatus(STATUS.LOADING);
+        try {
+          await MarkdownLiveRenderer.loadEngine();
+        } catch (err) {
+          // ממשיכים: ``isSupported`` שלמטה עונה "לא", וכל עמוד מטפל בזה כמו תמיד — העורך הציבורי מציג שגיאה, ועמודי
+          // העריכה וההעלאה מרנדרים בשרת. ההקלדה הבאה מנסה לטעון שוב.
+          console.warn('live-preview: ספריית ה-Markdown לא נטענה', err);
+        }
+        // בזמן ההמתנה הגיע עדכון חדש, או שהתצוגה כובתה: מי שבא אחרון מטפל.
+        if (turn !== this.state.fetchTurn || !this.state.enabled) return;
+        if (this.waitUntilShown()) return;
+        payload = this.readPayload();
+        payloadHash = JSON.stringify(payload);
       }
       const preferClientMarkdown = payload.mode === 'markdown' && MarkdownLiveRenderer.isSupported();
       if (preferClientMarkdown) {
@@ -901,12 +1143,16 @@
         await MarkdownLiveRenderer.enhance(this.previewCanvas, rendered.anchors, {
           documentCodeBlocks: true,
           interactiveTasks: true,
+          diagramsOnApproach: true,
+          // תרשים שצויר מאוחר משנה את הגובה של התוכן, ולכן הצדדים מתיישרים שוב.
+          onDiagramDrawn: () => { if (this.scrollSync) this.scrollSync.contentResized(); },
           isCurrent: () => generation === this.state.renderGeneration,
         });
         // בזמן ש-``enhance`` חיכה לתרשימים התחיל רינדור חדש, והתוכן בתצוגה כבר שלו: הוא זה שיודיע כשיסתיים.
         if (generation !== this.state.renderGeneration) return;
         this.state.taskSourceContent = content;
-        // אחרי ``enhance``: התרשימים כבר במקומם, ולכן הגבהים שהגלילה המסונכרנת מודדת הם הסופיים.
+        // אחרי ``enhance``: התרשימים שליד החלון כבר במקומם, ולתרשים שעוד לא צויר יש מקום שמור. כשהוא יצויר —
+        // ``onDiagramDrawn`` שלמעלה.
         if (this.scrollSync) this.scrollSync.contentRendered(content.split('\n').length);
         const duration = typeof performance !== 'undefined' && typeof performance.now === 'function'
           ? Math.max(1, Math.round(performance.now() - started))
@@ -1061,6 +1307,9 @@
     // לצ'קבוקסים טקסט שאינו מה שמוצג.
     invalidateRenderedContent() {
       this.state.renderGeneration += 1;
+      // מה שמוצג מוחלף, ולכן הוא כבר לא הרינדור האחרון שהסתיים. בלי זה, טקסט שחזר לקדמותו בזמן שתרשים של טקסט אחר מצויר
+      // נחשב "כבר מוצג", ובתצוגה נשאר הטקסט האחר.
+      this.state.lastRenderedHash = null;
       this.state.taskSourceContent = null;
       if (this.scrollSync) this.scrollSync.contentCleared();
       return this.state.renderGeneration;
@@ -1167,6 +1416,7 @@
 
     disablePreview(message) {
       this.state.enabled = false;
+      this.state.waitingToBeShown = false;
       this.cancelPending();
       this.state.lastRenderedHash = null;
       this.state.inflightHash = null;

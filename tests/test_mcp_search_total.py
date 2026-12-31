@@ -811,6 +811,8 @@ async def test_include_vendored_brings_it_back_to_both(tmp_path, monkeypatch):
 # שהמספרים יגידו בדיוק מי הוחרג.
 _COMPILED = {
     "static/app.bundle.js": _lines(1),
+    # החבילה של העורך מכווצת לשורה אחת, ושם הקובץ שלה אינו נגמר ב-``.bundle.js`` או ב-``.min.js``.
+    "static/js/codemirror.local.js": _lines(1),
     "static/vendor/lib.min.js": _lines(1),
     "static/css/site.min.css": _lines(1),
     "deep/dist/app.bundle.js.map": _lines(1),
@@ -823,7 +825,7 @@ async def test_compiled_files_are_out_of_both_the_results_and_the_count(tmp_path
 
     המיפוי הראשון ספר קבצים ופספס אותם; מה שקובע הוא שורות תואמות, ובאנדל
     אחד החזיק 64% מהמופעים של ``function``. **מוטציה שמפילה:** להסיר את
-    ארבעת הדפוסים מ-``VENDORED_PATH_GLOBS``.
+    הדפוסים של הקבצים המקומפלים מ-``VENDORED_PATH_GLOBS``.
     """
     mcp = _build(tmp_path, {"src/a.py": _lines(3), **_COMPILED}, monkeypatch)
 

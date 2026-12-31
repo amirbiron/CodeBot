@@ -10,8 +10,9 @@
 לדפדפן הריפו, ו-``export/_editor_export_styles.css`` לקובץ המיוצא ולקישורי השיתוף. כאן נבדק שהכלל זהה בשלושתם, ושכל
 עמוד באמת טוען את הגיליון שלו. בקובץ המיוצא נבדק השלד כפי שהשרת מרנדר אותו, ולא הקובץ שהוא כולל.
 
-**ההנחות על Mermaid.** הכלל נשען על שלושה דברים שבאים מ-Mermaid ולא מהריפו, וכאן הם נקראים מהבאנדל שבריפו
-(``md_preview.bundle.js``, שנבנה מ-``mermaid@11.12.0``): ה-SVG של עוגה מסומן ``aria-roledescription="pie"``; כל שורה
+**ההנחות על Mermaid.** הכלל נשען על שלושה דברים שבאים מ-Mermaid ולא מהריפו, וכאן הם נקראים מהקוד של Mermaid שממנו
+נבנה ``mermaid.bundle.js`` (``mermaid@11.12.0``, ב-``node_modules`` ששמור בגיט). לא מהבאנדל עצמו: הוא מכווץ, והשמות נמחקו
+בו; ``tests/static-bundles-fresh.test.js`` מוודא שהבאנדל שבריפו נבנה מהקוד הזה. ה-SVG של עוגה מסומן ``aria-roledescription="pie"``; כל שורה
 במקרא היא ``g.legend`` עם ``text`` במרחק ``LEGEND_SPACING`` מימין לריבוע; ול-``text`` הזה אין ``text-anchor`` ואין
 ``direction`` משל Mermaid. העיצוב ש-Mermaid מכניס לתרשים נכתב תחת ``#<מזהה התרשים>``, ולכן ``text-anchor`` שהיה נוסף שם
 היה גובר על הכלל בספציפיות. שדרוג של Mermaid ששינה אחד מהשלושה יפיל את הקובץ הזה, ולא יעבור בשקט.
@@ -30,7 +31,8 @@ from _css_rules import css_rules
 REPO = Path(__file__).resolve().parent.parent
 CSS_DIR = REPO / "webapp" / "static" / "css"
 TEMPLATES_DIR = REPO / "webapp" / "templates"
-BUNDLE = REPO / "webapp" / "static" / "js" / "md_preview.bundle.js"
+#: קובצי ה-ESM ש-esbuild בונה מהם את ``mermaid.bundle.js`` (``exports`` של החבילה מפנה ל-``dist/mermaid.core.mjs``).
+MERMAID_DIST = REPO / "node_modules" / "mermaid" / "dist"
 
 SELECTOR = 'svg[aria-roledescription="pie"] .legend text'
 DECLARATIONS = {"direction": "rtl", "text-anchor": "end"}
@@ -79,39 +81,41 @@ def test_each_surface_loads_the_stylesheet_with_the_rule():
     assert links("repo/base_repo.html", "markdown-preview.css")
 
 
-def _bundle() -> str:
-    return BUNDLE.read_text(encoding="utf-8")
+def _mermaid_source() -> str:
+    files = [MERMAID_DIST / "mermaid.core.mjs", *sorted((MERMAID_DIST / "chunks" / "mermaid.core").glob("*.mjs"))]
+    assert len(files) > 1, "קובצי ה-chunks של Mermaid לא נמצאו — המבנה של החבילה השתנה"
+    return "\n".join(f.read_text(encoding="utf-8") for f in files)
 
 
 def test_mermaid_marks_a_pie_svg_with_its_diagram_type():
     """הבורר נשען על ``aria-roledescription``: Mermaid שם על ה-SVG את סוג התרשים, ולעוגה הסוג הוא ``pie``."""
-    bundle = _bundle()
-    setter = re.search(r"function setA11yDiagramInfo\((\w+), diagramType\) \{(.*?)\n  \}", bundle, re.DOTALL)
-    assert setter, "אין ב-md_preview.bundle.js את setA11yDiagramInfo"
+    source = _mermaid_source()
+    setter = re.search(r"function setA11yDiagramInfo\((\w+), diagramType\) \{(.*?)\n\}", source, re.DOTALL)
+    assert setter, "אין ב-Mermaid את setA11yDiagramInfo"
     assert f'{setter.group(1)}.attr("aria-roledescription", diagramType)' in setter.group(2), setter.group(0)
-    assert re.search(r'var (id\d*) = "pie";\s*var detector\d* = ', bundle), "סוג התרשים של עוגה אינו pie"
+    assert re.search(r'var (id\d*) = "pie";\s*var detector\d* = ', source), "סוג התרשים של עוגה אינו pie"
 
 
 def test_mermaid_places_the_legend_text_after_the_square_without_an_anchor():
     """הכלל מניח ש-``text`` במקרא מתחיל מימין לריבוע ונשען על ברירת המחדל של ``text-anchor``, בלי ערך משל Mermaid."""
-    bundle = _bundle()
-    assert bundle.count('legend.append("text")') == 1
-    start = bundle.index('legend.append("text")')
-    end = bundle.find("const longestTextWidth", start)
-    assert end != -1, 'אין בבאנדל "const longestTextWidth" אחרי legend.append("text") — ציור המקרא השתנה'
-    statement = bundle[start:end]
+    source = _mermaid_source()
+    assert source.count('legend.append("text")') == 1
+    start = source.index('legend.append("text")')
+    end = source.find("const longestTextWidth", start)
+    assert end != -1, 'אין ב-Mermaid "const longestTextWidth" אחרי legend.append("text") — ציור המקרא השתנה'
+    statement = source[start:end]
     assert statement.startswith('legend.append("text").attr("x", LEGEND_RECT_SIZE + LEGEND_SPACING)'), statement
     assert "text-anchor" not in statement and "direction" not in statement, statement
 
-    assert bundle.count(".legend text {") == 1
-    style = bundle[bundle.index(".legend text {") :]
+    assert source.count(".legend text {") == 1
+    style = source[source.index(".legend text {") :]
     style = style[: style.index("}")]
     assert "text-anchor" not in style and "direction" not in style, style
 
 
 def test_the_browser_test_uses_the_spacing_mermaid_draws():
-    """הטסט בדפדפן משווה את הרווח בין הריבוע לטקסט ל-``LEGEND_SPACING`` שלו — אותו מספר כמו בבאנדל."""
-    in_bundle = re.findall(r"const LEGEND_SPACING = (\d+);", _bundle())
+    """הטסט בדפדפן משווה את הרווח בין הריבוע לטקסט ל-``LEGEND_SPACING`` שלו — אותו מספר כמו ב-Mermaid."""
+    in_mermaid = re.findall(r"const LEGEND_SPACING = (\d+);", _mermaid_source())
     browser_test = (Path(__file__).parent / "test_mermaid_pie_legend_browser.py").read_text(encoding="utf-8")
     in_test = re.findall(r"^LEGEND_SPACING = (\d+)$", browser_test, re.MULTILINE)
-    assert len(in_bundle) == 1 and in_test == in_bundle, (in_bundle, in_test)
+    assert len(in_mermaid) == 1 and in_test == in_mermaid, (in_mermaid, in_test)

@@ -1451,6 +1451,7 @@
 <script src="{{ url_for('static', filename='js/md-heading-level-plugin.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/md-source-lines-plugin.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/utils/rtl-code.js') }}?v={{ static_version }}"></script>
+<script src="{{ url_for('static', filename='js/markdown-deps.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/md-code-blocks.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/md-scrollbars.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/utils/text-highlight.js') }}?v={{ static_version }}"></script>
@@ -1569,8 +1570,7 @@ const CDN = {
   mdAdmonition: null,
   hljs: null,
   hljsCss: BUNDLE.css,
-  katexCss: BUNDLE.css,
-  mermaid: null
+  katexCss: BUNDLE.css
 };
 
 // Slug יציב בסגנון GitHub – שומר על התאמה לתוכן עניינים ידני גם בכותרות רב־לשוניות
@@ -1741,7 +1741,6 @@ try { if (typeof window !== 'undefined') { window.attachColorSwatches = attachCo
     try { await loadScript(CDN.mdContainer); } catch(_){}
     try { await loadScript(CDN.mdAdmonition); } catch(_){}
     try { await loadScript(CDN.hljs); } catch(_){}
-    try { await loadScript(CDN.mermaid); } catch(_){}
 
     const md = (window.markdownit ? window.markdownit : (()=>({render:(s)=>s})))({
       breaks: true,
@@ -2313,7 +2312,9 @@ try { if (typeof window !== 'undefined') { window.attachColorSwatches = attachCo
 
     // Mermaid: רנדר דיאגרמות בקוד fence ```mermaid
     try {
-      if (!window.mermaid) throw new Error('mermaid missing');
+      const blocks = container.querySelectorAll('code.language-mermaid, pre code.language-mermaid');
+      // Mermaid יושב בקובץ משלו, ונטען רק כשבמסמך יש תרשים (``loadMermaid`` ב-``markdown-deps.js``). נדחה כשהוא לא נטען.
+      if (blocks.length) await window.loadMermaid();
       // Choose Mermaid theme based on actual background brightness
       const currentTheme = document.documentElement.getAttribute('data-theme') || 'dark';
       const knownDarkThemes = ['dark', 'dim', 'nebula', 'ocean', 'forest', 'high-contrast'];
@@ -2348,10 +2349,9 @@ try { if (typeof window !== 'undefined') { window.attachColorSwatches = attachCo
           }
         }
       }
-      // התצורה של האתר (רוחב הגלישה של התוויות, ``securityLevel``) — ``window.mermaidSiteConfig`` מהבאנדל,
-      // ``webapp/static_build/mermaid-site-config.mjs``. אותה תצורה כמו בתצוגה החיה (``live-preview.js``).
-      window.mermaid.initialize(window.mermaidSiteConfig(mermaidTheme));
-      const blocks = container.querySelectorAll('code.language-mermaid, pre code.language-mermaid');
+      // התצורה של האתר (רוחב הגלישה של התוויות, ``securityLevel``) — ``window.mermaidSiteConfig``, מאותו קובץ של Mermaid
+      // (``webapp/static_build/mermaid-site-config.mjs``). אותה תצורה כמו בתצוגה החיה (``live-preview.js``).
+      if (blocks.length) window.mermaid.initialize(window.mermaidSiteConfig(mermaidTheme));
       let i=0;
       for (const el of blocks) {
         const parent = el.closest('pre') || el.parentElement;

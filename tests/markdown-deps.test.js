@@ -1,6 +1,6 @@
 'use strict';
 /**
- * בדיקות ל-``webapp/static/js/markdown-deps.js`` — הטוען של הבאנדל ``md_preview.bundle.js``.
+ * בדיקות ל-``webapp/static/js/markdown-deps.js`` — הטוען של הבאנדל ``md_preview.bundle.js`` ושל ``mermaid.bundle.js``.
  *
  * הרצה:  node tests/markdown-deps.test.js
  * (הג'וב ``JS Tests (node)`` ב-CI מרים כל ``tests/*.test.js`` לבד.)
@@ -12,7 +12,8 @@
  * בכשל, ניסיון חוזר אמיתי אחרי כשל, את הבדיקה שהבאנדל באמת הגדיר את מה שחיכו לו, ואת הדדליין.
  *
  * **ומה לא:** שהדפדפן מגדיר ``document.currentScript`` לתגית עצמה, ושהבאנדל האמיתי נטען ורץ.
- * את זה מוכיחים טסטי הדפדפן של דפדפן הקוד ושל כרטיסי התיעוד.
+ * את זה מוכיחים טסטי הדפדפן של דפדפן הקוד ושל כרטיסי התיעוד. ושההורדה השקטה באמת חוסכת הורדה שנייה — ב-
+ * ``tests/test_editor_on_demand_browser.py``.
  */
 
 import fs from 'fs';
@@ -26,6 +27,7 @@ const SRC = fs.readFileSync(MODULE_PATH, 'utf8');
 
 const OWN_TAG = 'https://ck.example/static/js/markdown-deps.js?v=abc12345';
 const BUNDLE = 'https://ck.example/static/js/md_preview.bundle.js?v=abc12345';
+const MERMAID = 'https://ck.example/static/js/mermaid.bundle.js?v=abc12345';
 
 // הטעינה האיטית שנמדדה (7.10.2026, Chromium מול הוובאפ: 400kbps, השהיה 400ms, ‏CPU פי 4).
 // דדליין קצר ממנה מפיל טעינה תקינה ברשת איטית — זה מה שה-8 שניות הישנות היו עושות.
@@ -75,9 +77,11 @@ function makeScript() {
   return el;
 }
 
-function load({ ownTag = OWN_TAG } = {}) {
+function load({ ownTag = OWN_TAG, respond = null } = {}) {
   const appended = [];
   const timers = [];
+  const fetched = [];
+  const warnings = [];
   const sandbox = {
     document: {
       currentScript: ownTag === null ? null : { src: ownTag },
@@ -88,7 +92,9 @@ function load({ ownTag = OWN_TAG } = {}) {
       head: { appendChild(el) { appended.push(el); return el; } },
     },
     URL,
-    console,
+    console: { ...console, warn: (...args) => warnings.push(args.map(String).join(' ')) },
+    AbortSignal: { timeout: (ms) => ({ deadline: ms }) },
+    fetch(url, options) { fetched.push({ url, options }); return respond(); },
     setTimeout(fn, ms) { const t = { fn, ms, cleared: false }; timers.push(t); return t; },
     clearTimeout(t) { if (t) t.cleared = true; },
   };
@@ -99,6 +105,8 @@ function load({ ownTag = OWN_TAG } = {}) {
     sb: sandbox,
     appended,
     timers,
+    fetched,
+    warnings,
     /** הבאנדל רץ: מגדיר את מה שהוא מגדיר בסוף ``md-preview-entry.js``, ואז ``load``. */
     runBundle(el) {
       sandbox.markdownit = () => ({});
@@ -237,6 +245,92 @@ check('תגית שנכשלה אחרי הדדליין, כשאיש לא מחכה �
   page.sb.loadMarkdownDependencies().catch(() => {});
   eq(page.appended.length, 2, 'ניסיון חוזר הוא בקשה חדשה');
 });
+
+// ── Mermaid ────────────────────────────────────────────────────────────────
+
+check('loadMermaid: קובץ משלו, מאותה תיקייה ועם אותו ?v=, ורק כשמבקשים אותו', async () => {
+  const page = load();
+  page.sb.loadMarkdownDependencies().catch(() => {});
+  page.runBundle(page.appended[0]);
+  await tick();
+  eq(page.appended.length, 1, 'הבאנדל לבדו לא מביא את Mermaid');
+
+  const done = track(page.sb.loadMermaid());
+  const again = track(page.sb.loadMermaid());
+  eq(page.appended.length, 2, 'שתי קריאות חולקות בקשה אחת');
+  eq(page.appended[1].src, MERMAID, 'הכתובת');
+  page.sb.mermaid = {};
+  page.sb.mermaidSiteConfig = () => ({});
+  page.appended[1].fire('load');
+  await tick();
+  eq([done.value, again.value].join(), 'resolved,resolved', 'הטעינה');
+
+  await page.sb.loadMermaid();
+  eq(page.appended.length, 2, 'כשהוא כבר רץ — אין בקשה');
+});
+
+check('loadMermaid: נטען בלי התצורה של האתר — נדחה, והניסיון הבא אמיתי', async () => {
+  // בלי ``mermaidSiteConfig`` התרשימים היו מצוירים בברירות המחדל של Mermaid, כולל ``securityLevel``.
+  const page = load();
+  const first = track(page.sb.loadMermaid());
+  page.sb.mermaid = {};
+  page.appended[0].fire('load');
+  await tick();
+  ok(String(first.value).startsWith('script_not_ready:'), `הדחייה: ${first.value}`);
+  page.sb.loadMermaid().catch(() => {});
+  eq(page.appended.length, 2, 'ניסיון חוזר הוא בקשה חדשה');
+});
+
+check('loadMermaid בלי תגית ידועה — דחייה מפורשת, ובלי בקשה', async () => {
+  const page = load({ ownTag: null });
+  const done = track(page.sb.loadMermaid());
+  await tick();
+  eq(done.value, 'mermaid_bundle_url_unknown', 'הדחייה');
+  eq(page.appended.length, 0, 'לא נשלחה בקשה');
+});
+
+// ── ההורדה השקטה ───────────────────────────────────────────────────────────
+
+check('ההורדה השקטה: פעם אחת, אותה כתובת, עדיפות נמוכה, עם דדליין, קוראת את הגוף, ולא מריצה כלום', async () => {
+  let read = 0;
+  const page = load({ respond: () => Promise.resolve({ ok: true, arrayBuffer: () => { read += 1; return Promise.resolve(); } }) });
+  page.sb.warmMarkdownDependencies();
+  page.sb.warmMarkdownDependencies();
+  await tick();
+  eq(page.fetched.length, 1, 'מספר הבקשות');
+  eq(page.fetched[0].url, BUNDLE, 'הכתובת');
+  eq(page.fetched[0].options.priority, 'low', 'העדיפות');
+  ok(page.fetched[0].options.signal.deadline > SLOW_LOAD_MS, 'לבקשה אין דדליין');
+  eq(read, 1, 'הגוף נקרא עד הסוף');
+  eq(page.appended.length, 0, 'לא נוספה תגית script');
+});
+
+check('ההורדה השקטה: כשהבאנדל כבר רץ או כבר נטען — אין בקשה', async () => {
+  const ran = load();
+  ran.sb.markdownit = () => ({});
+  ran.sb.hljs = { highlightElement() {} };
+  ran.sb.warmMarkdownDependencies();
+  const loading = load();
+  loading.sb.loadMarkdownDependencies().catch(() => {});
+  loading.sb.warmMarkdownDependencies();
+  eq(ran.fetched.length + loading.fetched.length, 0, 'מספר הבקשות');
+});
+
+for (const [name, respond] of [
+  ['הרשת נפלה', () => Promise.reject(new Error('network'))],
+  ['השרת החזיר שגיאה', () => Promise.resolve({ ok: false, status: 503 })],
+]) {
+  check(`ההורדה השקטה נכשלה (${name}): אזהרה בקונסול, והטעינה עצמה עובדת`, async () => {
+    const page = load({ respond });
+    page.sb.warmMarkdownDependencies();
+    await tick();
+    eq(page.warnings.length, 1, 'מספר האזהרות');
+    const done = track(page.sb.loadMarkdownDependencies());
+    page.runBundle(page.appended[0]);
+    await tick();
+    eq(done.value, 'resolved', 'הטעינה');
+  });
+}
 
 // ── highlight.js ───────────────────────────────────────────────────────────
 

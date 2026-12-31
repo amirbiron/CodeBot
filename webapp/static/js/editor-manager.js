@@ -1420,17 +1420,13 @@
     async loadCodeMirror() {
       // נסה קודם טעינה מקומית (bundle) כדי לעבוד גם ללא CDN
       try {
-        let localUrl;
-        try {
-           // שימוש בנתיב אבסולוטי מפורש כפי שנדרש
-           const baseUrl = window.location.origin;
-           // הוספת cache buster כדי לוודא שלא טוענים גרסה ישנה מהמטמון
-           const cacheBuster = `?v=${new Date().getTime()}`;
-           localUrl = `${baseUrl}/static/js/codemirror.local.js${cacheBuster}`;
-        } catch(_) {
-           // Fallback logic
-           localUrl = '/static/js/codemirror.local.js?v=' + new Date().getTime();
-        }
+        // הכתובת נגזרת מזו של הקובץ הזה: אותה תיקייה ואותו ``?v=`` שהתבנית כתבה, ולכן החבילה נשמרת במטמון של הדפדפן ומתחלפת
+        // בדיפלוי. ``import.meta.url`` כי הקובץ הוא מודול, ובמודול ``document.currentScript`` הוא ``null``. עד דצמבר 2026 ה-``?v=``
+        // היה השעה הנוכחית, והחבילה ירדה מחדש בכל כניסה לעמוד.
+        const ownUrl = new URL(import.meta.url);
+        const bundleUrl = new URL('codemirror.local.js', ownUrl);
+        bundleUrl.search = ownUrl.search;
+        const localUrl = bundleUrl.href;
 
         try { console.log('[EditorManager] Attempting to load local CodeMirror bundle from:', localUrl); } catch(_) {}
         

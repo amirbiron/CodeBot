@@ -1,6 +1,6 @@
 /**
  * טסטים ל-webapp/static_build/mermaid-label-wrap-fix.mjs — התוסף שמתקן בבנייה את ההחלטה של Mermaid מתי לשבור
- * שורה בתווית (mermaid-js/mermaid#7794), ול-md_preview.bundle.js שנבנה איתו.
+ * שורה בתווית (mermaid-js/mermaid#7794), ולבנייה של mermaid.bundle.js איתו.
  *
  * הרצה:  node tests/md-preview-mermaid-label-wrap.test.js
  * (קובץ עצמאי שמריץ את הבדיקות בעצמו ויוצא בקוד 1 בכישלון: ``.github/workflows/ci.yml`` מריץ את
@@ -14,8 +14,9 @@
  * **מה נבדק:**
  * - התוסף מחליף את הבדיקה ב-Mermaid שבריפו (``node_modules`` שמור בגיט, ולכן זה רץ גם ב-CI). ביום ששדרוג של
  *   Mermaid ישנה את הנוסח, הטסט הזה נופל — לא הפרודקשן.
- * - הבאנדל שבריפו נבנה עם התוסף. הבאנדל נבנה ביד (``npm run build-md``) ונשמר בגיט, ובלי הבדיקה הזו בנייה בלי
- *   התוסף, או תיקון בלי בנייה, היו עוברות בשקט.
+ * - ההגדרות שמהן נבנה ``mermaid.bundle.js`` (``mermaidScript`` ב-``bundles.mjs``) כוללות את התוסף. נבנה כאן בזיכרון, בלי
+ *   כיווץ, כי הכיווץ מוחק את השמות שהבדיקה קוראת; שהקובץ שבריפו נבנה מאותן הגדרות מוודא
+ *   ``tests/static-bundles-fresh.test.js``. בלי שתיהן, בנייה בלי התוסף, או תיקון בלי בנייה, היו עוברות בשקט.
  * - מסלולי הכשל: הנוסח לא נמצא בתוך ``addHtmlSpan`` — **גם כשאותו נוסח בדיוק יושב בפונקציה אחרת באותו קובץ**;
  *   ל-``addHtmlSpan`` אין הסוף המוכר; ואין בבנייה קובץ שמגדיר אותה. בכולם הבנייה נכשלת, עם הפניה לאישו. אלה רצים
  *   על מודולים מזויפים בתיקייה זמנית, כי בגרסה המותקנת המצבים האלה לא קורים.
@@ -34,10 +35,10 @@ import {
   STRICT_WRAP_CHECK,
   TOLERANT_WRAP_CHECK,
 } from '../webapp/static_build/mermaid-label-wrap-fix.mjs';
+import { mermaidScript } from '../webapp/static_build/bundles.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
-const BUNDLE_PATH = path.join(ROOT, 'webapp', 'static', 'js', 'md_preview.bundle.js');
 
 let passed = 0;
 let failed = 0;
@@ -142,8 +143,9 @@ await check('התוסף מחליף את בדיקת השוויון המדויק �
   }
 });
 
-await check('הבאנדל שבריפו (md_preview.bundle.js) נבנה עם התוסף', async () => {
-  assertTolerantCheck(fs.readFileSync(BUNDLE_PATH, 'utf8'), 'md_preview.bundle.js');
+await check('ההגדרות של mermaid.bundle.js כוללות את התוסף', async () => {
+  const { outputFiles } = await build({ ...mermaidScript, minify: false, sourcemap: false, write: false, logLevel: 'silent' });
+  assertTolerantCheck(outputFiles[0].text, 'mermaid.bundle.js');
 });
 
 await check('נוסח שהשתנה בקובץ של addHtmlSpan מפיל את הבנייה, עם הפניה לאישו', async () => {

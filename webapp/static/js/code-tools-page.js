@@ -3,6 +3,15 @@
 (function () {
   const STORAGE_KEY = 'code_tools_prefs_v1';
 
+  // החבילה של העורך: אותה תיקייה ואותו ``?v=`` כמו התגית של הקובץ הזה, ולכן היא נשמרת במטמון של הדפדפן (כמו ``loadCodeMirror``
+  // ב-``editor-manager.js``). ``currentScript`` מצביע על התגית רק בזמן שהקובץ רץ, ולכן הכתובת נקבעת כאן.
+  const codeMirrorUrl = (function besideOwnTag() {
+    const ownUrl = new URL(document.currentScript.src);
+    const url = new URL('codemirror.local.js', ownUrl);
+    url.search = ownUrl.search;
+    return url.href;
+  })();
+
   function safeJsonParse(raw) {
     if (!raw || typeof raw !== 'string') return null;
     try {
@@ -49,7 +58,7 @@
     // טעינה מקומית (bundle) — כמו EditorManager, אבל מינימלי לדף הזה
     await new Promise((resolve, reject) => {
       const s = document.createElement('script');
-      s.src = `/static/js/codemirror.local.js?v=${Date.now()}`;
+      s.src = codeMirrorUrl;
       s.onload = () => resolve();
       s.onerror = () => reject(new Error('codemirror.local.js failed to load'));
       document.head.appendChild(s);

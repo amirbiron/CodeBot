@@ -226,9 +226,13 @@ class Session:
         page.goto(url)
         return page
 
-    def open_editor(self, url=EDITOR):
+    def open_editor(self, url=EDITOR, *, preview_shown=True):
+        """``preview_shown=False`` — ברוחב של טלפון התצוגה מוסתרת מאחורי לשונית, ולא מרונדרת עד שעוברים אליה."""
         self.page = self.open_page(url)
-        poll(self.page, "document.querySelector('[data-preview-status]').dataset.state === 'ready'", "התצוגה החיה מוכנה")
+        if preview_shown:
+            poll(self.page, "document.querySelector('[data-preview-status]').dataset.state === 'ready'", "התצוגה החיה מוכנה")
+        else:
+            poll(self.page, "!!(window.editorManager && window.editorManager.cmInstance)", "העורך עלה")
         return self.page
 
     def choose(self, theme_id):
@@ -503,7 +507,7 @@ def test_delete_now_removes_the_link_just_created(session):
 
 def test_the_share_result_fits_a_phone_width(session):
     s = session(viewport={"width": 390, "height": 844})
-    s.open_editor()
+    s.open_editor(preview_shown=False)
     s.create_share("morass")
     sideways = s.page.evaluate(
         "() => document.scrollingElement.scrollWidth > document.scrollingElement.clientWidth"

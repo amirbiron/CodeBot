@@ -984,7 +984,7 @@ autosync יכול למשוך עדכון — ואז ``total`` היה מתאר ע�
   ונגזרת מאותה רשימת תבניות שחוסמת קריאה — לא מרשימה שנייה. קובץ חסום
   אינו נסרק, אינו מוחזר ואינו נספר. ראו :ref:`mcp-secrets-policy`.
 - **קוד חיצוני וקבצים מקומפלים** — ``node_modules`` בכל עומק, ו-``*.bundle.js``,
-  ``*.min.js``, ``*.min.css``, ``*.map`` — כברירת מחדל. הרשימה ב-
+  ``*.min.js``, ``*.min.css``, ``*.map`` ו-``codemirror.local.js`` — כברירת מחדל. הרשימה ב-
   ``VENDORED_PATH_GLOBS`` ב-``services/git_mirror_service.py``, ו-``include_vendored=true``
   מחזיר את כולם יחד לחיפוש ולספירה. קבצים כאלה ממשיכים להיקרא כרגיל דרך
   ``codekeeper_get_repo_file`` — ההחרגה היא של החיפוש בלבד. מה שקובע כאן הוא

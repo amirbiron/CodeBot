@@ -14,7 +14,7 @@
 // מוזג, וגם ב-``mermaid@12.3.0`` (הגרסה האחרונה בזמן הכתיבה) הבדיקה עדיין ``===``.
 //
 // **למה בבנייה ולא בזמן ריצה.** ``addHtmlSpan`` היא פונקציה פנימית בתוך הבאנדל, ואין לה תצורה: שום הגדרה של
-// ``mermaid.initialize`` ושום CSS לא משנים את ההחלטה הזו. התיקון חל על כל מי שטוען את ``md_preview.bundle.js`` —
+// ``mermaid.initialize`` ושום CSS לא משנים את ההחלטה הזו. התיקון חל על כל מי שטוען את ``mermaid.bundle.js`` —
 // תצוגת המסמך (``md_preview.html``), התצוגה החיה (``live-preview.js``: עמוד העריכה, העורך הציבורי והייצוא המעוצב).
 //
 // **נכשל בקול, ולא מדלג בשקט.** הטקסט שמוחלף מוגדר מילה במילה (``STRICT_WRAP_CHECK``), מתוך ``mermaid@11.12.0``,
@@ -22,9 +22,9 @@
 // הייתה נספרת כהצלחה בזמן שהפונקציה עצמה לא תוקנה. אם שדרוג של Mermaid ישנה את הנוסח בתוך ``addHtmlSpan``, יעביר
 // אותה לקובץ שהתוסף אינו רואה, או ישנה את הצורה שבה היא נגמרת, הבנייה נכשלת עם הסבר — אחרת הבאנדל היה נבנה בלי
 // התיקון, והתוויות היו חוזרות להיחתך בלי שאיש ישים לב. ואם Mermaid תיקן את הבדיקה בעצמו — מוחקים את התוסף הזה ואת
-// השימוש בו ב-``build-md-preview.mjs``.
+// השימוש בו ב-``bundles.mjs``.
 //
-// הבדיקות: ``tests/md-preview-mermaid-label-wrap.test.js`` (התוסף, והבאנדל שבריפו) ו-
+// הבדיקות: ``tests/md-preview-mermaid-label-wrap.test.js`` (התוסף, והבנייה של הבאנדל איתו) ו-
 // ``tests/test_mermaid_label_wrap_browser.py`` (התוויות עצמן, בכרומיום עם יחס פיקסלים 2.2).
 
 import fs from 'node:fs/promises';
@@ -70,7 +70,7 @@ const MERMAID_DIST_MODULE = /[\\/]node_modules[\\/]mermaid[\\/]dist[\\/].+\.mjs$
 
 const WHAT_TO_DO =
   'בדקו את addHtmlSpan ב-node_modules/mermaid: אם Mermaid כבר בודק שם בסובלנות (mermaid-js/mermaid#7794), ' +
-  'מחקו את התוסף מ-build-md-preview.mjs; אחרת עדכנו את STRICT_WRAP_CHECK לנוסח החדש.';
+  'מחקו את התוסף מ-bundles.mjs; אחרת עדכנו את STRICT_WRAP_CHECK לנוסח החדש.';
 
 export function mermaidLabelWrapFix() {
   return {

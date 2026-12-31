@@ -14,6 +14,7 @@ import logging
 import re
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
+from pathlib import Path
 
 import pytest
 from _link_preview import check_preview_image, read_preview_tags
@@ -396,17 +397,47 @@ def _scripts(markup: str) -> list[str]:
     return re.findall(r'<script[^>]*\bsrc="[^"]*/static/js/([^"?]+)', markup)
 
 
-def test_the_direction_rule_loads_once_and_before_the_editor_and_the_big_bundle(wa, theme_available):
-    """העורך מחליט לפי ``rtl-code.js`` אילו בלוקי קוד מימין, ונבנה מ-``markdown-editor.js`` בלי לחכות לבאנדל של התצוגה. כולם
-    ``defer``, ולכן הסדר בעמוד הוא סדר ההרצה. הבאנדל שמתעכב נבדק בדפדפן, ב-``tests/test_markdown_editor_browser.py``."""
+def test_the_direction_rule_loads_once_and_before_the_editor(wa, theme_available):
+    """העורך מחליט לפי ``rtl-code.js`` אילו בלוקי קוד מימין, ונבנה מ-``markdown-editor.js`` בלי לחכות לסקריפטים של התצוגה.
+    כולם ``defer``, ולכן הסדר בעמוד הוא סדר ההרצה. הבאנדל שמתעכב נבדק בדפדפן, ב-``tests/test_markdown_editor_browser.py``."""
     markup = _get(wa).get_data(as_text=True)
     scripts = _scripts(markup)
     assert scripts.count("utils/rtl-code.js") == 1, scripts
-    order = [scripts.index(name) for name in ("utils/rtl-code.js", "markdown-editor.js", "md_preview.bundle.js")]
+    order = [scripts.index(name) for name in ("utils/rtl-code.js", "markdown-editor.js", "live-preview.js")]
     assert order == sorted(order), scripts
     for name in ("utils/rtl-code.js", "markdown-editor.js"):
         tag = re.search(rf'<script[^>]*/static/js/{re.escape(name)}[^>]*>', markup).group(0)
         assert "defer" in tag and "?v=" in tag, tag
+
+
+#: שלושת עמודי העורך: התצוגה בהם יכולה להיות מוסתרת או כבויה, והמנוע שלה נטען לפי צורך.
+EDITOR_PAGES = ("markdown_editor.html", "edit_file.html", "upload.html")
+
+
+def test_the_page_does_not_carry_the_preview_engine_or_mermaid(wa, theme_available):
+    """שני הקבצים הכבדים נטענים מהדפדפן, כשהתצוגה מוצגת וכשיש תרשים (``markdown-deps.js``). מתי — נבדק ב-
+    ``tests/test_editor_on_demand_browser.py``; כאן, שהם לא חוזרים לעמוד כתגיות."""
+    markup = _get(wa).get_data(as_text=True)
+    scripts = _scripts(markup)
+    assert "markdown-deps.js" in scripts and "live-preview.js" in scripts, scripts
+    assert not {"md_preview.bundle.js", "mermaid.bundle.js"} & set(scripts), scripts
+    assert "md_preview.bundle.js" not in markup and "mermaid.bundle.js" not in markup
+
+
+def test_the_engine_tag_is_left_out_only_where_the_page_asks_for_it(wa):
+    """עמוד הקובץ ועמוד קישור השיתוף צריכים את המנוע מיד, ומקבלים את התגית מאותו partial."""
+    with wa.app.test_request_context("/"):
+        partial = wa.app.jinja_env.get_template("_live_preview_scripts.html")
+        eager = _scripts(partial.render())
+        on_demand = _scripts(partial.render(preview_engine_on_demand=True))
+    assert [name for name in eager if name not in on_demand] == ["md_preview.bundle.js"], (eager, on_demand)
+    assert "markdown-deps.js" in on_demand
+
+    asks = re.compile(r'\{% set preview_engine_on_demand = true %\}\s*\{% include "_live_preview_scripts.html" %\}')
+    templates = Path(wa.__file__).parent / "templates"
+    including = {p.name: p.read_text(encoding="utf-8") for p in templates.rglob("*.html")
+                 if '{% include "_live_preview_scripts.html" %}' in p.read_text(encoding="utf-8")}
+    assert {name for name, text in including.items() if asks.search(text)} == set(EDITOR_PAGES), sorted(including)
 
 
 def test_a_page_that_did_not_load_the_direction_rule_gets_it_with_the_preview(wa):

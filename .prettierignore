@@ -11,6 +11,7 @@ docs/_static/vendor/
 # תוצרי בנייה (נוצרים על ידי npm run build-md / build-cm)
 webapp/static/js/md_preview.bundle.js
 webapp/static/js/md_preview.bundle.js.map
+webapp/static/js/mermaid.bundle.js
 webapp/static/css/md_preview.bundle.css
 webapp/static/js/codemirror.local.js
 
