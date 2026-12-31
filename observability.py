@@ -14,7 +14,7 @@ import logging
 import math
 import os
 import uuid
-from typing import Any, ContextManager, Dict, Iterator, Mapping, Optional
+from typing import Any, ContextManager, Dict, Iterator, List, Mapping, Optional
 import time
 from fnmatch import fnmatch
 import threading
@@ -992,6 +992,20 @@ def sentry_environment() -> str:
     return os.getenv("ENVIRONMENT") or os.getenv("ENV") or "production"
 
 
+def sentry_integrations_off_everywhere() -> List[type]:
+    """האינטגרציות ש-sentry-sdk מדליק לבד, ושכבויות גם בבוט וגם בוובאפ: Redis.
+
+    היא רושמת פקודות על מפתח אחד (``GET``, ``SETEX``, ``TTL``) עם המפתח המלא (התגית ``redis.key`` ב-``_set_client_data``,
+    sentry-sdk 2.42.1), גם בדגימות הביצועים וגם בשורות שלפני שגיאה. מפתח נושא טקסט: מה שחיפשו, שם של קובץ, ובמגבלת הקצב של
+    הוובאפ את כתובת ה-IP של הגולש. למה כיבוי ולא ניקוי, ומה הולך לאיבוד — ``docs/security.rst`` (``security-sentry-redis-keys``).
+
+    ייבוא שנכשל עולה הלאה, ואז Sentry לא נדלק וזה נרשם בלוג: עדיף בלי Sentry מאשר עם המפתחות.
+    """
+    from sentry_sdk.integrations.redis import RedisIntegration
+
+    return [RedisIntegration]
+
+
 def init_sentry() -> None:
     global _SENTRY_INIT_DONE, _SENTRY_DSN_USED
     # Prefer explicit ENV, but fall back to config.SENTRY_DSN when available.
@@ -1055,6 +1069,7 @@ def init_sentry() -> None:
             traces_sample_rate=float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0.1")),
             profiles_sample_rate=float(os.getenv("SENTRY_PROFILES_SAMPLE_RATE", "0.1")),
             integrations=[LoggingIntegration(level=logging.INFO, event_level=logging.ERROR)],
+            disabled_integrations=sentry_integrations_off_everywhere(),
             before_send=_before_send,
             # אירועי ביצועים (transactions) לא עוברים דרך before_send, אבל ה-spans
             # שלהם נושאים את כתובות ה-HTTP המלאות — כולל טוקן הבוט שבתוך ה-URL.
