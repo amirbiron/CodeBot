@@ -3,7 +3,7 @@
 ``sentry_sdk.init`` ב-``webapp/app.py`` משתמש בשלוש הפונקציות הראשונות לכל האתר, ובנתיב שמקבל טקסט פרטי נוספת הרביעית:
 
 - **פרטי הבקשה** — :func:`without_visitor_details`, על כל אירוע.
-- **הודעות של ספק המודל** — :func:`unwanted_integrations`.
+- **הודעות של ספק המודל, והמפתחות של Redis** — :func:`unwanted_integrations`.
 - **גוף הבקשה וערכי המשתנים של ה-stack** — ``max_request_body_size`` ו-``include_local_variables`` ב-``init`` עצמו.
 - **הודעת השגיאה, בנתיב אחד** — :func:`hide_request_text`.
 
@@ -35,18 +35,23 @@ def without_visitor_details(event: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def unwanted_integrations() -> List[type]:
-    """האינטגרציות ש-sentry-sdk מדליק לבד, ושאנחנו מכבים: OpenAI.
+    """האינטגרציות ש-sentry-sdk מדליק לבד, ושאנחנו מכבים: מה שכבוי גם בבוט, ו-OpenAI.
 
-    היא שולחת כל שגיאה של הספק כמו שהיא, לפני ש-``services/llm_call.py`` מטפל בה, וההודעה של הספק יכולה לצטט את מה שנשלח
-    אליו: מסמך, שאלה או הטקסט של "תעשה סדר". הכשל עצמו לא הולך לאיבוד — ``llm_call`` רושם אותו בלוג, וכל כלי שולח אירוע.
+    - **מה שכבוי גם בבוט** — ``sentry_integrations_off_everywhere`` ב-``observability.py``, ושם ההסבר.
+    - **OpenAI** שולחת כל שגיאה של הספק כמו שהיא, לפני ש-``services/llm_call.py`` מטפל בה, וההודעה של הספק יכולה לצטט את מה
+      שנשלח אליו: מסמך, שאלה או הטקסט של "תעשה סדר". הכשל עצמו לא הולך לאיבוד — ``llm_call`` רושם אותו בלוג, וכל כלי שולח
+      אירוע.
     """
     from sentry_sdk.integrations import DidNotEnable
 
+    from observability import sentry_integrations_off_everywhere
+
+    off = sentry_integrations_off_everywhere()
     try:
         from sentry_sdk.integrations.openai import OpenAIIntegration
     except DidNotEnable:  # הספרייה של OpenAI לא מותקנת, ולכן אין מה לכבות
-        return []
-    return [OpenAIIntegration]
+        return off
+    return [*off, OpenAIIntegration]
 
 
 def _values(event: Dict[str, Any], section: str) -> Iterator[Dict[str, Any]]:

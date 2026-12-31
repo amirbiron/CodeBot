@@ -1,9 +1,10 @@
-"""מה הוובאפ שולח ל-Sentry: שהוא נדלק, ושהפרטים של הגולש והטקסט שלו לא יוצאים.
+"""מה הוובאפ והבוט שולחים ל-Sentry: שהוא נדלק, ושהפרטים של הגולש והטקסט שלו לא יוצאים.
 
 **בתהליך נפרד, עם ה-``sentry_sdk.init`` של ``webapp/app.py`` עצמו**: הטסט רק מחליף את ה-transport כדי לאסוף את מה שהיה
 נשלח, ודוגם את כל הבקשות במקום חלק קטן. ההגדרות האחרות, המנקים והאינטגרציות שנדלקות לבד (Flask, httpx, OpenAI) הן של
-הייצור, וה-SDK של OpenAI אמיתי, מול שרת מקומי. תהליך נפרד, כי ``init`` אמיתי משאיר אינטגרציות דלוקות עד סוף התהליך
-(``tests/_sentry_isolation.py``).
+הייצור, וה-SDK של OpenAI אמיתי, מול שרת מקומי. גם הלקוח של Redis אמיתי, מול ``tests/helpers/fake_redis_server.py``: בלי
+``REDIS_URL`` מגבלת הקצב והקאש עובדים בזיכרון, ומפתח שיוצא ל-Sentry לא נראה בטסט. כך זה עבר כאן עד 31.12.2026. תהליך נפרד,
+כי ``init`` אמיתי משאיר אינטגרציות דלוקות עד סוף התהליך (``tests/_sentry_isolation.py``).
 
 **כל סוד הוא מילה אחת שמגיעה לאתר בדרך אחת.** ``test_nothing_private_is_in_any_event`` מחפש את כולן בכל אירוע. ואז אותה
 הרצה בלי הגנה אחת בכל פעם, והמילה ששייכת לה נמצאת: בלי הבקרות האלה, "המילה לא שם" היה נכון גם אם הבקשה לא נדגמה בכלל.
@@ -22,6 +23,7 @@ import pytest
 pytest.importorskip("sentry_sdk")
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+HELPERS = REPO_ROOT / "tests" / "helpers"
 
 #: איך המילה מגיעה לאתר ← המילה. הסקריפט קורא אותן מקובץ: Sentry מצרף לכל אירוע שורות מקוד המקור ואת שורת
 #: הפקודה (``sys.argv``), ומילה שכתובה באחד מהם הייתה נמצאת באירוע גם בלי דליפה.
@@ -33,7 +35,8 @@ SECRETS = {
     "query": "QUERYWORD5",  # מה שאחרי ? בכתובת: חיפוש, או חתימת ההתחברות
     "referer": "REFERERWORD6",
     "cookie": "COOKIEWORD7",
-    "address": "198.51.100.77",
+    "address": "198.51.100.77",  # בכותרות, ובמפתח של מגבלת הקצב לגולש שלא מחובר, שסריקה של הקאש פוגשת
+    "search": "SEARCHWORD8",  # מה שחיפשו, במפתח של הקאש
 }
 
 SCRIPT = r'''
@@ -42,9 +45,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 mode, secrets = sys.argv[1], json.load(open(sys.argv[3]))
 
+import fake_redis_server
 import sentry_sdk
 from sentry_sdk.transport import Transport
 
+fake_redis = fake_redis_server.start()
+os.environ["REDIS_URL"] = fake_redis.url
 sent = []
 
 
@@ -59,6 +65,12 @@ class Collect(Transport):
 real_init = sentry_sdk.init
 
 
+def enable_again(kwargs, name):
+    before = kwargs["disabled_integrations"]
+    kwargs["disabled_integrations"] = [kind for kind in before if kind.identifier != name]
+    assert len(kwargs["disabled_integrations"]) == len(before) - 1, name
+
+
 def init(**kwargs):
     if mode == "broken-init":
         raise ValueError("bad settings")
@@ -68,12 +80,15 @@ def init(**kwargs):
     if mode == "variables":
         kwargs["include_local_variables"] = True
     if mode == "provider":
-        kwargs.pop("disabled_integrations")
+        enable_again(kwargs, "openai")
+    if mode == "redis":
+        enable_again(kwargs, "redis")
     return real_init(**kwargs)
 
 
 sentry_sdk.init = init
 import webapp.app as wa
+from cache_manager import cache, cached
 from services import editor_tidy_service as svc
 
 started = sentry_sdk.is_initialized()
@@ -138,7 +153,14 @@ def broken_parse(answer, source):
     raise BugInTheMiddle(secrets["bug"] + " is what the user wrote")
 
 
+@cached(expire_seconds=60, key_prefix="search_code")
+def search(user_id, query):
+    return []
+
+
 def broken_page():
+    search(1, secrets["search"])
+    cache.clear_stale()  # עובר על כל המפתחות ב-Redis. בייצור הוא רץ גם באמצע בקשה (``predictive_engine.py``)
     file_content = secrets["local"]
     raise OrdinaryBug("the page failed")
 
@@ -147,21 +169,57 @@ answers += [(200, choice("# tidy")), (400, {"error": {"message": "bad input: " +
 statuses = [tidy(), tidy()]
 real_parse, svc.parse_document = svc.parse_document, broken_parse
 statuses.append(tidy())
+# לא מחובר: מגבלת הקצב סופרת אותו לפי הכתובת, והמפתח הזה נמצא ב-Redis כשהעמוד הבא סורק אותו
+statuses.append(wa.app.test_client().get("/login", headers=HEADERS).status_code)
 wa.app.view_functions["privacy_policy"] = broken_page
 statuses.append(client().get("/privacy?q=" + secrets["query"], headers=HEADERS).status_code)
 statuses.append(client().get("/login?next=/files%3Fq=" + secrets["query"], headers=HEADERS).status_code)
 sentry_sdk.flush()
-json.dump({"started": started, "statuses": statuses, "sent": sent}, open(sys.argv[2], "w"))
+json.dump({"started": started, "statuses": statuses, "sent": sent, "redis": fake_redis.commands}, open(sys.argv[2], "w"))
 os._exit(0)
 '''
 
 
-def _run(mode, tmp_path):
+#: אותו דבר לבוט, עם ``init_sentry`` של ``observability.py``: דגימת ביצועים אחת, שורת שגיאה אחת, וחיפוש בקאש לפניה.
+BOT_SCRIPT = SCRIPT[:SCRIPT.index("def init(**kwargs):")] + r'''
+def init(**kwargs):
+    kwargs.update(transport=Collect, traces_sample_rate=1.0)
+    if mode == "redis":
+        enable_again(kwargs, "redis")
+    return real_init(**kwargs)
+
+
+sentry_sdk.init = init
+import logging
+
+import observability
+from cache_manager import cached
+
+observability.init_sentry()
+started = sentry_sdk.is_initialized()
+
+
+@cached(expire_seconds=60, key_prefix="search_code")
+def search(user_id, query):
+    return []
+
+
+with sentry_sdk.start_transaction(op="command", name="search"):
+    search(1, secrets["search"])
+    logging.getLogger("bot").error("the command failed")
+sentry_sdk.flush()
+json.dump({"started": started, "statuses": [], "sent": sent, "redis": fake_redis.commands}, open(sys.argv[2], "w"))
+os._exit(0)
+'''
+
+
+def _run(mode, tmp_path, script_text=SCRIPT, statuses=(200, 502, 500, 200, 500, 200)):
     script, out, words = tmp_path / "run.py", tmp_path / "out.json", tmp_path / "words.json"
-    script.write_text(SCRIPT, encoding="utf-8")
+    script.write_text(script_text, encoding="utf-8")
     words.write_text(json.dumps(SECRETS), encoding="utf-8")
     env = {
-        **os.environ, "PYTHONPATH": str(REPO_ROOT), "PYTHONDONTWRITEBYTECODE": "1", "ENVIRONMENT": "staging",
+        **os.environ, "PYTHONPATH": os.pathsep.join([str(REPO_ROOT), str(HELPERS)]), "PYTHONDONTWRITEBYTECODE": "1",
+        "ENVIRONMENT": "staging",
         "SENTRY_DSN": "https://public@sentry.invalid/1", "MONGODB_URL": "mongodb://127.0.0.1:9/x", "BOT_TOKEN": "1:x",
         "ADMIN_USER_IDS": "1", "SECRET_KEY": "test",
     }
@@ -170,13 +228,20 @@ def _run(mode, tmp_path):
     assert out.exists(), done.stderr[-3000:]
     result = json.loads(out.read_text())
     # בקרה: כל בקשה הגיעה למקום שהיא בודקת
-    assert result["statuses"] == [200, 502, 500, 500, 200], result["statuses"]
+    assert result["statuses"] == list(statuses), result["statuses"]
+    # וגם ל-Redis: בלי זה, "המפתח לא באירוע" היה נכון גם כשהקאש ומגבלת הקצב עבדו בזיכרון
+    keys = _words_in(result["redis"])
+    assert keys == ({"search", "address"} if statuses else {"search"}), result["redis"]
     return result, done.stdout + done.stderr
 
 
-def _found(result):
-    text = json.dumps(result["sent"], ensure_ascii=False)
+def _words_in(value):
+    text = json.dumps(value, ensure_ascii=False)
     return {name for name, word in SECRETS.items() if word in text}
+
+
+def _found(result):
+    return _words_in(result["sent"])
 
 
 def _exceptions(result):
@@ -190,7 +255,7 @@ def test_nothing_private_is_in_any_event(tmp_path):
     assert _found(result) == set()
 
     kinds = [kind for kind, _event in result["sent"]]
-    assert kinds.count("transaction") == 5
+    assert kinds.count("transaction") == 6
     assert {event["environment"] for _kind, event in result["sent"]} == {"staging"}
     # ומה שצריך כדי להבין תקלה כן שם: הסוג, ההודעה, המקום בקוד, והעמוד
     exceptions = _exceptions(result)
@@ -208,9 +273,18 @@ def test_nothing_private_is_in_any_event(tmp_path):
     ("message", {"bug"}),
     ("visitor", {"query", "referer", "address"}),
     ("body", {"text", "query", "referer", "address"}),  # הגוף חסום פעמיים: ב-``init``, ועם שאר פרטי הבקשה
+    ("redis", {"search", "address"}),  # המפתחות עצמם: של הקאש, ושל מגבלת הקצב כשהקאש נסרק
 ])
 def test_each_protection_is_what_keeps_its_secret_in(tmp_path, without, leaks):
     result, _output = _run(without, tmp_path)
+    assert _found(result) == leaks
+
+
+@pytest.mark.parametrize("without, leaks", [("as-is", set()), ("redis", {"search"})])
+def test_the_bot_does_not_send_redis_keys_either(tmp_path, without, leaks):
+    result, _output = _run(without, tmp_path, BOT_SCRIPT, statuses=())
+    assert result["started"], "Sentry לא נדלק"
+    assert {kind for kind, _event in result["sent"]} == {"event", "transaction"}
     assert _found(result) == leaks
 
 

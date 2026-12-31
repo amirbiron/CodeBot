@@ -14,6 +14,8 @@ Sentry
 - **הבוט ושירות ה-Web** (``services/webserver.py``) — ``init_sentry`` ב-``observability.py``. שני משתני הדגימה הם שלהם בלבד.
 - **הוובאפ** — ה-``sentry_sdk.init`` שב-``webapp/app.py``. הוא דוגם 5% מהבקשות למדידת ביצועים, בערך קבוע בקוד. מה לא יוצא ממנו, ולמה — :ref:`security-sentry-request-body`. **עד 25.12.2026 הוא לא נדלק מעולם:** הקוד קרא מ-``config`` שדה שלא קיים, והשגיאה נבלעה. היום שם הסביבה מגיע מ-``sentry_environment``, אחד לשניהם, וכשל בהדלקה נרשם בלוג כ-``sentry init failed``.
 
+משני השירותים לא יוצאים המפתחות של Redis, ולכן גם לא הזמנים של הפניות אליו — :ref:`security-sentry-redis-keys`.
+
 בתגית ``user_id`` של כל דיווח נמצא קוד שנגזר מהמזהה של המשתמש (``_hash_identifier``), ולא המזהה עצמו. שורת לוג שכותבת את המזהה מגיעה עם הדיווח כמו שהיא.
 
 התראות ל־Telegram וללוח Observability

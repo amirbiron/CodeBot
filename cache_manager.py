@@ -192,6 +192,11 @@ class ActivityBasedTTL:
         return max(60, min(int(ttl), 7200))
 
 
+#: טקסט ארוך מזה נכנס למפתח של ``@cached`` כגיבוב ולא כמו שהוא. מזהה משתמש, שם קובץ וחיפוש רגיל קצרים ממנו ונשארים
+#: קריאים: הניקוי לפי משתמש מחפש את המזהה בתוך המפתח, ו-Cache Inspector מציג את המפתחות.
+MAX_KEY_TEXT_CHARS = 200
+
+
 def build_cache_key(*parts: Any) -> str:
     """בניית מפתח cache יעיל ומובנה מהחלקים הנתונים.
 
@@ -379,6 +384,11 @@ class CacheManager:
             """
             if v is None:
                 return "None"
+            if isinstance(v, str) and len(v) > MAX_KEY_TEXT_CHARS:
+                # גוף של קובץ שמגיע כארגומנט (הדגשת קוד) היה הופך למפתח באורך שלו. ``surrogatepass``: טקסט עם surrogate בודד
+                # לא ניתן לקידוד רגיל, והמפתח חייב להיבנות גם ממנו.
+                digest = hashlib.sha256(v.encode("utf-8", errors="surrogatepass")).hexdigest()[:32]
+                return f"str:{digest}"
             if isinstance(v, (str, int, float, bool)):
                 # str("") חייב להישמר כ-"" ולא להיחשב "לא scalar"
                 return str(v)
