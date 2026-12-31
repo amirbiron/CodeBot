@@ -506,18 +506,19 @@
      * הוא קיים רק בחבילה המקומית (codemirror.local.js). כשהעורך נטען מה-CDN — הנפילה של loadCodeMirror
      * כשהחבילה המקומית לא עלתה — אין אותו, והעורך נשאר בכיוון אחד, משמאל לימין.
      *
-     * שני כללים באים מ-RtlCode (utils/rtl-code.js), אותם כללים של התצוגה: אילו שורות בבלוק קוד הן קוד (codeBlockLtrLines),
-     * ואיזו שורה היא שורה באנגלית, שהפיסוק נשאר בסוף שלה (isLatinOnly). הפונקציות נבחרות כאן, כשהעורך נבנה וכשהשפה
+     * שלושה כללים באים מ-RtlCode (utils/rtl-code.js), אותם כללים של התצוגה: אילו שורות בבלוק קוד הן קוד (codeBlockLtrLines),
+     * איזו שורה היא שורה באנגלית, שהפיסוק נשאר בסוף שלה (isLatinOnly), ואיפה בשורה יש כתובת, שנקראת משמאל לימין
+     * (urlIsolates). הפונקציות נבחרות כאן, כשהעורך נבנה וכשהשפה
      * מתחלפת, והתוסף קורא להן שוב בכל שינוי בטקסט, בגלילה ובהתקדמות של המנתח. לכן בעמוד עם עורך מימין לשמאל
-     * rtl-code.js נטען לפני שהעורך נבנה: בלעדיו כל בלוק קוד נשאר כולו משמאל לימין, ובשורה באנגלית הנקודה בצד הלא נכון.
+     * rtl-code.js נטען לפני שהעורך נבנה: בלעדיו כל בלוק קוד נשאר כולו משמאל לימין, בשורה באנגלית הנקודה בצד הלא נכון, וכתובת מתבלבלת.
      */
     getTextDirectionExtension(language) {
       if (!this.isRightToLeft(language)) return [];
       const cm = window.CodeMirror6;
       if (cm && typeof cm.rtlExceptCodeBlocks === 'function') {
         const rules = window.RtlCode;
-        if (rules) return cm.rtlExceptCodeBlocks(rules.codeBlockLtrLines, rules.isLatinOnly);
-        console.warn('[EditorManager] RtlCode.codeBlockLtrLines and RtlCode.isLatinOnly are missing (utils/rtl-code.js did not load); every code block stays left-to-right, and an English line shows its period on the wrong side');
+        if (rules) return cm.rtlExceptCodeBlocks(rules.codeBlockLtrLines, rules.isLatinOnly, rules.urlIsolates);
+        console.warn('[EditorManager] RtlCode.codeBlockLtrLines, RtlCode.isLatinOnly and RtlCode.urlIsolates are missing (utils/rtl-code.js did not load); every code block stays left-to-right, an English line shows its period on the wrong side, and an address in a Hebrew line is out of order');
         return cm.rtlExceptCodeBlocks();
       }
       console.warn('[EditorManager] rtlExceptCodeBlocks is missing from the loaded CodeMirror bundle; the editor stays left-to-right');

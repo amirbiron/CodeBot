@@ -187,5 +187,19 @@ check('זמן ליניארי: בלוק של 20,000 שורות מוכרע הרב�
   if (ms > 500) throw new Error(`${ms.toFixed(0)}ms`);
 });
 
+// ---------- הכללים מגיעים לעורך ----------
+//
+// ב-CI אין דפדפן, והחבילה נבנית ביד מה-entry: שינוי בו בלי בנייה מחדש היה עובר שם בשקט, והעורך היה מקבל כלל שהוא לא מכיר.
+check('EditorManager מעביר את שלושת הכללים, וגם ה-entry וגם החבילה הבנויה מקבלים אותם', () => {
+  const read = (...parts) => fs.readFileSync(path.join(__dirname, '..', 'webapp', ...parts), 'utf8');
+  const call = /cm\.rtlExceptCodeBlocks\(([^)]+)\)/.exec(read('static', 'js', 'editor-manager.js'))[1].split(', ');
+  eq(call, ['rules.codeBlockLtrLines', 'rules.isLatinOnly', 'rules.urlIsolates']);
+  for (const rule of call) eq(typeof R[rule.replace('rules.', '')], 'function', rule);
+  for (const file of [['static_build', 'codemirror.bundle.entry.mjs'], ['static', 'js', 'codemirror.local.js']]) {
+    const signature = /function rtlExceptCodeBlocks\((.*)\) \{/.exec(read(...file))[1];
+    eq(signature.match(/\w+(?= = )/g), ['ltrLines', 'isLatinOnly', 'urlIsolates'], file.at(-1));
+  }
+});
+
 console.log(`\n${passed} עברו, ${failed} נכשלו`);
 process.exit(failed ? 1 : 0);
