@@ -319,6 +319,10 @@
     // הצידה ונמוג; ``shift`` — כמה פיקסלים, בכיוון סוף השורה: מה שאפשר לשחזר זז, ולא מתפורר (``מילון_התנועה.html`` ב-Ck).
     driveKeepRoll: Object.freeze({ duration: 320, easing: 'cubic-bezier(.34, 1.4, .64, 1)' }),
     driveRowLeave: Object.freeze({ duration: 360, easing: 'ease', shift: 32 }),
+    // **כרטיס שנבחר בבחירה מרובה שוקע, וחוזר כשהבחירה מתבטלת** (``setCardSelected`` ב-``multi-select.js``): "אלה אצלך ביד"
+    // (``.fx-picked``) מ-``מילון_התנועה.html`` ב-Ck — המשך והעקומה של ``.tile`` שם (נקרא ב-31.12.2026). כמה הוא שוקע כתוב
+    // ב-``multi-select.css``, על ``.file-card.selected``.
+    filePick: Object.freeze({ duration: 300, easing: 'cubic-bezier(.3, 1.7, .5, 1)' }),
   });
 
   /**

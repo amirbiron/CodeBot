@@ -18,6 +18,9 @@
 // אינו מצייר. את זה מודדת ``tests/test_files_bulk_exit_browser.py`` בעמוד האמיתי
 // (מקומית בלבד — ב-CI אין Chromium).
 //
+// **ובסוף הקובץ: התנועה של כרטיס שנבחר** — מתי ``setCardSelected`` מפעיל אותה ומתי לא. כמה
+// הכרטיס שוקע ואיך זה נראה נמדד ב-``tests/test_files_select_box_browser.py``.
+//
 // הרצה: node tests/files-bulk-exit-mode.test.js
 
 import fs from 'fs';
@@ -91,7 +94,7 @@ function mkFiles() {
  * השרת, או ``{throws: true}`` לכשל רשת. ``storage`` משותף בין טעינות, כמו
  * sessionStorage בין רענונים של אותה לשונית.
  */
-function load({ respond, storage = new Map(), storageThrows = null } = {}) {
+function load({ respond, storage = new Map(), storageThrows = null, animUtils } = {}) {
   const sent = [];
   const timers = [];
   const notifications = [];
@@ -108,8 +111,8 @@ function load({ respond, storage = new Map(), storageThrows = null } = {}) {
     getElementById: (id) => ({ multiSelectToggleBtn: toggleBtn, bulkActionsToolbar: toolbar })[id] || null,
     querySelector: (sel) => {
       if (sel === '.files-grid') return mkEl();
-      // ``addSelectedToCollection`` לוקח את שם הקובץ מהצ'קבוקס שבכרטיס.
-      const m = /input\.file-checkbox\[data-file-id="([^"]+)"\]/.exec(sel);
+      // ``addSelectedToCollection`` לוקח את שם הקובץ מהצ'קבוקס שבכרטיס, ו-``restoreSelection`` מחפש כל קובץ שנשמר.
+      const m = /\.file-checkbox\[data-file-id="([^"]+)"\]/.exec(sel);
       const f = m && files.find((x) => x.id === m[1]);
       return f ? f.checkbox : null;
     },
@@ -157,6 +160,8 @@ function load({ respond, storage = new Map(), storageThrows = null } = {}) {
       return { ok: true, status: 200, json: async () => out, blob: async () => ({}) };
     },
     openBulkAddToCollectionModal: (names, options) => { bulkModal = { names, options }; },
+    AnimUtils: animUtils,
+    getComputedStyle: (el) => ({ scale: el.classList.contains('selected') ? '0.98' : 'none' }),
   };
   vm.createContext(sandbox);
   sandbox.window = sandbox;
@@ -330,6 +335,60 @@ await acheck('"ביטול בחירה" מנקה את הבחירה ונשאר במ
   eq(h.ms.getSelectedCount(), 0, 'הבחירה לא נוקתה');
   eq(h.ms.modeActive, true, 'ביטול בחירה יצא מהמצב');
   ok(h.body.classList.contains('multi-select-active'), 'הצ\'קבוקסים נעלמו');
+});
+
+// ── התנועה של כרטיס שנבחר ────────────────────────────────────────────────
+/** ``AnimUtils`` שרושם כל תנועה: על איזה כרטיס, מאיזה גודל, ובאיזה תזמון. */
+function recordingAnimUtils() {
+  const played = [];
+  const MOTION = { filePick: { duration: 1 } };
+  return { played, MOTION, play: ([card], [first], timing) => {
+    const motion = { card, from: first.scale, timing, cancelled: false, cancel() { this.cancelled = true; } };
+    played.push(motion);
+    return [motion];
+  } };
+}
+
+await acheck('בחירה וביטול מזיזים את הכרטיס, מהגודל שלפני ההחלפה', async () => {
+  const animUtils = recordingAnimUtils();
+  const h = load({ animUtils });
+  h.enterAndSelect();
+  const [{ card, checkbox }] = h.files;
+  checkbox.checked = false;
+  h.ms.handleFileSelection(checkbox);
+  const mine = animUtils.played.filter((m) => m.card === card);
+  eq(mine.map((m) => m.from).join(), 'none,0.98', 'נקודת ההתחלה של כל תנועה');
+  ok(mine.every((m) => m.timing === animUtils.MOTION.filePick), 'התזמון אינו MOTION.filePick');
+  eq(mine[0].cancelled, true, 'התנועה הקודמת לא בוטלה');
+});
+
+await acheck('"ביטול בחירה" מחזיר בתנועה את הכרטיסים שנבחרו, ורק אותם', async () => {
+  const animUtils = recordingAnimUtils();
+  const h = load({ animUtils });
+  h.enterAndSelect();
+  animUtils.played.length = 0;
+  h.sandbox.clearSelection();
+  eq(animUtils.played.length, 2, 'מספר התנועות');
+  ok(animUtils.played.every((m, i) => m.card === h.files[i].card), 'כרטיס אחר זז');
+});
+
+await acheck('"בחר הכל" לא מזיז שוב כרטיס שכבר נבחר', async () => {
+  const animUtils = recordingAnimUtils();
+  const h = load({ animUtils });
+  h.enterAndSelect();
+  animUtils.played.length = 0;
+  h.ms.selectAll();
+  eq(animUtils.played.length, 1, 'מספר התנועות');
+  ok(animUtils.played[0].card === h.files[2].card, 'זז כרטיס שכבר נבחר');
+});
+
+await acheck('שחזור הבחירה בטעינת העמוד מסמן בלי תנועה', async () => {
+  const storage = new Map();
+  load({ storage }).enterAndSelect();
+  const animUtils = recordingAnimUtils();
+  const after = load({ storage, animUtils });
+  eq(after.files.map((f) => f.card.classList.contains('selected')).join(), 'true,true,false', 'הכרטיסים המסומנים');
+  eq(animUtils.played.length, 0, 'מספר התנועות');
 });
 
 console.log(`\n${passed} עברו, ${failed} נכשלו`);

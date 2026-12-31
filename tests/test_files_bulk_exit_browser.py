@@ -3,10 +3,12 @@
 הדיווח: אחרי פעולה על כמה קבצים, הריבועים של תיבות הסימון נשארו. הלוגיקה —
 ``finishBulkAction`` ב-``multi-select.js`` — נבדקת ב-CI ב-
 ``tests/files-bulk-exit-mode.test.js``, אבל שם רק המחלקה על ``body`` נבדקת. מה שמסתיר
-את התיבות הוא ה-CSS (``.multi-select-active .file-selection`` ב-``multi-select.css``,
-דרך ``opacity``), ולכן כאן נמדדת ה-``opacity`` המחושבת שלהן בעמוד ``/files`` האמיתי:
-גלויות בזמן הבחירה, שקופות אחרי "הוסף למועדפים" שהשרת אישר, ועדיין שקופות אחרי
-רענון. ובקרה: פעולה שהשרת דחה משאירה אותן גלויות.
+את התיבות הוא ה-CSS (``.multi-select-active .file-selection`` ב-``multi-select.css``),
+ולכן כאן נמדד אם רואים אותן בעמוד ``/files`` האמיתי: גלויות בזמן הבחירה, לא על המסך
+אחרי "הוסף למועדפים" שהשרת אישר, ועדיין לא אחרי רענון. ובקרה: פעולה שהשרת דחה
+משאירה אותן גלויות.
+
+``open_files`` משמשת גם את ``tests/test_files_select_box_browser.py``.
 
 **העמוד אמיתי, המסד לא.** ``/files`` מרונדר דרך ``test_client``, כמו ב-
 ``tests/test_search_on_enter_browser.py``. ה-``aggregate`` של הדמה מחזיר שני קבצים
@@ -48,12 +50,16 @@ FILES = [
 
 
 class _Snippets(FakeCollection):
-    """``aggregate`` בלי צינור: ספירה לצינור שנגמר ב-``$count``, ושני הקבצים לכל צינור אחר."""
+    """``aggregate`` בלי צינור: ספירה לצינור שנגמר ב-``$count``, והקבצים לכל צינור אחר."""
+
+    def __init__(self, files):
+        super().__init__()
+        self._files = files
 
     def aggregate(self, pipeline, **_kwargs):
         if pipeline and "$count" in pipeline[-1]:
-            return iter([{"total": len(FILES)}])
-        return iter([dict(f) for f in FILES])
+            return iter([{"total": len(self._files)}])
+        return iter([dict(f) for f in self._files])
 
     def distinct(self, _field, _query=None):
         return ["python"]
@@ -82,11 +88,16 @@ class _CacheDisabled:
     is_enabled = False
 
 
-def _open(browser, monkeypatch, *, accept: bool):
+def open_files(browser, monkeypatch, *, files=FILES, accept: bool = True, width: int = 1280, theme: str = "classic",
+               compact: bool = False, reduced: bool = False, icons_css: str | None = None, init: str = ""):
+    """``/files`` עם ``files``. ``icons_css`` — מה שחוזר במקום הגיליון של Font Awesome; בלעדיו הבקשה נכשלת, והעמוד
+    מציג כיתוב בכפתורים במקום אייקונים. ``init`` — סקריפט שרץ לפני הסקריפטים של העמוד, בכל טעינה."""
     import webapp.app as wa
 
     db = FakeDB()
-    db.c["code_snippets"] = _Snippets()
+    db.c["code_snippets"] = _Snippets(files)
+    if compact:
+        db["users"].insert_one({"user_id": USER_ID, "ui_prefs": {wa.FILES_COMPACT_VIEW_PREF: True}})
     monkeypatch.setattr(wa, "get_db", lambda: db)
     monkeypatch.setattr(wa, "cache", _CacheDisabled(), raising=True)
     client = wa.app.test_client()
@@ -98,6 +109,9 @@ def _open(browser, monkeypatch, *, accept: bool):
     def handle(route, request):
         u = urlsplit(request.url)
         if u.hostname != HOST:
+            if icons_css is not None and "font-awesome" in u.path and u.path.endswith(".css"):
+                return route.fulfill(status=200, content_type="text/css", body=icons_css,
+                                     headers={"access-control-allow-origin": "*"})
             return route.abort()
         if u.path == "/api/files/bulk-favorite" and request.method == "POST":
             body = {"success": True, "updated": 2} if accept else {"success": False, "error": "nope"}
@@ -108,28 +122,34 @@ def _open(browser, monkeypatch, *, accept: bool):
         headers = {k: v for k, v in r.headers.items() if k.lower() in FORWARDED_HEADERS}
         route.fulfill(status=r.status_code, body=r.data, headers=headers)
 
-    ctx = browser.new_context(viewport={"width": 1280, "height": 900})
+    ctx = browser.new_context(viewport={"width": width, "height": 900},
+                              reduced_motion="reduce" if reduced else "no-preference")
+    ctx.add_cookies([{"name": "ui_theme", "value": theme, "url": f"http://{HOST}"}])
+    if init:
+        ctx.add_init_script(init)
     ctx.route("**/*", handle)
     page = ctx.new_page()
     errors: list[str] = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto(f"http://{HOST}/files")
-    poll(page, "() => !!window.multiSelect && document.querySelectorAll('.file-checkbox').length === 2",
-         "העמוד עלה עם שני קבצים ומנהל הבחירה")
+    poll(page, "(n) => !!window.multiSelect && document.querySelectorAll('.file-checkbox').length === n",
+         "העמוד עלה עם הקבצים ומנהל הבחירה", len(files))
     return ctx, page, errors
 
 
-#: ה-``opacity`` המחושבת של כל תיבות הסימון — בלי תלות במעבר של 0.3 שניות, דרך poll.
-OPACITIES_JS = "() => [...document.querySelectorAll('.file-selection')].map(el => getComputedStyle(el).opacity)"
+#: אילו תיבות רואים. ``checkVisibility`` עם שתי האפשרויות מכסה כל דרך הסתרה: ``display``, ``visibility`` ו-``opacity``
+#: (גם של אב), ולכן הטסט נכשל על תיבה שנשארה על המסך גם אם דרך ההסתרה ב-CSS משתנה.
+SEEN_JS = """() => [...document.querySelectorAll('.file-checkbox')]
+  .map(el => el.checkVisibility({opacityProperty: true, visibilityProperty: true}))"""
 
 
-def _wait_opacity(page, value: str, what: str):
-    poll(page, f"""() => {{ const o = ({OPACITIES_JS})(); return {{ok: o.length === 2 && o.every(x => x === {value!r}), o}}; }}""", what)
+def _wait_seen(page, seen: bool, what: str):
+    poll(page, f"(want) => {{ const s = ({SEEN_JS})(); return {{ok: s.length === 2 && s.every(x => x === want), s}}; }}", what, seen)
 
 
 def _select_both_and_favorite(page):
     page.click("#multiSelectToggleBtn")
-    _wait_opacity(page, "1", "במצב בחירה התיבות גלויות")
+    _wait_seen(page, True, "במצב בחירה התיבות גלויות")
     for box in page.locator(".file-checkbox").all():
         box.check()
     poll(page, "() => window.multiSelect.getSelectedCount() === 2", "שני קבצים נבחרו")
@@ -137,25 +157,25 @@ def _select_both_and_favorite(page):
 
 
 def test_the_checkboxes_disappear_after_a_successful_action_and_stay_hidden_after_reload(browser, monkeypatch):
-    ctx, page, errors = _open(browser, monkeypatch, accept=True)
+    ctx, page, errors = open_files(browser, monkeypatch, accept=True)
     try:
         _select_both_and_favorite(page)
-        _wait_opacity(page, "0", "אחרי הצלחה התיבות שקופות")
+        _wait_seen(page, False, "אחרי הצלחה התיבות לא על המסך")
         assert page.evaluate("document.body.classList.contains('multi-select-active')") is False
         page.reload()
         poll(page, "() => !!window.multiSelect", "העמוד עלה שוב")
-        _wait_opacity(page, "0", "אחרי רענון התיבות עדיין שקופות")
+        _wait_seen(page, False, "אחרי רענון התיבות עדיין לא על המסך")
         assert errors == []
     finally:
         ctx.close()
 
 
 def test_the_checkboxes_stay_after_a_rejected_action(browser, monkeypatch):
-    ctx, page, errors = _open(browser, monkeypatch, accept=False)
+    ctx, page, errors = open_files(browser, monkeypatch, accept=False)
     try:
         _select_both_and_favorite(page)
         poll(page, "() => !!document.querySelector('.notification.error')", "הוצגה שגיאה")
-        _wait_opacity(page, "1", "אחרי כשל התיבות גלויות")
+        _wait_seen(page, True, "אחרי כשל התיבות גלויות")
         assert page.evaluate("window.multiSelect.getSelectedCount()") == 2
         assert errors == []
     finally:

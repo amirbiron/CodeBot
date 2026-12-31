@@ -3,21 +3,32 @@
  * עיצוב למערכת הבחירה המרובה
  */
 
-/* Checkbox בכרטיס קובץ */
-.file-selection {
-    position: absolute;
-    top: 1rem;
-    left: 1rem;
-    z-index: 10;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.3s ease;
+/* הכפתורים של הכרטיס, ואחריהם תיבת הסימון. התיבה היא חלק מהפריסה ולא מונחת מעליה, ולכן המקום שלה
+   נוצר מעצמו בכל רוחב מסך. */
+.file-card-actions {
+    display: flex;
+    align-items: flex-start;
+    flex-shrink: 0;
 }
 
-/* הצג צ'קבוקסים רק כאשר מצב בחירה מרובה פעיל */
+/* כשהתיבה והכפתורים לא נכנסים יחד (מסך צר), הכפתורים נשברים לשורה נוספת. בלי התקרה הזו השורה הייתה
+   יוצאת מהכרטיס, וה-overflow: hidden שלו היה חותך כפתור בלי שום סימן. והשוליים — כשהקבוצה יורדת לשורה משלה
+   מתחת לשם הקובץ, הם מצמידים אותה לקצה, כך שהתיבות של כל הכרטיסים באותו טור. */
+body.multi-select-active .file-card-actions {
+    max-width: 100%;
+    margin-inline-start: auto;
+}
+
+/* מחוץ למצב הבחירה התיבה לא מצוירת: היא לא תופסת מקום, ואי אפשר להגיע אליה עם Tab. */
+.file-selection {
+    display: none;
+}
+
 .multi-select-active .file-selection {
-    opacity: 1;
-    pointer-events: auto;
+    display: flex;
+    flex: none;
+    margin-block-start: 0.5rem; /* כמו הריפוד של הכפתורים: התיבה באמצע הגובה של השורה הראשונה שלהם */
+    margin-inline-start: 0.75rem;
 }
 
 .file-checkbox {
@@ -42,8 +53,18 @@
     100% { transform: scale(1); }
 }
 
-/* כרטיס נבחר */
+/* המידה שממנה מחושבת השקיעה של כרטיס נבחר */
+.files-grid {
+    container-type: inline-size;
+}
+
+/* כרטיס נבחר. הוא שוקע 8 פיקסלים מכל צד — 16 מרוחב הכרטיס, שהוא רוחב הרשימה פחות השוליים שלו — ולא באחוז קבוע:
+   בכרטיס רחב אחוז קבוע מזיז את התיבה יותר מחצי הרוחב שלה, ולחיצה שנייה באותה נקודה כבר לא פוגעת בה.
+   scale ולא transform: אנימציית הכניסה של .stagger-feed ממשיכה להחזיק את transform גם אחרי שנגמרה.
+   השורה הראשונה היא לדפדפן שלא מחלק אורך באורך (כרום לפני 140). התנועה עצמה — setCardSelected ב-multi-select.js. */
 .file-card.selected {
+    scale: 0.99;
+    scale: calc(1 - 16px / (100cqw - 1rem));
     background: rgba(102, 126, 234, 0.1) !important;
     border: 2px solid var(--primary, #667eea);
     box-shadow: 0 0 20px rgba(102, 126, 234, 0.3);
@@ -513,10 +534,6 @@ body.multi-select-active #selectAllBtn {
         max-width: calc(100% - 2rem);
     }
 
-    body.multi-select-active .file-card {
-        padding-left: 3.25rem;
-    }
-    
     .bulk-actions-toolbar.hidden {
         transform: translateY(150px);
     }
@@ -559,12 +576,6 @@ body.multi-select-active #selectAllBtn {
     }
     
     /* במובייל נשמור על אותה לוגיקה של מצב מרובה */
-}
-
-@media (max-width: 1024px) and (min-width: 769px) {
-    body.multi-select-active .file-card {
-        padding-left: 3rem;
-    }
 }
 
 /* הבטחה שכפתור הטוגל "בחירה מרובה" לא יחרוג שמאלה */
