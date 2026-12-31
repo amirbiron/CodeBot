@@ -70,6 +70,46 @@
     el.textContent = text;
     return el;
   }
+  // **כתובת בקישור ושורה באנגלית: שני הכללים של תצוגת המסמך, מ-``utils/rtl-code.js``** (וההסבר שם). איזה קישור הוא
+  // כתובת — ``isUrlLink`` על הטקסט המוצג; איזו שורה היא באנגלית — ``isLatinOnly``. היעדר ``window.RtlCode`` הוא היעדר
+  // יכולת סטטי, כמו ב-``fillInlineCode`` שמעל: הקישור, השורה והכותרת נבנים אז כמו לפני הכללים האלה.
+
+  /** הקופסה עם הקישור ``link`` מלא (``RtlCode.wrapUrl``), כשהטקסט שלו הוא הכתובת עצמה; ``null`` לתווית אחרת. */
+  function urlBox(link, seg){
+    const rtl = window.RtlCode;
+    if (!rtl || typeof rtl.isUrlLink !== 'function') return null;
+    if (seg.children.some((child) => child.type !== 'text')) return null;
+    const text = shownText(seg.children);
+    return rtl.isUrlLink(text, seg.href) ? rtl.wrapUrl(link, text) : null;
+  }
+
+  /** הטקסט שקטעים של שורה מציגים — בלי הסימנים, ובלי היעד של קישור. */
+  function shownText(segs){
+    return segs.map((seg) => (seg.children ? shownText(seg.children) : seg.text)).join('');
+  }
+
+  /**
+   * **איפה התוכן של שורה נכתב:** ב-``container``, או — כשהשורה באנגלית — ב-``<bdi dir="ltr">`` חדש שבתוכו, כדי שהפיסוק
+   * יישאר בסוף המשפט והשורה תישאר מיושרת לימין. הרווחים שבתחילת השורה נשארים מחוץ לעטיפה, כמו ב-``isolateLine`` של
+   * ``md-auto-dir-plugin.js``: בפתק הם מוצגים (``pre-wrap``), ובתוך העטיפה ההזחה הייתה עוברת לצד השני של הטקסט.
+   */
+  function openLine(container, segs){
+    const rtl = window.RtlCode;
+    if (!rtl || typeof rtl.isLatinOnly !== 'function' || !rtl.isLatinOnly(shownText(segs))) return { host: container, segs };
+    const first = segs[0];
+    const indent = first.type === 'text' ? /^\s*/.exec(first.text)[0] : '';
+    if (indent) container.appendChild(document.createTextNode(indent));
+    const host = createEl('bdi', '', { dir: 'ltr' });
+    container.appendChild(host);
+    return { host, segs: indent ? [{ type: 'text', text: first.text.slice(indent.length) }, ...segs.slice(1)] : segs };
+  }
+
+  /** כותרת של אלרט או של בלוק מתקפל: טקסט רגיל, ושורה באנגלית נעטפת כמו בגוף הפתק (``RtlCode.appendLine``). */
+  function fillTitle(el, title){
+    const rtl = window.RtlCode;
+    if (rtl && typeof rtl.appendLine === 'function') rtl.appendLine(el, title);
+    else el.textContent = title;
+  }
   //: טקסט שהמנוע מייצר ואינו כתוב בפתק — ראו ``_markGenerated``.
   const GENERATED_TEXT_CLASS = 'sticky-md-generated';
 
@@ -816,7 +856,8 @@
             // מספר מוצג LTR — בלי היוריסטיקה שלנו שתטעה במקרה הקצה הבא.
             cell.setAttribute('dir', 'auto');
             if (al) cell.style.textAlign = al;
-            this._appendInline(cell, cells[ci] == null ? '' : cells[ci]);
+            // בלי העטיפה של שורה באנגלית (``_appendInline``): התא כבר ``dir="auto"``.
+            this._appendInlineSegments(cell, this._parseInline(cells[ci] == null ? '' : cells[ci]));
             tr.appendChild(cell);
           });
           parent.appendChild(tr);
@@ -1018,10 +1059,10 @@
           // הייתה מסיטה כל שורה שאחרי הבלוק.
           const summary = createEl('summary', 'markdown-summary sticky-task-line sticky-md-details-summary');
           this._setSourceOffset(summary, charOffset);
-          // ``textContent`` ישירות ובלי צומת עוטף: אין כאן אייקון, ולכן
-          // אין בכלל מסלול שמחבר טקסט של משתמש למחרוזת HTML. זה גם למה
-          // אין כאן את ה-``span`` שהאלרט צריך.
-          summary.textContent = spec.title;
+          // הטקסט ישירות ב-``summary``, בלי ה-``span`` שהאלרט צריך: אין
+          // כאן אייקון, ולכן אין בכלל מסלול שמחבר טקסט של משתמש למחרוזת
+          // HTML (``fillTitle`` כותב ``textContent`` וצמתי טקסט בלבד).
+          fillTitle(summary, spec.title);
           if (spec.generatedTitle) this._markGenerated(summary);
           const content = createEl('div', 'details-content');
           // **מצב הפתיחה שורד רינדור מחדש.** ההכרעה עצמה נעשית בקורא,
@@ -1038,11 +1079,11 @@
         const title = createEl('div', 'admonition-title sticky-task-line');
         this._setSourceOffset(title, charOffset);
         this._appendAlertIcon(title, spec.type);
-        // **הכותרת בצומת נפרד משלה, ותמיד דרך ``textContent``.** כותרת
+        // **הכותרת בצומת נפרד משלה, ותמיד כטקסט** (``fillTitle``). כותרת
         // מותאמת היא טקסט שהמשתמש הקליד; ההפרדה המבנית הזו היא מה שמוודא
         // שאין מסלול קוד שמחבר אותה למחרוזת HTML.
         const label = createEl('span', 'sticky-md-alert-label');
-        label.textContent = spec.title;
+        fillTitle(label, spec.title);
         if (spec.generatedTitle) this._markGenerated(label);
         title.appendChild(label);
         const content = createEl('div', 'admonition-content');
@@ -1225,9 +1266,11 @@
         return false;
       }
 
-      // בונה את הקטעים לתוך ``container``, צומת אחר צומת. אפס innerHTML.
+      // בונה את התוכן של שורה לתוך ``container``, צומת אחר צומת. אפס innerHTML.
+      // שורה שכולה באנגלית נכתבת בתוך ``<bdi dir="ltr">`` — ראו ``openLine``.
       _appendInline(container, text){
-        this._appendInlineSegments(container, this._parseInline(text));
+        const line = openLine(container, this._parseInline(text));
+        this._appendInlineSegments(line.host, line.segs);
       }
 
       // עיצוב נבנה עם הילדים שלו — טקסט וקוד — ולא ממחרוזת אחת, ולכן קוד
@@ -1254,9 +1297,10 @@
             node.setAttribute('rel', 'noopener noreferrer');
           }
           else node = document.createTextNode(seg.text);
+          const box = seg.type === 'link' ? urlBox(node, seg) : null;
           if (seg.type === 'code') fillInlineCode(node, seg.text);
-          else if (node.nodeType !== 3) this._appendInlineSegments(node, seg.children);
-          container.appendChild(node);
+          else if (!box && node.nodeType !== 3) this._appendInlineSegments(node, seg.children);
+          container.appendChild(box || node);
         }
       }
 

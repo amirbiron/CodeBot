@@ -3,6 +3,7 @@
  *
  * - כל קוד בתוך שורה וכל תא בטבלה מקבלים ``dir="auto"``, כדי שהכיוון שלהם ייקבע לפי התוכן שלהם ולא לפי העמוד.
  * - שורה שכולה באנגלית נעטפת ב-``<bdi dir="ltr">``, כדי שהפיסוק יישאר בסוף המשפט ("שורה באנגלית" למטה).
+ * - קישור שהטקסט שלו הוא הכתובת עצמה נעטף ב-``<bdi dir="ltr">``, וכל חלק עברי בכתובת ב-``<bdi dir="rtl">`` ("כתובת" למטה).
  *
  * **מה היה שבור.** העמודים בוובאפ הם ``dir="rtl"`` (``base.html``), וכל אלמנט יורש את הכיוון הזה. קוד בתוך שורה עברית
  * ותא בטבלה הם קטעים שנכתבים לרוב משמאל לימין, ובלי הכרזה משלהם אלגוריתם הכיווניות של הדפדפן מסדר אותם לפי העברית
@@ -18,7 +19,7 @@
  * גם הפתקים כותבים ``dir="auto"`` על קוד בשורה (``_appendInlineSegments`` ב-``sticky-notes.js``), ועל תא בטבלה הם כתבו
  * אותו עוד קודם (``cell.setAttribute('dir', 'auto')`` שם).
  *
- * **בלי CSS.** לאלמנט שיש עליו ``dir`` גיליון הסגנון של הדפדפן נותן ``unicode-bidi: isolate`` (תקן HTML, "Bidirectional
+ * **הכיוון בלי CSS.** לאלמנט שיש עליו ``dir`` גיליון הסגנון של הדפדפן נותן ``unicode-bidi: isolate`` (תקן HTML, "Bidirectional
  * text" בפרק ה-Rendering; נמדד בכל המשטחים: ``isolate`` על קוד בשורה ועל תא), ולכן הקטע מבודד מהשורה שסביבו בלי שורת CSS. אותו
  * מנגנון כמו העטיפות של ``utils/rtl-code.js``. **ומאותה סיבה, כלל CSS של האתר שמצהיר ``direction`` על אותו אלמנט גובר
  * על התכונה בשקט** (נמדד על תא בטבלה) — ולכן אין לכתוב ``direction`` על קוד בשורה או על תאים במשטחים שמציגים Markdown.
@@ -55,6 +56,17 @@
  * - ה-``id`` של כותרת ותוכן העניינים נבנים מהטוקנים ``text`` ו-``code_inline`` (``getTokensText`` ב-markdown-it-anchor 9.2.0,
  *   ואותו סינון ב-markdown-it-toc-done-right 4.2.0), והעטיפה לא משנה אותם.
  *
+ * **כתובת: ``<bdi dir="ltr">`` סביב הקישור, ו-``<bdi dir="rtl">`` סביב כל חלק עברי שבו.** איזה קישור הוא כתובת, איך היא
+ * מתחלקת ולמה — ב-``utils/rtl-code.js`` (``isUrlLink``, ``urlParts``), הכלל שגם הפתק שואל. מה ששייך ל-markdown-it:
+ *
+ * - **קישור אוטומטי** — כתובת חשופה, ``<כתובת>`` ומייל — מסומן בספרייה עצמה, ב-``info === 'auto'`` על ``link_open``
+ *   (``lib/rules_inline/linkify.mjs`` ו-``autolink.mjs``, ``lib/rules_core/linkify.mjs``). הטקסט שלו כבר מפוענח
+ *   (``normalizeLinkText``), ולכן יכול להיות בו רווח, מ-``%20``.
+ * - **``[כתובת](כתובת)``** מזוהה ב-``isUrlLink``, בכלל משלו שרץ מיד אחרי ``inline`` (``markUrlLinks``): אחריו הטיפוגרף משנה את הטקסט
+ *   של תווית כזו (``--`` ל-``–``, מרכאות), והוא כבר לא היה שווה לכתובת. קישור אוטומטי הטיפוגרף מדלג עליו
+ *   (``inside_autolink`` ב-``lib/rules_core/replacements.mjs``).
+ * - הטקסט מפוצל לכמה טוקני ``text``, ולכן מה שנבנה מהם — ``id`` של כותרת, תוכן עניינים — לא משתנה.
+ *
  * **כותרת של קופסה ותוכן העניינים — ``MdAutoDirPlugin.lineHtml``.** הכותרת של ``::: note Read this!`` והפריטים של ``[[toc]]``
  * נבנים כמחרוזת בכללי הרינדור, מחוץ לתוכן של בלוק, ולכן הכלל שלמטה לא רואה אותם. מי שבונה אותם (``md_preview.html`` ו-
  * ``live-preview.js``) מעביר את הטקסט דרך הפונקציה הזו.
@@ -77,7 +89,7 @@
 
   var CELL_OPEN_TYPES = ['th_open', 'td_open'];
   var warnedNoFileName = false;
-  var warnedNoLatinRule = false;
+  var warnedNoRtlRules = false;
 
   /**
    * ``window.FileName`` (``utils/file-name.js``), שבו גרות ההחלטות על קוד בשורה שהוא שם קובץ: הכיוון (``codeDir``) והפירוק
@@ -95,15 +107,85 @@
     return null;
   }
 
-  /** ``RtlCode.isLatinOnly`` (``utils/rtl-code.js``). כמו ``fileNameApi``: בלעדיו אזהרה אחת, והשורות נשארות בלי עטיפה. */
-  function latinRule() {
+  /**
+   * ``window.RtlCode`` (``utils/rtl-code.js``): הכלל של שורה באנגלית והכלל של כתובת. כמו ``fileNameApi``: בלעדיו אזהרה אחת,
+   * והשורות והכתובות נשארות כמו ש-markdown-it מוציא אותן.
+   */
+  function rtlRules() {
     var api = root && root.RtlCode;
-    if (api && typeof api.isLatinOnly === 'function') return api.isLatinOnly;
-    if (!warnedNoLatinRule && typeof console !== 'undefined') {
-      warnedNoLatinRule = true;
-      console.warn('md-auto-dir-plugin: utils/rtl-code.js לא נטען — שורה באנגלית תוצג עם הנקודה בצד הלא נכון');
+    if (api && typeof api.isLatinOnly === 'function' && typeof api.isUrlLink === 'function') return api;
+    if (!warnedNoRtlRules && typeof console !== 'undefined') {
+      warnedNoRtlRules = true;
+      console.warn('md-auto-dir-plugin: utils/rtl-code.js לא נטען — שורה באנגלית תוצג עם הנקודה בצד הלא נכון, וכתובת תוצג מימין לשמאל');
     }
     return null;
+  }
+
+  /** מסמן (``meta.url``) קישור שנכתב ``[כתובת](כתובת)``. רץ מיד אחרי ``inline``, לפני שהטיפוגרף נוגע בטקסט. */
+  function markUrlLinks(state) {
+    var rules = rtlRules();
+    if (!rules) return;
+    state.tokens.forEach(function (token) {
+      if (token.type !== 'inline' || !token.children) return;
+      var open = null;
+      var label = '';
+      token.children.forEach(function (child) {
+        if (child.type === 'link_open') {
+          open = child;
+          label = '';
+        } else if (child.type === 'link_close') {
+          if (open && open.info !== 'auto' && rules.isUrlLink(label, open.attrGet('href'))) {
+            open.meta = open.meta || {};
+            open.meta.url = true;
+          }
+          open = null;
+        } else if (child.type === 'text' || child.type === 'text_special') {
+          // ``text_special`` — תו בריחה או ישות (``\_``, ``&amp;``), שעוד לא חובר לטקסט (``lib/rules_core/text_join.mjs``).
+          label += child.content;
+        } else if (child.nesting === 0) {
+          // קוד, תמונה או ירידת שורה בתווית: מה שמוצג אינו הכתובת לבדה.
+          open = null;
+        }
+      });
+    });
+  }
+
+  /** עוטף כל קישור שהוא כתובת, ובתוכו כל חלק עברי (``RtlCode.urlParts``). שאר הטוקנים כמו שהם. */
+  function directUrls(children, Token, rules) {
+    var out = [];
+    var inUrl = false;
+    children.forEach(function (child) {
+      if (child.type === 'link_open') {
+        inUrl = child.info === 'auto' || !!(child.meta && child.meta.url);
+        if (inUrl) {
+          var box = new Token('bdi_open', 'bdi', 1);
+          box.attrSet('class', rules.URL_LINK_CLASS);
+          box.attrSet('dir', 'ltr');
+          out.push(box);
+        }
+      } else if (child.type === 'link_close' && inUrl) {
+        inUrl = false;
+        out.push(child, new Token('bdi_close', 'bdi', -1));
+        return;
+      }
+      var parts = inUrl && child.type === 'text' ? rules.urlParts(child.content) : [];
+      if (!parts.some(function (part) { return part.rtl; })) {
+        out.push(child);
+        return;
+      }
+      parts.forEach(function (part) {
+        var text = new Token('text', '', 0);
+        text.content = part.text;
+        if (!part.rtl) {
+          out.push(text);
+          return;
+        }
+        var open = new Token('bdi_open', 'bdi', 1);
+        open.attrSet('dir', 'rtl');
+        out.push(open, text, new Token('bdi_close', 'bdi', -1));
+      });
+    });
+    return out;
   }
 
   /**
@@ -157,14 +239,14 @@
 
   /** שורת טקסט שנבנית כמחרוזת, אחרי ``escapeHtml`` של מי שקורא; שורה באנגלית נעטפת ב-``<bdi dir="ltr">``. */
   function lineHtml(text, escapeHtml) {
-    var isLatinOnly = latinRule();
+    var rules = rtlRules();
     var html = escapeHtml(text);
-    return isLatinOnly && isLatinOnly(text) ? '<bdi dir="ltr">' + html + '</bdi>' : html;
+    return rules && rules.isLatinOnly(text) ? '<bdi dir="ltr">' + html + '</bdi>' : html;
   }
 
   function autoDir(state) {
     var tokens = state.tokens;
-    var isLatinOnly = latinRule();
+    var rules = rtlRules();
     for (var i = 0; i < tokens.length; i += 1) {
       var token = tokens[i];
       if (CELL_OPEN_TYPES.indexOf(token.type) >= 0) {
@@ -181,10 +263,12 @@
             child.meta.fileName = parts;
           }
         }
+        if (!rules) continue;
+        token.children = directUrls(token.children, state.Token, rules);
         // הטוקן שלפני התוכן הוא הבלוק שמכיל אותו: פסקה, כותרת או תא. ב-``md.renderInline`` אין בלוק, ולכן גם אין שורה.
         var host = tokens[i - 1];
-        if (isLatinOnly && host && CELL_OPEN_TYPES.indexOf(host.type) < 0) {
-          token.children = isolateLatinLines(token.children, state.md.options.breaks, state.Token, isLatinOnly);
+        if (host && CELL_OPEN_TYPES.indexOf(host.type) < 0) {
+          token.children = isolateLatinLines(token.children, state.md.options.breaks, state.Token, rules.isLatinOnly);
         }
       }
     }
@@ -197,6 +281,7 @@
    * בכלל שישב ב-``live-preview.js`` עד נובמבר 2026; הסורק ב-``tests/md-auto-dir-plugin.test.js`` בודק את זה.
    */
   function autoDirPlugin(md) {
+    md.core.ruler.after('inline', 'md_auto_dir_urls', markUrlLinks);
     md.core.ruler.push('md_auto_dir', autoDir);
     var renderCode = md.renderer.rules.code_inline;
     md.renderer.rules.code_inline = function (tokens, idx, options, env, slf) {

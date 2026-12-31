@@ -1,6 +1,6 @@
 /**
  * טסטים ל-webapp/static/js/md-auto-dir-plugin.js — קוד בתוך שורה ותאי טבלה מקבלים ``dir="auto"``, ושורה שכולה באנגלית
- * נעטפת ב-``<bdi dir="ltr">``.
+ * וכתובת בקישור נעטפות ב-``<bdi dir="ltr">``.
  *
  * הרצה:  node tests/md-auto-dir-plugin.test.js
  * (קובץ עצמאי שמריץ את הבדיקות בעצמו ויוצא בקוד 1 בכישלון: ``.github/workflows/ci.yml`` רץ בלולאה על
@@ -19,6 +19,7 @@
  *   ``?v={{ static_version }}``, לפני ``live-preview.js``.
  * - שורה באנגלית: מה נעטף ומה לא — כל שורה לבד, משימה, הדגשה על שתי שורות, תמונה, תא — ושה-``id`` של כותרת ותוכן
  *   העניינים לא משתנים. הכלל עצמו (``RtlCode.isLatinOnly``) נבדק כאן גם הוא.
+ * - כתובת בקישור: איזה קישור הוא כתובת ואיך היא מתחלקת (``RtlCode.isUrlLink``, ``RtlCode.urlParts``), ומה התוסף בונה ממנה.
  * - בקרה: בלי התוסף אין ``dir``, וכלל ``code_inline`` כמו זה שהוסר מוחק אותו גם כשהתוסף מותקן.
  *
  * הרינדור כאן הוא markdown-it מ-``node_modules``, אותה גרסה שבבאנדל שהדפדפן טוען (``md_preview.bundle.js``), עם
@@ -44,7 +45,8 @@ const JS_DIR = path.join(ROOT, 'webapp', 'static', 'js');
 const MODULE_PATH = path.join(JS_DIR, 'md-auto-dir-plugin.js');
 
 function loadWindow(...files) {
-  const sandbox = { window: {} };
+  // ``URL`` אינו חלק מ-ECMAScript, ולכן אינו קיים בהקשר של ``vm`` בלי שמעבירים אותו; ``isUrlLink`` משווה בו כתובות.
+  const sandbox = { window: {}, URL };
   vm.createContext(sandbox);
   for (const file of files) vm.runInContext(fs.readFileSync(path.join(JS_DIR, file), 'utf8'), sandbox);
   return sandbox.window;
@@ -233,9 +235,95 @@ console.log('שורה באנגלית נעטפת ב-<bdi dir="ltr">, והבלוק
   check('md.renderInline — אין בלוק, ולכן אין שורה', md.renderInline('It is short.') === 'It is short.', md.renderInline('It is short.'));
 }
 
+console.log('הכלל: קישור הוא כתובת כשהטקסט המוצג שלו הוא הכתובת עצמה');
+{
+  const { isUrlLink } = pageWindow.RtlCode;
+  const yes = [
+    ['https://example.com/docs/', 'https://example.com/docs/'],
+    // אותה כתובת, כשרק צד אחד מקודד: אותיות מול ``%D7%90``, רווח מול ``%20``, דומיין מול ``xn--``, ואותיות קטנות בקידוד
+    ['https://example.com/אב/ג ד', 'https://example.com/%D7%90%D7%91/%D7%92%20%D7%93'],
+    ['https://example.com/%d7%90', 'https://example.com/%D7%90'],
+    ['https://דוגמה.קום/', 'https://xn--6dbbec0c.xn--9dbq2a/'],
+    ['https://example.com', 'https://example.com/'],
+    ['https://example.com/a|b', 'https://example.com/a%7Cb'],
+    // קידוד שאינו UTF-8 נשאר כמו שהוא, ולא מפיל את ההשוואה
+    ['https://example.com/%E9', 'https://example.com/%e9'],
+  ];
+  for (const [text, href] of yes) check(`${text} — כתובת`, isUrlLink(text, href) === true);
+  const no = [
+    ['התיעוד של Markdown.', 'https://example.com'], ['https://a.com', 'https://b.com'], ['https://a.com/x לקריאה', 'https://a.com/x'],
+    // נתיב יחסי ושם קובץ: שם קובץ עברי מוצג לפי ``FileName``, עם הסיומת משמאל
+    ['מדריך.md', 'מדריך.md'], ['docs/a.md', 'docs/a.md'], ['#סעיף', '#סעיף'],
+    ['example.com', 'https://example.com'], ['', ''], ['', null], [null, null],
+  ];
+  for (const [text, href] of no) check(`${text} ← ${href} — לא`, isUrlLink(text, href) === false);
+}
+
+console.log('הכלל: הכתובת מתחלקת במפרידים, וכל חלק עברי עומד לבדו');
+{
+  const { urlParts } = pageWindow.RtlCode;
+  // ``[חלק]`` — קטע מימין לשמאל; כל השאר כמו שהוא.
+  const dump = (text) => urlParts(text).map((p) => (p.rtl ? `[${p.text}]` : p.text)).join('·');
+  const cases = {
+    'https://example.com/docs/?a=1#b': 'https://example.com/docs/?a=1#b',
+    'https://example.com/תחקור-איך-נבנה/אוטומציה-בקלות': 'https://example.com/·[תחקור-איך-נבנה]·/·[אוטומציה-בקלות]',
+    'https://דוגמה.קום/א?ב=ג&ד=ה#ו': 'https://·[דוגמה]·.·[קום]·/·[א]·?·[ב]·=·[ג]·&·[ד]·=·[ה]·#·[ו]',
+    'https://example.com/קובץ חדש.pdf': 'https://example.com/·[קובץ חדש]·.pdf',
+    // מקף, קו תחתון, סוגריים ו-``+`` הם חלק מהמילים: החלק נקרא כיחידה אחת
+    'https://he.wikipedia.org/wiki/תל_אביב_(עיר)': 'https://he.wikipedia.org/wiki/·[תל_אביב_(עיר)]',
+    'https://example.com/?q=שלום+עולם': 'https://example.com/?q=·[שלום+עולם]',
+    'https://example.com/Markdown-מדריך/x': 'https://example.com/·[Markdown-מדריך]·/x',
+    'user@example.com': 'user@example.com',
+    '': '',
+  };
+  for (const [text, expected] of Object.entries(cases)) {
+    check(text || '(ריק)', dump(text) === expected, dump(text));
+    check(`${text || '(ריק)'} — ובחיבור, אותו טקסט`, urlParts(text).map((p) => p.text).join('') === text);
+  }
+}
+
+console.log('כתובת בקישור: קופסה משמאל לימין סביב הקישור, וכל חלק עברי ב-<bdi dir="rtl">');
+{
+  const md = pageMd().use(autoDirPlugin).use(emoji);
+  const BOX = (href, html) => `<bdi class="url-link" dir="ltr"><a href="${href}">${html}</a></bdi>`;
+  const RTL = (text) => `<bdi dir="rtl">${text}</bdi>`;
+  const AB = 'https://example.com/%D7%90%D7%91/%D7%92%D7%93';
+  const AB_HTML = `https://example.com/${RTL('אב')}/${RTL('גד')}`;
+  const cases = {
+    'חשופה, בתוך משפט': ['ראו https://example.com/docs/ כאן.', `ראו ${BOX('https://example.com/docs/', 'https://example.com/docs/')} כאן.`],
+    'מקודדת — מוצגת מפוענחת, ומחולקת': [`ראו ${AB} כאן`, `ראו ${BOX(AB, AB_HTML)} כאן`],
+    'עם %20': ['https://example.com/%D7%90%20%D7%91', BOX('https://example.com/%D7%90%20%D7%91', `https://example.com/${RTL('א ב')}`)],
+    'בסוגריים משולשים': ['<https://example.com/אב/גד>', BOX(AB, AB_HTML)],
+    'מפורשת — [כתובת](כתובת)': ['[https://example.com/אב/גד](https://example.com/אב/גד)', BOX(AB, AB_HTML)],
+    'מפורשת, ומודגשת בתוך התווית': ['[**https://example.com/אב/גד**](https://example.com/אב/גד)', BOX(AB, `<strong>${AB_HTML}</strong>`)],
+    // הטיפוגרף משנה את הטקסט של תווית מפורשת, ולכן הזיהוי רץ לפניו
+    'מפורשת, עם -- שהטיפוגרף מחליף': ['[https://example.com/a--b](https://example.com/a--b)', BOX('https://example.com/a--b', 'https://example.com/a–b')],
+    'מפורשת, עם תו בריחה וישות': ['[https://example.com/a\\_b?c&amp;d](https://example.com/a_b?c&d)',
+      BOX('https://example.com/a_b?c&amp;d', 'https://example.com/a_b?c&amp;d')],
+    'מייל': ['user@example.com', BOX('mailto:user@example.com', 'user@example.com')],
+    'תווית רגילה — לא משתנה': ['[התיעוד של Markdown.](https://example.com)', '<a href="https://example.com">התיעוד של Markdown.</a>'],
+    'כתובת אחת שמובילה לאחרת — תווית': ['[https://a.com](https://b.com)', '<a href="https://b.com">https://a.com</a>'],
+    'קוד בתווית — תווית': ['[`https://a.com`](https://a.com)', '<a href="https://a.com"><code dir="auto">https://a.com</code></a>'],
+    'כתובת ואחריה קוד בתווית — תווית': ['[https://a.com/`x`](https://a.com/)', '<a href="https://a.com/">https://a.com/<code dir="auto">x</code></a>'],
+    'נתיב יחסי — תווית': ['[docs/a.md](docs/a.md)', '<a href="docs/a.md">docs/a.md</a>'],
+    'שני קישורים בשורה': ['https://a.com/א ו-[ב](https://b.com)',
+      `${BOX('https://a.com/%D7%90', `https://a.com/${RTL('א')}`)} ו-<a href="https://b.com">ב</a>`],
+  };
+  for (const [name, [source, expected]] of Object.entries(cases)) {
+    const html = md.renderInline(source);
+    check(name, html === expected, html);
+    check(`${name} — הטקסט המוצג והיעד לא משתנים`, html.replace(/<\/?bdi[^>]*>/g, '') === pageMd().use(bareAutoDirPlugin).use(emoji).renderInline(source));
+  }
+  const cell = md.render('| כתובת |\n|---|\n| https://a.com/א/ |');
+  check('בתא', cell.includes(`<td dir="auto">${BOX('https://a.com/%D7%90/', `https://a.com/${RTL('א')}/`)}</td>`), cell);
+  const english = md.render('See https://example.com/docs/.').trim();
+  check('שורה באנגלית עם כתובת — שתי העטיפות',
+    english === `<p><bdi dir="ltr">See ${BOX('https://example.com/docs/', 'https://example.com/docs/')}.</bdi></p>`, english);
+}
+
 console.log('ה-id של כותרת ותוכן העניינים זהים עם התוסף ובלעדיו');
 {
-  const source = '[[toc]]\n\n# What is it?\n\n## Use `foo()` now.\n\n### Mixed עברית\n\n#### **Bold** and [link](u).\n';
+  const source = '[[toc]]\n\n# What is it?\n\n## Use `foo()` now.\n\n### Mixed עברית https://example.com/א/ב\n\n#### **Bold** and [link](u).\n';
   const withPlugins = (md) => md.use(anchor, {}).use(tocDoneRight).render(source);
   const [mine, plain] = [withPlugins(pageMd().use(autoDirPlugin)), withPlugins(pageMd())];
   const ids = (html) => [...html.matchAll(/<h\d id="([^"]*)"/g)].map((m) => m[1]);
@@ -463,10 +551,12 @@ console.log('בקרה — בלי התוסף');
   check('שורה באנגלית בלי עטיפה', md.render('It is short.').trim() === '<p>It is short.</p>', md.render('It is short.'));
 }
 
-console.log('בקרה — התוסף בלי utils/rtl-code.js: שורה באנגלית נשארת כמו שהיא');
+console.log('בקרה — התוסף בלי utils/rtl-code.js: שורה באנגלית וכתובת נשארות כמו שהן');
 {
   const html = pageMd().use(bareAutoDirPlugin).render('It is short.').trim();
   check('בלי עטיפה', html === '<p>It is short.</p>', html);
+  const link = pageMd().use(bareAutoDirPlugin).renderInline('https://example.com/א/ב');
+  check('כתובת בלי קופסה', link === '<a href="https://example.com/%D7%90/%D7%91">https://example.com/א/ב</a>', link);
 }
 
 console.log('בקרה — התוסף בלי utils/file-name.js: שם קובץ עברי אינו מפורק, וכל השאר כמו תמיד');

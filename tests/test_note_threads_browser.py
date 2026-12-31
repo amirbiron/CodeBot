@@ -38,7 +38,7 @@ import pytest
 from bson import ObjectId
 
 # ``tests`` אינו חבילה — ראה את ה-docstring של ``tests/conftest.py``.
-from _browser_harness import WAIT_S, poll, top_note_in_overlap
+from _browser_harness import SHOWN_ROWS_JS, URL_STATE_JS, WAIT_S, assert_wrapped_from_the_left, poll, shown_rtl, top_note_in_overlap
 
 pytest.importorskip("playwright", reason="playwright אינו מותקן")
 
@@ -2191,6 +2191,32 @@ def _set_theme(tp, theme, variables):
           if (t === 'imported-dark') r.setAttribute('data-theme-type', 'custom'); else r.removeAttribute('data-theme-type');
           r.style.cssText = v || ''; }""", [theme, variables])
     tp.settle()
+
+
+def test_an_address_and_an_english_line_in_a_comment_read_like_in_the_note(wired_mongo, admin_live_server, chromium_executable):
+    """גוף התגובה נבנה במנוע של הפתק, ולכן אותם שני כללים חלים בו: כתובת משמאל לימין, ושורה באנגלית עם הפיסוק בסוף. המדידה
+    והבקרה שלה: ``tests/test_sticky_url_link_browser.py``."""
+    slash, long = "https://example.com/docs/", "https://example.com/" + "a-long-segment/" * 12 + "end"
+    hebrew = "https://example.com/מדריך/כתיבה"
+    db = wired_mongo.get_db()
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=300, y=200, w=420, h=260)
+        tid = _thread(db, nid, (CC, f"ראו {hebrew}\nראו {slash}\nהנה {long}\nIt is short.", 20))
+        tp.goto(f"/boards/{board}")
+        tp.wait_bubbles(nid, 1)
+        tp.bubble(nid, tid).click()
+        tp.wait_panel(nid, "open", 1)
+        root = f'.sticky-note[data-note-id="{nid}"] .sticky-thread-comment-body'
+        links = poll(tp.page, URL_STATE_JS, "התגובה רונדרה", [root, [hebrew, slash, long]])["links"]
+        english = tp.page.evaluate("(root) => (" + SHOWN_ROWS_JS + ")([...document.querySelectorAll(root + ' .sticky-task-line')].pop())", root)
+        _assert_clean(tp)
+
+    shown = f"https://example.com/{shown_rtl('מדריך')}/{shown_rtl('כתיבה')}"
+    assert "".join(row["text"] for row in links[hebrew]["rows"]) == shown, links[hebrew]
+    assert "".join(row["text"] for row in links[slash]["rows"]) == slash, links[slash]
+    assert_wrapped_from_the_left(links[long])
+    assert [row["text"] for row in english] == ["It is short."], english
 
 
 def test_markdown_in_a_comment_is_drawn_like_the_note(wired_mongo, admin_live_server, chromium_executable):

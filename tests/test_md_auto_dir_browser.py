@@ -199,7 +199,7 @@ REPO = "CodeBot"
 REPO_MD_PATH = "docs/direction.md"
 
 
-def _repo_api(route) -> None:
+def _repo_api(route, markdown: str) -> None:
     """ה-API של הריפו מזויף, כמו ב-``tests/test_md_autolink_browser.py``. כל השאר לשרת."""
     url = urlsplit(route.request.url)
     if url.hostname != "127.0.0.1":
@@ -208,7 +208,7 @@ def _repo_api(route) -> None:
     path = unquote(url.path)
     body = None
     if path == f"/repo/api/file/{REPO_MD_PATH}":
-        body = {"content": MARKDOWN, "language": "markdown", "path": REPO_MD_PATH}
+        body = {"content": markdown, "language": "markdown", "path": REPO_MD_PATH}
     elif path == "/repo/api/tree":
         body = [{"name": REPO_MD_PATH.rsplit("/", 1)[-1], "path": REPO_MD_PATH, "type": "file"}]
     elif path == "/repo/api/repos":
@@ -223,17 +223,18 @@ def _repo_api(route) -> None:
         route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
 
 
-@pytest.fixture(scope="module")
-def site(admin_live_server, chromium_executable):
-    """הוובאפ מול מסד הדמה, ודפדפן אחד למודול — **המקום היחיד שמרים דפדפן כאן**."""
+@contextlib.contextmanager
+def markdown_site(server, chromium_executable, oid: ObjectId, markdown: str):
+    """הוובאפ מול מסד דמה עם מסמך אחד, ודפדפן אחד — **המקום היחיד שמרים דפדפן כאן**. גם ``tests/test_url_link_browser.py``
+    פותח דרכו את משטחי המסמך."""
     import webapp.app as wa
 
     db = FakeDB()
     db["code_snippets"].insert_one({
-        "_id": FILE_OID,
+        "_id": oid,
         "user_id": USER_ID,
         "file_name": "direction.md",
-        "code": MARKDOWN,
+        "code": markdown,
         "programming_language": "markdown",
         "version": 1,
         "is_active": True,
@@ -247,14 +248,20 @@ def site(admin_live_server, chromium_executable):
             except PlaywrightError as exc:  # pragma: no cover - תלוי בסביבה
                 pytest.skip(f"אין Chromium זמין: {exc}")
             try:
-                yield browser, admin_live_server
+                yield browser, server
             finally:
                 browser.close()
 
 
+@pytest.fixture(scope="module")
+def site(admin_live_server, chromium_executable):
+    with markdown_site(admin_live_server, chromium_executable, FILE_OID, MARKDOWN) as opened_site:
+        yield opened_site
+
+
 @contextlib.contextmanager
-def opened(surface: str, browser, server):
-    """העמוד של המשטח, אחרי שהתוכן רונדר. מחזיר ``(state, console)``."""
+def surface_page(surface: str, browser, server, oid: ObjectId, markdown: str):
+    """העמוד של המשטח (``ROOTS``) עם המסמך הזה, לפני שהתוכן רונדר. מחזיר ``(page, console)``."""
     console: list[str] = []
     if surface in ("repo_browser", "repo_fallback"):
         context = browser.new_context(viewport=TABLET, locale="he-IL")
@@ -266,16 +273,25 @@ def opened(surface: str, browser, server):
         page.on("console", lambda msg: console.append(msg.text))
         blocked = "/static/js/live-preview.js" if surface == "repo_fallback" else None
         page.route("**/*", lambda route: route.abort()
-                   if blocked and urlsplit(route.request.url).path == blocked else _repo_api(route))
+                   if blocked and urlsplit(route.request.url).path == blocked else _repo_api(route, markdown))
         page.goto(f"{server.base_url}/repo/#file={REPO_MD_PATH}", wait_until="load")
     else:
-        path = f"/md/{FILE_OID}" if surface == "md_preview" else f"/edit/{FILE_OID}"
+        path = f"/md/{oid}" if surface == "md_preview" else f"/edit/{oid}"
         page, _touch = open_admin_page(browser, server, path, viewport=TABLET)
         context = page.context
         page.on("console", lambda msg: console.append(msg.text))
         if surface == "live_preview":
             page.click('[data-action="toggle-live-preview"]')
     try:
+        yield page, console
+    finally:
+        context.close()
+
+
+@contextlib.contextmanager
+def opened(surface: str, browser, server):
+    """העמוד של המשטח, אחרי שהתוכן רונדר. מחזיר ``(state, console)``."""
+    with surface_page(surface, browser, server, FILE_OID, MARKDOWN) as (page, console):
         state = poll(page, MEASURE_JS, f"{surface}: התוכן רונדר", [ROOTS[surface]])
         # העתקה אמיתית ללוח של שני שמות הקבצים שמפורקים — ``copied_to_clipboard`` ב-``tests/_browser_harness.py``.
         state["clipboard"] = {
@@ -288,8 +304,6 @@ def opened(surface: str, browser, server):
                 "repo_fallback: MarkdownLiveRenderer נטען — המסלול שנבדק אינו renderMarkdownFallback"
             )
         yield state, console
-    finally:
-        context.close()
 
 
 @pytest.mark.parametrize("surface", list(ROOTS))
