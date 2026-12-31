@@ -46,7 +46,10 @@ const MODULE_PATH = path.join(JS_DIR, 'md-auto-dir-plugin.js');
 
 function loadWindow(...files) {
   // ``URL`` אינו חלק מ-ECMAScript, ולכן אינו קיים בהקשר של ``vm`` בלי שמעבירים אותו; ``isUrlLink`` משווה בו כתובות.
-  const sandbox = { window: {}, URL };
+  return loadInto({ window: {}, URL }, files);
+}
+
+function loadInto(sandbox, files) {
   vm.createContext(sandbox);
   for (const file of files) vm.runInContext(fs.readFileSync(path.join(JS_DIR, file), 'utf8'), sandbox);
   return sandbox.window;
@@ -257,6 +260,11 @@ console.log('הכלל: קישור הוא כתובת כשהטקסט המוצג ש
     ['example.com', 'https://example.com'], ['', ''], ['', null], [null, null],
   ];
   for (const [text, href] of no) check(`${text} ← ${href} — לא`, isUrlLink(text, href) === false);
+  // סביבה בלי ``URL`` נופלת בקול. אילו היא ענתה "לא כתובת", כל הבדיקות על כתובות היו עוברות בה בלי לבדוק כלום.
+  const bare = loadInto({ window: {} }, ['utils/rtl-code.js']).RtlCode;
+  let thrown = null;
+  try { bare.isUrlLink('https://a.com', 'https://a.com'); } catch (e) { thrown = e.name; }
+  check('בלי URL בסביבה — ReferenceError, ולא "לא כתובת"', thrown === 'ReferenceError', thrown);
 }
 
 console.log('הכלל: הכתובת מתחלקת במפרידים, וכל חלק עברי עומד לבדו');

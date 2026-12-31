@@ -118,11 +118,15 @@
 
   /** הכתובת בצורה אחת, כדי להשוות שתיים שנכתבו אחרת: דומיין בעברית מול ``xn--``, ואותיות מול ``%D7%90``. */
   function canonicalUrl(text) {
+    // נקרא מחוץ ל-``try``: סביבה בלי ``URL`` (``vm`` של בדיקה שלא העביר אותו) נופלת כאן ב-``ReferenceError``, ולא מקבלת
+    // "לא כתובת" על כל קישור.
+    var UrlParser = URL;
     var href;
     try {
-      href = new URL(text).href;
+      href = new UrlParser(text).href;
     } catch (e) {
-      // טקסט שאינו כתובת שלמה עם פרוטוקול — תווית רגילה, או נתיב יחסי. זו תשובה ולא תקלה.
+      // הבנאי זורק ``TypeError`` על טקסט שאינו כתובת שלמה עם פרוטוקול (WHATWG URL, סעיף 6.1) — תווית רגילה, או נתיב יחסי.
+      // זו תשובה ולא תקלה.
       return null;
     }
     return href.replace(/(?:%[0-9a-f]{2})+/gi, function (bytes) {
