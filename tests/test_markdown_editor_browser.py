@@ -33,7 +33,7 @@ pytest.importorskip("playwright", reason="playwright אינו מותקן")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 import _scroll_sync_harness as sync  # noqa: E402
-from _browser_harness import assert_the_dead_area_is_sealed  # noqa: E402
+from _browser_harness import SHOWN_ROWS_JS, assert_the_dead_area_is_sealed, poll, shown_rtl  # noqa: E402
 
 HOST = "ck.test"
 URL = f"http://{HOST}/markdown-editor"
@@ -469,6 +469,26 @@ def test_an_english_line_in_the_editor_keeps_its_period_at_the_end(session):
         assert page.evaluate(DRAWN_IN_ORDER, [text, 0]) == (markers == 0), text
     assert not page.evaluate(DRAWN_IN_ORDER, ["مرحبا Hello كيف.", 0]), "ערבית נקראת מימין לשמאל, כמו עברית"
     assert not page.evaluate(DRAWN_IN_ORDER, ["CodeKeeper הוא כלי.", 0]), "בקרה: שורה עם עברית לא מסודרת משמאל לימין"
+
+
+def test_an_address_in_the_editor_looks_like_in_the_preview_beside_it(session):
+    """אותה שורה בעורך ובתצוגה החיה שלידו: אותו סדר על המסך. הסמן, הלחיצה וההקלדה נבדקים בעמוד העריכה
+    (``tests/test_edit_page_frame_browser.py``) — התוסף משותף, וכאן שהכלל מגיע גם לעורך הציבורי."""
+    session.open()
+    page = session.page
+    lines = ["ראו https://example.com/תחקור-איך-נבנה/אוטומציה-בקלות כאן", "ראו https://example.com/docs/ כאן."]
+    _set_editor(page, "\n\n".join(lines) + "\n")
+    shown = poll(page, "(texts) => { const rowsOf = " + SHOWN_ROWS_JS + ";"
+                 " const find = (sel, t) => [...document.querySelectorAll(sel)].find((e) => e.textContent.trim() === t);"
+                 " const pairs = texts.map((t) => [find('.cm-line', t), find('[data-preview-canvas] p', t)]);"
+                 " if (pairs.some((p) => p.some((e) => !e))) return 'not rendered yet';"
+                 " return {ok: true, pairs: pairs.map((p) => p.map((e) => rowsOf(e).map((r) => r.text)))}; }",
+                 "השורות בעורך ובתצוגה", lines)["pairs"]
+    expected = [
+        f"{shown_rtl('כאן')} https://example.com/{shown_rtl('תחקור-איך-נבנה')}/{shown_rtl('אוטומציה-בקלות')} {shown_rtl('ראו')}",
+        f".{shown_rtl('כאן')} https://example.com/docs/ {shown_rtl('ראו')}",
+    ]
+    assert shown == [[[line], [line]] for line in expected], shown
 
 
 #: כל סוג של בלוק, כל אחד אחרי פסקה משלו. הבלוק בלי אותיות לא כאן: בו העורך והתצוגה שונים בכוונה.

@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import contextlib
+import re
 from urllib.parse import urlsplit
 
 import pytest
@@ -28,7 +29,7 @@ pytest.importorskip("playwright", reason="playwright אינו מותקן")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 import _scroll_sync_harness as sync  # noqa: E402
-from _browser_harness import assert_the_dead_area_is_sealed, finger_tap, poll  # noqa: E402
+from _browser_harness import SHOWN_ROWS_JS, assert_the_dead_area_is_sealed, finger_tap, poll, shown_rtl  # noqa: E402
 
 HOST = "ck.test"
 ORIGIN = f"https://{HOST}"
@@ -743,6 +744,112 @@ def test_an_english_line_keeps_its_period_and_the_caret_follows_what_is_drawn(ed
         assert page.evaluate(isolated) == ["- [x] It is very short."]
         mixed = page.evaluate(LINE_GEOMETRY, "CodeKeeper הוא")["chars"]
         assert mixed[0]["left"] > mixed[-1]["left"], "שורה עם עברית נשארת מימין לשמאל"
+
+
+#: כתובת בעורך, ומה שנראה על המסך משמאל לימין. ``shown_rtl`` — מילה בעברית כפי שהיא נראית בקריאה משמאל.
+SITE = "https://example.com/"
+HEBREW_URL = f"{SITE}תחקור-איך-נבנה/אוטומציה-בקלות"
+SHOWN_HEBREW_URL = f"{SITE}{shown_rtl('תחקור-איך-נבנה')}/{shown_rtl('אוטומציה-בקלות')}"
+#: חלק מעורב שמתחיל באנגלית: רק הכיוון של הקטע הפנימי קובע שהוא נקרא מימין לשמאל, ולא האות הראשונה שבו.
+MIXED_URL = f"{SITE}Markdown-מדריך-בעברית/docs"
+URL_LINES = {
+    f"ראו {MIXED_URL} כאן": f"{shown_rtl('כאן')} {SITE}{shown_rtl('מדריך-בעברית')}-Markdown/docs {shown_rtl('ראו')}",
+    f"ראו {HEBREW_URL} כאן": f"{shown_rtl('כאן')} {SHOWN_HEBREW_URL} {shown_rtl('ראו')}",
+    f"ראו {SITE}docs/ כאן": f"{shown_rtl('כאן')} {SITE}docs/ {shown_rtl('ראו')}",
+    # היעד של קישור עם תווית: הסוגריים שייכים לשורה, ולכן הסוגר משמאל לכתובת. אלה התווים עצמם, והדפדפן מצייר אותם בראי.
+    f"[כאן]({SITE}docs/) בסוף": f"{shown_rtl('בסוף')} ){SITE}docs/(]{shown_rtl('כאן')}[",
+    # שורה של טבלה לא מסומנת כשורה, אבל הכתובת שבה כן — גם כשאין בשורה עברית
+    f"| {SITE}docs/ | b |": f"| b | {SITE}docs/ |",
+}
+#: בקרה לכל אחת מהן: אותה שורה בלי הסימונים, כמו שהיא נראתה עד התיקון.
+WITHOUT_ISOLATES_JS = """(text) => {
+  const rowsOf = """ + SHOWN_ROWS_JS + """;
+  const line = [...document.querySelectorAll('.cm-line')].find((l) => l.textContent === text);
+  const plain = line.cloneNode(false);
+  plain.textContent = text;
+  line.after(plain);
+  const shown = rowsOf(plain).map((r) => r.text);
+  plain.remove();
+  return shown;
+}"""
+SHOWN_LINE_JS = """(text) => {
+  const line = [...document.querySelectorAll('.cm-line')].find((l) => l.textContent === text);
+  return line ? (""" + SHOWN_ROWS_JS + """)(line).map((r) => r.text) : null;
+}"""
+EDITOR_TEXT_JS = "() => window.editorManager.cmInstance.state.doc.toString()"
+CARET_JS = """() => { const v = window.editorManager.cmInstance, s = v.state.selection.main;
+  return {head: s.head, x: v.coordsAtPos(s.head, s.assoc || 1).left}; }"""
+
+
+def test_an_address_in_a_hebrew_line_reads_from_left_to_right_and_the_caret_follows(edit_page):
+    """כתובת בתוך שורה בעברית: משמאל לימין, וכל חלק עברי בה מימין לשמאל, כמו בתצוגה. והסמן, הלחיצה, החצים וההקלדה לפי מה
+    שמצויר, גם בחלק העברי — קטע מבודד בתוך קטע מבודד."""
+    with _opened(edit_page, "/edit", size=(1400, 900)) as page:
+        block = f"ראו {SITE}קוד/בלוק כאן"
+        _set_text(page, "\n\n".join(["ראו CodeKeeper כאן", *URL_LINES, f"```js\n{block}\n```"]) + "\n")
+        page.wait_for_timeout(300)
+        for text, shown in URL_LINES.items():
+            assert page.evaluate(SHOWN_LINE_JS, text) == [shown], text
+            assert page.evaluate(WITHOUT_ISOLATES_JS, text) != [shown], f"בקרה: בלי הסימון הסדר חייב לצאת אחר — {text}"
+        assert page.evaluate(
+            "() => [...document.querySelectorAll('.cm-line[dir=\"ltr\"]')].some((l) => l.querySelector('span[dir]'))"
+        ) is False, "שורה של בלוק קוד לא מסומנת — כמו בתצוגה"
+
+        # הסמן והלחיצה, אות אחר אות. באות שנקראת משמאל לימין הסמן שלפניה בקצה השמאלי שלה; בעברית — בימני. רק אות ששתי
+        # השכנות שלה מאותו כתב: בקצה של רצף, אותה נקודה על המסך היא של שני מיקומים בטקסט, והדפדפן בוחר ביניהם.
+        for url in (HEBREW_URL, MIXED_URL):
+            line = page.evaluate(LINE_GEOMETRY, url)
+            assert line["chars"][0]["y"] < 880, "השורה בתוך המסך: מתחת לו הדפדפן לא עונה מה יש בנקודה"
+            start = line["text"].index(url)
+            inner = [m.start() + start + 1 for m in re.finditer(r"(?=[א-ת]{3}|[A-Za-z]{3})", url)]
+            assert len(inner) > 20, inner
+            for i in inner:
+                c = line["chars"][i]
+                hebrew = "א" <= c["c"] <= "ת"
+                assert abs(c["caret"] - (c["right"] if hebrew else c["left"])) <= 1, (url, i, c)
+                assert c["hit"] == (i + 1 if hebrew else i), (url, i, c)
+        line = page.evaluate(LINE_GEOMETRY, HEBREW_URL)
+        start = line["text"].index(HEBREW_URL)
+        # ובקצה השמאלי של הכתובת — כמו בקצה של כל מילה באנגלית בשורה בעברית, בלי שום סימון
+        word = page.evaluate(LINE_GEOMETRY, "CodeKeeper")
+        at = word["text"].index("CodeKeeper")
+        assert word["chars"][at]["hit"] - at == len("CodeKeeper"), "בקרה: כך הדפדפן מכריע בקצה של קטע כזה"
+        assert line["chars"][start]["hit"] - start == len(HEBREW_URL)
+
+        # לחיצה אחרי התו הראשון, וחץ ימינה: הסמן זז ימינה בכל לחיצה, נכנס לכל חלק בעברית ויוצא ממנו, עד הקצה של הכתובת
+        for url in (HEBREW_URL, MIXED_URL):
+            here = page.evaluate(LINE_GEOMETRY, url)
+            first = here["chars"][here["text"].index(url)]
+            origin = here["from"] + here["text"].index(url)
+            page.mouse.click(first["right"] - 1, first["y"])
+            caret = page.evaluate(CARET_JS)
+            assert caret["head"] == origin + 1, url
+            xs = [caret["x"]]
+            for _ in range(len(url) - 1):
+                page.keyboard.press("ArrowRight")
+                xs.append(page.evaluate(CARET_JS)["x"])
+            assert all(b > a for a, b in zip(xs, xs[1:])), (url, xs)
+            right = max(c["right"] for c in here["chars"][origin - here["from"]:origin - here["from"] + len(url)])
+            assert abs(xs[-1] - right) <= 1, f"לחיצה אחת לכל תו, בלי לדלג ובלי להיתקע: {url} {xs[-1]} {right}"
+
+        # לחיצה באמצע חלק עברי, והקלדה: האותיות נכנסות במקום שנלחץ
+        at = line["text"].index("נבנה")
+        target = line["chars"][at]
+        page.mouse.click(target["right"] - 1, target["y"])
+        page.keyboard.type("כבר-")
+        assert f"ראו {SITE}תחקור-איך-כבר-נבנה/אוטומציה-בקלות כאן" in page.evaluate(EDITOR_TEXT_JS)
+
+
+def test_an_address_typed_into_a_hebrew_line_keeps_its_order_and_its_text(edit_page):
+    """הקלדה של כתובת תו אחר תו: הסימון נבנה מחדש בכל תו, והטקסט נשאר מה שהוקלד. ונקודה בסוף המשפט נשארת של המשפט."""
+    with _opened(edit_page, "/edit") as page:
+        _set_text(page, "ראו \n")
+        page.evaluate("() => { const v = window.editorManager.cmInstance; v.dispatch({selection: {anchor: 4}}); v.focus(); }")
+        page.keyboard.type(f"{SITE}מדריך/docs/.")
+        page.wait_for_timeout(200)
+        text = f"ראו {SITE}מדריך/docs/."
+        assert page.evaluate(EDITOR_TEXT_JS) == f"{text}\n"
+        assert page.evaluate(SHOWN_LINE_JS, text) == [f".{SITE}{shown_rtl('מדריך')}/docs/ {shown_rtl('ראו')}"]
 
 
 PANEL_HEIGHTS = """() => {
