@@ -1241,13 +1241,16 @@ function docViewMarkdownIt(){
   // התוסף שכותב ``target`` ו-``rel`` על קישור (``md-link-target-plugin.js``): גם הפתק פותח קישור בלשונית חדשה, וההשוואה
   // כאן מוודאת ששניהם כותבים אותו קישור. ואותו דבר לתוסף שכותב ``dir`` על קוד בשורה (``md-auto-dir-plugin.js``), יחד עם
   // ``utils/file-name.js`` שהוא קורא ממנו את הפירוק של שם קובץ עברי: גם הפתק כותב את שניהם, וההשוואה מוודאת שהפתק והמסמך
-  // מסכימים גם על הכיוון של הקוד ועל הפירוק שלו, ולא רק על מה קוד.
-  const pluginSandbox = { window: {} };
+  // מסכימים גם על הכיוון של הקוד ועל הפירוק שלו, ולא רק על מה קוד. **וגם ``utils/rtl-code.js``** — הכללים של כתובת ושל שורה
+  // באנגלית, ששניהם שואלים. בלעדיו התוסף מוותר עליהם באזהרה, וההשוואה הייתה עוברת על שני צדדים בלי הכללים; לכן
+  // היעדר שלו מפיל כאן, ולא רק מזהיר.
+  const pluginSandbox = { window: {}, URL };
   vm.createContext(pluginSandbox);
-  for (const name of ['utils/file-name.js', 'md-mark-plugin.js', 'md-linkify-plugin.js', 'md-link-target-plugin.js',
-    'md-auto-dir-plugin.js']){
+  for (const name of ['utils/file-name.js', 'utils/rtl-code.js', 'md-mark-plugin.js', 'md-linkify-plugin.js',
+    'md-link-target-plugin.js', 'md-auto-dir-plugin.js']){
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'webapp', 'static', 'js', name), 'utf8'), pluginSandbox);
   }
+  if (typeof pluginSandbox.window.RtlCode.isUrlLink !== 'function') throw new Error('RtlCode.isUrlLink חסר — ההשוואה למסמך לא תבדוק כתובות');
   return new MarkdownIt(options)
     .use(pluginSandbox.window.MdMarkPlugin)
     .use(pluginSandbox.window.MdLinkifyPlugin)
@@ -1265,17 +1268,18 @@ const escapeLikeMarkdownIt = (s) => String(s)
 const DOC_TAGS = { bold: 'strong', italic: 'em', strike: 's', mark: 'mark' };
 
 /**
- * אלמנט ``code`` מדומה כ-HTML בצורה ש-markdown-it פולט: המאפיינים בסדר שנכתבו, ובתוכו טקסט וילדים (``<bdi>`` של
- * הסיומת בשם קובץ עברי). ``className`` אינו מאפיין כאן — ובמסמך אין מחלקה על קוד בשורה.
+ * אלמנט מדומה כ-HTML בצורה ש-markdown-it פולט: המחלקה, המאפיינים בסדר שנכתבו, והילדים. מחלקות של הפתק (``sticky-*``)
+ * לא נכתבות — במסמך אין אותן — ולכן מחלקה שכן יוצאת כאן היא של שני הצדדים (``RtlCode.URL_LINK_CLASS``).
  */
-function codeHtml(el){
-  const attrs = Object.entries(el._attrs).map(([k, v]) => ` ${k}="${escapeLikeMarkdownIt(v)}"`).join('');
-  const inner = el.children.length
-    ? el.children.map((c) => (c.nodeType === 3 ? escapeLikeMarkdownIt(c.textContent)
-      : `<${String(c.tagName).toLowerCase()}>${escapeLikeMarkdownIt(c.textContent)}</${String(c.tagName).toLowerCase()}>`)).join('')
-    : escapeLikeMarkdownIt(el.textContent);
-  return `<code${attrs}>${inner}</code>`;
+function nodeHtml(node){
+  if (node.nodeType === 3) return escapeLikeMarkdownIt(node.textContent);
+  const tag = String(node.tagName).toLowerCase();
+  const shared = [...node._classes].filter((c) => !c.startsWith('sticky-'));
+  const attrs = Object.entries({ ...(shared.length ? { class: shared.join(' ') } : {}), ...node._attrs })
+    .map(([k, v]) => ` ${k}="${escapeLikeMarkdownIt(v)}"`).join('');
+  return `<${tag}${attrs}>${childrenHtml(node)}</${tag}>`;
 }
+const childrenHtml = (node) => (node.children.length ? node.children.map(nodeHtml).join('') : escapeLikeMarkdownIt(node.textContent));
 
 function inlineHtml(segs){
   return segs.map((s) => {
@@ -1283,10 +1287,14 @@ function inlineHtml(segs){
     // **הקוד נבנה בדיוק כמו בפתק** — ``fillInlineCode`` שהמנוע חושף, שקורא ל-``RtlCode.fillInlineCode`` — ולא מתואר
     // כאן מחדש: עותק בטסט היה מאשר את עצמו. ``_appendInlineSegments`` קורא לאותה פונקציה, וזה נבדק ב-DOM, בבדיקה
     // "רינדור: קוד בשורה נושא את מה שתצוגת המסמך נותנת לו".
-    if (s.type === 'code') return codeHtml(sandbox.window.StickyNotesText.fillInlineCode(new FakeEl('code'), s.text));
+    if (s.type === 'code') return nodeHtml(sandbox.window.StickyNotesText.fillInlineCode(new FakeEl('code'), s.text));
+    // **וקישור נבנה במנוע עצמו**, מאותה סיבה: ``target`` ו-``rel``, והקופסה והחלוקה של כתובת (``RtlCode.wrapUrl``).
+    if (s.type === 'link'){
+      const holder = new FakeEl('div');
+      fileMgr._appendInlineSegments(holder, [s]);
+      return childrenHtml(holder);
+    }
     const inner = inlineHtml(s.children);
-    // ``target`` ו-``rel`` כמו שהפתק כותב אותם (``_appendInlineSegments`` ב-``sticky-notes.js``), בסדר ש-markdown-it פולט.
-    if (s.type === 'link') return `<a href="${escapeLikeMarkdownIt(s.href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
     return `<${DOC_TAGS[s.type]}>${inner}</${DOC_TAGS[s.type]}>`;
   }).join('');
 }
@@ -1329,8 +1337,47 @@ check('markdown-it: כתובת חשופה יוצאת כמו בתצוגת המס�
   for (const src of corpus){
     eq(inlineHtml(fileMgr._parseInline(src)), mdDoc.renderInline(src), `קלט: ${src}`);
   }
-  // שהמסמך באמת מקשר כאן, ושההשוואה לא עברה על שני צדדים בלי קישור.
-  eq(corpus.filter((src) => mdDoc.renderInline(src).includes('<a ')).length > corpus.length / 2, true, 'ברוב הקלטים יש קישור');
+  // שהמסמך באמת מקשר כאן, ושההשוואה לא עברה על שני צדדים בלי קישור — או בלי הקופסה של כתובת.
+  eq(corpus.filter((src) => mdDoc.renderInline(src).includes('<bdi class="url-link" dir="ltr"><a ')).length > corpus.length / 2, true,
+     'ברוב הקלטים יש כתובת, בתוך הקופסה שלה');
+});
+
+check('markdown-it: כתובת עם עברית מתחלקת כמו בתצוגת המסמך, ותווית רגילה לא', () => {
+  // אותה השוואה, על מה שהקורפוס שמעל לא יכול להכיל: כתובות עם עברית. ה-``href`` יורד משני הצדדים — המסמך מקודד אותו,
+  // והפתק כותב אותו כמו שהוקלד.
+  const noHref = (html) => html.replace(/ href="[^"]*"/g, '');
+  const corpus = [
+    'ראו https://example.com/תחקור-איך-נבנה/אוטומציה-בקלות כאן', 'https://דוגמה.קום/נתיב?א=ב&c=ד#ה', 'https://example.com/קובץ.pdf',
+    '[https://example.com/אב/גד](https://example.com/אב/גד)',
+    // התווית מפוענחת והיעד מקודד — כך סוכן כותב כתובת כדי שתהיה קריאה
+    '[https://example.com/אב/גד](https://example.com/%D7%90%D7%91/%D7%92%D7%93)',
+    '[התיעוד של Markdown.](https://example.com/אב)', '[https://a.com](https://b.com)', '[`https://a.com/א`](https://a.com/א)',
+  ];
+  for (const src of corpus){
+    eq(noHref(inlineHtml(fileMgr._parseInline(src))), noHref(mdDoc.renderInline(src)), `קלט: ${src}`);
+  }
+  eq(inlineHtml(fileMgr._parseInline(corpus[0])),
+     'ראו <bdi class="url-link" dir="ltr"><a href="https://example.com/תחקור-איך-נבנה/אוטומציה-בקלות" target="_blank" rel="noopener noreferrer">'
+     + 'https://example.com/<bdi dir="rtl">תחקור-איך-נבנה</bdi>/<bdi dir="rtl">אוטומציה-בקלות</bdi></a></bdi> כאן', 'והצורה עצמה');
+});
+
+check('markdown-it: שורה באנגלית בפתק נעטפת כמו פסקה במסמך', () => {
+  // ``_appendInline`` — מה שבונה כל שורה בפתק — מול פסקה של שורה אחת במסמך: אותה עטיפה, ואותו תוכן בתוכה.
+  const corpus = [
+    'It is short.', '**Bold** text.', 'Run `foo()` now.', '`foo()`', 'See https://example.com/docs/.', 'https://example.com/docs/',
+    '[docs](https://example.com)!', 'α is the first letter.',
+    // ולא: אות עברית אחת — גם בתווית של קישור ובתוך קוד — ושורה בלי אותיות
+    'CodeKeeper הוא כלי.', 'Read [התיעוד](https://example.com).', 'Run `קוד` now.', '2026: 100%.', 'משפט בעברית.',
+  ];
+  for (const src of corpus){
+    const row = new FakeEl('div');
+    fileMgr._appendInline(row, src);
+    eq(`<p>${childrenHtml(row)}</p>`, mdDoc.render(src).trim(), `קלט: ${src}`);
+  }
+  // היעד של קישור אינו טקסט מוצג: עברית בו לא מבטלת את העטיפה.
+  const row = new FakeEl('div');
+  fileMgr._appendInline(row, '[docs](https://example.com/עברית)');
+  eq(row.children.length === 1 && row.children[0].getAttribute('dir'), 'ltr', 'נבדק הטקסט המוצג, ולא המקור');
 });
 
 check('markdown-it: אותם קטעי קוד בכל השורות הקצרות', () => {
@@ -1570,7 +1617,7 @@ check('רינדור: קוד בשורה נושא את מה שתצוגת המסמ�
   // כמה קטעי קוד יש בתוכן — נספר ממנו ולא מוקלד, כדי שהוספת שורה לא תשאיר אותה מחוץ לבדיקה.
   eq(codes.length, content.split('`').length >> 1, 'כל קטעי הקוד נבנו');
   for (const code of codes) {
-    eq(codeHtml(code), mdDoc.renderInline('`' + code.textContent + '`'), `הקוד "${code.textContent}"`);
+    eq(nodeHtml(code), mdDoc.renderInline('`' + code.textContent + '`'), `הקוד "${code.textContent}"`);
   }
   // שני הסוגים באמת נבדקו: בלי זה, פירוק שנשבר בשני הצדדים יחד היה עובר כאן.
   const split = codes.filter((c) => c.children.some((k) => String(k.tagName).toLowerCase() === 'bdi'));
@@ -2644,6 +2691,55 @@ check('RTL: בלי window.RtlCode הפתק עדיין מרנדר מארקדאו�
     eq(box.classList.contains('rtl-code'), false, 'ובלי היפוך');
     eq(view.hidden, false, 'והתצוגה נחשפה — כלומר הרינדור הגיע לסופו');
     eq(view.querySelectorAll('.sticky-md-pre').length, 1, 'ושורת הקוד קיימת');
+  } finally {
+    sandbox.window.RtlCode = saved;
+  }
+});
+
+// ---------- שורה באנגלית בפתק ----------
+//
+// ``It is short.`` הוצג בפתק ``.It is short`` עד סוף דצמבר 2026. הכלל (``RtlCode.isLatinOnly``) והעטיפה זהים לאלה של תצוגת המסמך,
+// וההשוואה אליה בסעיף של markdown-it שלמעלה; כאן — באילו שורות של הפתק היא חלה. הסדר על המסך נמדד בכרומיום,
+// ב-``tests/test_sticky_url_link_browser.py``.
+
+check('שורה באנגלית: נעטפת בכל סוג שורה, והשורה עצמה נשארת בלי dir', () => {
+  const { view } = renderMd(mdMgr, ['# Is it?', '> Quote me.', '- An item.', '1. First one.', '- [ ] Ship it!', 'It is short.', 'שורה בעברית.',
+    '::: note Read this!', 'Inside it.', ':::', '::: details Open me.', 'Inside too.', ':::'].join('\n'));
+  const wrapped = view.querySelectorAll('bdi').map((b) => `${b.getAttribute('dir')}: ${b.textContent}`);
+  eq(wrapped.join(' | '), ['Is it?', 'Quote me.', 'An item.', 'First one.', 'Ship it!', 'It is short.', 'Read this!', 'Inside it.', 'Open me.',
+    'Inside too.'].map((t) => `ltr: ${t}`).join(' | '));
+  const rows = view.querySelectorAll('.sticky-task-line');
+  eq(rows.length, 11, 'שורה לכל שורת מקור, חוץ משתי הסגירות');
+  eq(rows.some((r) => r.hasAttribute('dir')), false, 'היישור לימין נשמר: אין dir על שורה');
+  // התבליט והצ'קבוקס נשארים מחוץ לעטיפה, ולכן גם בצד שלהם.
+  eq(view.querySelector('.sticky-md-bullet').closest('bdi'), null);
+  eq(view.querySelector('.sticky-task-box').closest('bdi'), null);
+});
+
+check('שורה באנגלית: ההזחה נשארת מחוץ לעטיפה', () => {
+  const { view } = renderMd(mdMgr, '**x**\n    Indented, too.');
+  const row = view.querySelectorAll('.sticky-task-line')[1];
+  eq(row.children.map((c) => (c.nodeType === 3 ? `text(${c.textContent})` : `${c.tagName}(${c.textContent})`)).join(' '),
+     'text(    ) bdi(Indented, too.)');
+});
+
+check('שורה באנגלית: תא בטבלה וכותרת ברירת מחדל לא נעטפים', () => {
+  const { view } = renderMd(mdMgr, '| Name | Value |\n|---|---|\n| It is. | C++ |\n::: note\nתוכן\n:::');
+  eq(view.querySelectorAll('bdi').length, 0, 'התא כבר dir="auto", וכותרת ברירת המחדל בעברית');
+  eq(view.querySelectorAll('.sticky-md-cell').every((c) => c.getAttribute('dir') === 'auto'), true);
+});
+
+check('כתובת ושורה באנגלית: בלי window.RtlCode הפתק מרונדר כמו לפני הכללים', () => {
+  // היעדר יכולת סטטי, כמו בבדיקה על בלוק הקוד שמעל — וגם כאן נטען על התצוגה כולה.
+  const saved = sandbox.window.RtlCode;
+  try {
+    delete sandbox.window.RtlCode;
+    const { view } = renderMd(mdMgr, 'See https://example.com/א/ב\nIt is short.\n::: note Read this!\nתוכן\n:::');
+    eq(view.hidden, false, 'הרינדור הגיע לסופו');
+    eq(view.querySelectorAll('bdi').length, 0);
+    const link = view.querySelector('a.sticky-md-link');
+    eq([link.getAttribute('href'), link.textContent].join(' | '), 'https://example.com/א/ב | https://example.com/א/ב', 'הקישור עובד');
+    eq(view.querySelector('.sticky-md-alert-label').textContent, 'Read this!', 'והכותרת כתובה');
   } finally {
     sandbox.window.RtlCode = saved;
   }
@@ -10622,6 +10718,10 @@ check('מנוע: כתובת חשופה נבנית בדיוק כמו [כתובת]
   eq([link.getAttribute('href'), link.getAttribute('target'), link.getAttribute('rel'), link.textContent].join(' | '),
      `${url} | _blank | noopener noreferrer | ${url}`, 'הקישור עצמו');
   eq(R.isViewControl(link) && mdMgr._isViewControl(link), true, 'פקד — לחיצה פותחת אותו ואינה נכנסת לעריכה');
+  // בכתובת עם עברית יעד הלחיצה הוא ה-``<bdi>`` של החלק שנלחץ, בתוך הקישור.
+  const part = renderMd(mdMgr, 'ראו https://example.com/עברית/ב').view.querySelector('a.sticky-md-link').querySelector('bdi');
+  eq(part.textContent, 'עברית', 'החלק העברי הוא אלמנט משלו');
+  eq(R.isViewControl(part) && mdMgr._isViewControl(part), true, 'וגם הוא פקד');
   eq(R.MD_SAFE_LINK.test(link.getAttribute('href')), true, 'והתצוגה בתוך Claude תפתח אותו — הוא עובר את MD_SAFE_LINK');
 });
 

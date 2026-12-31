@@ -286,6 +286,28 @@ pre.rtl-code .rtl-code-ltr {
   overflow-x: auto;
 }
 
+/* כתובת בקישור: הקופסה שסביבה (``RtlCode.URL_LINK_CLASS`` ב-utils/rtl-code.js, ושם ההסבר), בכל תצוגת Markdown ובפתק —
+   הקובץ נטען מ-base.html, ונכנס גם לתצוגה של פתק בתוך Claude (``mcp_server/note_view.py``). עמוד הייצוא המעוצב נושא
+   אותם כללים ב-export/_editor_export_styles.css.
+
+   ``inline-block`` הוא מה שמצמיד לשמאל כתובת שנשברת לכמה שורות: השורות מתחילות בקצה של הקופסה, והפסקה נשארת מימין
+   לשמאל. ``text-align: start`` — לאב שמיישר בעצמו, כמו עמודה שהוגדרה ``---:``: בלעדיו השורות נצמדות שם לימין.
+
+   **בלי ``max-width`` ובלי ``overflow-wrap`` כאן, ושניהם נמדדו:** ``max-width: 100%`` חותך כתובת ארוכה בדפדפן הריפו,
+   והחלק שנחתך יוצא ימינה — לצד שעמוד מימין לשמאל לא גולל אליו; ``overflow-wrap: anywhere`` מכווץ עמודות בטבלאות. */
+.url-link {
+  display: inline-block;
+  text-align: start;
+}
+
+/* קו חוצה של אב לא עובר לתוך ``inline-block`` (CSS Text Decoration 3, סעיף 2), ולכן הוא נכתב על הקופסה. במשימה שסומנה
+   בפתק — ליד הקו שלה, ב-sticky-md-render.css. */
+s .url-link { text-decoration: line-through; }
+
+/* רקע של אב לא נמתח מאחורי קופסה בת כמה שורות, רק מאחורי השורה האחרונה שלה. בתוך מרקר הכתובת נשארת חלק מהשורה: התווים
+   לפי הסדר, והצבע על כולה. */
+mark .url-link { display: inline; }
+
 /* === מובייל === */
 @media (max-width: 768px) {
   .markdown-details, .admonition { margin: 0.75rem -0.5rem; border-radius: 0; }

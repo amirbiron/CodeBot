@@ -76,6 +76,20 @@
             color: var(--text-secondary);
         }
 
+        /* כתובת בקישור: שלושת הכללים של ``.url-link`` ב-``markdown-enhanced.css``, שההסבר המלא שלהם שם. */
+        .url-link {
+            display: inline-block;
+            text-align: start;
+        }
+
+        s .url-link {
+            text-decoration: line-through;
+        }
+
+        mark .url-link {
+            display: inline;
+        }
+
         /* בלוק קוד בעברית (``rtl-code.js``) מימין לשמאל, וקטע קוד בתוכו — מהגדר הפותחת עד הסוגרת — משמאל לימין,
            עם גלילה משלו. אותו כלל כמו ב-``markdown-enhanced.css``, שההסבר המלא שלו שם. */
         pre.rtl-code {

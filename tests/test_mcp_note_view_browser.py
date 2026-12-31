@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from _browser_harness import WAIT_S, Touch, poll
+from _browser_harness import SHOWN_ROWS_JS, URL_STATE_JS, WAIT_S, Touch, assert_wrapped_from_the_left, poll, shown_rtl
 from mcp_server import handlers, note_view
 from sticky_notes_target import NOTE_COLORS
 
@@ -210,7 +210,8 @@ def test_the_view_renders_the_note_under_the_spec_default_csp(chromium_executabl
     english = next(line for line in state["lines"] if line["text"] == "English line first")
     assert abs(english["rightGap"]) <= 1, english
     assert state["titleDir"] == "rtl"
-    assert state["dirAttrs"] == ["HTML"], state["dirAttrs"]
+    # ושום שורה אינה נושאת ``dir``: מלבד הדף, רק העטיפה שבתוך שתי השורות שכולן באנגלית (``openLine`` במנוע).
+    assert state["dirAttrs"] == ["HTML", "BDI", "BDI"], state["dirAttrs"]
     # הגוף ב"גדול מאוד" (20px), והכותרת כמו בוובאפ (13px) — הערכים שהטסט של ה-CSS משווה לוובאפ.
     # שורת כותרת של Markdown בגודל שלה; ההשוואה המלאה לפתק בלוח — ``test_the_markdown_looks_like_*``.
     assert {line["size"] for line in state["lines"] if "is-text" in line["cls"].split()} == {"20px"}
@@ -266,6 +267,14 @@ _MD_DETAILS_LONG = {"ok": True, "note": {"id": "8" * 24, "title": "מתקפל ב
                                          "content": "\n".join(f"שורה גלויה {i}" for i in range(1, 31))
                                          + "\n::: details לחצו לפתיחה\n"
                                          + "\n".join(f"שורה מוסתרת {i}" for i in range(1, 21)) + "\n:::"}}
+
+#: פתק עם כתובת שיש בה עברית, כתובת עם לוכסן בסוף, כתובת ארוכה שנשברת, ושורה באנגלית.
+_URL_HEBREW = "https://example.com/תחקור-איך-נבנה/אוטומציה-בקלות"
+_URL_SLASH = "https://example.com/docs/"
+_URL_LONG = "https://example.com/" + "a-long-segment/" * 12 + "end"
+_MD_URLS = {"ok": True, "note": {"id": "9" * 24, "title": "כתובות", "color": NOTE_COLORS["yellow"]["hex"], "color_id": "yellow",
+                                 "content": f"ראו {_URL_HEBREW} כאן\nראו {_URL_SLASH} כאן\nהנה {_URL_LONG}\nIt is short."}}
+
 
 class _OneNote:
     """backend שמחזיק פתק אחד — מה ש-``handlers.show_note`` קורא (``get_note``) לפתק בלוח."""
@@ -350,6 +359,8 @@ _CASES = {
                  "availableDisplayModes": ["inline"], "displayMode": "inline"}, 600),
     "md-links": (_MD, {"containerDimensions": {"width": 600, "maxHeight": 900},
                        "availableDisplayModes": ["inline"], "displayMode": "inline"}, 600),
+    "md-urls": (_MD_URLS, {"containerDimensions": {"width": 600, "maxHeight": 900},
+                           "availableDisplayModes": ["inline"], "displayMode": "inline"}, 600),
     "md-dark": (_MD, {"containerDimensions": {"width": 600, "maxHeight": 900},
                       "availableDisplayModes": ["inline"], "displayMode": "inline", **_HOST_CONTEXT}, 600),
     "md-zoomed": (_MD, {"containerDimensions": {"width": 600, "maxHeight": 900},
@@ -374,7 +385,7 @@ _CASES = {
 
 #: ``hostCapabilities`` שהמארח מוסר בלחיצת היד, כשהוא אינו ריק. ``openLinks`` — "Host supports opening
 #: external URLs" (``specification/2026-01-26/apps.mdx``, ``HostCapabilities``).
-_CAPS = {"md-links": {"openLinks": {}}}
+_CAPS = {"md-links": {"openLinks": {}}, "md-urls": {"openLinks": {}}}
 
 #: מארח שמחיל כל ``size-changed`` על המסגרת — מה שהמפרט מחייב במסגרת גמישה ("hosts MUST listen
 #: for ``ui/notifications/size-changed`` ... and update the iframe dimensions accordingly"). על
@@ -1062,6 +1073,34 @@ def test_a_link_goes_through_the_host_and_the_view_never_navigates(chromium_exec
     assert still_here == "/view.html|true", still_here
     assert len(frames) == 2, frames
     assert not [line for line in console if "Blocked opening" in line or "Not allowed to navigate" in line], console
+
+
+def test_an_address_and_an_english_line_read_like_in_the_webapp(chromium_executable, frame_host):
+    """הכתובת משמאל לימין, והשורה באנגלית עם הנקודה בסוף — הכלל המשותף (``utils/rtl-code.js``) והסגנון שלו
+    (``.url-link`` ב-``markdown-enhanced.css``) נכנסים גם לדף הזה. **ולחיצה על החלק העברי של הכתובת** — אלמנט בתוך הקישור —
+    נפתחת דרך המארח, עם הכתובת כולה. המדידה והבקרה שלה: ``tests/test_sticky_url_link_browser.py``."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        browser, page, view = _open(pw, chromium_executable, f"{frame_host}/md-urls.html")
+        try:
+            _settled(page, view, "the frame took the reported height")
+            links = poll(view, URL_STATE_JS, "the addresses were drawn", [".ck-content", [_URL_HEBREW, _URL_SLASH, _URL_LONG]])["links"]
+            english = view.evaluate("() => (" + SHOWN_ROWS_JS + ")([...document.querySelectorAll('.ck-content .sticky-task-line')].pop())")
+            view.locator(".ck-content a bdi", has_text="אוטומציה-בקלות").click()
+            page.evaluate("() => window.barrier()")
+            poll(page, "() => window.barrierDone === true", "the view answered the ping after the click")
+            opened = page.evaluate("() => window.openLinks")
+        finally:
+            browser.close()
+
+    see, here = shown_rtl("ראו"), shown_rtl("כאן")
+    hebrew = f"https://example.com/{shown_rtl('תחקור-איך-נבנה')}/{shown_rtl('אוטומציה-בקלות')}"
+    assert [row["text"] for row in links[_URL_HEBREW]["line"]] == [f"{here} {hebrew} {see}"], links[_URL_HEBREW]
+    assert [row["text"] for row in links[_URL_SLASH]["line"]] == [f"{here} {_URL_SLASH} {see}"], links[_URL_SLASH]
+    assert_wrapped_from_the_left(links[_URL_LONG])
+    assert [row["text"] for row in english] == ["It is short."], english
+    assert opened == [{"url": _URL_HEBREW}], opened
 
 
 def test_opening_a_folded_block_brings_the_scroll_buttons(chromium_executable, frame_host):

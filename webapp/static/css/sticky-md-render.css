@@ -91,6 +91,9 @@
   opacity: .6;
 }
 
+/* גם על כתובת: הקו לא עובר לתוך הקופסה שלה — ראו ``.url-link`` ב-``markdown-enhanced.css``. */
+.sticky-task-box:checked + .sticky-task-text .url-link { text-decoration: line-through; }
+
 /* ---------- מארקדאון קליל בפתקים ---------- */
 /* הצבעים נגזרים מהטוקנים שכבר מוגדרים על ``.sticky-note`` —
    ``--note-ink``/``--note-ink-muted``, ולקישור ``--note-link`` — דיו קבוע,

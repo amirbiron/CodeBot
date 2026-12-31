@@ -196,6 +196,89 @@ FILE_NAME_SHAPE_JS = """(el) => {
   };
 }"""
 
+#: ``(el) => [{text, left, right}]``: **הטקסט של ``el`` כפי שהוא נראה, שורת מסך אחר שורת מסך** — התווים של כל שורה לפי
+#: המיקום שלהם, **משמאל לימין**, והקצוות של השורה בפיקסלי CSS. מילה בעברית יוצאת לכן הפוכה (``shown_rtl``). כך משווים
+#: סדר של שורה שלמה, ולא של זוגות תווים כמו ב-``CHAR_X_JS``.
+SHOWN_ROWS_JS = """(el) => {
+  const rows = [];
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let n;
+  while ((n = w.nextNode())) {
+    for (let i = 0; i < n.data.length; i++) {
+      const r = document.createRange();
+      r.setStart(n, i); r.setEnd(n, i + 1);
+      const b = r.getBoundingClientRect();
+      if (!b.width) continue;
+      const mid = (b.top + b.bottom) / 2;
+      let row = rows.find((x) => Math.abs(x.mid - mid) < b.height / 2);
+      if (!row) rows.push(row = {mid, chars: []});
+      row.chars.push([b.left, b.right, n.data[i]]);
+    }
+  }
+  return rows.map(({chars}) => {
+    chars.sort((a, b) => a[0] - b[0]);
+    const ink = chars.filter((c) => c[2].trim());
+    return {text: chars.map((c) => c[2]).join('').trim(),
+            left: ink.length ? ink[0][0] : 0, right: ink.length ? ink[ink.length - 1][1] : 0};
+  }).filter((row) => row.text);
+}"""
+
+
+def shown_rtl(text: str) -> str:
+    """מילים בעברית כפי שהן נראות כשקוראים את השורה משמאל לימין (``SHOWN_ROWS_JS``)."""
+    return text[::-1]
+
+
+#: **כתובות בקישורים, כפי שצוירו** (``RtlCode.isUrlLink``): ``([root, texts]) => {ok, links}``, ולכל טקסט של קישור ב-``texts``
+#: — השורות שלו (``rows``), השורות של הבלוק שמכיל אותו (``line``: פסקה, תא, או שורת פתק), הקצה השמאלי של התוכן בבלוק,
+#: וה-``href``. מחרוזת עד שכולם רונדרו, ל-``poll``. משותף לכל המשטחים: ``tests/test_url_link_browser.py``, הייצוא המעוצב,
+#: תגובה בשרשור ופתק בתוך Claude.
+URL_STATE_JS = """([root, texts]) => {
+  const c = document.querySelector(root);
+  if (!c) return 'no root';
+  const rowsOf = """ + SHOWN_ROWS_JS + """;
+  const all = [...c.querySelectorAll('a')];
+  const links = {};
+  for (const text of texts) {
+    const a = all.find((x) => x.textContent === text);
+    if (!a) return 'not rendered yet: ' + text;
+    const rows = rowsOf(a);
+    if (!rows.length) return 'not laid out yet: ' + text;
+    const block = a.closest('p, li, td, .sticky-task-line');
+    const s = getComputedStyle(block);
+    links[text] = {rows, line: rowsOf(block), href: a.getAttribute('href'),
+      content_left: block.getBoundingClientRect().left + parseFloat(s.paddingLeft) + parseFloat(s.borderLeftWidth)};
+  }
+  return {ok: true, links};
+}"""
+
+
+def assert_wrapped_from_the_left(link: dict) -> None:
+    """כתובת ב-``URL_STATE_JS`` שנשברה לכמה שורות: כולן מתחילות מאותו מקום, בקצה השמאלי של התוכן."""
+    lefts = [row["left"] for row in link["rows"]]
+    assert len(lefts) > 1, f"הכתובת לא נשברה, ואין מה למדוד: {link}"
+    assert max(lefts) - min(lefts) < 3 and abs(min(lefts) - link["content_left"]) < 3, link
+
+
+def struck_through(page, link) -> bool:
+    """האם מצויר קו לאורך כל הקישור ``link`` (locator), באמצע הגובה של הטקסט — **לפי הפיקסלים**: קו חוצה של אב לא עובר לתוך
+    ``inline-block``, ו-``getComputedStyle`` של הקישור לא מגלה את זה. הקו התחתון של קישור נמצא מתחת לטווח שנבדק."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    link.scroll_into_view_if_needed()
+    box = link.bounding_box()
+    page.mouse.move(0, 0)
+    shot = Image.open(BytesIO(page.screenshot(clip=box))).convert("RGB")
+    paper = max(shot.getcolors(shot.width * shot.height))[1]
+    rows = range(int(shot.height * 0.35), int(shot.height * 0.75))
+    return any(
+        sum(max(abs(a - b) for a, b in zip(shot.getpixel((x, y)), paper)) > 25 for x in range(shot.width)) > shot.width * 0.95
+        for y in rows
+    )
+
+
 #: בוחר את כל התוכן של האלמנט הראשון ב-``selector`` שהטקסט שלו הוא ``text``. ``false`` כשאין כזה.
 _SELECT_FOR_COPY_JS = """([selector, text]) => {
   const el = [...document.querySelectorAll(selector)].find((e) => e.textContent === text);

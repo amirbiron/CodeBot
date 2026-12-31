@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import itertools
 import json
-from urllib.parse import unquote_plus, urlsplit
+from urllib.parse import quote, unquote_plus, urlsplit
 
 import pytest
 
@@ -28,6 +28,7 @@ pytest.importorskip("playwright", reason="playwright אינו מותקן")
 
 from playwright.sync_api import sync_playwright  # noqa: E402
 
+from _browser_harness import URL_STATE_JS, assert_wrapped_from_the_left, poll, shown_rtl, struck_through  # noqa: E402
 from _styled_export_harness import PROBE_FILE, open_file  # noqa: E402
 
 HOST = "ck.test"
@@ -254,6 +255,29 @@ def test_the_downloaded_file_works_on_its_own_without_network(
     # הערכה של Mermaid היא של הקובץ: הבהירה (``default``) צובעת צמתים ב-#ECECFF
     assert (r["mermaid"]["nodeFill"] == "rgb(236, 236, 255)") is light, r["mermaid"]
     assert r["internal"] == {"sourceLines": 0, "highlighted": 0}
+
+
+def test_an_address_in_the_file_reads_from_left_to_right(browser, session, tmp_path):
+    """לקובץ המיוצא עיצוב משלו, בלי ``markdown-enhanced.css``, ולכן כללי ``.url-link`` כתובים גם ב-
+    ``export/_editor_export_styles.css``. המדידה והבקרה שלה: ``tests/test_url_link_browser.py``."""
+    site = "https://example.com/"
+    long, old = site + "a-long-segment/" * 20 + "end", site + "old/"
+    s = session(draft=f"# כתובות\n\nראו {site}{quote('מדריך')}/{quote('כתיבה')} כאן\n\nראו {site}docs/ כאן\n\nהנה {long}\n\n~~{old} ישן~~\n")
+    _download, path = s.download("pen-paper-coffee", tmp_path)
+    assert s.errors == []
+    hebrew = f"{site}מדריך/כתיבה"
+    ctx, page, _attempts, _dialogs = open_file(browser, path)
+    try:
+        links = poll(page, URL_STATE_JS, "הכתובות צוירו", ["body", [hebrew, f"{site}docs/", long, old]])["links"]
+        struck = {text: struck_through(page, page.locator("a", has_text=text)) for text in (old, f"{site}docs/")}
+    finally:
+        ctx.close()
+
+    see, here = shown_rtl("ראו"), shown_rtl("כאן")
+    assert [row["text"] for row in links[hebrew]["line"]] == [f"{here} {site}{shown_rtl('מדריך')}/{shown_rtl('כתיבה')} {see}"], links[hebrew]
+    assert [row["text"] for row in links[f"{site}docs/"]["line"]] == [f"{here} {site}docs/ {see}"], links[f"{site}docs/"]
+    assert_wrapped_from_the_left(links[long])
+    assert struck == {old: True, f"{site}docs/": False}, struck
 
 
 def test_a_document_without_math_does_not_carry_katex(browser, session, tmp_path):

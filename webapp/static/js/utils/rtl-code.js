@@ -2,8 +2,8 @@
  * זיהוי ויישור RTL לבלוקי קוד עם תוכן בעברית, ועברית בתוך שורת קוד.
  * משותף ל-live-preview, repo-browser, md_preview ו-safe-highlight
  * (``isolateHebrewTokens``, שרץ בכל הדגשה שעוברת דרכו), למנוע של הפתק
- * (``sticky-md-render.js``: היחס, שם השפה, ``innerFences`` וקוד בשורה), לתצוגות
- * המסמך (``md-auto-dir-plugin.js``: ``isLatinOnly``; ``md_preview.html``: ``appendLine``), ולעורך של מסמכי Markdown
+ * (``sticky-md-render.js``: היחס, שם השפה, ``innerFences``, קוד בשורה, כתובת בקישור ושורה באנגלית), לתצוגות
+ * המסמך (``md-auto-dir-plugin.js``: ``isLatinOnly``, ``isUrlLink`` ו-``urlParts``; ``md_preview.html``: ``appendLine``), ולעורך של מסמכי Markdown
  * (``editor-manager.js``: ``codeBlockLtrLines`` ו-``isLatinOnly``).
  */
 (function () {
@@ -68,9 +68,9 @@
    * **וכך כל כתב שנקרא מימין לשמאל** (``RTL_SCRIPT_RE``): סידור משמאל לימין של משפט בערבית שיש בו מילה באנגלית היה הופך את
    * סדר המילים שלו. אות יוונית או קירילית לא מפריעה: גם הן נקראות משמאל לימין.
    *
-   * הכלל כתוב כאן פעם אחת, ושני צרכנים שואלים אותו: תצוגות המסמך (``md-auto-dir-plugin.js``) והעורך
-   * (``getTextDirectionExtension`` ב-``editor-manager.js``). מה הטקסט של "שורה" — בלי סימני ה-Markdown, בלי תמונה — כל אחד
-   * מהם יודע אצלו.
+   * הכלל כתוב כאן פעם אחת, ומי ששואל אותו: תצוגות המסמך (``md-auto-dir-plugin.js``), הפתק (``_appendInline`` ב-
+   * ``sticky-md-render.js``) והעורך (``getTextDirectionExtension`` ב-``editor-manager.js``). מה הטקסט של "שורה" — בלי סימני
+   * ה-Markdown, בלי תמונה — כל אחד מהם יודע אצלו.
    */
   function isLatinOnly(text) {
     var s = text == null ? '' : String(text);
@@ -92,6 +92,103 @@
     line.textContent = text;
     el.appendChild(line);
     return el;
+  }
+
+  // ─── כתובת בקישור ─────────────────────────────────────────────────
+  //
+  // כתובת נקראת משמאל לימין, והקישור ירש את הכיוון של העמוד. לכן הלוכסן שבסוף ``https://example.com/docs/`` הוצג לפני
+  // ה-``https``, ובכתובת עם עברית האתר הוצג בקצה הימני וההמשך ברח שמאלה ממנו (נמדד בכרומיום, 31.12.2026).
+  //
+  // **הכלל כתוב כאן פעם אחת, ושני צרכנים שואלים אותו** — תצוגות המסמך (``md-auto-dir-plugin.js``, שבונה טוקנים) והפתק
+  // (``_appendInlineSegments`` ב-``sticky-md-render.js``, שבונה צמתים, ולכן קורא ל-``wrapUrl``): איזה קישור הוא כתובת
+  // (``isUrlLink``), איך היא מתחלקת (``urlParts``) ואיזו מחלקה הקופסה שסביבה נושאת (``URL_LINK_CLASS``).
+  //
+  // **הקופסה היא ``<bdi dir="ltr">`` סביב הקישור, והקישור עצמו לא משתנה.** כתובת שנשברת לכמה שורות מתחילה משמאל רק בתוך
+  // קופסה (``display: inline-block``), וקו חוצה של אב לא עובר לתוך קופסה כזו (CSS Text Decoration 3, סעיף 2). כשהקישור
+  // עצמו היה הקופסה, הקו נעלם מכתובת במשימה שסומנה ובתוך ``~~...~~``, ולהחזיר אותו על הקישור פירושו להתחרות בכללי ה-``a``
+  // של הערכות. על הקופסה אין מתחרה. ובמסמך, המסגרת התחתונה השקופה של ``#md-content a`` הגביהה כל שורה כזו בפיקסל.
+
+  /** המחלקה של הקופסה שסביב כתובת. הכללים שלה ב-``markdown-enhanced.css``, ובקובץ המיוצא ב-``export/_editor_export_styles.css``. */
+  var URL_LINK_CLASS = 'url-link';
+
+  // התווים שמפרידים בין חלקים בכתובת: בין הפרוטוקול, האתר, התיקיות, הסיומת, הפרמטרים והעוגן (``gen-delims`` ב-RFC 3986,
+  // סעיף 2.2, בלי הסוגריים המרובעים; ``&``, ``=`` ו-``;`` של הפרמטרים; והנקודה). **כל תו אחר שייך למילים** — מקף, קו
+  // תחתון, רווח (``%20`` מפוענח), ``+`` וסוגריים, כמו ב-``תל_אביב_(עיר)``: חלק כזה נקרא כיחידה אחת, מימין לשמאל.
+  var URL_DELIMITERS_RE = /([:/?#@&=;.]+)/;
+
+  /** הכתובת בצורה אחת, כדי להשוות שתיים שנכתבו אחרת: דומיין בעברית מול ``xn--``, ואותיות מול ``%D7%90``. */
+  function canonicalUrl(text) {
+    // נקרא מחוץ ל-``try``: סביבה בלי ``URL`` (``vm`` של בדיקה שלא העביר אותו) נופלת כאן ב-``ReferenceError``, ולא מקבלת
+    // "לא כתובת" על כל קישור.
+    var UrlParser = URL;
+    var href;
+    try {
+      href = new UrlParser(text).href;
+    } catch (e) {
+      // הבנאי זורק ``TypeError`` על טקסט שאינו כתובת שלמה עם פרוטוקול (WHATWG URL, סעיף 6.1) — תווית רגילה, או נתיב יחסי.
+      // זו תשובה ולא תקלה.
+      return null;
+    }
+    return href.replace(/(?:%[0-9a-f]{2})+/gi, function (bytes) {
+      try {
+        return decodeURIComponent(bytes);
+      } catch (e) {
+        // רצף שאינו UTF-8 נשאר מקודד; ההשוואה רק לא תלויה באותיות גדולות וקטנות בו.
+        return bytes.toUpperCase();
+      }
+    });
+  }
+
+  /**
+   * האם הטקסט המוצג של קישור הוא הכתובת שלו עצמה — גם כשהוא נכתב ``[כתובת](כתובת)``, וגם כשאחת מהשתיים מקודדת והשנייה
+   * לא. תווית רגילה (``[התיעוד של Markdown.](https://example.com)``) אינה כתובת, וגם לא נתיב יחסי (``[docs/a.md](docs/a.md)``):
+   * שם קובץ עברי מוצג לפי ``FileName``, עם הסיומת משמאל.
+   */
+  function isUrlLink(text, href) {
+    var shown = canonicalUrl(text);
+    return shown !== null && shown === canonicalUrl(href);
+  }
+
+  /**
+   * הכתובת מחולקת לפי ``URL_DELIMITERS_RE``: ``{text, rtl}`` לכל קטע, ובחיבור — הטקסט המקורי תו בתו. ``rtl`` הוא חלק
+   * שיש בו אות שנקראת מימין לשמאל (``RTL_SCRIPT_RE``), והוא נעטף לבדו ב-``<bdi dir="rtl">``. קטעים אחרים צמודים מחוברים.
+   *
+   * **למה ``dir="ltr"`` סביב הכתובת לבדו לא מספיק:** לוכסן בין שתי מילים בעברית נחשב לדפדפן חלק מהעברית, ולכן שני חלקים
+   * סמוכים הם אצלו רצף אחד מימין לשמאל, והשני מוצג לפני הראשון. נמדד: ``תחקור-איך-נבנה/אוטומציה-בקלות`` יצא בסדר ההפוך.
+   */
+  function urlParts(text) {
+    var parts = [];
+    String(text == null ? '' : text).split(URL_DELIMITERS_RE).forEach(function (piece) {
+      if (!piece) return;
+      var rtl = RTL_SCRIPT_RE.test(piece);
+      var last = parts[parts.length - 1];
+      if (last && !last.rtl && !rtl) last.text += piece;
+      else parts.push({ text: piece, rtl: rtl });
+    });
+    return parts;
+  }
+
+  /**
+   * ממלא קישור שהוא כתובת (``isUrlLink``) בחלקים שלה, ומחזיר את הקופסה שמכילה אותו. התאום כצמתים של ``directUrls``
+   * ב-``md-auto-dir-plugin.js``. ``textContent`` נשאר הכתובת בדיוק.
+   */
+  function wrapUrl(link, text) {
+    var doc = link.ownerDocument || document;
+    urlParts(text).forEach(function (part) {
+      if (!part.rtl) {
+        link.appendChild(doc.createTextNode(part.text));
+        return;
+      }
+      var piece = doc.createElement('bdi');
+      piece.setAttribute('dir', 'rtl');
+      piece.textContent = part.text;
+      link.appendChild(piece);
+    });
+    var box = doc.createElement('bdi');
+    box.className = URL_LINK_CLASS;
+    box.setAttribute('dir', 'ltr');
+    box.appendChild(link);
+    return box;
   }
 
   /**
@@ -844,6 +941,10 @@
       isHebrewMajority: isHebrewMajority,
       isLatinOnly: isLatinOnly,
       appendLine: appendLine,
+      URL_LINK_CLASS: URL_LINK_CLASS,
+      isUrlLink: isUrlLink,
+      urlParts: urlParts,
+      wrapUrl: wrapUrl,
       hasExplicitLanguage: hasExplicitLanguage,
       hasExplicitLanguageName: hasExplicitLanguageName,
       applyRtlIfHebrew: applyRtlIfHebrew,
