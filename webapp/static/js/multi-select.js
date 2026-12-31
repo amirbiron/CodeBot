@@ -34,6 +34,8 @@ class MultiSelectManager {
         this.lastSelectedIndex = -1;
         this.modeActive = false;
         this.toggleBtn = null;
+        // התנועה שרצה עכשיו על כל כרטיס — ראו setCardSelected
+        this.cardMotions = new WeakMap();
         this.init();
     }
     
@@ -69,7 +71,26 @@ class MultiSelectManager {
         });
     }
     
-    handleFileSelection(checkbox) {
+    /**
+     * המקום היחיד שמסמן כרטיס כנבחר ומחזיר אותו. המחלקה ``selected`` מתחלפת מיד, והיא שקובעת ב-CSS כמה
+     * הכרטיס שוקע; התנועה רצה מעליה, מהגודל שרואים עכשיו אל הגודל שה-CSS קובע.
+     *
+     * ``animate: false`` — כשהסימון משוחזר בטעינת העמוד: התנועה אומרת שמשהו קרה עכשיו.
+     */
+    setCardSelected(card, selected, { animate = true } = {}) {
+        if (card.classList.contains('selected') === selected) return;
+        const motion = animate ? window.AnimUtils : null;
+        // נקרא לפני ההחלפה, ולכן כולל תנועה שעוד רצה: לחיצה באמצע ממשיכה מהמקום שרואים.
+        const from = motion ? getComputedStyle(card).scale : null;
+        card.classList.toggle('selected', selected);
+        if (!motion) return;
+        // בלי הביטול היעד של התנועה החדשה היה הערך של הישנה, ולא של ה-CSS.
+        this.cardMotions.get(card)?.cancel();
+        const [running] = motion.play([card], [{ scale: from, offset: 0 }], motion.MOTION.filePick);
+        if (running) this.cardMotions.set(card, running);
+    }
+
+    handleFileSelection(checkbox, { animate = true } = {}) {
         // אל תאפשר בחירה כשמצב מרובה כבוי
         if (!this.modeActive) {
             // ודא שה-UI נשאר לא מסומן אם מסיבה כלשהי התקבל change
@@ -86,11 +107,11 @@ class MultiSelectManager {
                 id: fileId,
                 name: fileName
             });
-            fileCard.classList.add('selected');
+            this.setCardSelected(fileCard, true, { animate });
         } else {
             // מחיקה לפי key (fileId) - פשוט ויעיל
             this.selectedFiles.delete(fileId);
-            fileCard.classList.remove('selected');
+            this.setCardSelected(fileCard, false, { animate });
         }
         
         // שמור אינדקס אחרון שנבחר
@@ -205,7 +226,7 @@ class MultiSelectManager {
         });
         // הסר הדגשה ויזואלית מכרטיסים שנבחרו
         document.querySelectorAll('.file-card.selected').forEach(card => {
-            card.classList.remove('selected');
+            this.setCardSelected(card, false);
         });
         // אפס אינדקס אחרון
         this.lastSelectedIndex = -1;
@@ -268,7 +289,7 @@ class MultiSelectManager {
                         const checkbox = document.querySelector(`.file-checkbox[data-file-id="${id}"]`);
                         if (checkbox) {
                             checkbox.checked = true;
-                            this.handleFileSelection(checkbox);
+                            this.handleFileSelection(checkbox, { animate: false });
                         }
                     });
                 } else {

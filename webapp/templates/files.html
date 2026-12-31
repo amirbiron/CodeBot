@@ -430,14 +430,6 @@
 <div class="files-grid stagger-feed" style="display: grid; gap: 1rem;">
     {% for file in files %}
     <div class="glass-card file-card" data-file-id="{{ file.id }}">
-        <div class="file-selection">
-            <input type="checkbox"
-                   class="file-checkbox"
-                   id="select-{{ file.id }}"
-                   data-file-id="{{ file.id }}"
-                   data-file-name="{{ file.file_name }}">
-            <label for="select-{{ file.id }}"></label>
-        </div>
         <div style="display: flex; justify-content: space-between; align-items: start;">
             <div style="flex: 1;">
                 <div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; min-width:0;">
@@ -481,8 +473,10 @@
                 {% endif %}
             </div>
 
-            <div style="display: flex; flex-direction: column; gap: 0.5rem; align-items: flex-start; flex-shrink:0;">
-            <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+            {# שני ילדים: קבוצת הכפתורים, ואחריה תיבת הסימון — כלומר משמאל לכל הכפתורים. התיבה מחוץ לקבוצה ולא
+               עוד פריט בה, כי הקבוצה נשברת לשורות, והתיבה הייתה יורדת לשורה השנייה. ``multi-select.css``. #}
+            <div class="file-card-actions">
+                <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
                     <button class="btn btn-secondary btn-icon" style="padding: 0.5rem 1rem;" title="הצץ בקוד" aria-label="הצץ בקוד" onclick="window.cardPreview.expand('{{ file.id }}', this.closest('.file-card'))">
                         <span aria-hidden="true">🧾</span>
                     </button>
@@ -505,6 +499,13 @@
                     {% if (file.file_name|trim|lower).endswith('.svg') %}
                     <a href="/svg/{{ file.id }}" class="btn btn-secondary btn-icon" style="padding: 0.5rem 1rem;" title="תצוגת SVG">🌐</a>
                     {% endif %}
+                </div>
+                <div class="file-selection">
+                    <input type="checkbox"
+                           class="file-checkbox"
+                           data-file-id="{{ file.id }}"
+                           data-file-name="{{ file.file_name }}"
+                           aria-label="בחירת הקובץ {{ file.file_name }}">
                 </div>
             </div>
         </div>
