@@ -212,6 +212,32 @@ textarea[name="code"]::placeholder,
   padding-inline: 6px 2px;
 }
 
+/* שורה שכל מה שיש בה הוא כתובת (``URL_LINE`` ב-codemirror.bundle.entry.mjs), מיושרת כמו כתובת בתצוגה (``.url-link``):
+   הקופסה ברוחב של הטקסט, ולכן כתובת קצרה נשארת בימין וכתובת שנשברת מתחילה משמאל בכל שורה. 6px בשני הצדדים, כי הטקסט
+   נצמד פעם לימין ופעם לשמאל.
+   **השורה עצמה מתכווצת, ולא קופסה בתוכה** (``inline-block``): שם CodeMirror צובע סימון של כמה שורות במקום הלא נכון. הוא
+   שואל מה יש בקצה של העורך, והתשובה מחוץ לקופסה היא הסוף של הכתובת ולא של השורה (נמדד ב-31.12.2026). */
+.codemirror-container--rtl .cm-editor .cm-url-line {
+  position: relative;
+  inline-size: fit-content;
+  padding-inline: 6px;
+}
+
+/* הרקע של השורה הפעילה הוא של הקופסה, ולכן בכתובת קצרה הוא היה נגמר איתה. כאן הוא ממשיך עד הקצה השני של העורך, בצבע של
+   הערכה, והמשך שיוצא מהעורך נחתך ולא נוסף לו כגלילה. */
+.codemirror-container--rtl .cm-editor .cm-url-line.cm-activeLine::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 100%;
+  inline-size: 100vw;
+  background: inherit;
+}
+
+.codemirror-container--rtl .cm-editor .cm-content {
+  overflow-x: clip;
+}
+
 textarea[name="code"].editor-textarea--rtl {
   direction: rtl;
   text-align: start;

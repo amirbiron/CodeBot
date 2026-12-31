@@ -333,6 +333,14 @@ console.log('כתובות בשורת מקור, לעורך: אותם גבולות
   check('אותם גבולות כמו linkify-it', different.length === 0, different);
   check('וברוב השורות באמת יש כתובת', found.filter((f) => f.length).length > corpus.length / 2);
 
+  // שורה שכולה כתובת אחת, שהעורך מצמיד לשמאל כשהיא נשברת: סביב הכתובת מותרים רווחים וסימנים בלבד.
+  const { isUrlLine } = pageWindow.RtlCode;
+  const alone = ['https://a.com/x', 'https://a.com/תחקור-איך/אוטומציה', '.https://a.com/x', 'https://a.com/א.', '  https://a.com/x  ', '**https://a.com/x**', '<https://a.com/x>', '(https://a.com/x)', '🔗 https://a.com/x'];
+  const notAlone = ['ראו https://a.com/x', 'https://a.com/x כאן', 'See https://a.com/x', '1 https://a.com/x', '[כאן](https://a.com/x)', '[https://a.com/x](https://a.com/x)', 'https://a.com/x https://a.com/y', '| https://a.com/x |', 'https://', 'example.com/x', '...', ''];
+  for (const text of alone) check(`שורה שהיא כתובת: ${text}`, isUrlLine(text) === true);
+  for (const text of notAlone) check(`ולא: ${text || '(ריק)'}`, isUrlLine(text) === false);
+  check('null אינו שורה שהיא כתובת', isUrlLine(null) === false);
+
   // לינארי: העורך שואל את זה על כל שורה גלויה, בכל הקלדה. גדילה פי 4 באורך לא מגדילה את הזמן הרבה יותר מפי 4.
   // הזמן הקצר מכמה ריצות, כדי שהפרעה חד-פעמית במכונה לא תיראה כמו גדילה.
   const time = (text) => Math.min(...Array.from({ length: 7 }, () => {
