@@ -4,7 +4,7 @@
  * (``isolateHebrewTokens``, שרץ בכל הדגשה שעוברת דרכו), למנוע של הפתק
  * (``sticky-md-render.js``: היחס, שם השפה, ``innerFences``, קוד בשורה, כתובת בקישור ושורה באנגלית), לתצוגות
  * המסמך (``md-auto-dir-plugin.js``: ``isLatinOnly``, ``isUrlLink`` ו-``urlParts``; ``md_preview.html``: ``appendLine``), ולעורך של מסמכי Markdown
- * (``editor-manager.js``: ``codeBlockLtrLines``, ``isLatinOnly`` ו-``urlIsolates``).
+ * (``editor-manager.js``: ``codeBlockLtrLines``, ``isLatinOnly``, ``urlIsolates`` ו-``isUrlLine``).
  */
 (function () {
   'use strict';
@@ -219,6 +219,18 @@
       URL_IN_TEXT_RE.lastIndex = to;
     }
     return isolates;
+  }
+
+  /**
+   * שורת מקור שכל מה שכתוב בה הוא כתובת אחת: מסביב לה יש רק רווחים וסימנים (``<…>``, ``**…**``, נקודה), בלי אף אות או
+   * ספרה. העורך מיישר שורה כזו כמו שהתצוגה מיישרת כתובת (``.url-link``): ארוכה נצמדת לשמאל, וקצרה נשארת בימין. שורה עם
+   * ``|`` לא נחשבת, כי היא יכולה להיות שורה של טבלה. סימן של פריט ברשימה או של ציטוט הוא גם "סימן", ולכן מי ששואל מוריד
+   * קודם שורות כאלה: אילו סימנים פותחים שורה — הוא יודע אצלו, כמו ב-``isLatinOnly``.
+   */
+  function isUrlLine(text) {
+    var s = text == null ? '' : String(text);
+    var url = urlIsolates(s)[0]; // הכתובת הראשונה; כתובת שנייה בשורה היא אותיות מחוץ לה
+    return url !== undefined && !/[\p{L}\p{N}|]/u.test(s.slice(0, url.from) + s.slice(url.to));
   }
 
   /**
@@ -998,6 +1010,7 @@
       isUrlLink: isUrlLink,
       urlParts: urlParts,
       urlIsolates: urlIsolates,
+      isUrlLine: isUrlLine,
       wrapUrl: wrapUrl,
       hasExplicitLanguage: hasExplicitLanguage,
       hasExplicitLanguageName: hasExplicitLanguageName,

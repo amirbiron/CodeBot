@@ -32379,6 +32379,7 @@
   }, { decorations: (value) => value.decorations });
   var LTR_ISOLATE = Decoration.mark({ inclusive: true, attributes: { dir: "ltr" }, bidiIsolate: Direction.LTR });
   var RTL_ISOLATE = Decoration.mark({ inclusive: true, attributes: { dir: "rtl" }, bidiIsolate: Direction.RTL });
+  var URL_LINE = Decoration.line({ class: "cm-url-line", attributes: { dir: "ltr" } });
   var LINE_MARKERS_RE = /^\s*(?:(?:>|:{3,}|(?:[-+*]|\d{1,9}[.)]|#{1,6}|!{3,})(?=\s))\s*)*(?:\[[ xX]\](?=\s)\s*)?/;
   function visibleCodeBlocks(view, from, to) {
     const { doc: doc2 } = view.state;
@@ -32394,8 +32395,9 @@
     });
     return blocks;
   }
-  function buildLineIsolates(view, isLatinOnly, urlIsolates) {
-    const builder = new RangeSetBuilder();
+  function buildLineIsolates(view, isLatinOnly, urlIsolates, isUrlLine) {
+    const lines = new RangeSetBuilder();
+    const isolates = new RangeSetBuilder();
     const { doc: doc2 } = view.state;
     let lastLine = 0;
     for (const { from, to } of view.visibleRanges) {
@@ -32406,40 +32408,43 @@
         const line = doc2.line(n);
         if (blocks.some((block) => block.first <= n && n <= block.last)) continue;
         const start = LINE_MARKERS_RE.exec(line.text)[0].length;
-        if (!line.text.includes("|") && isLatinOnly(line.text.slice(start))) {
-          builder.add(line.from + start, line.to, LTR_ISOLATE);
+        if (!line.text.slice(0, start).trim() && isUrlLine(line.text)) {
+          lines.add(line.from, line.from, URL_LINE);
+        } else if (!line.text.includes("|") && isLatinOnly(line.text.slice(start))) {
+          isolates.add(line.from + start, line.to, LTR_ISOLATE);
           continue;
         }
         for (const part of urlIsolates(line.text)) {
-          builder.add(line.from + part.from, line.from + part.to, part.dir === "rtl" ? RTL_ISOLATE : LTR_ISOLATE);
+          isolates.add(line.from + part.from, line.from + part.to, part.dir === "rtl" ? RTL_ISOLATE : LTR_ISOLATE);
         }
       }
     }
-    return builder.finish();
+    return { lines: lines.finish(), isolates: isolates.finish() };
   }
-  var lineIsolatesPlugin = (isLatinOnly, urlIsolates) => ViewPlugin.fromClass(class {
+  var lineIsolatesPlugin = (...rules) => ViewPlugin.fromClass(class {
     constructor(view) {
-      this.isolates = buildLineIsolates(view, isLatinOnly, urlIsolates);
+      this.marks = buildLineIsolates(view, ...rules);
     }
     update(update) {
       if (update.docChanged || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
-        this.isolates = buildLineIsolates(update.view, isLatinOnly, urlIsolates);
+        this.marks = buildLineIsolates(update.view, ...rules);
       }
     }
   }, {
+    decorations: (value) => value.marks.lines,
     provide(plugin) {
       const isolates = (view) => {
         const value = view.plugin(plugin);
-        return value ? value.isolates : Decoration.none;
+        return value ? value.marks.isolates : Decoration.none;
       };
       return [EditorView.outerDecorations.of(isolates), Prec.lowest(EditorView.bidiIsolatedRanges.of(isolates))];
     }
   });
-  function rtlExceptCodeBlocks(ltrLines = wholeBlockIsLtr, isLatinOnly = null, urlIsolates = () => []) {
+  function rtlExceptCodeBlocks(ltrLines = wholeBlockIsLtr, isLatinOnly = null, urlIsolates = () => [], isUrlLine = () => false) {
     return [
       EditorView.perLineTextDirection.of(true),
       codeBlockDirectionPlugin(ltrLines),
-      isLatinOnly ? lineIsolatesPlugin(isLatinOnly, urlIsolates) : []
+      isLatinOnly ? lineIsolatesPlugin(isLatinOnly, urlIsolates, isUrlLine) : []
     ];
   }
   function getTheme(name2) {

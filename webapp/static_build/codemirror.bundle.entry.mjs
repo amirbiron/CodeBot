@@ -493,8 +493,13 @@ const codeBlockDirectionPlugin = (ltrLines) => ViewPlugin.fromClass(class {
 // בתוכה, כמו בתצוגה. איפה הכתובות ואיך הן מתחלקות — ``urlIsolates`` מגיעה מבחוץ (``RtlCode.urlIsolates``). קטע בתוך קטע
 // נתמך: ``getIsolatedRanges`` ב-@codemirror/view בונה עץ (``inner``), והדפדפן מקבל אלמנט בתוך אלמנט. זה חל גם על שורה עם
 // ``|``, כי הסימון הוא של הכתובת לבדה ולא של השורה.
+//
+// **ושורה שכל מה שיש בה הוא כתובת** (``isUrlLine``, גם היא מבחוץ) היא שורה משמאל לימין: ``cm-url-line`` ב-codemirror-custom.css
+// מצמיד אותה לשמאל כשהיא נשברת. סימן של רשימה או ציטוט בתחילת השורה נשאר בקצה הימני כמו בשאר השורות, ולכן שורה כזו לא
+// מיושרת כך. וכתובת באמצע משפט לא: השורה שלה מימין לשמאל, וקופסה בתוך שורה כזו שוברת את הצביעה של סימון (ראו שם).
 const LTR_ISOLATE = Decoration.mark({ inclusive: true, attributes: { dir: 'ltr' }, bidiIsolate: Direction.LTR });
 const RTL_ISOLATE = Decoration.mark({ inclusive: true, attributes: { dir: 'rtl' }, bidiIsolate: Direction.RTL });
+const URL_LINE = Decoration.line({ class: 'cm-url-line', attributes: { dir: 'ltr' } });
 // ציטוט, פריט רשימה, כותרת ופתיחה של קופסה (``:::``, ``!!!``), בכל שילוב, ואחריהם הסוגריים של משימה
 const LINE_MARKERS_RE = /^\s*(?:(?:>|:{3,}|(?:[-+*]|\d{1,9}[.)]|#{1,6}|!{3,})(?=\s))\s*)*(?:\[[ xX]\](?=\s)\s*)?/;
 
@@ -513,8 +518,9 @@ function visibleCodeBlocks(view, from, to) {
   return blocks;
 }
 
-function buildLineIsolates(view, isLatinOnly, urlIsolates) {
-  const builder = new RangeSetBuilder();
+function buildLineIsolates(view, isLatinOnly, urlIsolates, isUrlLine) {
+  const lines = new RangeSetBuilder();
+  const isolates = new RangeSetBuilder();
   const { doc } = view.state;
   let lastLine = 0; // שורה ארוכה יכולה להופיע בשני טווחים גלויים
   for (const { from, to } of view.visibleRanges) {
@@ -525,44 +531,47 @@ function buildLineIsolates(view, isLatinOnly, urlIsolates) {
       const line = doc.line(n);
       if (blocks.some((block) => block.first <= n && n <= block.last)) continue;
       const start = LINE_MARKERS_RE.exec(line.text)[0].length;
-      if (!line.text.includes('|') && isLatinOnly(line.text.slice(start))) {
-        builder.add(line.from + start, line.to, LTR_ISOLATE);
+      if (!line.text.slice(0, start).trim() && isUrlLine(line.text)) {
+        lines.add(line.from, line.from, URL_LINE);
+      } else if (!line.text.includes('|') && isLatinOnly(line.text.slice(start))) {
+        isolates.add(line.from + start, line.to, LTR_ISOLATE);
         continue;
       }
       for (const part of urlIsolates(line.text)) {
-        builder.add(line.from + part.from, line.from + part.to, part.dir === 'rtl' ? RTL_ISOLATE : LTR_ISOLATE);
+        isolates.add(line.from + part.from, line.from + part.to, part.dir === 'rtl' ? RTL_ISOLATE : LTR_ISOLATE);
       }
     }
   }
-  return builder.finish();
+  return { lines: lines.finish(), isolates: isolates.finish() };
 }
 
-const lineIsolatesPlugin = (isLatinOnly, urlIsolates) => ViewPlugin.fromClass(class {
+const lineIsolatesPlugin = (...rules) => ViewPlugin.fromClass(class {
   constructor(view) {
-    this.isolates = buildLineIsolates(view, isLatinOnly, urlIsolates);
+    this.marks = buildLineIsolates(view, ...rules);
   }
 
   update(update) {
     if (update.docChanged || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
-      this.isolates = buildLineIsolates(update.view, isLatinOnly, urlIsolates);
+      this.marks = buildLineIsolates(update.view, ...rules);
     }
   }
 }, {
+  decorations: (value) => value.marks.lines,
   provide(plugin) {
     const isolates = (view) => {
       const value = view.plugin(plugin);
-      return value ? value.isolates : Decoration.none;
+      return value ? value.marks.isolates : Decoration.none;
     };
     return [EditorView.outerDecorations.of(isolates), Prec.lowest(EditorView.bidiIsolatedRanges.of(isolates))];
   },
 });
 
-// בלי ``isLatinOnly`` ו-``urlIsolates`` — בלי הסימון של שורות באנגלית ושל כתובות, כמו שבלי ``ltrLines`` כל בלוק קוד משמאל
-function rtlExceptCodeBlocks(ltrLines = wholeBlockIsLtr, isLatinOnly = null, urlIsolates = () => []) {
+// בלי ``isLatinOnly``, ``urlIsolates`` ו-``isUrlLine`` — בלי הסימון של שורות באנגלית ושל כתובות, כמו שבלי ``ltrLines`` כל בלוק קוד משמאל
+function rtlExceptCodeBlocks(ltrLines = wholeBlockIsLtr, isLatinOnly = null, urlIsolates = () => [], isUrlLine = () => false) {
   return [
     EditorView.perLineTextDirection.of(true),
     codeBlockDirectionPlugin(ltrLines),
-    isLatinOnly ? lineIsolatesPlugin(isLatinOnly, urlIsolates) : [],
+    isLatinOnly ? lineIsolatesPlugin(isLatinOnly, urlIsolates, isUrlLine) : [],
   ];
 }
 

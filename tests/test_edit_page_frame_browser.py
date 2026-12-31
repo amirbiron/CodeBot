@@ -19,8 +19,9 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import re
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import pytest
 
@@ -850,6 +851,136 @@ def test_an_address_typed_into_a_hebrew_line_keeps_its_order_and_its_text(edit_p
         text = f"ראו {SITE}מדריך/docs/."
         assert page.evaluate(EDITOR_TEXT_JS) == f"{text}\n"
         assert page.evaluate(SHOWN_LINE_JS, text) == [f".{SITE}{shown_rtl('מדריך')}/docs/ {shown_rtl('ראו')}"]
+
+
+#: כתובת ארוכה כמו שהיא מועתקת מהדפדפן: העברית שבה מקודדת, והיא נשברת לכמה שורות בעורך.
+LONG_URL = f"{SITE}#/{quote('אוטומציה-בקלות')}/{quote('תחקור-איך-נבנה-הכרטיס-של-וניל-וסוכר')}"
+LONG_HEBREW_URL = f"{SITE}{'/'.join(['אוטומציה-בקלות', 'תחקור-איך-נבנה-הכרטיס-של-וניל'] * 4)}"
+SHORT_URL = f"{SITE}short/"
+#: הקצוות של כל שורה על המסך, של שורה אחת בעורך, ביחס לאזור הטקסט של העורך
+ROW_GAPS_JS = """(text) => {
+  const line = [...document.querySelectorAll('.cm-line')].find((l) => l.textContent === text);
+  const area = document.querySelector('.cm-content').getBoundingClientRect();
+  return (""" + SHOWN_ROWS_JS + """)(line).map((r) => ({left: Math.round(r.left - area.left), right: Math.round(area.right - r.right)}));
+}"""
+#: בוחר טקסט, ומחזיר את התווים שנצבעו: מרכז האות בתוך אחד המלבנים שמצוירים מתחת לטקסט
+PAINTED_JS = """async ([text, from, to]) => {
+  const v = window.editorManager.cmInstance, at = v.state.doc.toString().indexOf(text);
+  v.focus();
+  v.dispatch({selection: {anchor: at + from, head: at + to}});
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  const painted = [...document.querySelectorAll('.cm-selectionBackground')].map((e) => e.getBoundingClientRect());
+  const walk = document.createTreeWalker([...document.querySelectorAll('.cm-line')].find((l) => l.textContent === text), NodeFilter.SHOW_TEXT);
+  let out = '';
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) for (let i = 0; i < n.data.length; i += 1) {
+    const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1);
+    const b = [...r.getClientRects()].pop(), x = (b.left + b.right) / 2, y = (b.top + b.bottom) / 2;
+    if (painted.some((p) => p.left <= x && x <= p.right && p.top <= y && y <= p.bottom)) out += n.data[i];
+  }
+  return out;
+}"""
+
+
+def test_a_line_that_is_an_address_starts_on_the_left_when_it_wraps(edit_page):
+    """שורה שכולה כתובת, כמו כתובת בתצוגה: כשהיא נשברת כל שורה מתחילה משמאל, וקצרה נשארת בימין, בקו של שאר הטקסט. וכל שורה
+    שיש בה עוד משהו — סימן של רשימה, משפט, טבלה, כתובת שנייה, בלוק קוד — נשארת כמו שהייתה."""
+    on_the_left = [LONG_URL, f".{LONG_URL}", f"**{LONG_URL}**", LONG_HEBREW_URL, f"{LONG_HEBREW_URL}."]
+    as_before = [f"- {LONG_URL}", f"> {LONG_URL}", f"הנה {LONG_URL} וזהו", f"| {LONG_URL} |", f"{LONG_URL} {SHORT_URL}"]
+    in_code = f"{LONG_URL}?code"
+    with _opened(edit_page, "/edit", size=(1000, 1600)) as page:
+        _set_text(page, "\n\n".join(["שורה בעברית", SHORT_URL, *on_the_left, *as_before, f"```\n{in_code}\n```"]) + "\n")
+        page.wait_for_timeout(300)
+        rows = {text: page.evaluate(ROW_GAPS_JS, text) for text in ["שורה בעברית", SHORT_URL, *on_the_left, *as_before]}
+        assert all(len(rows[text]) > 1 for text in [*on_the_left, *as_before]), "התנאי של הבדיקה: הכתובות נשברות"
+        for text in on_the_left:
+            assert {row["left"] for row in rows[text]} == {6}, (text, rows[text])
+        hebrew = rows["שורה בעברית"][0]["right"]
+        assert [row["right"] for row in rows[SHORT_URL]] == [hebrew], rows[SHORT_URL]
+        assert rows[SHORT_URL][0]["left"] > 100, "בקרה: הכתובת הקצרה באמת קצרה מהשורה"
+        for text in as_before:
+            assert {row["right"] for row in rows[text]} == {hebrew}, (text, rows[text])
+        assert page.evaluate("() => document.querySelectorAll('.cm-url-line').length") == len(on_the_left) + 1
+
+
+def test_a_selection_inside_a_wrapped_address_is_painted_on_exactly_what_is_selected(edit_page):
+    """סימון של חלק מכתובת שנשברת נצבע על מה שנבחר ועליו בלבד, בשורה אחת ובכמה שורות. כשהשורה הייתה מימין לשמאל, החלק
+    שבשורה הראשונה של הסימון לא נצבע."""
+    with _opened(edit_page, "/edit", size=(1000, 900)) as page:
+        _set_text(page, f"שורה בעברית\n\n{LONG_URL}\n")
+        page.wait_for_timeout(300)
+        for start, end in ((0, len(LONG_URL)), (5, 20), (40, 130), (60, 200), (100, 230), (3, len(LONG_URL) - 3)):
+            assert page.evaluate(PAINTED_JS, [LONG_URL, start, end]) == LONG_URL[start:end], (start, end)
+
+
+def test_the_caret_in_a_wrapped_address_follows_what_is_drawn(edit_page):
+    """הסמן, הלחיצה והחצים בכתובת שנצמדה לשמאל: כל אות במקום שלה, ולמעלה, למטה, ``Home`` ו-``End`` בתוך השורה שרואים."""
+    with _opened(edit_page, "/edit", size=(1000, 900)) as page:
+        _set_text(page, f"שורה בעברית\n\n{LONG_URL}\n")
+        page.wait_for_timeout(300)
+        line = page.evaluate(LINE_GEOMETRY, LONG_URL)
+        assert line["chars"][-1]["y"] < 880, "השורה בתוך המסך: מתחת לו הדפדפן לא עונה מה יש בנקודה"
+        for i, c in enumerate(line["chars"]):
+            assert abs(c["caret"] - c["left"]) <= 1 and c["hit"] == i, (i, c)
+        ys = [c["y"] for c in line["chars"]]
+        rows = sorted(set(ys))
+        assert len(rows) > 2, "התנאי של הבדיקה: לפחות שלוש שורות על המסך"
+        second = [i for i, y in enumerate(ys) if y == rows[1]]
+        at = second[10]
+        page.mouse.click(line["chars"][at]["left"] + 1, rows[1])
+
+        def head_after(*keys: str) -> int:
+            for key in keys:
+                page.keyboard.press(key)
+            return page.evaluate(CARET_JS)["head"] - line["from"]
+
+        assert head_after() == at
+        down = head_after("ArrowDown")
+        assert ys[down] == rows[2] and abs(line["chars"][down]["left"] - line["chars"][at]["left"]) <= 10, down
+        assert head_after("ArrowUp") == at
+        assert head_after("ArrowRight") == at + 1 and head_after("ArrowLeft") == at
+        assert head_after("Home") == second[0]
+        assert head_after("End") == second[-1] + 1
+
+
+def test_the_active_line_is_painted_across_the_editor_also_on_a_short_address(edit_page):
+    """הפס של השורה הפעילה באותו צבע מקצה לקצה, גם בכתובת קצרה, שהקופסה שלה רק ברוחב של הטקסט. ובלי שהעורך ייגלל לצדדים."""
+    with _opened(edit_page, "/edit", size=(1000, 900)) as page:
+        _set_text(page, f"שורה בעברית\n\n{SHORT_URL}\n")
+
+        def colours(text: str) -> tuple:
+            spot = page.evaluate(
+                "async (t) => { const v = window.editorManager.cmInstance; v.focus();"
+                " v.dispatch({selection: {anchor: v.state.doc.toString().indexOf(t)}});"
+                " await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));"
+                " const l = [...document.querySelectorAll('.cm-line')].find((e) => e.textContent === t).getBoundingClientRect();"
+                " const s = document.querySelector('.cm-scroller');"
+                " return {left: document.querySelector('.cm-content').getBoundingClientRect().left, top: l.top, bottom: l.bottom,"
+                " scrolls: s.scrollWidth - s.clientWidth}; }", text)
+            assert spot["scrolls"] == 0, spot
+            y = round((spot["top"] + spot["bottom"]) / 2)
+            shots = [page.screenshot(clip={"x": round(spot["left"]) + x, "y": y + dy, "width": 1, "height": 1})
+                     for x, dy in ((2, 0), (150, 0), (300, 0), (150, 24))]
+            return tuple(hashlib.sha256(shot).hexdigest()[:8] for shot in shots)
+
+        hebrew, address = colours("שורה בעברית"), colours(SHORT_URL)
+        assert hebrew[0] == hebrew[1] == hebrew[2] != hebrew[3], f"בקרה: לשורה הפעילה יש צבע משלה {hebrew}"
+        assert address == hebrew
+
+
+def test_an_address_moves_to_the_left_only_once_it_wraps_and_back_when_text_joins_it(edit_page):
+    """הקלדה: כתובת קצרה בימין, וכשהיא נשברת היא עוברת לשמאל; מילה שנוספת אחריה הופכת את השורה למשפט. והטקסט הוא מה שהוקלד."""
+    with _opened(edit_page, "/edit", size=(1000, 900)) as page:
+        _set_text(page, "\n")
+        page.evaluate("() => { const v = window.editorManager.cmInstance; v.dispatch({selection: {anchor: 0}}); v.focus(); }")
+        page.keyboard.type(SHORT_URL)
+        assert page.evaluate(ROW_GAPS_JS, SHORT_URL)[0]["right"] == 6
+        page.keyboard.type("x" * 200)
+        typed = SHORT_URL + "x" * 200
+        rows = page.evaluate(ROW_GAPS_JS, typed)
+        assert len(rows) > 1 and {row["left"] for row in rows} == {6}, rows
+        page.keyboard.type(" כאן")
+        assert {row["right"] for row in page.evaluate(ROW_GAPS_JS, f"{typed} כאן")} == {6}
+        assert page.evaluate(EDITOR_TEXT_JS) == f"{typed} כאן\n"
 
 
 PANEL_HEIGHTS = """() => {

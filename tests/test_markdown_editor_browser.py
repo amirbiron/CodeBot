@@ -491,6 +491,27 @@ def test_an_address_in_the_editor_looks_like_in_the_preview_beside_it(session):
     assert shown == [[[line], [line]] for line in expected], shown
 
 
+def test_an_address_that_wraps_starts_on_the_left_in_the_editor_and_in_the_preview(session):
+    """כתובת לבדה בשורה, שנשברת: בעורך ובתצוגה שלידו כל שורה מתחילה מהקצה השמאלי, וכתובת קצרה נשארת בשניהם בימין. בלי
+    עברית בכתובת, כי עברית מקודדת מוצגת בתצוגה מפוענחת, וזה כבר לא אותו טקסט."""
+    session.open()
+    page = session.page
+    long, short = f"https://example.com/{'docs-and-more/' * 16}", "https://example.com/a/"
+    _set_editor(page, f"{long}\n\n{short}\n")
+    gaps = poll(page, "(texts) => { const rowsOf = " + SHOWN_ROWS_JS + ";"
+                " const find = (sel, t) => [...document.querySelectorAll(sel)].find((e) => e.textContent.trim() === t);"
+                " const pairs = texts.map((t) => [find('.cm-line', t), find('[data-preview-canvas] p', t)]);"
+                " if (pairs.some((p) => p.some((e) => !e))) return 'not rendered yet';"
+                " const gap = (e) => { const area = e.matches('.cm-line') ? e.closest('.cm-content') : e, box = area.getBoundingClientRect();"
+                "   return rowsOf(e).map((r) => [Math.round(r.left - box.left), Math.round(box.right - r.right)]); };"
+                " return {ok: true, pairs: pairs.map((p) => p.map(gap))}; }",
+                "השורות בעורך ובתצוגה", [long, short])["pairs"]
+    for name, rows in zip(("עורך", "תצוגה"), gaps[0]):
+        assert len(rows) > 1 and all(left <= 6 for left, _ in rows), (name, rows)
+    for name, rows in zip(("עורך", "תצוגה"), gaps[1]):
+        assert len(rows) == 1 and rows[0][1] <= 6 < rows[0][0], (name, rows)
+
+
 #: כל סוג של בלוק, כל אחד אחרי פסקה משלו. הבלוק בלי אותיות לא כאן: בו העורך והתצוגה שונים בכוונה.
 BLOCKS_DOC = """בלוק מספר 1:
 
