@@ -4,7 +4,7 @@
  * (``isolateHebrewTokens``, שרץ בכל הדגשה שעוברת דרכו), למנוע של הפתק
  * (``sticky-md-render.js``: היחס, שם השפה, ``innerFences``, קוד בשורה, כתובת בקישור ושורה באנגלית), לתצוגות
  * המסמך (``md-auto-dir-plugin.js``: ``isLatinOnly``, ``isUrlLink`` ו-``urlParts``; ``md_preview.html``: ``appendLine``), ולעורך של מסמכי Markdown
- * (``editor-manager.js``: ``codeBlockLtrLines`` ו-``isLatinOnly``).
+ * (``editor-manager.js``: ``codeBlockLtrLines``, ``isLatinOnly`` ו-``urlIsolates``).
  */
 (function () {
   'use strict';
@@ -99,9 +99,10 @@
   // כתובת נקראת משמאל לימין, והקישור ירש את הכיוון של העמוד. לכן הלוכסן שבסוף ``https://example.com/docs/`` הוצג לפני
   // ה-``https``, ובכתובת עם עברית האתר הוצג בקצה הימני וההמשך ברח שמאלה ממנו (נמדד בכרומיום, 31.12.2026).
   //
-  // **הכלל כתוב כאן פעם אחת, ושני צרכנים שואלים אותו** — תצוגות המסמך (``md-auto-dir-plugin.js``, שבונה טוקנים) והפתק
+  // **הכלל כתוב כאן פעם אחת, ומי ששואל אותו** — תצוגות המסמך (``md-auto-dir-plugin.js``, שבונה טוקנים) והפתק
   // (``_appendInlineSegments`` ב-``sticky-md-render.js``, שבונה צמתים, ולכן קורא ל-``wrapUrl``): איזה קישור הוא כתובת
-  // (``isUrlLink``), איך היא מתחלקת (``urlParts``) ואיזו מחלקה הקופסה שסביבה נושאת (``URL_LINK_CLASS``).
+  // (``isUrlLink``), איך היא מתחלקת (``urlParts``) ואיזו מחלקה הקופסה שסביבה נושאת (``URL_LINK_CLASS``). והעורך של מסמכי
+  // Markdown (``urlIsolates``), שבו אין קישורים אלא טקסט, ולכן הוא שואל גם איפה בשורה יש כתובת.
   //
   // **הקופסה היא ``<bdi dir="ltr">`` סביב הקישור, והקישור עצמו לא משתנה.** כתובת שנשברת לכמה שורות מתחילה משמאל רק בתוך
   // קופסה (``display: inline-block``), וקו חוצה של אב לא עובר לתוך קופסה כזו (CSS Text Decoration 3, סעיף 2). כשהקישור
@@ -166,6 +167,58 @@
       else parts.push({ text: piece, rtl: rtl });
     });
     return parts;
+  }
+
+  // תחילת כתובת בטקסט, ומה שמסיים אותה: רווח, ``<``, ``>``, מרכאה, גרש הפוך (כתובת בתוך קוד בשורה) ו-``|`` (גבול של תא).
+  var URL_IN_TEXT_RE = /(?:https?|ftp):\/\//gi;
+  var URL_STOP_RE = /[\s<>"`|]/;
+  // תווים בסוף כתובת ששייכים למשפט או להדגשה שסביבה, ולא לה — אותם תווים כמו ``MD_AUTOLINK_TRAILING`` ב-``sticky-md-render.js``.
+  var URL_TRAILING = '.,!?;:\'*';
+  var URL_BRACKETS = { ')': '(', ']': '[' };
+
+  /** איפה נגמרת הכתובת שהגוף שלה (אחרי ``://``) מתחיל ב-``from``. סוגר שלא נפתח בתוכה מסיים אותה. */
+  function urlEnd(text, from) {
+    var open = { '(': 0, '[': 0 };
+    var end = from;
+    for (; end < text.length && !URL_STOP_RE.test(text[end]); end++) {
+      var ch = text[end];
+      if (ch in open) open[ch]++;
+      else if (ch in URL_BRACKETS && --open[URL_BRACKETS[ch]] < 0) break;
+    }
+    while (end > from && URL_TRAILING.indexOf(text[end - 1]) >= 0) end--;
+    return end;
+  }
+
+  /**
+   * **הכתובות בשורת מקור של Markdown, כקטעים עם כיוון:** ``{from, to, dir}`` — כל כתובת ``ltr``, ואחריה כל חלק עברי שבתוכה
+   * (``urlParts``) ``rtl``. ממוין לפי ``from``, וקטע פנימי בא אחרי זה שמכיל אותו. העורך של מסמכי Markdown מסמן אותם
+   * (``lineIsolatesPlugin`` ב-``codemirror.bundle.entry.mjs``), ולכן כתובת נראית בו כמו בתצוגה שלידו.
+   *
+   * **בעורך אין קישורים אלא טקסט,** ולכן כאן צריך גם למצוא את הכתובת, ב-``[טקסט](כתובת)`` כמו בכתובת חשופה. זה כלל פשוט
+   * ולא העתק של linkify-it, כמו בפתק (``_matchInlineAutolink``): הוא קובע רק כיוון, ומה הופך לקישור נשאר של התצוגה.
+   * ``tests/md-auto-dir-plugin.test.js`` משווה את הגבולות לאלה של linkify-it ושל הפתק. מעבר אחד על השורה.
+   */
+  function urlIsolates(text) {
+    var s = text == null ? '' : String(text);
+    var isolates = [];
+    var match;
+    URL_IN_TEXT_RE.lastIndex = 0;
+    while ((match = URL_IN_TEXT_RE.exec(s))) {
+      var from = match.index;
+      // אות או ספרה צמודה לפני הפרוטוקול היא חלק משם אחר (``abchttps://``), כמו בתצוגה.
+      if (from > 0 && /[a-z0-9]/i.test(s[from - 1])) continue;
+      var body = URL_IN_TEXT_RE.lastIndex;
+      var to = urlEnd(s, body);
+      if (to === body) continue;
+      isolates.push({ from: from, to: to, dir: 'ltr' });
+      var at = from;
+      urlParts(s.slice(from, to)).forEach(function (part) {
+        if (part.rtl) isolates.push({ from: at, to: at + part.text.length, dir: 'rtl' });
+        at += part.text.length;
+      });
+      URL_IN_TEXT_RE.lastIndex = to;
+    }
+    return isolates;
   }
 
   /**
@@ -944,6 +997,7 @@
       URL_LINK_CLASS: URL_LINK_CLASS,
       isUrlLink: isUrlLink,
       urlParts: urlParts,
+      urlIsolates: urlIsolates,
       wrapUrl: wrapUrl,
       hasExplicitLanguage: hasExplicitLanguage,
       hasExplicitLanguageName: hasExplicitLanguageName,

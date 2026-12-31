@@ -20,6 +20,7 @@
  * - שורה באנגלית: מה נעטף ומה לא — כל שורה לבד, משימה, הדגשה על שתי שורות, תמונה, תא — ושה-``id`` של כותרת ותוכן
  *   העניינים לא משתנים. הכלל עצמו (``RtlCode.isLatinOnly``) נבדק כאן גם הוא.
  * - כתובת בקישור: איזה קישור הוא כתובת ואיך היא מתחלקת (``RtlCode.isUrlLink``, ``RtlCode.urlParts``), ומה התוסף בונה ממנה.
+ * - כתובת בטקסט של העורך: איפה היא מתחילה ונגמרת (``RtlCode.urlIsolates``), מול linkify-it ומול הפתק.
  * - בקרה: בלי התוסף אין ``dir``, וכלל ``code_inline`` כמו זה שהוסר מוחק אותו גם כשהתוסף מותקן.
  *
  * הרינדור כאן הוא markdown-it מ-``node_modules``, אותה גרסה שבבאנדל שהדפדפן טוען (``md_preview.bundle.js``), עם
@@ -287,6 +288,61 @@ console.log('הכלל: הכתובת מתחלקת במפרידים, וכל חלק
   for (const [text, expected] of Object.entries(cases)) {
     check(text || '(ריק)', dump(text) === expected, dump(text));
     check(`${text || '(ריק)'} — ובחיבור, אותו טקסט`, urlParts(text).map((p) => p.text).join('') === text);
+  }
+}
+
+console.log('כתובות בשורת מקור, לעורך: אותם גבולות כמו בתצוגה, והחלקים העבריים בתוכן');
+{
+  const { urlIsolates } = pageWindow.RtlCode;
+  // כמו ``dump`` שלמעלה, על שורה שלמה: ``{כתובת}``, ובתוכה ``[חלק עברי]``.
+  const dump = (text) => {
+    const at = {};
+    urlIsolates(text).forEach(({ from, to, dir }) => {
+      const [open, close] = dir === 'ltr' ? '{}' : '[]';
+      at[from] = (at[from] || '') + open;
+      at[to] = close + (at[to] || '');
+    });
+    return [...Array(text.length + 1).keys()].map((i) => (at[i] || '') + (text[i] || '')).join('');
+  };
+  const cases = {
+    'ראו https://example.com/תחקור-איך/אוטומציה כאן': 'ראו {https://example.com/[תחקור-איך]/[אוטומציה]} כאן',
+    '(ראו https://example.com/docs/).': '(ראו {https://example.com/docs/}).',
+    '[https://a.com/א](https://a.com/א)': '[{https://a.com/[א]}]({https://a.com/[א]})',
+    'https://a.com/תל_אביב_(עיר), ועוד': '{https://a.com/[תל_אביב_(עיר)]}, ועוד',
+    '<https://a.com/x> ו-ftp://b.com/y': '<{https://a.com/x}> ו-{ftp://b.com/y}',
+    // סימני Markdown צמודים, שבעורך הם טקסט על המסך: נשארים מחוץ לכתובת
+    '**https://a.com/x/**': '**{https://a.com/x/}**', '`https://a.com/x/`': '`{https://a.com/x/}`', '|https://a.com/x/|ב|': '|{https://a.com/x/}|ב|',
+    'abchttps://a.com': 'abchttps://a.com', 'https://': 'https://', 'example.com/א/': 'example.com/א/', '': '',
+  };
+  for (const [text, expected] of Object.entries(cases)) check(text || '(ריק)', dump(text) === expected, dump(text));
+  check('null', urlIsolates(null).length === 0);
+
+  // **מול מי שקובע מה קישור בתצוגה** (linkify-it, כמו שהעמודים מגדירים אותו): אותן כתובות ואותם גבולות. הקורפוס בלי סימני
+  // Markdown צמודים ובלי נקודתיים בסוף — שם ההבדל מכוון, והוא במקרים שלמעלה.
+  const { linkify } = pageMd();
+  linkify.set({ fuzzyLink: false, fuzzyEmail: false });
+  const corpus = [
+    'ראו https://example.com/docs/.', '(ראו https://example.com/a)', '[https://a.com/א](https://a.com/א)', '[טקסט](https://a.com/x_(y))',
+    'https://a.com/א?ב=ג&ד=[ה]#ו', '<https://a.com/x>', 'https://a.com/x, http://b.com/y; ftp://c.com/z!', 'HTTPS://A.com/X', 'https://a.com/x"y',
+    '[1]: https://a.com/x "כותרת"', 'https://a.com:8080/x', 'https://a.com/x...', 'https://a.com/a)b', 'https://דוגמה.קום/א', 'ב-https://a.com/%D7%90',
+    'abchttps://a.com', 'https://.',
+  ];
+  const found = corpus.map((text) => urlIsolates(text).filter((p) => p.dir === 'ltr').map(({ from, to }) => [from, to]));
+  const theirs = corpus.map((text) => (linkify.match(text) || []).map((m) => [m.index, m.lastIndex]));
+  const different = corpus.filter((_, i) => JSON.stringify(found[i]) !== JSON.stringify(theirs[i]));
+  check('אותם גבולות כמו linkify-it', different.length === 0, different);
+  check('וברוב השורות באמת יש כתובת', found.filter((f) => f.length).length > corpus.length / 2);
+
+  // לינארי: העורך שואל את זה על כל שורה גלויה, בכל הקלדה. גדילה פי 4 באורך לא מגדילה את הזמן הרבה יותר מפי 4.
+  // הזמן הקצר מכמה ריצות, כדי שהפרעה חד-פעמית במכונה לא תיראה כמו גדילה.
+  const time = (text) => Math.min(...Array.from({ length: 7 }, () => {
+    const start = process.hrtime.bigint();
+    urlIsolates(text);
+    return Number(process.hrtime.bigint() - start);
+  }));
+  for (const unit of ['ahttps://', 'https://a.com/א/', 'https://((((', 'https://a.....']) {
+    const growth = time(unit.repeat(40000)) / time(unit.repeat(10000));
+    check(`זמן ליניארי: ${unit}`, growth < 10, growth);
   }
 }
 
