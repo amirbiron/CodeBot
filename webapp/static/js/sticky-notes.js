@@ -2425,7 +2425,7 @@
         type: 'button', 'aria-label': 'עריכת שם הפתק', 'aria-pressed': 'false'
       });
       editBtn.textContent = '✎';
-      // חיפוש בתוך הפתק. **בשורת השם, ליד העיפרון, ולא בשורת הפעולות:**
+      // חיפוש בתוך הפתק. **בשורת השם, ולא בשורת הפעולות:**
       // שורת הפעולות אינה נשברת, ובפתק צר היא כבר חתוכה (#3478) — כפתור
       // נוסף בה היה דוחף את כפתור המחיקה אל מחוץ לפתק גם ברוחב הרגיל. המצב
       // (מושבת ולמה) נקבע ב-``_syncSearchButton``.
@@ -2449,9 +2449,12 @@
         type: 'button', title: 'העתק את מזהה הפתק', 'aria-label': 'העתקת מזהה הפתק'
       });
       copyIdBtn.textContent = '#';
-      drag.appendChild(editBtn);
+      // **העיפרון צמוד לשם שהוא עורך, ולכן כפתור חדש בשורה נכנס לפניו.** החיפוש
+      // והמזהה נוספו בזה אחר זה בין השניים, והרחיקו אותם. מה שעוד נכנס ביניהם הוא
+      // החותמת "הוחלט בלעדיך", כשהיא דולקת (``_stampTitleButton``).
       drag.appendChild(searchBtn);
       drag.appendChild(copyIdBtn);
+      drag.appendChild(editBtn);
       drag.appendChild(titleInput);
       header.appendChild(actions); header.appendChild(drag);
 
