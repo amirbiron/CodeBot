@@ -7,7 +7,8 @@
 **איך העמוד מוגש.** מהאפליקציה האמיתית: כל בקשה של הדפדפן עוברת דרך ``route`` של Playwright ל-``test_client``
 של Flask — העמוד מהראוט, הסטטיקה מ-``static``. בקשה לאתר חיצוני (CDN של גופנים ואייקונים) נחסמת, כדי שהטסט
 לא ייגע ברשת; העורך והתצוגה נטענים מקבצים מקומיים (``codemirror.local.js``, ``md_preview.bundle.js``). הערכה
-הציבורית מוחלפת בערכה מינימלית, כמו ב-``test_markdown_editor_page.py``.
+הציבורית מוחלפת בשתי ערכות מדומות (``tests/_editor_themes.py``), והדפדפן במצב כהה. הערכות עצמן — הבחירה, הכפתור וההחלפה —
+נבדקות ב-``tests/test_markdown_editor_theme_browser.py``.
 
 **מה הבדיקות מוכיחות שלא נראה בקוד:**
 
@@ -34,6 +35,7 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 
 import _scroll_sync_harness as sync  # noqa: E402
 from _browser_harness import SHOWN_ROWS_JS, assert_the_dead_area_is_sealed, poll, shown_rtl  # noqa: E402
+from _editor_themes import fake_editor_theme  # noqa: E402
 
 HOST = "ck.test"
 URL = f"http://{HOST}/markdown-editor"
@@ -41,16 +43,6 @@ DRAFT_KEY = "markdownEditorDraft.v1"
 
 #: הבקשות שאסור לעמוד לשלוח: התצוגה החיה בשרת, ושמירת העדפת העורך (שתי הכתובות של ``savePreference``).
 FORBIDDEN_PATHS = ("/api/preview/live", "/api/ui_prefs", "/api/user/preferences")
-
-FAKE_THEME = {
-    "id": "everforest_dark",
-    "name": "Everforest Dark",
-    "description": "",
-    "colors": {"--bg-primary": "#2d353b"},
-    "syntax_css": "",
-    "syntax_colors": {},
-    "is_featured": False,
-}
 
 #: מתעד את התוכן של התצוגה ברגע הראשון שהיא "מעודכנת". נרשם לפני הסקריפטים של העמוד, ולכן המאזין שלו
 #: ל-DOMContentLoaded רץ לפני שהבקר של התצוגה נבנה.
@@ -73,11 +65,7 @@ def browser(chromium_executable):
     import webapp.app as wa
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(
-            wa,
-            "_get_shared_theme_cached",
-            lambda theme_id: dict(FAKE_THEME) if theme_id == "everforest_dark" else None,
-        )
+        patch.setattr(wa, "_get_shared_theme_cached", fake_editor_theme)
         with sync_playwright() as pw:
             try:
                 b = (
@@ -96,7 +84,9 @@ def browser(chromium_executable):
 class Session:
     """הקשר דפדפן אחד: הבקשות שנשלחו, השגיאות, והדף."""
 
-    def __init__(self, browser, client, *, width=1280, height=900, block=(), mobile=False):
+    def __init__(self, browser, client, *, width=1280, height=900, block=(), mobile=False, color_scheme="dark",
+                 reduced_motion="no-preference", rewrite=None):
+        """``rewrite(path, text)`` — משנה את הטקסט של תשובה לפני שהיא מגיעה לדפדפן, לריצת בקרה על העמוד בלי חלק ממנו."""
         self.requests: list[tuple[str, str]] = []
         self.errors: list[str] = []
         self.ctx = browser.new_context(
@@ -104,6 +94,8 @@ class Session:
             accept_downloads=True,
             is_mobile=mobile,
             has_touch=mobile,
+            color_scheme=color_scheme,
+            reduced_motion=reduced_motion,
         )
         self.ctx.add_init_script(FIRST_RENDER_PROBE)
 
@@ -118,9 +110,10 @@ class Session:
                 data=route.request.post_data_buffer,
                 headers={"Content-Type": route.request.headers.get("content-type", "")},
             )
+            is_text = r.mimetype in ("text/html", "text/css") or "javascript" in r.mimetype
             route.fulfill(
                 status=r.status_code,
-                body=r.data,
+                body=rewrite(u.path, r.get_data(as_text=True)) if rewrite and is_text else r.data,
                 headers={k: v for k, v in r.headers.items() if k.lower() == "content-type"},
             )
 

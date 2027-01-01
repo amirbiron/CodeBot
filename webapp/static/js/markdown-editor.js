@@ -146,6 +146,21 @@
     if (handler) btn.addEventListener('click', handler);
   });
 
+  /**
+   * הערכה של CodeMirror לפי הערכה שהעמוד מוצג בה: בכהה ``oneDark``, ובבהירה ``custom`` — בלי ערכה של CodeMirror, כך שהצבעים
+   * מגיעים מהערכה של העמוד. בלי ``data-page-theme-mode`` (אף אחת מהערכות לא זמינה) — כהה, כמו בשאר העורכים.
+   */
+  function editorTheme() {
+    return document.documentElement.getAttribute('data-page-theme-mode') === 'light' ? 'custom' : 'dark';
+  }
+
+  async function syncEditorTheme() {
+    if (window.editorManager) await window.editorManager.updateTheme(editorTheme());
+  }
+
+  // ``editor-theme.js`` קורא לזה כשהערכה של העמוד מתחלפת
+  window.MarkdownEditorPage = Object.freeze({ syncEditorTheme });
+
   (async () => {
     const manager = await waitFor(() => window.editorManager, { timeoutMs: 3500, intervalMs: 100 });
     if (!manager || typeof manager.initEditor !== 'function') {
@@ -157,11 +172,13 @@
       await manager.initEditor(container, {
         language: 'markdown',
         value: textarea.value,
-        theme: 'dark',
+        theme: editorTheme(),
         fixedEditor: true,
         textDirection: 'rtl',
         gutters: false,
       });
+      // אפשר ללחוץ על הכפתור לפני שהעורך עלה, ואז הערכה שהוא נבנה בה כבר אינה זו של העמוד
+      await syncEditorTheme();
     } catch (err) {
       console.error('[markdown-editor] initEditor failed', err);
     }

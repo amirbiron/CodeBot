@@ -25,22 +25,13 @@ pytest.importorskip("playwright", reason="playwright אינו מותקן")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 from _browser_harness import poll  # noqa: E402
+from _editor_themes import fake_editor_theme  # noqa: E402
 from _styled_export_harness import PROBE_FILE, open_file  # noqa: E402
 
 HOST = "ck.test"
 EDITOR = f"http://{HOST}/markdown-editor"
 DRAFT_KEY = "markdownEditorDraft.v1"
 FORWARDED_HEADERS = ("content-type", "content-security-policy", "etag", "cache-control")
-
-FAKE_THEME = {
-    "id": "everforest_dark",
-    "name": "Everforest Dark",
-    "description": "",
-    "colors": {"--bg-primary": "#2d353b"},
-    "syntax_css": "",
-    "syntax_colors": {},
-    "is_featured": False,
-}
 
 #: מילה שאין בשום מקום אחר — אם היא מופיעה בבקשה לשרת, הטקסט יצא מהדפדפן.
 SECRET_WORD = "סודי-לקישור-91c2"
@@ -144,11 +135,7 @@ def browser(chromium_executable):
 
     db = _Db()
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(
-            wa,
-            "_get_shared_theme_cached",
-            lambda theme_id: dict(FAKE_THEME) if theme_id == "everforest_dark" else None,
-        )
+        patch.setattr(wa, "_get_shared_theme_cached", fake_editor_theme)
         patch.setattr(wa, "get_db", lambda: db)
         with sync_playwright() as pw:
             try:
@@ -183,7 +170,9 @@ class Session:
             # הדפדפן עובר דרך ה-client, ולכן ה-session של ה-client הוא ה-session של הדפדפן
             with self.client.session_transaction() as sess:
                 sess["user_id"] = user_id
-        self.ctx = env.browser.new_context(viewport=viewport or {"width": 1280, "height": 900}, accept_downloads=True)
+        self.ctx = env.browser.new_context(
+            viewport=viewport or {"width": 1280, "height": 900}, accept_downloads=True, color_scheme="dark"
+        )
         self.ctx.add_init_script(
             "window.__csp = []; document.addEventListener('securitypolicyviolation',"
             " (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));"

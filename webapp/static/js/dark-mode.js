@@ -84,7 +84,14 @@
         return null;
     }
 
+    // עמוד שקובע את הערכה של עצמו (``data-page-theme-mode`` על ``<html>``; ההסבר בראש ``base.html``). ההעדפות שכאן הן של האתר,
+    // ומי שבחר פעם "כהה" או "בהיר" היה מקבל אותן גם בעמוד הזה, במקום הערכה שלו.
+    function pageOwnsTheme() {
+        return document.documentElement.hasAttribute('data-page-theme-mode');
+    }
+
     function applyTheme(theme) {
+        if (pageOwnsTheme()) return;
         const html = document.documentElement;
         if (theme && theme !== 'auto') {
             html.setAttribute(THEME_ATTRIBUTE, theme);
@@ -121,6 +128,7 @@
     }
 
     function ensureThemeSync() {
+        if (pageOwnsTheme()) return;
         const preference = loadPreference();
         const cookieTheme = readServerTheme();
         const htmlTheme = (document.documentElement.getAttribute(THEME_ATTRIBUTE) || '').trim();

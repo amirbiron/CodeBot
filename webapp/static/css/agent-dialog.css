@@ -28,7 +28,8 @@
   --agent-dialog-paper: var(--md-paper-bg);
   --agent-dialog-soft: color-mix(in srgb, var(--agent-dialog-ink) 7%, var(--agent-dialog-paper));
   --agent-dialog-line: color-mix(in srgb, var(--agent-dialog-ink) 28%, var(--agent-dialog-paper));
-  --agent-dialog-muted: color-mix(in srgb, var(--agent-dialog-ink) 72%, var(--agent-dialog-paper));
+  /* ב-72% הטקסט המשני ירד מתחת ל-4.5:1 על הנייר של הערכה הבהירה של העורך הציבורי (נמדד ב-1.1.2027). */
+  --agent-dialog-muted: color-mix(in srgb, var(--agent-dialog-ink) 75%, var(--agent-dialog-paper));
 }
 
 .agent-dialog {

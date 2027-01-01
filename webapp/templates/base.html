@@ -4,7 +4,10 @@
 {% set _session_user_id = session.get('user_id') %}
 {% set _session_user_data = session.get('user_data') or {} %}
 {% set _session_first_name = (_session_user_data.get('first_name') if _session_user_data is mapping else none) %}
-<html dir="rtl" lang="he" data-theme-scope="{{ ui_theme_scope }}"{% if ui_theme_custom_id %} data-theme-custom-id="{{ ui_theme_custom_id }}"{% endif %}{% if _announcement_enabled is not none %} data-announcement="{{ 'on' if _announcement_enabled else 'off' }}" data-weekly-tip="{{ 'on' if _announcement_enabled else 'off' }}"{% endif %}>
+{# ``data-page-theme-mode`` — העמוד קובע את הערכה של עצמו (היום: העורך הציבורי, ``markdown_editor`` ב-``webapp/app.py``), והערך הוא המצב
+   שמוצג עכשיו: ``dark`` או ``light``. כל עוד הוא כאן, מי שמסנכרן את הערכה של **האתר** לא נוגע ב-``data-theme``: ``dark-mode.js``,
+   ו-``initThemeCrossTabSync`` שבסוף הקובץ. הוא יוצא מהשרת ולא מהסקריפט, כדי שיחול גם כשרק אחת משתי הערכות זמינה. #}
+<html dir="rtl" lang="he" data-theme-scope="{{ ui_theme_scope }}"{% if ui_theme_custom_id %} data-theme-custom-id="{{ ui_theme_custom_id }}"{% endif %}{% if page_theme_mode is defined and page_theme_mode %} data-page-theme-mode="{{ page_theme_mode }}"{% endif %}{% if _announcement_enabled is not none %} data-announcement="{{ 'on' if _announcement_enabled else 'off' }}" data-weekly-tip="{{ 'on' if _announcement_enabled else 'off' }}"{% endif %}>
 <head>
     <meta charset="UTF-8">
     {# נגישות: אין להוסיף maximum-scale/user-scalable=no — הם חוסמים זום ומפרים WCAG 1.4.4.
@@ -2021,9 +2024,12 @@
     {% endif %}
     {% endif %}
 
-    {% if shared_theme and shared_theme.colors %}
+    {# הבלוקים של ערכה ציבורית אחת. ``page_mode`` — רק בעמוד שיש לו שתי ערכות משלו (``page_themes``): המצב שהערכה הזו שייכת לו,
+       ועליו ``show`` בסקריפט שמתחת מדליק ומכבה. ``is_on=false`` — ערכה שמחכה כבויה (``media="not all"``), בלי המזהים ובלי בלוק
+       ה-JSON, כדי שלא יופיעו פעמיים. ``data-theme-id`` — ה-slug שנכנס ל-``data-theme`` כשהערכה נדלקת. #}
+    {% macro shared_theme_styles(shared_theme, page_mode='', is_on=true) %}
     <!-- Shared Theme Override -->
-    <style id="shared-theme-override">
+    <style{% if is_on %} id="shared-theme-override"{% endif %}{% if page_mode %} data-page-theme="{{ page_mode }}" data-theme-id="{{ shared_theme.id }}"{% endif %}{% if not is_on %} media="not all"{% endif %}>
         :root[data-theme^="shared:"] {
             {% for var_name, var_value in shared_theme.colors.items() %}
             {% if var_name and var_value %}
@@ -2034,7 +2040,7 @@
     </style>
     {% if shared_theme.syntax_css %}
     <!-- Shared Theme Syntax Override -->
-    <style id="shared-theme-syntax">
+    <style{% if is_on %} id="shared-theme-syntax"{% endif %}{% if page_mode %} data-page-theme="{{ page_mode }}"{% endif %}{% if not is_on %} media="not all"{% endif %}>
 {# תאימות לאחור: ערכות shared שנשמרו בעבר עם data-theme="custom" #}
 {% set _shared_syntax = (shared_theme.syntax_css
   | replace('data-theme="custom"', 'data-theme-type="custom"')
@@ -2044,12 +2050,62 @@
 {% if md_doc_theme is defined and md_doc_theme %}{{ exclude_md_doc_theme_from_hljs_css(_shared_syntax) | safe }}{% else %}{{ _shared_syntax | safe }}{% endif %}
     </style>
     {% endif %}
-    {% if shared_theme.syntax_colors %}
+    {% if is_on and shared_theme.syntax_colors %}
     <!-- Dynamic Syntax Colors for CodeMirror HighlightStyle (Shared Theme) -->
     <script type="application/json" id="shared-syntax-colors-data">
 {{ shared_theme.syntax_colors | tojson | safe }}
     </script>
     {% endif %}
+    {% endmacro %}
+    {% if page_themes is defined and page_themes %}
+    {# עמוד עם שתי ערכות משלו, בהירה וכהה. שתיהן כאן, אחרי ``extra_css``, ולא כל אחת במקום אחר: ``split-view.css`` מצהיר על
+       ``--split-*`` באותה ספציפיות, והמאוחר מנצח. #}
+    {% for entry in page_themes %}
+    {{ shared_theme_styles(entry.theme, page_mode=entry.mode, is_on=loop.first) }}
+    {% endfor %}
+    <script>
+        // איזו משתי הערכות של העמוד דלוקה. השרת לא יודע אם המכשיר כהה, ולכן הוא שולח את שתיהן, והבחירה כאן: בתוך ה-head,
+        // לפני הציור הראשון, ולכן אין הבזק של הערכה השנייה. הכפתור, והמעקב אחרי המכשיר ואחרי טאבים אחרים — editor-theme.js.
+        (function () {
+            // הבחירה של הגולש: 'dark' או 'light', ורק כשהיא שונה ממה שהמכשיר מציג. בלי מפתח — לפי המכשיר.
+            var KEY = 'markdownEditorTheme.v1', DARK = '(prefers-color-scheme: dark)';
+            // unsaved — הבחירה כשהדפדפן לא נותן לשמור: היא מחזיקה עד שעוזבים את העמוד.
+            var root = document.documentElement, unsaved = null;
+            function choice() {
+                if (unsaved) return unsaved;
+                try {
+                    var saved = localStorage.getItem(KEY);
+                    return saved === 'dark' || saved === 'light' ? saved : 'system';
+                } catch (_) {
+                    // אחסון חסום: אין בחירה שמורה, והעמוד הולך לפי המכשיר.
+                    return 'system';
+                }
+            }
+            function deviceMode() { return window.matchMedia(DARK).matches ? 'dark' : 'light'; }
+            function wanted() { var c = choice(); return c === 'system' ? deviceMode() : c; }
+            function show(mode) {
+                document.querySelectorAll('style[data-page-theme]').forEach(function (style) {
+                    var on = style.dataset.pageTheme === mode;
+                    style.media = on ? 'all' : 'not all';
+                    if (on && style.dataset.themeId) root.setAttribute('data-theme', 'shared:' + style.dataset.themeId);
+                });
+                root.setAttribute('data-page-theme-mode', mode);
+            }
+            function save(c) {
+                try {
+                    if (c === 'system') localStorage.removeItem(KEY); else localStorage.setItem(KEY, c);
+                    unsaved = null;
+                } catch (_) {
+                    // אחסון חסום או מלא: הערכה מתחלפת בכל זאת, ורק לא תיזכר בביקור הבא.
+                    unsaved = c;
+                }
+            }
+            window.pageTheme = { KEY: KEY, DARK: DARK, wanted: wanted, deviceMode: deviceMode, show: show, save: save };
+            show(wanted());
+        })();
+    </script>
+    {% elif shared_theme and shared_theme.colors %}
+    {{ shared_theme_styles(shared_theme) }}
     {% endif %}
 
     <!-- Primary Button States - force theme colors on all interaction states (custom + shared) -->
@@ -3348,6 +3404,8 @@
     const htmlEl = document.documentElement;
     function applyTheme(theme){
         if (!theme) { return; }
+        // עמוד שקובע את הערכה של עצמו (ההסבר על data-page-theme-mode בראש הקובץ)
+        if (htmlEl.hasAttribute('data-page-theme-mode')) { return; }
         htmlEl.setAttribute('data-theme', theme);
     }
     window.addEventListener('storage', (event) => {

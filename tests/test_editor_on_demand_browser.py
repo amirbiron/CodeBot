@@ -25,14 +25,12 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 
 import _scroll_sync_harness as sync  # noqa: E402
 from _browser_harness import poll  # noqa: E402
+from _editor_themes import fake_editor_theme  # noqa: E402
 
 ENGINE = "/static/js/md_preview.bundle.js"
 MERMAID = "/static/js/mermaid.bundle.js"
 CODEMIRROR = "/static/js/codemirror.local.js"
 DOCUMENT = "/document-under-test"
-
-THEME = {"id": "everforest_dark", "name": "E", "description": "", "colors": {"--bg-primary": "#2d353b"},
-         "syntax_css": "", "syntax_colors": {}, "is_featured": False}
 
 DIAGRAM = "```mermaid\nflowchart LR\n    A[התחלה] --> B[סוף]\n```\n"
 #: הסטייה המותרת בין שורה לנקודת הקריאה של התצוגה — כמו ב-``tests/test_markdown_editor_browser.py``.
@@ -94,7 +92,7 @@ def running(chromium_executable):
         raise RuntimeError("no database in this test")
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(wa, "_get_shared_theme_cached", lambda theme_id: dict(THEME) if theme_id == THEME["id"] else None)
+        patch.setattr(wa, "_get_shared_theme_cached", fake_editor_theme)
         patch.setattr(wa, "get_db", no_db)
         site = Site(wa.app, _document_page(wa, "# כותרת\n\nמסמך בלי תרשים, עם `קוד`.\n"))
         httpd = make_server("127.0.0.1", 0, site, threaded=True)
@@ -131,7 +129,9 @@ def visit(running):
 
     def open_page(path="/markdown-editor", *, phone=False, draft=None):
         size = {"width": 390, "height": 844} if phone else {"width": 1280, "height": 900}
-        ctx = running.browser.new_context(viewport=size, is_mobile=phone, has_touch=phone, accept_downloads=True)
+        ctx = running.browser.new_context(
+            viewport=size, is_mobile=phone, has_touch=phone, accept_downloads=True, color_scheme="dark"
+        )
         contexts.append(ctx)
         if draft is not None:
             stored = json.dumps(json.dumps({"code": draft, "savedAt": 1}))

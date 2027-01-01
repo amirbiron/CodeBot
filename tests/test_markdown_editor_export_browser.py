@@ -29,22 +29,13 @@ pytest.importorskip("playwright", reason="playwright אינו מותקן")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 from _browser_harness import URL_STATE_JS, assert_wrapped_from_the_left, poll, shown_rtl, struck_through  # noqa: E402
+from _editor_themes import fake_editor_theme  # noqa: E402
 from _styled_export_harness import PROBE_FILE, open_file  # noqa: E402
 
 HOST = "ck.test"
 URL = f"http://{HOST}/markdown-editor"
 DRAFT_KEY = "markdownEditorDraft.v1"
 FORWARDED_HEADERS = ("content-type", "content-security-policy", "etag", "cache-control")
-
-FAKE_THEME = {
-    "id": "everforest_dark",
-    "name": "Everforest Dark",
-    "description": "",
-    "colors": {"--bg-primary": "#2d353b"},
-    "syntax_css": "",
-    "syntax_colors": {},
-    "is_featured": False,
-}
 
 #: מילה שאין בשום מקום אחר — אם היא מופיעה בבקשה לשרת, הטקסט יצא מהדפדפן.
 SECRET_WORD = "סודי-ביותר-7f3a"
@@ -102,11 +93,7 @@ def browser(chromium_executable):
     import webapp.app as wa
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(
-            wa,
-            "_get_shared_theme_cached",
-            lambda theme_id: dict(FAKE_THEME) if theme_id == "everforest_dark" else None,
-        )
+        patch.setattr(wa, "_get_shared_theme_cached", fake_editor_theme)
         with sync_playwright() as pw:
             try:
                 b = (
@@ -137,7 +124,7 @@ class Session:
         self.dialogs: list[str] = []
         client = app.test_client()
         client.environ_base["HTTP_X_FORWARDED_FOR"] = f"203.0.113.{next(_ADDRESSES) % 250 + 1}"
-        self.ctx = b.new_context(viewport={"width": 1280, "height": 900}, accept_downloads=True)
+        self.ctx = b.new_context(viewport={"width": 1280, "height": 900}, accept_downloads=True, color_scheme="dark")
         if draft is not None:
             payload = json.dumps({"code": draft, "savedAt": 1})
             self.ctx.add_init_script(f"localStorage.setItem({json.dumps(DRAFT_KEY)}, {json.dumps(payload)});")

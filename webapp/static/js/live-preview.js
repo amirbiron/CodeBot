@@ -445,6 +445,8 @@
     //   בכל רינדור, ושני רינדורים באותה אלפית שנייה היו מקבלים אותם מזהים. ה-CSS שבתוך כל SVG מכוון למזהה שלו.
     let mermaidQueue = Promise.resolve();
     let mermaidPassCount = 0;
+    // הקוד של כל תרשים לפי המקום שלו: אחרי הציור הוא כבר לא בעמוד, ו-``redrawDiagrams`` צריך אותו.
+    const diagramCodes = new WeakMap();
 
     function mermaidIsLoaded() {
       return !!window.mermaid && typeof window.mermaidSiteConfig === 'function';
@@ -469,6 +471,7 @@
         if (block.hasAttribute(name)) holder.setAttribute(name, block.getAttribute(name));
       });
       const code = block.textContent || '';
+      diagramCodes.set(holder, code);
       (block.closest('pre') || block).replaceWith(holder);
       return { holder, code };
     }
@@ -509,6 +512,21 @@
     function queueDiagrams(items, mermaidTheme, isCurrent) {
       const run = mermaidQueue.then(() => drawDiagrams(items, mermaidTheme, isCurrent));
       // התור ממשיך גם אחרי רינדור שנכשל: הכשל עצמו חוזר לקורא דרך ``run``, ורק השרשרת לא נעצרת בגללו.
+      mermaidQueue = run.catch(() => {});
+      return run;
+    }
+
+    // **הערכה של העמוד התחלפה** (``editor-theme.js``): כל תרשים שכבר מצויר מצויר שוב במקומו, בערכה החדשה. רק התרשימים, ולא רינדור
+    // של התצוגה כולה: רינדור היה סוגר קיפולים שהקורא פתח. הרשימה והערכה נקראות כשמגיע התור ולא כאן, ולכן תרשים שעוד מצויר
+    // עכשיו נכלל; תרשים שעוד מחכה לא צריך כלום, כי הוא לוקח את הערכה ברגע הציור.
+    function redrawDiagrams(root) {
+      const run = mermaidQueue.then(async () => {
+        const drawn = Array.from(root.querySelectorAll('.mermaid-diagram'))
+          .filter((holder) => diagramCodes.has(holder) && holder.querySelector('svg'))
+          .map((holder) => ({ holder, code: diagramCodes.get(holder) }));
+        if (drawn.length) await drawDiagrams(drawn, pageMermaidTheme(), () => root.isConnected);
+      });
+      // כמו ב-``queueDiagrams``: הכשל חוזר לקורא דרך ``run``, והתור ממשיך.
       mermaidQueue = run.catch(() => {});
       return run;
     }
@@ -801,6 +819,7 @@
         return box;
       },
       enhance,
+      redrawDiagrams,
     };
   })();
 
@@ -1200,6 +1219,11 @@
           this.state.inflightHash = null;
         }
       }
+    }
+
+    // התרשימים שכבר מצוירים, בערכה שהעמוד מוצג בה עכשיו (``redrawDiagrams`` של הרנדרר).
+    async redrawDiagrams() {
+      if (this.previewCanvas) await MarkdownLiveRenderer.redrawDiagrams(this.previewCanvas);
     }
 
     // לחיצה על צ'קבוקס של משימה בתצוגה משנה את ``[ ]`` / ``[x]`` בשורה שלה בעורך, והתצוגה מתרנדרת מהטקסט החדש —
