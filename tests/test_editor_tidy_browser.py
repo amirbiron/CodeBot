@@ -24,6 +24,7 @@ pytest.importorskip("playwright", reason="playwright אינו מותקן")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 from _browser_harness import poll  # noqa: E402
+from _editor_themes import DARK_THEME, LIGHT_THEME, editor_theme_store  # noqa: E402
 from _fake_mongo import FakeDB  # noqa: E402
 
 from services import editor_tidy_service as svc  # noqa: E402
@@ -91,14 +92,16 @@ def site(chromium_executable):
     import webapp.app as wa
     from werkzeug.serving import make_server
 
-    colors = EXPORT_PRESETS["everforest-dark"]["variables"]
-    theme = {"id": "everforest_dark", "name": "E", "description": "", "colors": colors, "syntax_css": "",
-             "syntax_colors": {}, "is_featured": False}
+    # הצבעים של הייצוא, ולא המדומים: הבדיקות כאן מודדות ניגודיות
+    themes = editor_theme_store(
+        {**DARK_THEME, "colors": EXPORT_PRESETS["everforest-dark"]["variables"]},
+        {**LIGHT_THEME, "colors": EXPORT_PRESETS["pen-paper-coffee"]["variables"]},
+    )
     state = SimpleNamespace(model=Model(), db=FakeDB())
     with pytest.MonkeyPatch.context() as patch:
         for name, value in (("API_KEY", "k"), ("BASE_URL", "https://llm.example.test/v1"), ("MODEL", "m")):
             patch.setenv(f"EDITOR_TIDY_{name}", value)
-        patch.setattr(wa, "_get_shared_theme_cached", lambda theme_id: dict(theme) if theme_id == "everforest_dark" else None)
+        patch.setattr(wa, "_get_shared_theme_cached", themes)
         patch.setattr(wa, "get_db", lambda: state.db)
         patch.setattr(wa, "is_admin", lambda uid: uid == ADMIN)
         patch.setattr(svc, "deadline_enforceable", lambda: True)
@@ -126,12 +129,12 @@ def site(chromium_executable):
 class Visitor:
     """גולש אחד: הקשר דפדפן עם כתובת משלו, הבקשות ששלח, והשגיאות. ``user_id`` — מחובר."""
 
-    def __init__(self, site, *, user_id=None, width=1180, height=820, init=None):
+    def __init__(self, site, *, user_id=None, width=1180, height=820, init=None, color_scheme="dark"):
         self.site = site
         n = next(_ADDRESSES)
         address = f"198.51.{n >> 8 & 255}.{n & 255}"
         self.ctx = site.browser.new_context(
-            viewport={"width": width, "height": height}, locale="he-IL",
+            viewport={"width": width, "height": height}, locale="he-IL", color_scheme=color_scheme,
             extra_http_headers={"CF-Connecting-IP": address, "X-Forwarded-For": address},
         )
         if user_id is not None:
@@ -766,8 +769,10 @@ def test_the_focus_ring_is_seen_on_both_buttons_and_on_x(visit):
 # ---------------------------------------------------------------------------
 
 
-def test_every_text_is_readable_on_its_background(visit, site):
-    v = visit()
+@pytest.mark.parametrize("color_scheme", ["dark", "light"])
+def test_every_text_is_readable_on_its_background(visit, site, color_scheme):
+    v = visit(color_scheme=color_scheme)
+    assert v.page.evaluate("() => document.documentElement.dataset.pageThemeMode") == color_scheme
     v.open()
     v.page.wait_for_timeout(600)  # הצמיחה של החלון נגמרת
     readings = {s: v.page.evaluate(CONTRAST, s) for s in ("[data-tidy-open]", "[data-tidy-lead]", "[data-tidy-note]", "[data-tidy-primary]", "[data-tidy-remaining]")}

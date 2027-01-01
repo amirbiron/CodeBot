@@ -17,24 +17,13 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
+from _editor_themes import DARK_THEME, LIGHT_THEME, editor_theme_store, fake_editor_theme
 from _link_preview import check_preview_image, read_preview_tags
 
 pytest.importorskip("flask")
 
 SITEMAP_NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
 IMAGE_NS = "http://www.google.com/schemas/sitemap-image/1.1"
-
-#: ערכה ציבורית מינימלית, בצורה ש-``_fetch_shared_theme`` מחזיר. ``colors`` לא ריק, כי ``base.html``
-#: מחיל ערכה ציבורית רק כשיש לה צבעים (``hasSharedTheme``).
-FAKE_THEME = {
-    "id": "everforest_dark",
-    "name": "Everforest Dark",
-    "description": "",
-    "colors": {"--bg-primary": "#2d353b"},
-    "syntax_css": "",
-    "syntax_colors": {},
-    "is_featured": False,
-}
 
 
 class _Head(HTMLParser):
@@ -85,13 +74,13 @@ def wa():
 
 @pytest.fixture
 def theme_available(wa, monkeypatch):
-    """הערכה הציבורית קיימת. ``_load_shared_theme_for_request`` קורא ל-``_get_shared_theme_cached`` לפי שם
+    """שתי הערכות של העמוד קיימות. ``_load_shared_theme_for_request`` קורא ל-``_get_shared_theme_cached`` לפי שם
     בזמן הקריאה, ולכן ההחלפה במודול חלה עליו; monkeypatch מחזיר את המקור בסוף הטסט."""
     calls: list[str] = []
 
     def fake(theme_id):
         calls.append(theme_id)
-        return dict(FAKE_THEME) if theme_id == "everforest_dark" else None
+        return fake_editor_theme(theme_id)
 
     monkeypatch.setattr(wa, "_get_shared_theme_cached", fake)
     return calls
@@ -140,13 +129,99 @@ def test_the_editor_is_exempt_from_the_global_rate_limit(wa):
     )
 
 
-def test_the_page_is_shown_in_the_shared_theme(wa, theme_available):
-    """הסקריפט המוקדם ב-``base.html`` הוא שקובע את ``data-theme``, ולכן נבדק מה שהוא מקבל."""
-    body = _get(wa).get_data(as_text=True)
+class _Themes(HTMLParser):
+    """מה שהעמוד שולח על הערכה: הסימון על ``<html>``, הבלוקים של הערכות לפי הסדר, הכפתור, והמזהים שבעמוד."""
 
+    def __init__(self) -> None:
+        super().__init__()
+        self.mode: str | None = None
+        self.styles: list[tuple] = []
+        self.buttons = 0
+        self.ids: list[str] = []
+        self.scripts: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "html":
+            self.mode = a.get("data-page-theme-mode")
+        if tag == "style" and "data-page-theme" in a:
+            self.styles.append((a["data-page-theme"], a.get("data-theme-id"), a.get("media"), a.get("id")))
+        if "data-md-editor-theme" in a:
+            self.buttons += 1
+        if a.get("id"):
+            self.ids.append(a["id"])
+        if tag == "script" and a.get("src"):
+            self.scripts.append(a["src"].split("?")[0])
+
+
+def _themes(resp) -> tuple[_Themes, str]:
+    body = resp.get_data(as_text=True)
+    parser = _Themes()
+    parser.feed(body)
+    return parser, body
+
+
+def test_both_themes_reach_the_browser_and_the_dark_one_is_on(wa, theme_available):
+    """השרת לא יודע אם המכשיר כהה, ולכן הוא שולח את שתי הערכות: הכהה דלוקה, והבהירה כבויה. הסקריפט המוקדם ב-``base.html`` הוא
+    שקובע את ``data-theme``, ולכן נבדק גם מה שהוא מקבל. המזהים ובלוק ה-JSON — רק אצל הכהה, אחרת היו כפולים."""
+    parser, body = _themes(_get(wa))
+
+    assert theme_available == ["everforest_dark", "pen_paper_coffee_ui"]
     assert "var serverTheme = 'shared:everforest_dark';" in body
     assert "var hasSharedTheme = true;" in body
-    assert theme_available == ["everforest_dark"]
+    assert parser.mode == "dark"
+    assert parser.styles == [
+        ("dark", "everforest_dark", None, "shared-theme-override"),
+        ("dark", None, None, "shared-theme-syntax"),
+        ("light", "pen_paper_coffee_ui", "not all", None),
+        ("light", None, "not all", None),
+    ]
+    for theme in (DARK_THEME, LIGHT_THEME):
+        for name, value in theme["colors"].items():
+            assert f"{name}: {value};" in body, (theme["id"], name)
+        assert theme["syntax_css"] in body, theme["id"]
+    assert parser.buttons == 1
+    assert "/static/js/editor-theme.js" in parser.scripts
+    assert "window.pageTheme" in body
+    for name in ("shared-theme-override", "shared-theme-syntax", "shared-syntax-colors-data"):
+        assert parser.ids.count(name) == 1, name
+
+
+def test_the_theme_blocks_come_after_the_page_styles(wa, theme_available):
+    """``split-view.css`` מצהיר על ``--split-*`` באותה ספציפיות, והמאוחר מנצח: בלוק ערכה שיוצא לפניו היה מאבד את הצבעים האלה."""
+    body = _get(wa).get_data(as_text=True)
+
+    light = body.index('data-page-theme="light"')
+    assert body.index("css/split-view.css") < body.index('data-page-theme="dark"') < light
+    assert light < body.index("window.pageTheme ="), "הסקריפט שבוחר חייב לראות את שתי הערכות"
+
+
+@pytest.mark.parametrize(("only", "mode", "missing"), [(DARK_THEME, "dark", LIGHT_THEME), (LIGHT_THEME, "light", DARK_THEME)])
+@pytest.mark.parametrize("why", ["missing", "no-colours"])
+def test_with_one_theme_the_page_is_shown_in_it_without_the_button(wa, monkeypatch, caplog, only, mode, missing, why):
+    """ערכה אחת זמינה — העמוד מוצג בה, בלי הכפתור ובלי הסקריפט שבוחר, ועל השנייה נרשמת אזהרה. הסימון על ``<html>`` נשאר: הוא
+    שמונע מהערכה של האתר לדרוס את זו של העמוד. ערכה בלי צבעים היא כמו ערכה חסרה."""
+    themes = [only] if why == "missing" else [only, {**missing, "colors": {}}]
+    monkeypatch.setattr(wa, "_get_shared_theme_cached", editor_theme_store(*themes))
+
+    with caplog.at_level(logging.WARNING):
+        parser, body = _themes(_get(wa))
+
+    assert f"var serverTheme = 'shared:{only['id']}';" in body
+    assert parser.mode == mode
+    assert parser.ids.count("shared-theme-override") == 1
+    assert parser.styles == [] and parser.buttons == 0
+    assert "window.pageTheme" not in body and "/static/js/editor-theme.js" not in parser.scripts
+    warned = [r.getMessage() for r in caplog.records if "markdown_editor: shared theme" in r.getMessage()]
+    assert len(warned) == 1 and missing["id"] in warned[0], warned
+
+
+def test_other_pages_do_not_set_their_own_theme(wa, theme_available):
+    """הסימון, הכפתור והסקריפט של העמוד הזה בלבד. עמוד אחר עם הסימון היה מפסיק להסתנכרן עם הערכה של האתר."""
+    parser, body = _themes(_get(wa, "/privacy"))
+
+    assert parser.mode is None and parser.buttons == 0 and parser.styles == []
+    assert "window.pageTheme" not in body
 
 
 def test_the_route_overrides_the_theme_of_a_member_with_a_custom_theme(wa, monkeypatch):
@@ -200,11 +275,7 @@ def test_the_route_overrides_the_theme_of_a_member_with_a_custom_theme(wa, monke
         control["custom_theme"] and control["custom_theme"]["id"] == "mine"
     ), "ההקמה לא יצרה ערכה מותאמת"
 
-    monkeypatch.setattr(
-        wa,
-        "_get_shared_theme_cached",
-        lambda theme_id: dict(FAKE_THEME) if theme_id == "everforest_dark" else None,
-    )
+    monkeypatch.setattr(wa, "_get_shared_theme_cached", fake_editor_theme)
     ctx = render_as_member()
     assert ctx["ui_theme"] == "shared:everforest_dark"
     assert ctx["shared_theme"]["id"] == "everforest_dark"
@@ -212,22 +283,21 @@ def test_the_route_overrides_the_theme_of_a_member_with_a_custom_theme(wa, monke
     assert ctx["ui_theme_custom_id"] == ""
 
 
-def test_a_missing_theme_renders_the_site_theme_and_warns(wa, monkeypatch, caplog):
-    """ערכה שנמחקה או מסד שלא זמין — העמוד עולה בערכה הרגילה, ולא נופל. והאזהרה נרשמת, כי עמוד בערכה הלא
-    נכונה הוא תקלה שמישהו צריך לראות."""
+def test_without_any_theme_the_page_renders_the_site_theme_and_warns(wa, monkeypatch, caplog):
+    """שתי הערכות נמחקו, או שהמסד לא זמין — העמוד עולה בערכה הרגילה, ולא נופל. והאזהרה נרשמת על כל אחת, כי עמוד בערכה
+    הלא נכונה הוא תקלה שמישהו צריך לראות. בלי הסימון על ``<html>``: הערכה היא של האתר, ולכן היא מסתנכרנת איתו."""
     monkeypatch.setattr(wa, "_get_shared_theme_cached", lambda theme_id: None)
 
     with caplog.at_level(logging.WARNING):
         resp = _get(wa)
 
     assert resp.status_code == 200
-    body = resp.get_data(as_text=True)
+    parser, body = _themes(resp)
     assert "var hasSharedTheme = false;" in body
-    assert "shared:everforest_dark" not in body
-    assert any(
-        "markdown_editor" in r.getMessage() and "everforest_dark" in r.getMessage()
-        for r in caplog.records
-    )
+    assert "shared:everforest_dark" not in body and "shared:pen_paper_coffee_ui" not in body
+    assert parser.mode is None and parser.buttons == 0
+    for theme_id in ("everforest_dark", "pen_paper_coffee_ui"):
+        assert any("markdown_editor" in r.getMessage() and theme_id in r.getMessage() for r in caplog.records), theme_id
 
 
 def test_the_demo_text_reaches_the_editor_unchanged(wa, theme_available):

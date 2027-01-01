@@ -299,6 +299,7 @@ from webapp.legacy_host_redirect import (  # noqa: E402
     log_legacy_redirect_status,
 )
 from webapp.markdown_editor import THEME_ID as MARKDOWN_EDITOR_THEME_ID, demo_text as markdown_editor_demo_text  # noqa: E402
+from webapp.markdown_editor import LIGHT_THEME_ID as MARKDOWN_EDITOR_LIGHT_THEME_ID  # noqa: E402
 from webapp.markdown_editor import (  # noqa: E402
     EXPORT_THEME_IDS as MARKDOWN_EDITOR_EXPORT_THEME_IDS,
     PUBLIC_SHARE_DAILY_LIMIT as MARKDOWN_EDITOR_PUBLIC_SHARE_DAILY_LIMIT,
@@ -12247,26 +12248,36 @@ def markdown_editor():
     הנתונים ב-``webapp/markdown_editor.py``; התיעוד ב-``docs/webapp/markdown-editor.rst``. פטור ממגבלת הקצב
     הגורפת מאותה סיבה כמו ``/gallery``.
 
-    **הערכה.** העמוד מוצג בערכה הציבורית ``MARKDOWN_EDITOR_THEME_ID`` לכל גולש, גם מחובר. היא נטענת כמו
-    ערכה ציבורית של מבקר (``_load_shared_theme_for_request`` בלי משתמש — דרך הקאש, ובלי לזרוק), ומועברת
-    לתבנית במפורש: ערך שמועבר ל-``render_template`` גובר על מה ש-``inject_globals`` מחזיר
+    **הערכה.** לעמוד שתי ערכות ציבוריות משלו, כהה (``MARKDOWN_EDITOR_THEME_ID``) ובהירה (``MARKDOWN_EDITOR_LIGHT_THEME_ID``),
+    לכל גולש, גם מחובר. **שתיהן נשלחות, והדפדפן בוחר** (הבלוק ``page_theme_choice`` ב-``markdown_editor.html``): השרת לא יודע אם
+    המכשיר כהה. הן נטענות כמו ערכה ציבורית של מבקר (``_load_shared_theme_for_request`` בלי משתמש — דרך הקאש, ובלי
+    לזרוק), ומועברות לתבנית במפורש: ערך שמועבר ל-``render_template`` גובר על מה ש-``inject_globals`` מחזיר
     (``Flask.update_template_context``, נקרא ב-Flask 3.1.2). ``custom_theme`` מאופס, כי צבעי התחביר של ערכה
-    מותאמת של המשתמש כתובים על ``[data-theme-type="custom"]``, שחל גם על ערכה ציבורית. כשהערכה חסרה —
-    נמחקה, כובתה, או שהמסד לא זמין — העמוד עולה בערכה הרגילה של האתר, ונרשמת אזהרה.
+    מותאמת של המשתמש כתובים על ``[data-theme-type="custom"]``, שחל גם על ערכה ציבורית.
+
+    כשערכה חסרה — נמחקה, כובתה, או שהמסד לא זמין — נרשמת אזהרה, והעמוד מוצג בשנייה, בלי הכפתור שמחליף (``page_themes``
+    ריק). כששתיהן חסרות הוא עולה בערכה הרגילה של האתר.
     """
+    page_themes = []
+    for mode, theme_id in (("dark", MARKDOWN_EDITOR_THEME_ID), ("light", MARKDOWN_EDITOR_LIGHT_THEME_ID)):
+        theme = _load_shared_theme_for_request(theme_id, user_id=None, db_ref=None)
+        # ערכה בלי צבעים היא כמו ערכה חסרה: ``base.html`` לא מחיל אותה, וההחלפה אליה הייתה משאירה עמוד בלי צבעים
+        if theme is None or not theme.get("colors"):
+            logger.warning(
+                "markdown_editor: shared theme %r (%s) unavailable; rendering the page without it", theme_id, mode,
+            )
+            continue
+        page_themes.append({"mode": mode, "theme": theme})
     theme_context = {}
-    shared_theme = _load_shared_theme_for_request(MARKDOWN_EDITOR_THEME_ID, user_id=None, db_ref=None)
-    if shared_theme is None:
-        logger.warning(
-            "markdown_editor: shared theme %r unavailable; rendering the site default theme",
-            MARKDOWN_EDITOR_THEME_ID,
-        )
-    else:
+    if page_themes:
+        first = page_themes[0]
         theme_context = {
-            'ui_theme': f'shared:{MARKDOWN_EDITOR_THEME_ID}',
-            'shared_theme': shared_theme,
+            'ui_theme': f'shared:{first["theme"]["id"]}',
+            'shared_theme': first["theme"],
             'custom_theme': None,
             'ui_theme_custom_id': '',
+            'page_theme_mode': first["mode"],
+            'page_themes': page_themes if len(page_themes) > 1 else [],
         }
     return render_template(
         'markdown_editor.html',

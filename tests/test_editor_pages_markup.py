@@ -16,22 +16,11 @@ from __future__ import annotations
 from html.parser import HTMLParser
 
 import pytest
+from _editor_themes import fake_editor_theme
 
 pytest.importorskip("flask")
 
 USER = {"id": 1, "first_name": "x", "username": "x"}
-
-#: ערכה ציבורית מינימלית, כמו ב-``tests/test_markdown_editor_page.py``: ``colors`` לא ריק, כי ``base.html``
-#: מחיל ערכה ציבורית רק כשיש לה צבעים.
-FAKE_THEME = {
-    "id": "everforest_dark",
-    "name": "Everforest Dark",
-    "description": "",
-    "colors": {"--bg-primary": "#2d353b"},
-    "syntax_css": "",
-    "syntax_colors": {},
-    "is_featured": False,
-}
 
 
 class _Markup(HTMLParser):
@@ -120,11 +109,7 @@ def _upload_page(wa) -> str:
 
 
 def _public_page(wa, monkeypatch) -> str:
-    monkeypatch.setattr(
-        wa,
-        "_get_shared_theme_cached",
-        lambda theme_id: dict(FAKE_THEME) if theme_id == "everforest_dark" else None,
-    )
+    monkeypatch.setattr(wa, "_get_shared_theme_cached", fake_editor_theme)
     response = wa.app.test_client().get("/markdown-editor")
     assert response.status_code == 200
     return response.get_data(as_text=True)

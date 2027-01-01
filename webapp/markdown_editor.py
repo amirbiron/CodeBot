@@ -7,8 +7,9 @@
   מחזיר אותו. הוא עותק של המסמך ``CodeKeeper_Markdown.md`` ב-CodeKeeper, בלי הכותרות H5 ו-H6 (התצוגה החיה לא
   מרנדרת אותן — ``DOCUMENT_MAX_LEVEL`` ב-``md-heading-level-plugin.js``), והעותק כאן הוא מה שהעמוד מציג: שינוי במסמך שם
   אינו מגיע לעמוד בלי עדכון של הקובץ כאן.
-- **הערכה** — :data:`THEME_ID` הוא ה-slug של ערכה ציבורית ב-``shared_themes``. העמוד מוצג בה לכל גולש,
-  מחובר או לא, בלי קשר לערכה שבחר לשאר האתר.
+- **הערכה** — :data:`THEME_ID` הכהה ו-:data:`LIGHT_THEME_ID` הבהירה הם ה-slugs של שתי ערכות ציבוריות ב-``shared_themes``.
+  העמוד מוצג באחת מהן לכל גולש, מחובר או לא, בלי קשר לערכה שבחר לשאר האתר: בכניסה לפי המכשיר שלו, ואחרי לחיצה על הכפתור
+  העגול — לפי הבחירה.
 - **הייצוא ל-HTML מעוצב** — :data:`EXPORT_THEME_IDS` הן הערכות שאפשר לייצא בהן (מתוך ``EXPORT_PRESETS``),
   ו-:func:`katex_inline_css` הוא ה-CSS של KaTeX שנכנס לקובץ כשבמסמך יש נוסחה. השרת מגיש רק את השלד, בלי
   הטקסט — ההסבר בראש החלק על השלד ב-``services/styled_export_service.py``.
@@ -32,8 +33,11 @@ from pathlib import Path
 from services.styled_export_service import EXPORT_PRESETS, export_mermaid_theme
 from styled_shares import STYLED_SHARE_MAX_MARKDOWN_BYTES
 
-#: הערכה הציבורית (``shared_themes``) שהעמוד מוצג בה.
+#: הערכות הציבוריות (``shared_themes``) שהעמוד מוצג בהן: הכהה, והבהירה. שתיהן נשלחות לדפדפן, והוא מדליק אחת — השרת לא יודע
+#: אם המכשיר כהה. slug שאין לו ערכה פעילה אינו שגיאה: נרשמת אזהרה, והעמוד מוצג בשנייה, בלי הכפתור (``markdown_editor``
+#: ב-``webapp/app.py``). הצבעים עצמם בערכה שפורסמה, ולא כאן.
 THEME_ID = "everforest_dark"
+LIGHT_THEME_ID = "pen_paper_coffee_ui"
 
 DEMO_PATH = Path(__file__).with_name("markdown_editor_demo.md")
 

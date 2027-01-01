@@ -18,7 +18,8 @@ pytest.importorskip("playwright", reason="playwright אינו מותקן")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 from _browser_harness import poll  # noqa: E402
-from test_markdown_editor_browser import DRAFT_KEY, FAKE_THEME, Session  # noqa: E402
+from _editor_themes import fake_editor_theme  # noqa: E402
+from test_markdown_editor_browser import DRAFT_KEY, Session  # noqa: E402
 
 #: הטאבלט של המשתמש לרוחב, וטלפון.
 TABLET, PHONE = 1482, 390
@@ -58,7 +59,7 @@ def browser(chromium_executable):
     import webapp.app as wa
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(wa, "_get_shared_theme_cached", lambda i: dict(FAKE_THEME) if i == FAKE_THEME["id"] else None)
+        patch.setattr(wa, "_get_shared_theme_cached", fake_editor_theme)
         patch.setattr(wa, "_editor_tidy_page_context", lambda: {"max_chars": 20000, "user_limit": 5, "quota": None})
         with sync_playwright() as pw:
             try:

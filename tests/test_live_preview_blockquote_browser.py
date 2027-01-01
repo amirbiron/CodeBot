@@ -67,13 +67,14 @@ STATIC_URL_RE = re.compile(r"""\{\{\s*url_for\('static',\s*filename='([^']+)'\)\
 #: הערכה המותאמת הפעילה ואת צבעי התחביר שלה. הבלוק השני נוגע בתצוגה החיה מאז שיש בה
 #: הדגשה: הוא צובע את ``.hljs`` ברקע של הערכה, ב-``!important``. ובלוקי הערכה הציבורית,
 #: ``shared-theme-override`` ו-``shared-theme-syntax``, שמזריקים את אותם שני דברים לערכה
-#: שפורסמה (``shared``).
+#: שפורסמה (``shared``). שני אלה בתוך המאקרו ``shared_theme_styles``, ולכן התגית שלהם נושאת Jinja, והם
+#: מרונדרים כאן עם הפרמטרים שלו (``shared_theme``, ו-``is_on``: הערכה הדלוקה).
 HEAD_PART_RE = re.compile(
     r"<style>(?P<style>.*?)</style>"
     r"|(?P<custom><style id=\"user-custom-theme\">.*?</style>)"
     r"|(?P<syntax><style id=\"user-custom-syntax\">.*?</style>)"
-    r"|(?P<shared><style id=\"shared-theme-override\">.*?</style>)"
-    r"|(?P<shared_syntax><style id=\"shared-theme-syntax\">.*?</style>)"
+    r"|(?P<shared><style(?=[^>]* id=\"shared-theme-override\")[^>]*>.*?</style>)"
+    r"|(?P<shared_syntax><style(?=[^>]* id=\"shared-theme-syntax\")[^>]*>.*?</style>)"
     r"|<link rel=\"stylesheet\" href=\"\{\{ url_for\('static', filename='(?P<css>css/[^']+)'\) \}\}[^\"]*\">"
     r"|(?P<extra>\{% block extra_css %\}\{% endblock %\})",
     re.S,
@@ -275,11 +276,11 @@ def build_head(
         elif match.group("shared") is not None:
             saw_shared = True
             if shared:
-                parts.append(_render_head_block(match.group("shared"), shared_theme=shared))
+                parts.append(_render_head_block(match.group("shared"), shared_theme=shared, is_on=True))
         elif match.group("shared_syntax") is not None:
             saw_shared_syntax = True
             if shared:
-                parts.append(_render_head_block(match.group("shared_syntax"), shared_theme=shared))
+                parts.append(_render_head_block(match.group("shared_syntax"), shared_theme=shared, is_on=True))
         elif match.group("css") is not None:
             parts.append(f'<link rel="stylesheet" href="/{match.group("css")}">')
         else:

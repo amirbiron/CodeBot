@@ -37,6 +37,7 @@ pytest.importorskip("playwright", reason="playwright אינו מותקן")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 from _browser_harness import Touch, poll  # noqa: E402
+from _editor_themes import fake_editor_theme  # noqa: E402
 
 HOST = "ck.test"
 ORIGIN = f"https://{HOST}"
@@ -299,15 +300,6 @@ LIVE_SCROLLERS = {
     "code": "[data-preview-canvas] .code-block pre:not(.rtl-code) > code",
     "table": "[data-preview-canvas] table",
 }
-FAKE_THEME = {
-    "id": "everforest_dark",
-    "name": "Everforest Dark",
-    "description": "",
-    "colors": {"--bg-primary": "#2d353b"},
-    "syntax_css": "",
-    "syntax_colors": {},
-    "is_featured": False,
-}
 
 
 @pytest.fixture(scope="module")
@@ -316,13 +308,11 @@ def live(browser):
     import webapp.app as wa
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(
-            wa,
-            "_get_shared_theme_cached",
-            lambda theme_id: dict(FAKE_THEME) if theme_id == "everforest_dark" else None,
-        )
+        patch.setattr(wa, "_get_shared_theme_cached", fake_editor_theme)
         client = wa.app.test_client()
-        ctx = browser.new_context(viewport=TABLET, device_scale_factor=1, has_touch=True, is_mobile=True)
+        ctx = browser.new_context(
+            viewport=TABLET, device_scale_factor=1, has_touch=True, is_mobile=True, color_scheme="dark"
+        )
         try:
             ctx.route("**/*", _route(client, {}))
             page = ctx.new_page()

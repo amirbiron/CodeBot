@@ -485,6 +485,11 @@
   background: transparent !important;
   color: var(--hljs-text, var(--md-code-text));
 }
+/* קוד בתוך מחרוזת (``{name}`` ב-f-string): הצבע של הטקסט הרגיל. בלי כלל כאן הצבע שלו הגיע מ-CSS של highlight.js לערכה כהה,
+   ועל נייר בהיר כמעט לא ראו אותו. */
+#md-content .hljs-subst {
+  color: var(--hljs-text, var(--md-code-text));
+}
 #md-content .hljs-comment,
 #md-content .hljs-quote {
   color: var(--hljs-comment, var(--hljs-text));
