@@ -16,7 +16,7 @@
 
    **אפס ``innerHTML`` על התוכן** — החוזה של המנוע (``_appendAlertIcon`` הוא החריג היחיד, על
    מחרוזת SVG קבועה מהמפה המשותפת). הקובץ נטען **לפני** ``sticky-notes.js`` בכל תבנית, ואחרי
-   ``admonition-icons.js``, ``utils/file-name.js`` ו-``utils/rtl-code.js`` שהוא קורא מ-``window``;
+   ``admonition-icons.js``, ``utils/file-name.js``, ``utils/rtl-code.js`` ו-``code_tokens.bundle.js`` שהוא קורא מ-``window``;
    הבדיקה ב-``tests/sticky-notes-target.test.js`` סורקת את התבניות ואוכפת את הסדר. */
 (function(){
   'use strict';
@@ -109,6 +109,67 @@
     const rtl = window.RtlCode;
     if (rtl && typeof rtl.appendLine === 'function') rtl.appendLine(el, title);
     else el.textContent = title;
+  }
+
+  /**
+   * **הערות ומחרוזות בעברית בתוך בלוק קוד נקראות מימין לשמאל**, כמו בתצוגת המסמך (``isolateHebrewTokens`` ב-
+   * ``utils/rtl-code.js``, ושם ההסבר למה צריך את זה). ``codeLines`` הן שורות הקוד במקור, ``rows`` האלמנט של כל אחת
+   * מהן, ו-``lang`` שם השפה. איפה יש הערה או מחרוזת — ``CodeTokens.scan`` (``code_tokens.bundle.js``), בלי צבעים; איזה
+   * חלק מהן נעטף — ``highlightedHebrewRanges``. טווח אף פעם לא חוצה שורה, ולכן כל אחד נכנס לאלמנט אחד, והשורות
+   * וההיסטים שלהן לא זזים.
+   *
+   * **הקוד נשלח לזיהוי כמו שתצוגת המסמך שולחת אותו.** סיום שורה הוא ``\n`` בלבד, וגם השורה האחרונה נגמרת בו: כך
+   * markdown-it בונה את התוכן של בלוק (``lib/rules_core/normalize.mjs`` ו-``lib/rules_block/fence.mjs``,
+   * ``markdown-it@14.1.0``). ה-CR של פתק שנשמר עם CRLF יורד רק כאן, כמו ב-``innerFences``. הוא תמיד בסוף השורה, ולכן
+   * המיקומים בתוך השורה נשארים אלה של המקור.
+   *
+   * **היעדר ``window.CodeTokens`` או ``window.RtlCode`` הוא היעדר יכולת סטטי**, כמו ב-``fillInlineCode``: הבלוק מוצג כמו
+   * לפני הכלל הזה, ובדיקת החיווט דורשת את שני הקבצים בכל תבנית.
+   *
+   * **``try`` משלו, ורחב בכוונה**, באותה צורה כמו ``isolateHebrew`` ב-``utils/safe-highlight.js``: אין כאן תקלה צפויה —
+   * חריגה היא באג, והיא נרשמת בשם שלה. בלעדיו היא הייתה עולה ל-``_syncTaskView``, שבולע אותה בלי סימן, וכל הפתק היה
+   * נשאר בלי מארקדאון. איתו השורות נשארות טקסט רגיל.
+   */
+  function isolateHebrewInRows(codeLines, rows, lang){
+    const rtl = window.RtlCode;
+    const tokens = window.CodeTokens;
+    if (!rtl || !tokens) return;
+    try {
+      const code = codeLines.map((line) => line.replace(/\r$/, '') + '\n').join('');
+      if (!rtl.hasHebrewLetters(code)) return;
+      const html = tokens.scan(code, lang);
+      if (html === null) return;
+      const ranges = rtl.highlightedHebrewRanges(html, code);
+      let next = 0;
+      let lineStart = 0;
+      for (let k = 0; k < codeLines.length && next < ranges.length; k += 1){
+        const nextLine = code.indexOf('\n', lineStart) + 1;
+        const inLine = [];
+        for (; next < ranges.length && ranges[next].start < nextLine; next += 1){
+          inLine.push({ start: ranges[next].start - lineStart, end: ranges[next].end - lineStart });
+        }
+        if (inLine.length) fillCodeRow(rows[k], codeLines[k], inLine);
+        lineStart = nextLine;
+      }
+    } catch (err) {
+      console.warn('isolateHebrewInRows failed', err);
+    }
+  }
+
+  /** שורת קוד ``text`` כשהקטעים ``parts`` — ``{start, end}`` בתוכה — עטופים, כל אחד ב-``<span dir="rtl">``. */
+  function fillCodeRow(row, text, parts){
+    const nodes = [];
+    let at = 0;
+    for (const { start, end } of parts){
+      if (start > at) nodes.push(document.createTextNode(text.slice(at, start)));
+      const span = createEl('span', '', { dir: 'rtl' });
+      span.textContent = text.slice(start, end);
+      nodes.push(span);
+      at = end;
+    }
+    if (at < text.length) nodes.push(document.createTextNode(text.slice(at)));
+    row.textContent = '';
+    nodes.forEach((node) => row.appendChild(node));
   }
   //: טקסט שהמנוע מייצר ואינו כתוב בפתק — ראו ``_markGenerated``.
   const GENERATED_TEXT_CLASS = 'sticky-md-generated';
@@ -1227,6 +1288,10 @@
             if (!part.ltr) continue;
             for (let k = part.from; k < part.to; k += 1) codeRows[k].classList.add('is-ltr');
           }
+        } else {
+          // בלוק עברי כבר כולו מימין לשמאל, ולכן העטיפה היא רק כאן — אותו תנאי כמו ב-``isolateHebrewTokens``, שמדלגת על
+          // ``pre.rtl-code``.
+          isolateHebrewInRows(codeLines, codeRows, lang);
         }
 
         box.appendChild(head);

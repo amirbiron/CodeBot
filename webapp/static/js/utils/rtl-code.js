@@ -2,7 +2,8 @@
  * זיהוי ויישור RTL לבלוקי קוד עם תוכן בעברית, ועברית בתוך שורת קוד.
  * משותף ל-live-preview, repo-browser, md_preview ו-safe-highlight
  * (``isolateHebrewTokens``, שרץ בכל הדגשה שעוברת דרכו), למנוע של הפתק
- * (``sticky-md-render.js``: היחס, שם השפה, ``innerFences``, קוד בשורה, כתובת בקישור ושורה באנגלית), לתצוגות
+ * (``sticky-md-render.js``: היחס, שם השפה, ``innerFences``, ``highlightedHebrewRanges``, קוד בשורה, כתובת בקישור ושורה
+ * באנגלית), לתצוגות
  * המסמך (``md-auto-dir-plugin.js``: ``isLatinOnly``, ``isUrlLink`` ו-``urlParts``; ``md_preview.html``: ``appendLine``), ולעורך של מסמכי Markdown
  * (``editor-manager.js``: ``codeBlockLtrLines``, ``isLatinOnly``, ``urlIsolates`` ו-``isUrlLine``).
  */
@@ -45,6 +46,11 @@
   function isHebrewMajority(text) {
     var counts = letterCounts(text);
     return hebrewShareAboveThreshold(counts.hebrew, counts.letters);
+  }
+
+  /** האם יש בטקסט אות עברית אחת לפחות, לפי אותה הגדרה של אות (``letterCounts``). */
+  function hasHebrewLetters(text) {
+    return letterCounts(text).hebrew > 0;
   }
 
   /**
@@ -870,7 +876,11 @@
     return { start: start, end: end };
   }
 
-  var HEBREW_TOKENS = '.hljs-comment, .hljs-string';
+  // המחלקות של הטוקנים שהעברית בהם נעטפת, לשני המקומות שמחפשים אותם: ``isolateHebrewTokens`` ב-DOM צבוע,
+  // ו-``highlightedHebrewRanges`` במחרוזת ש-``highlight()`` מחזירה.
+  var COMMENT_TOKEN = 'hljs-comment';
+  var STRING_TOKEN = 'hljs-string';
+  var HEBREW_TOKENS = '.' + COMMENT_TOKEN + ', .' + STRING_TOKEN;
 
   /**
    * טווחי הגוף שצריך לעטוף בטקסט של טוקן אחד: ``{start, end}`` לכל שורה,
@@ -952,10 +962,65 @@
       var outer = token.parentElement && token.parentElement.closest(HEBREW_TOKENS);
       if (outer && block.contains(outer)) return;
       if (token.querySelector('span[dir="rtl"]')) return;
-      var ranges = hebrewTokenRanges(token.textContent, token.classList.contains('hljs-string'));
+      var ranges = hebrewTokenRanges(token.textContent, token.classList.contains(STRING_TOKEN));
       count += wrapTextRanges(token, ranges, makeWrapper);
     });
     return count;
+  }
+
+  /**
+   * אותה שאלה כמו ב-``isolateHebrewTokens``, בלי DOM: אילו קטעים בקוד נעטפים, לפי המחרוזת ש-``highlight()`` של
+   * highlight.js מחזירה. ``html`` היא המחרוזת, ``code`` הוא הקוד שנשלח אליה, והתשובה היא ``{start, end}`` במיקומים של
+   * ``code``, ממוינים ולא חופפים. המנוע של הפתק שואל אותה (``isolateHebrewInRows`` ב-``sticky-md-render.js``): הוא לא
+   * צובע, ושם כל שורת מקור היא אלמנט משלה, ולכן אין בלוק צבוע אחד שאפשר לעטוף בתוכו.
+   *
+   * **סריקה של המחרוזת, בלי ``innerHTML``.** ב-11.11.1 יש בה רק ``<span class="…">``, ``</span>``, וטקסט שחמישה תווים בו
+   * מוברחים (``HTMLRenderer`` ו-``escapeHTML`` ב-``lib/core.js``). ``_emitter`` של התוצאה מחזיק את אותו עץ, אבל הוא
+   * פנימי לספרייה.
+   *
+   * **רק הטוקן החיצוני**, מאותה סיבה כמו שם: מחרוזת בתוך ``{…}`` של f-string כבר בתוך העטיפה של החיצונית.
+   *
+   * **בסוף הסריקה המיקום חייב להיות האורך של הקוד.** אם הוא לא, המחרוזת אינה בצורה שלמעלה, וכל מיקום שנספר בה יכול
+   * להיות שגוי. אז אין טווחים ונרשמת אזהרה, כי עטיפה במקום הלא נכון גרועה מבלי עטיפה.
+   */
+  function highlightedHebrewRanges(html, code) {
+    var markup = /<span class="([^"]*)">|<\/span>|&(?:amp|lt|gt|quot|#x27);/g;
+    var ranges = [];
+    var at = 0;
+    var read = 0;
+    var depth = 0;
+    var token = null;
+    var m;
+    while ((m = markup.exec(html))) {
+      at += m.index - read;
+      read = markup.lastIndex;
+      if (m[1] !== undefined) {
+        var classes = m[1].split(' ');
+        var isString = classes.indexOf(STRING_TOKEN) >= 0;
+        if (!token && (isString || classes.indexOf(COMMENT_TOKEN) >= 0)) {
+          token = { start: at, depth: depth, isString: isString };
+        }
+        depth += 1;
+      } else if (m[0] === '</span>') {
+        depth -= 1;
+        if (token && depth === token.depth) {
+          var start = token.start;
+          hebrewTokenRanges(code.slice(start, at), token.isString).forEach(function (r) {
+            ranges.push({ start: start + r.start, end: start + r.end });
+          });
+          token = null;
+        }
+      } else {
+        at += 1;
+      }
+    }
+    at += html.length - read;
+    if (at !== code.length) {
+      console.warn('rtl-code: הפלט של highlight.js לא תואם לקוד (' + at + ' תווים מתוך ' + code.length
+        + ') — הערות ומחרוזות בעברית מוצגות בלי עטיפה');
+      return [];
+    }
+    return ranges;
   }
 
   /**
@@ -1004,6 +1069,7 @@
   if (typeof window !== 'undefined') {
     window.RtlCode = {
       isHebrewMajority: isHebrewMajority,
+      hasHebrewLetters: hasHebrewLetters,
       isLatinOnly: isLatinOnly,
       appendLine: appendLine,
       URL_LINK_CLASS: URL_LINK_CLASS,
@@ -1022,6 +1088,7 @@
       wrapInnerFences: wrapInnerFences,
       hebrewTokenRanges: hebrewTokenRanges,
       isolateHebrewTokens: isolateHebrewTokens,
+      highlightedHebrewRanges: highlightedHebrewRanges,
       fillInlineCode: fillInlineCode,
       // **עותק קפוא ולא הרשימה עצמה.** הרג'קסים כבר נבנו ממנה, ולכן שינוי
       // של המערך מבחוץ לא היה משנה אף החלטה — רק גורם לה להיראות אחרת

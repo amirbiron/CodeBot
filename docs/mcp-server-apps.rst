@@ -34,7 +34,7 @@
 הדף
 ---
 
-**הדף** (``mcp_server/apps/note_view.js``). הפרוטוקול כתוב ביד, בלי ה-SDK של ext-apps. המפרט אומר במפורש ש-SDK אינו נדרש, ומדריך ההגירה ל-2.x של ext-apps אומר שההודעות זהות בית-בבית בין הגרסאות. SDK היה מחייב באנדל שנבנה ביד ונשמר בגיט — בדיוק החוליה שנשכחת. כל צעד בקובץ מחקה את ``App`` של ה-SDK (``src/app.ts``, ``src/message-transport.ts``, ``src/styles.ts``), ומי שמשנה אותו בודק קודם מה ה-SDK עושה באותה נקודה.
+**הדף** (``mcp_server/apps/note_view.js``). הפרוטוקול כתוב ביד, בלי ה-SDK של ext-apps. המפרט אומר במפורש ש-SDK אינו נדרש, ומדריך ההגירה ל-2.x של ext-apps אומר שההודעות זהות בית-בבית בין הגרסאות. SDK היה מחייב באנדל שנבנה ביד ונשמר בגיט — בדיוק החוליה שנשכחת. קובץ אחד כזה כן נכנס לדף, ``code_tokens.bundle.js``, כי המנוע של הפתק צריך אותו (:ref:`sticky-notes-code-hebrew`), ו-``tests/static-bundles-fresh.test.js`` נופל כשהוא לא נבנה מחדש. כל צעד בקובץ מחקה את ``App`` של ה-SDK (``src/app.ts``, ``src/message-transport.ts``, ``src/styles.ts``), ומי שמשנה אותו בודק קודם מה ה-SDK עושה באותה נקודה.
 
 .. _mcp-apps-host-messages:
 

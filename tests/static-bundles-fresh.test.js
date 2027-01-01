@@ -1,6 +1,6 @@
 /**
  * הקבצים שנבנים מ-``webapp/static_build`` ונשמרים בגיט — ``md_preview.bundle.js``, ``mermaid.bundle.js``,
- * ``codemirror.local.js`` ו-``md_preview.bundle.css`` — נבנו מהקוד שבריפו.
+ * ``code_tokens.bundle.js``, ``codemirror.local.js`` ו-``md_preview.bundle.css`` — נבנו מהקוד שבריפו.
  *
  * הרצה:  node tests/static-bundles-fresh.test.js
  * (קובץ עצמאי שמריץ את הבדיקות בעצמו ויוצא בקוד 1 בכישלון: ``.github/workflows/ci.yml`` מריץ את
@@ -20,7 +20,7 @@ import fs from 'fs';
 import path from 'path';
 import { build } from 'esbuild';
 import {
-  ROOT, codeMirrorScript, mdPreviewScript, mdPreviewStyles, mermaidScript,
+  ROOT, codeMirrorScript, codeTokensScript, mdPreviewScript, mdPreviewStyles, mermaidScript,
 } from '../webapp/static_build/bundles.mjs';
 
 let passed = 0;
@@ -41,6 +41,7 @@ console.log('static-bundles-fresh:');
 const BUNDLES = [
   [mdPreviewScript, 'npm run build-md'],
   [mermaidScript, 'npm run build-md'],
+  [codeTokensScript, 'npm run build-md'],
   [mdPreviewStyles, 'npm run build-md'],
   [codeMirrorScript, 'npm run build-cm'],
 ];

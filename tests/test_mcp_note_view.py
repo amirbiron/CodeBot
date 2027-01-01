@@ -894,6 +894,15 @@ def test_the_page_holds_every_part_in_the_order_the_board_loads_them():
         assert f"filename='{rel}'" in doc_view, rel
 
 
+def test_the_page_has_every_file_the_engine_reads_from_window():
+    """הקבצים שהמנוע קורא מ-``window`` נכנסים לדף לפניו. בלי אחד מהם שום דבר לא נשבר: הפתק כאן מוצג בלי היכולת שלו (בלי
+    ``code_tokens.bundle.js`` — עברית בהערה בקוד בסדר הפוך), והלוח מוצג נכון."""
+    scripts = [rel for _root, rel in note_view.SCRIPT_PARTS]
+    engine = scripts.index("js/sticky-md-render.js")
+    for needed in ("js/utils/file-name.js", "js/admonition-icons.js", "js/utils/rtl-code.js", "js/code_tokens.bundle.js"):
+        assert needed in scripts[:engine], needed
+
+
 def test_importing_the_module_reads_no_file(monkeypatch):
     """הדף נבנה ב-``build_mcp``, לא בייבוא (``import-time-side-effects``): ייבוא שקורא קובץ היה רץ
     גם באיסוף טסטים ובכל סקריפט שנוגע במודול."""

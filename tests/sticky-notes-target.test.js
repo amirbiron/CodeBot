@@ -38,6 +38,9 @@ const ADMONITION_PATH = path.join(__dirname, '..', 'webapp', 'static', 'js', 'ad
 // יכולת", וכל בדיקת RTL הייתה מאשרת "לא התהפך" בלי שום קשר לקוד —
 // כלומר עוברת מהסיבה הלא נכונה, ולא מסוגלת ליפול.
 const RTL_CODE_PATH = path.join(__dirname, '..', 'webapp', 'static', 'js', 'utils', 'rtl-code.js');
+// **וגם הזיהוי של הערות ומחרוזות בקוד (``window.CodeTokens``), מאותה סיבה.** בלעדיו כל בלוק קוד כאן היה נבנה במסלול של "הקובץ
+// לא נטען", בלי עטיפה לעברית, וההשוואות בין הפתק, התגובות והתצוגה לקריאה בלבד היו מסכימות בלי לבדוק אותה.
+const CODE_TOKENS_PATH = path.join(__dirname, '..', 'webapp', 'static', 'js', 'code_tokens.bundle.js');
 // ``rtl-code.js`` קורא ממנו את הפירוק של שם קובץ עברי (``FileName.parts``), ולכן הוא נטען לפניו — כמו ב-``<head>`` של ``base.html``.
 const FILE_NAME_PATH = path.join(__dirname, '..', 'webapp', 'static', 'js', 'utils', 'file-name.js');
 // **וגם מודול ההדגשה, מאותה סיבה.** כפתור החיפוש שבכותרת נקבע לפי
@@ -135,6 +138,7 @@ function makeSandbox(opts = {}) {
   vm.runInContext(fs.readFileSync(FILE_NAME_PATH, 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(RTL_CODE_PATH, 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(TEXT_HIGHLIGHT_PATH, 'utf8'), sandbox);
+  vm.runInContext(fs.readFileSync(CODE_TOKENS_PATH, 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(ENGINE_PATH, 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(MODULE_PATH, 'utf8'), sandbox);
   return sandbox;
@@ -3107,6 +3111,137 @@ check('RTL: ל-CSS יש כלל שמחזיר דוגמת קוד משמאל, בלי
   eq(/text-align/.test(rule[1]), false, 'ובלי text-align');
 });
 
+// ---------- הערות ומחרוזות בעברית בתוך בלוק קוד ----------
+//
+// כמו בתצוגת המסמך (``RtlCode.isolateHebrewTokens``): הגוף של הערה או מחרוזת עברית נעטף ב-``<span dir="rtl">``. כאן נבדק
+// מה שהמנוע בונה; אילו קטעים נבחרים מכל שפה — ``tests/rtl-code-tokens.test.js``; הסדר על המסך, והשוואה למסמך עצמו —
+// ``tests/test_sticky_code_hebrew_browser.py``.
+
+const CODE_NOTE = ['לפני', '```python', 'def f(a, b):', '    """True אם ה-API ענה', '    שורה שנייה עם id בעברית"""', '',
+  '    return a < b and "שלום עם id בעברית"  # הערה עם API בעברית', '    # הערה', '```', 'אחרי'].join('\n');
+/** הקטעים שנעטפים ב-``CODE_NOTE``, לפי שורת הקוד. */
+const CODE_NOTE_WRAPS = [[], ['True אם ה-API ענה'], ['שורה שנייה עם id בעברית'], [], ['שלום עם id בעברית', 'הערה עם API בעברית'], []];
+
+/** לכל שורת קוד בתצוגה — הטקסט של כל ``span`` עם ``dir="rtl"`` בה. */
+function wrapsByRow(view){
+  return view.querySelectorAll('.sticky-md-pre').map((row) =>
+    row.querySelectorAll('span').filter((s) => s.getAttribute('dir') === 'rtl').map((s) => s.textContent));
+}
+
+check('עברית בקוד: הגוף של הערה ומחרוזת נעטף, ומה שמסביבו נשאר טקסט', () => {
+  const { view } = renderMd(mdMgr, CODE_NOTE);
+  eq(JSON.stringify(wrapsByRow(view)), JSON.stringify(CODE_NOTE_WRAPS));
+  const row = view.querySelectorAll('.sticky-md-pre')[4];
+  eq(row.children.map((c) => (c.nodeType === 3 ? `text(${c.textContent})` : `${c.tagName}(${c.textContent})`)).join(' '),
+    'text(    return a < b and ") span(שלום עם id בעברית) text("  # ) span(הערה עם API בעברית)');
+  const spans = row.querySelectorAll('span');
+  eq(spans.every((s) => Object.keys(s._attrs).join() === 'dir' && s._classes.size === 0 && s.innerHTML === ''), true,
+    'על העטיפה יש רק dir: כיוון או בידוד ב-CSS היו גוברים עליו');
+});
+
+check('עברית בקוד: הטקסט, ההיסט וההעתקה נשארים של המקור', async () => {
+  const copied = [];
+  const real = mdMgr._copyText;
+  mdMgr._copyText = async (t) => { copied.push(t); return true; };
+  const lines = CODE_NOTE.split('\n');
+  try {
+    const { el, ta, view } = renderMd(mdMgr, CODE_NOTE);
+    const rows = view.querySelectorAll('.sticky-md-pre');
+    eq(rows.length, 6, 'אלמנט לכל שורת קוד');
+    let at = lines.slice(0, 2).join('\n').length + 1;
+    rows.forEach((row, k) => {
+      const source = lines[k + 2];
+      eq(row.textContent, source === '' ? ' ' : source, 'הטקסט של שורה ' + k);
+      eq(Number(row.dataset.charOffset), at, 'ההיסט של שורה ' + k);
+      at += source.length + 1;
+    });
+    await view.querySelector('.sticky-md-code-copy')._listeners.click({ stopPropagation(){} });
+    // לחיצה על העטיפה עצמה נוחתת בתחילת השורה שלה, כמו לחיצה על השורה.
+    mdMgr._enterEditFromView(el, { target: rows[4].querySelector('span') });
+    eq(ta.selectionStart, CODE_NOTE.indexOf('    return'), 'הסמן בתחילת השורה');
+  } finally {
+    mdMgr._copyText = real;
+  }
+  eq(copied.join('|'), lines.slice(2, 8).join('\n'), 'ההעתקה מהמקור');
+});
+
+check('עברית בקוד: בלי שפה, בשפה לא מוכרת, או כשאין מה לעטוף — השורות כמו שהיו', () => {
+  ['```\nconst name = "x"; const other = "y"; // הערה עם id\n```', '```mermaid\nA --> B %% הערה עם id בעברית\n```',
+    '```js\nconst x = 1; // plain\n```', '```html\n<p>שלום עם id בעברית</p>\n```'].forEach((content) => {
+    const { view } = renderMd(mdMgr, content);
+    eq(JSON.stringify(wrapsByRow(view)), '[[]]', content);
+  });
+});
+
+check('עברית בקוד: בלוק עברי שכולו מימין נשאר כמו שהיה, גם דוגמת הקוד שבתוכו', () => {
+  // ``md`` הוא בלוק שיכול להתיישר לימין, ו-highlight.js מכיר אותו: טקסט של קישור הוא בו מחרוזת.
+  const body = ['הסבר בעברית על הדוגמה שלמטה', '[המדריך של ה-API בעברית](https://a.b)', '```js', 'x(); // הערה עם id בעברית', '```'];
+  const content = ['````md', ...body, '````'].join('\n');
+  const got = innerLtrRows(content);
+  eq(got.rtl && got.ltr.length === 3, true, 'בקרה: הבלוק עברי, ובתוכו דוגמת קוד');
+  const { CodeTokens, RtlCode } = sandbox.window;
+  const code = body.join('\n') + '\n';
+  eq(RtlCode.highlightedHebrewRanges(CodeTokens.scan(code, 'md'), code).length, 1, 'בקרה: הזיהוי עצמו היה עוטף את הקישור');
+  eq(JSON.stringify(wrapsByRow(renderMd(mdMgr, content).view)), '[[],[],[],[],[]]', 'בלי עטיפות');
+});
+
+check('עברית בקוד: אותן עטיפות ב-LF וב-CRLF, והשורות נשארות כמו שנשמרו', () => {
+  // CRLF מגיע רק למשטחים לקריאה בלבד (הבדיקה "RTL: אותו בלוק ב-LF וב-CRLF" למעלה). בלוק טקסט ב-YAML הוא דוגמה ש-
+  // highlight.js לא מזהה כמחרוזת כשיש CR אחרי ה-``|``.
+  const lines = ['```yaml', 'run: |', '  שורה ראשונה עם id בעברית', '  שורה שנייה עם API בעברית', '# הערה עם key בעברית', '```'];
+  const expected = JSON.stringify([[], ['שורה ראשונה עם id בעברית'], ['שורה שנייה עם API בעברית'], ['הערה עם key בעברית']]);
+  const { CodeTokens, RtlCode, StickyMdRender } = sandbox.window;
+  const withCr = lines.slice(1, 5).map((l) => l + '\r\n').join('');
+  eq(RtlCode.highlightedHebrewRanges(CodeTokens.scan(withCr, 'yaml'), withCr).length, 1, 'בקרה: עם ה-CR רק ההערה מזוהה');
+  for (const sep of ['\n', '\r\n']){
+    const view = StickyMdRender.render(new FakeEl('div'), lines.join(sep), { sourceOffsets: true });
+    eq(JSON.stringify(wrapsByRow(view)), expected, JSON.stringify(sep));
+    const rows = view.querySelectorAll('.sticky-md-pre');
+    eq(rows.map((r) => r.textContent).join('\n'), lines.slice(1, 5).join(sep) + sep.slice(0, -1), 'הטקסט, עם ה-CR אם היה');
+    eq(Number(rows[2].dataset.charOffset), lines.slice(0, 3).join(sep).length + sep.length, 'ההיסט בטקסט כמו שנשמר');
+  }
+});
+
+check('עברית בקוד: הקוד נשלח לזיהוי עם ירידת השורה שבסופו, כמו במסמך', () => {
+  // docstring שלא נסגר ונגמר בגרש: במסמך התוכן של הבלוק נגמר ב-``\n``, ולכן הגרש הוא תוכן ולא סגירה של המחרוזת.
+  const { view } = renderMd(mdMgr, '```python\n"""פתיחה עם id "וציטוט בעברית"\n```');
+  eq(JSON.stringify(wrapsByRow(view)), JSON.stringify([['פתיחה עם id "וציטוט בעברית"']]));
+});
+
+check('עברית בקוד: בלי window.CodeTokens הבלוק מוצג כמו לפני הכלל', () => {
+  // היעדר יכולת סטטי — כמו בבדיקות על ``window.RtlCode``, וגם כאן נטען על התצוגה כולה.
+  const saved = sandbox.window.CodeTokens;
+  try {
+    delete sandbox.window.CodeTokens;
+    const { view } = renderMd(mdMgr, CODE_NOTE);
+    eq(view.hidden, false, 'הרינדור הגיע לסופו');
+    eq(JSON.stringify(wrapsByRow(view)), JSON.stringify(CODE_NOTE_WRAPS.map(() => [])), 'בלי עטיפות');
+    eq(view.querySelectorAll('.sticky-md-pre').map((r) => r.textContent).join('\n'),
+      CODE_NOTE.split('\n').slice(2, 8).join('\n').replace('\n\n', '\n \n'), 'והשורות שלמות');
+  } finally {
+    sandbox.window.CodeTokens = saved;
+  }
+});
+
+check('עברית בקוד: תקלה בזיהוי משאירה את הבלוק כטקסט, נרשמת, ולא מפילה את הפתק', () => {
+  // בלי ה-``try`` של ``isolateHebrewInRows`` החריגה עולה ל-``_syncTaskView``, שבולע אותה, והפתק נשאר בלי מארקדאון.
+  const saved = sandbox.window.CodeTokens;
+  const warned = [];
+  const realConsole = sandbox.console;
+  try {
+    sandbox.window.CodeTokens = { scan() { throw new Error('probe'); } };
+    sandbox.console = { ...console, warn: (...args) => warned.push(args.map(String).join(' ')) };
+    const { view } = renderMd(mdMgr, CODE_NOTE + '\n# כותרת');
+    eq(view.hidden, false, 'הרינדור הגיע לסופו');
+    eq(!!view.querySelector('.sticky-md-h1'), true, 'ומה שאחרי הבלוק מרונדר');
+    eq(JSON.stringify(wrapsByRow(view)), JSON.stringify(CODE_NOTE_WRAPS.map(() => [])), 'בלי עטיפות');
+  } finally {
+    sandbox.window.CodeTokens = saved;
+    sandbox.console = realConsole;
+  }
+  eq(warned.join('|'), 'isolateHebrewInRows failed Error: probe', 'אזהרה אחת, בשם של הפונקציה');
+});
+
 // ---------- בלוקי אלרט (``::: note``) ----------
 //
 // התחביר אינו שלנו: הוא של ``markdown-it-container@4.0.0``, שמרנדר את אותם
@@ -4294,6 +4429,22 @@ check('חיווט: כל תבנית שטוענת sticky-notes.js טוענת לפ�
   });
 });
 
+check('חיווט: כל תבנית שטוענת את מנוע התצוגה טוענת לפניו את הזיהוי של הערות ומחרוזות בקוד', () => {
+  // ``isolateHebrewInRows`` קורא את ``window.CodeTokens``; בתבנית שלא טוענת את הקובץ, עברית בהערות ובמחרוזות פשוט לא
+  // נעטפת — בלי שגיאה ובלי סימן, כמו בבדיקות שמעל.
+  const loaders = templateFiles().filter((f) => readTemplate(f).includes("filename='js/sticky-md-render.js'"));
+  eq(loaders.length >= 6, true, 'נמצאו התבניות שטוענות את המנוע (' + loaders.length + ')');
+  loaders.forEach((f) => {
+    const src = readTemplate(f);
+    const name = path.basename(f);
+    const tokens = src.indexOf("filename='js/code_tokens.bundle.js'");
+    eq(tokens !== -1, true, name + ' טוען את הקובץ');
+    eq(tokens < src.indexOf("filename='js/sticky-md-render.js'"), true, name + ' טוען אותו לפני המנוע');
+    eq(cacheBusted(src, 'js/code_tokens.bundle.js'), true, name + ' טוען אותו עם ?v=static_version');
+    eq(/\bdefer\b/.test(scriptTagFor(src, 'js/code_tokens.bundle.js') || ''), false, name + ' טוען אותו בלי defer');
+  });
+});
+
 check('חיווט: כל תבנית שטוענת sticky-notes.js מזריקה לפניו את שתי תקרות האורך מהשרת', () => {
   // **אותה מלכודת, בפעם השלישית.** ``maxNoteChars`` ומונה התגובה בשרשור קוראים את התקרה מ-``window``;
   // בעמוד שלא הזריק אותה אין אזהרה בזמן ההקלדה, והשרת הוא שמסרב בשמירה — בלי שגיאה ובלי סימן.
@@ -4986,6 +5137,7 @@ function makeDomSandbox() {
   vm.runInContext(fs.readFileSync(FILE_NAME_PATH, 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(RTL_CODE_PATH, 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(TEXT_HIGHLIGHT_PATH, 'utf8'), sandbox);
+  vm.runInContext(fs.readFileSync(CODE_TOKENS_PATH, 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(ENGINE_PATH, 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(MODULE_PATH, 'utf8'), sandbox);
   return sandbox;
@@ -10616,6 +10768,8 @@ const ENGINE_CORPUS = [
   '`code` ו-*נטוי* ו-~~מחוק~~ ו-==מסומן==', '<script>alert(1)</script> [רע](javascript:alert(1))',
   // בלוק של ארבעה גרשיים עם דוגמת קוד פנימית, בעברית — שורות ``is-ltr`` בכל משטח, לא רק בפתק.
   '````md\nהסבר בעברית על הדוגמה\n```js\nx()\n```\n````',
+  // הערה ומחרוזת בעברית בתוך קוד — העטיפה שלהן היא חלק מהמבנה, בכל משטח.
+  '```js\nconst t = "שלום עם id בעברית"; // הערה עם API בעברית\n```',
 ];
 
 check('מנוע: render לקריאה בלבד בונה את אותו מבנה כמו הפתק, בלי היסטים, בלי סידור משימות ובלי כפתור העתקה', () => {
@@ -10764,7 +10918,7 @@ check('מנוע: mixInto מסרב לדרוס שם שכבר קיים, וה-API ק
 //
 // גוף תגובה נבנה ב-``_buildThreadComments`` דרך ``StickyMdRender.render``, ולא בפרסר משלו: פרסר נפרד היה
 // ניב שלישי, ותגובה הייתה מציגה קלט אחר מהפתק שהיא יושבת עליו. הבדיקות כאן רצות בסנדבוקס הזה בכוונה —
-// הוא טוען את ``admonition-icons.js``, ``utils/file-name.js`` ו-``utils/rtl-code.js`` לפני המנוע, כמו כל
+// הוא טוען את ``admonition-icons.js``, ``utils/file-name.js``, ``utils/rtl-code.js`` ו-``code_tokens.bundle.js`` לפני המנוע, כמו כל
 // תבנית. בלעדיהם אלרט, כיוון של קוד בשורה ובלוק עברי היו עוברים כאן דרך המסלול של "אין יכולת", ושני
 // הצדדים של ההשוואה היו מסכימים מהסיבה הלא נכונה.
 

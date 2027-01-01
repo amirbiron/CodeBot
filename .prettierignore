@@ -12,6 +12,7 @@ docs/_static/vendor/
 webapp/static/js/md_preview.bundle.js
 webapp/static/js/md_preview.bundle.js.map
 webapp/static/js/mermaid.bundle.js
+webapp/static/js/code_tokens.bundle.js
 webapp/static/css/md_preview.bundle.css
 webapp/static/js/codemirror.local.js
 

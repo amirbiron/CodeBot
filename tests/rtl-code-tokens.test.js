@@ -4,6 +4,10 @@
  * ``webapp/static/js/utils/rtl-code.js``. הגוף של שורה עברית נעטף ב-``<span dir="rtl">``
  * (``isolateHebrewTokens``), וההזחה, סימני ההערה והשלד של המחרוזת נשארים בחוץ.
  *
+ * **ובדיקות למי שמוצא את הטוקנים בלי DOM**, בשביל בלוקי הקוד בפתקים: ``CodeTokens.scan`` (``code_tokens.bundle.js``,
+ * הקובץ שהדפדפן מקבל) ו-``highlightedHebrewRanges``, שמתרגמת את הפלט שלו למיקומים בקוד. שהפתק והמסמך עוטפים אותו דבר על
+ * המסך נבדק בדפדפן, ב-``tests/test_sticky_code_hebrew_browser.py``.
+ *
  * הרצה:  node tests/rtl-code-tokens.test.js
  * (הג'וב ``JS Tests (node)`` ב-CI מרים כל ``tests/*.test.js`` לבד.)
  *
@@ -21,20 +25,26 @@ import fs from 'fs';
 import path from 'path';
 import vm from 'vm';
 import { fileURLToPath } from 'url';
+import hljs from 'highlight.js/lib/common';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const MODULE_PATH = path.join(__dirname, '..', 'webapp', 'static', 'js', 'utils', 'rtl-code.js');
+const JS_DIR = path.join(__dirname, '..', 'webapp', 'static', 'js');
 
-// הקובץ הוא script קלאסי שמגדיר ``window.RtlCode`` — ``package.json`` מוגדר
-// ``"type": "module"``, ולכן ``require()`` עליו לא היה עובד.
-function loadRtlCode() {
-  const sandbox = { window: {} };
+/** האזהרות שהקבצים רשמו בקונסול, לפי הסדר. */
+const warnings = [];
+
+// הקבצים הם script קלאסי שכותב ל-``window`` — ``package.json`` מוגדר
+// ``"type": "module"``, ולכן ``require()`` עליהם לא היה עובד.
+function loadWindow(...names) {
+  const sandbox = { window: {}, console: { ...console, warn: (...args) => warnings.push(args.join(' ')) } };
   vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(MODULE_PATH, 'utf8'), sandbox);
-  return sandbox.window.RtlCode;
+  names.forEach((name) => vm.runInContext(fs.readFileSync(path.join(JS_DIR, name), 'utf8'), sandbox));
+  return sandbox.window;
 }
 
-const R = loadRtlCode();
+const page = loadWindow('utils/rtl-code.js', 'code_tokens.bundle.js', 'utils/safe-highlight.js');
+const R = page.RtlCode;
+const T = page.CodeTokens;
 
 let passed = 0, failed = 0;
 function check(name, fn) {
@@ -295,6 +305,97 @@ check('ההיסטים מכוונים לטקסט של הטוקן כולו, גם �
   ranges.forEach((r) => eq(text.slice(r.start, r.end).includes('\n'), false, 'טווח לא חוצה שורה'));
   eq(ranges[0].start, text.indexOf('שורה עם'));
   eq(ranges[1].end, text.indexOf('\n */'));
+});
+
+// ---------- מציאת הטוקנים בלי DOM: ``CodeTokens.scan`` ו-``highlightedHebrewRanges`` ----------
+
+/** הגופים שנעטפים בקוד ``code`` בשפה ``lang``, כטקסט — או ``null`` כשהשפה לא מוכרת. */
+function inCode(lang, code) {
+  const html = T.scan(code, lang);
+  return html === null ? null : R.highlightedHebrewRanges(html, code).map((r) => code.slice(r.start, r.end));
+}
+
+check('כמה שפות: הגוף של כל הערה ומחרוזת עברית, במקום שלו בקוד', () => {
+  // אותם גופים ש-``tests/test_rtl_code_tokens_browser.py`` מצפה להם מ-``isolateHebrewTokens`` על אותן דוגמאות.
+  eq(inCode('javascript', '  // הצורה המינימלית של צומת hast שהתוסף צריך\n  const t = "שלום עולם"; // הערה בעברית אחרי מחרוזת\n'),
+    ['הצורה המינימלית של צומת hast שהתוסף צריך', 'שלום עולם', 'הערה בעברית אחרי מחרוזת']);
+  eq(inCode('javascript', '/* הערה ארוכה על ה-parser\n * שורה שנייה עם hast בעברית\n */\n'),
+    ['הערה ארוכה על ה-parser', 'שורה שנייה עם hast בעברית']);
+  eq(inCode('html', '<div id="md-content"><!-- כאן נכנס ה-HTML ש-markdown-it מייצר --></div>\n<p title="כותרת עם id בעברית">x</p>\n'),
+    ['כאן נכנס ה-HTML ש-markdown-it מייצר', 'כותרת עם id בעברית']);
+  eq(inCode('sql', '-- שאילתה שמחזירה users פעילים\n-- the user ה-id\n'), ['שאילתה שמחזירה users פעילים']);
+  eq(inCode('ini', '; הערה ארוכה על key בעברית\nkey = value\n'), ['הערה ארוכה על key בעברית']);
+  eq(inCode('cpp', 'auto s = R"-=(שלום עם id בעברית)-=";\n'), ['שלום עם id בעברית']);
+  // שפה בתוך שפה: הטוקן יושב בתוך ``<span class="language-javascript">``.
+  eq(inCode('html', '<script>\n// הערה עם hast בעברית\n</script>\n'), ['הערה עם hast בעברית']);
+});
+
+check('תווים מוברחים לפני ההערה ובתוכה לא מזיזים את המיקום', () => {
+  // ב-HTML של highlight.js כל אחד מחמשת התווים האלה הוא כמה תווים, ובקוד — אחד.
+  const code = 'if (a < b && c > "x" + \'y\') {} // הערה על a<b && "id" ועל \'c\' בעברית\n';
+  eq(['&lt;', '&gt;', '&amp;', '&quot;', '&#x27;'].filter((e) => !T.scan(code, 'js').includes(e)), [], 'בקרה: כל החמישה בפלט');
+  eq(inCode('js', code), ['הערה על a<b && "id" ועל \'c\' בעברית']);
+});
+
+check('f-string: רק המחרוזת החיצונית, גם כשיש בתוכה מחרוזת עברית', () => {
+  const code = 'x = f"✅ הקובץ {d[\'שם עם id בעברית\']} נשמר בהצלחה"  # הערה עם API בעברית\n';
+  eq(T.scan(code, 'python').split('hljs-string').length - 1, 2, 'בקרה: בפלט יש מחרוזת בתוך מחרוזת');
+  eq(inCode('python', code), ["✅ הקובץ {d['שם עם id בעברית']} נשמר בהצלחה", 'הערה עם API בעברית']);
+});
+
+check('קטע שנחתך באמצע docstring לא מאבד את הזיהוי', () => {
+  eq(inCode('python', 'def f():\n    """למה כך? כי ה-API איטי\n    שורה שנייה עם hast בעברית\n'),
+    ['למה כך? כי ה-API איטי', 'שורה שנייה עם hast בעברית'], 'נחתך בסוף');
+  // נחתך בהתחלה: הסימן ``?`` אינו חוקי בפייתון מחוץ למחרוזת.
+  const code = '    למה כך? כי ה-API איטי\n    # הערה עם id בעברית\n';
+  eq(hljs.highlight(code, { language: 'python', ignoreIllegals: false }).illegal, true, 'בקרה: עם false הקטע נזרק');
+  eq(inCode('python', code), ['הערה עם id בעברית'], 'נחתך בהתחלה');
+});
+
+check('בלי שפה, או עם שם שהספרייה לא מכירה — null; שפה בלי הערות — רשימה ריקה', () => {
+  const code = '// הערה עם id בעברית\n';
+  ['', 'mermaid', 'עברית', '.env', '{python}'].forEach((name) => eq(inCode(name, code), null, JSON.stringify(name)));
+  eq(inCode('plaintext', code), []);
+  eq(inCode('js', 'const x = 1;\n'), []);
+});
+
+check('שם השפה נקרא כמו בתצוגת המסמך: אותו פלט, או בלי זיהוי, על כל שם', () => {
+  // **האורקל הוא המסלול של המסמך עצמו:** ``SafeHighlight.highlightBlock`` עם highlight.js האמיתי, על בלוק עם המחלקה
+  // ש-markdown-it כותב. הוא קורא מהבלוק רק את השדות שכאן, וכותב את התוצאה ל-``innerHTML``.
+  page.hljs = hljs;
+  const code = '"טקסט" // הערה עם id בעברית\n# הערה עם API בעברית\n';
+  const inDocument = (name) => {
+    const block = { className: `language-${name}`, dataset: {}, children: [], textContent: code, classList: { add() {}, remove() {} } };
+    page.SafeHighlight.highlightBlock(block);
+    return block.innerHTML === undefined ? null : block.innerHTML;
+  };
+  const names = ['python', 'py', 'Python', 'JS', 'html', 'c++', 'c#', 'obj-c', 'python-repl', 'python,', 'js{1,3}', 'python:app.py',
+    'text.js', 'text', 'mermaid', '.env', '{python}', 'pythonעברית', 'עברית', '-x', '', 'lang-js'];
+  names.forEach((name) => eq(T.scan(code, name), inDocument(name), JSON.stringify(name)));
+  const known = names.filter((name) => inDocument(name) !== null);
+  eq(known.includes('python,') && known.includes('js{1,3}') && !known.includes('.env'), true, `בקרה — השמות המוכרים: ${known}`);
+});
+
+check('כשהפלט לא תואם לקוד — בלי טווחים, ועם אזהרה', () => {
+  const code = 'const a = \'x\'; // הערה עם id בעברית\n';
+  const html = T.scan(code, 'js');
+  eq(R.highlightedHebrewRanges(html, code).length, 1, 'בקרה: על הפלט עצמו יש טווח');
+  warnings.length = 0;
+  // ישות שהסריקה לא מכירה נספרת באורך שלה, וכל מה שאחריה זז.
+  eq(R.highlightedHebrewRanges(html.replace(/&#x27;/g, '&#39;'), code), [], 'ישות אחרת');
+  eq(R.highlightedHebrewRanges(html, code + ' '), [], 'קוד אחר');
+  eq(warnings.length, 2, 'אזהרה לכל אחד');
+  eq(warnings.every((w) => w.startsWith('rtl-code: הפלט של highlight.js לא תואם לקוד')), true, warnings.join(' | '));
+});
+
+check('תקלה בתוך highlight.js נזרקת, ולא נראית כמו קוד בלי הערות', () => {
+  // הספרייה בולעת חריגה באמצע הזיהוי ומחזירה את הקוד בלי אף טוקן, עם ``errorRaised``. ``substring`` נקרא רק בתוך
+  // ה-``try`` שלה, ולכן מחרוזת שהוא נכשל בה מחקה תקלה כזו.
+  const code = Object.assign(new String('// הערה עם id בעברית\n'), { substring() { throw new Error('probe'); } });
+  eq(hljs.highlight(code, { language: 'js' }).errorRaised.message, 'probe', 'בקרה: הספרייה עצמה לא זורקת');
+  let raised = null;
+  try { T.scan(code, 'js'); } catch (err) { raised = err.message; }
+  eq(raised, 'probe');
 });
 
 console.log(`rtl-code tokens: ${passed} passed, ${failed} failed`);

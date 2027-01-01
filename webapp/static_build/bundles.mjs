@@ -12,6 +12,8 @@
 // - **Mermaid בקובץ משלו.** הוא רוב המשקל, ורוב המסמכים בלי תרשים. הוא נטען רק כשיש תרשים לצייר — ``loadMermaid``
 //   ב-``webapp/static/js/markdown-deps.js``. התוסף ``mermaidLabelWrapFix`` מפיל בכוונה בנייה שאין בה Mermaid, ולכן הוא
 //   רק כאן.
+// - **highlight.js פעמיים.** הוא בתוך ``md_preview.bundle.js``, ולבדו ב-``code_tokens.bundle.js``: העמודים עם פתקים צריכים
+//   רק את הזיהוי של הערות ומחרוזות, ולא את כל תצוגת המסמך. שניהם נבנים מאותה חבילה, ולכן הגרסה זהה.
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,7 +28,7 @@ const output = (rel) => path.join(ROOT, 'webapp/static', rel);
 const FONT_FILES = { '.ttf': 'file', '.woff': 'file', '.woff2': 'file', '.eot': 'file', '.svg': 'file' };
 const BANNER = '/* Built by webapp/static_build. Do not edit directly. */';
 
-/** מה שמשותף לשלושת קובצי ה-JS. */
+/** מה שמשותף לכל קובצי ה-JS. */
 const SCRIPT = {
   absWorkingDir: ROOT,
   bundle: true,
@@ -54,6 +56,16 @@ export const mermaidScript = {
   // בלי מפת מקור: היא שוקלת כ-10MB, וזה קוד של ספרייה ולא שלנו.
   // תוויות ארוכות ב-Mermaid נחתכו ביחס פיקסלים שאינו שלם — ההסבר בראש mermaid-label-wrap-fix.mjs.
   plugins: [mermaidLabelWrapFix()],
+};
+
+/** highlight.js לזיהוי בלבד, בשביל בלוקי הקוד בפתקים. ההסבר בראש ``code-tokens-entry.js``. */
+export const codeTokensScript = {
+  ...SCRIPT,
+  entryPoints: [source('code-tokens-entry.js')],
+  outfile: output('js/code_tokens.bundle.js'),
+  target: ['es2019'],
+  banner: { js: BANNER },
+  // בלי מפת מקור, כמו Mermaid: זה קוד של ספרייה ולא שלנו.
 };
 
 /** העורך. ההסבר — ``docs/webapp/editor.md``. */
