@@ -269,11 +269,14 @@
 /* הצ'קבוקס של פריט משימה (``class="task-list-item-checkbox"`` מ-markdown-it-task-lists). עד אוקטובר 2026 העיצוב
    ישב ב-``md_preview.html`` על מחלקה שרק תצוגת המסמך הוסיפה, ובתצוגה החיה הצ'קבוקס יצא בלי רווח ובגודל אחר. */
 #md-content .task-list-item-checkbox {
-  margin-inline-end: .5rem;
+  margin-inline: var(--task-box-start) var(--task-box-end);
   transform: scale(1.1);
 }
-/* הצ'קבוקס במקום הנקודה. ``ul >`` ולא כל רשימה: ברשימה ממוספרת של משימות המספר נשאר. */
-#md-content ul > .task-list-item { list-style: none; }
+/* הצ'קבוקס במקום הנקודה, והטקסט מתחיל באותו קו כמו בפריט רגיל. ברשימה ממוספרת המספר נשאר, והצ'קבוקס אחריו.
+   המשתנים על ה-``li`` והמרווח על הצ'קבוקס: הצ'קבוקס עטוף ב-``label``, וברשימה עם שורות ריקות גם ב-``p``, ולכן בורר של
+   ילד ישיר היה מפספס חלק מהמשימות. ומשיכה של ה-``li`` עצמו הייתה מזיזה גם את השורה השנייה של משימה ארוכה. */
+#md-content ul > .task-list-item { list-style: none; --task-box-start: -1.25rem; --task-box-end: .1875rem; }
+#md-content ol > .task-list-item { --task-box-start: 0; --task-box-end: .5rem; }
 
 /* כותרות. בלי קו תחתון: עד אוקטובר 2026 ל-``h1`` ול-``h2`` היה קו בסגנון GitHub (3px ו-2px), בצבע אפור-בהיר קבוע
    שלא עקב אחרי הערכה, ועל נייר כהה הוא בלט כמו קו הפרדה. הוא הוסר בשתי התצוגות, לבקשת המשתמש. */

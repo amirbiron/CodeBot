@@ -154,13 +154,26 @@
             border-radius: 2px;
         }
 
-        /* צ'קליסט: הצ'קבוקס במקום התבליט. ``ul >`` ולא כל רשימה: ברשימה ממוספרת של משימות המספר נשאר. */
-        ul > li.task-list-item {
+        /* צ'קליסט: הצ'קבוקס במקום התבליט, וברשימה ממוספרת אחרי המספר. אותם כללים כמו ב-``md-content-layout.css``, וההסבר שם. */
+        ul > .task-list-item {
             list-style: none;
+            --task-box-start: -1.25rem;
+            --task-box-end: .1875rem;
+        }
+
+        ol > .task-list-item {
+            --task-box-start: 0;
+            --task-box-end: .5rem;
+        }
+
+        /* ברשימה עם שורות ריקות הטקסט יושב ב-``p``, ולפסקאות כאן יש ``justify``: הוא היה מותח גם את הרווח שאחרי הצ'קבוקס, והטקסט
+           היה מתחיל בכל משימה במקום אחר. גם במשימה ממוספרת. */
+        .task-list-item > p {
+            text-align: start;
         }
 
         .task-list-item-checkbox {
-            margin-inline-end: 0.5rem;
+            margin-inline: var(--task-box-start) var(--task-box-end);
         }
 
         /* תרשים Mermaid — SVG מוכן, עם העיצוב שלו בתוכו */
