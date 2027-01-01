@@ -639,8 +639,7 @@
             copyBtn.addEventListener('click', () => copyShareUrl(share.share_url, copyBtn));
             const revokeBtn = document.createElement('button');
             revokeBtn.type = 'button';
-            // לא ``btn-danger``: הצבעים שלו בעמוד הקובץ קבועים למשטח כהה, ועל שורה בהירה הטקסט כמעט לא נקרא. הפעולה
-            // מסומנת באייקון, ולפניה חלון אישור
+            // לא ``btn-danger``: הפעולה מסומנת באייקון, ולפניה חלון אישור
             revokeBtn.className = 'btn btn-secondary';
             revokeBtn.dataset.linkAction = 'revoke';
             const trash = document.createElement('i');

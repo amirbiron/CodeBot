@@ -50,6 +50,7 @@
 [data-theme="high-contrast"] .sticky-confirm-card,
 [data-theme="high-contrast"] .desc-dialog-card,
 [data-theme="high-contrast"] .share-link-card,
+[data-theme="high-contrast"] .glass-modal__surface,
 [data-theme="high-contrast"] .recent-files-modal .modal-content,
 [data-theme="high-contrast"] .filter-select,
 [data-theme="high-contrast"] .source,
@@ -100,6 +101,12 @@
    עצמו לבן על שחור, והפוקוס — המסגרת הצהובה של ``*:focus``. */
 [data-theme="high-contrast"] .notif-popover[data-kind="reminder"] .reminder-dismiss {
   border-color: transparent !important;
+}
+
+/* חלון היסטוריית הגרסאות (view_file.html): המסגרת של הגרסה הנוכחית היא ``--primary``, ובערכה הזו הוא שחור — מסגרת שלא
+   רואים. הצהוב הוא צבע הסימון של הערכה. */
+[data-theme="high-contrast"] .history-modal__item.is-current {
+  border-color: #ffff00;
 }
 
 /* Buttons and inputs */
