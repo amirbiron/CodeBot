@@ -3873,7 +3873,6 @@
           const html = themes.map(t => {
             const id = escapeHtml(t.id || '');
             const name = escapeHtml(t.name || t.id || '');
-            const slug = escapeHtml(t.slug || '');
             const featured = t.is_featured ? '<span class="badge" style="background: gold; color: #000; font-size: 0.75rem;">⭐ מומלצת</span>' : '';
             const downloads = typeof t.downloads === 'number' ? `${t.downloads} הורדות` : '';
             return `
@@ -3881,7 +3880,7 @@
                 <div class="admin-shared-theme-info">
                   <strong>${name}</strong> ${featured}
                   <div style="font-size: 0.85rem; opacity: 0.8;">
-                    <code dir="ltr">${slug}</code>
+                    <code dir="ltr">${id}</code>
                     ${downloads ? ` • ${downloads}` : ''}
                   </div>
                 </div>

@@ -8,6 +8,9 @@
 
 זו גם הרצת המסלול המרכזי מקצה לקצה — פתיחת היסטוריה, מעבר לגרסה ישנה,
 וסימון שתי גרסאות להשוואה.
+
+**וגם הצבעים של החלון**, ושל "העבר לסל" שיושב על אותה קופסה: שניהם מהערכה, ולכן הם נמדדים בעמוד הקובץ עצמו, עם ערכה
+שהשרת מגיש — הטקסט והרקע מגיעים משני מקומות שונים, ורק הדפדפן מחבר ביניהם.
 """
 
 from __future__ import annotations
@@ -18,6 +21,8 @@ from bson import ObjectId
 pytest.importorskip("playwright")
 
 from playwright.sync_api import sync_playwright  # noqa: E402
+
+from _browser_harness import poll  # noqa: E402
 
 #: ``admin_live_server`` בונה session למשתמש 1, ולכן הקבצים שלו.
 USER_ID = 1
@@ -42,7 +47,7 @@ def seeded(wired_mongo):
 
 
 @pytest.fixture
-def page(seeded, admin_live_server, chromium_executable):
+def context(admin_live_server, chromium_executable):
     with sync_playwright() as pw:
         try:
             browser = (
@@ -55,19 +60,28 @@ def page(seeded, admin_live_server, chromium_executable):
 
         with browser, browser.new_context(
             viewport={"width": 1280, "height": 900},
-        ) as context:
-            context.add_cookies([{
+        ) as ctx:
+            ctx.add_cookies([{
                 "name": "session", "value": admin_live_server.session_cookie,
                 "domain": "127.0.0.1", "path": "/",
             }])
-            p = context.new_page()
-            p.goto(f"{admin_live_server.base_url}/file/{seeded[3]}",
-                   wait_until="domcontentloaded")
-            # המודאל נפתח דרך תפריט ה"עוד", ו-``openHistoryModal`` הוא
-            # הגלובל שהתפריט קורא לו.
-            p.evaluate("window.openHistoryModal && window.openHistoryModal()")
-            p.wait_for_selector(".history-modal__item", timeout=10000)
-            yield p
+            yield ctx
+
+
+def _open_history(context, server, file_id):
+    """עמוד הקובץ, וחלון ההיסטוריה פתוח עליו עם השורות שלו."""
+    p = context.new_page()
+    p.goto(f"{server.base_url}/file/{file_id}", wait_until="domcontentloaded")
+    # המודאל נפתח דרך תפריט ה"עוד", ו-``openHistoryModal`` הוא
+    # הגלובל שהתפריט קורא לו.
+    p.evaluate("window.openHistoryModal && window.openHistoryModal()")
+    p.wait_for_selector(".history-modal__item", timeout=10000)
+    return p
+
+
+@pytest.fixture
+def page(context, seeded, admin_live_server):
+    return _open_history(context, admin_live_server, seeded[3])
 
 
 def test_a_history_row_is_a_link_to_that_version(page, seeded):
@@ -156,3 +170,96 @@ def test_a_missing_restore_script_says_so_instead_of_doing_nothing(page, seeded)
     )
     # והכי חשוב: לא נוצרה גרסה חדשה בשקט.
     assert page.url.endswith(f"/file/{seeded[1]}")
+
+
+# -- הצבעים של החלונות ------------------------------------------------------------------------------------------------
+
+#: ערכה ציבורית בהירה, במסמך שהשרת קורא. הגוונים של Pen Paper Coffee — הערכה שבה הטקסט בחלון כמעט לא נקרא.
+LIGHT_THEME = {
+    "_id": "light_paper", "name": "Light Paper", "is_active": True,
+    "colors": {
+        "--bg-primary": "#f8f6f1", "--bg-secondary": "#ebe8df", "--bg-tertiary": "#e0dad3", "--card-bg": "#ebe8df",
+        "--text-primary": "#2b3f6a", "--text-secondary": "#616161", "--primary": "#6e4e44",
+    },
+}
+#: שני החלונות שיושבים על ``.glass-modal__surface``, והכותרת של כל אחד.
+WINDOWS = {"historyModal": "historyModalTitle", "trashConfirmModal": "trashModalTitle"}
+#: השורות של המשטח בתבנית, והצבעים הקבועים שהיו בו לפני שעבר לטוקנים של הערכה.
+SURFACE_RULE = (
+    "    background: var(--bg-secondary);\n"
+    "    color: var(--text-primary);\n"
+    "    border: 1px solid var(--glass-border);\n"
+)
+FIXED_SURFACE_RULE = (
+    "    background: rgba(18, 26, 48, 0.96);\n"
+    "    border: 1px solid rgba(255, 255, 255, 0.12);\n"
+)
+
+
+def _rgb(hex_color: str) -> str:
+    return "rgb({}, {}, {})".format(*(int(hex_color[i:i + 2], 16) for i in (1, 3, 5)))
+
+
+def _choose_theme(db, token: str) -> None:
+    db.shared_themes.insert_one(dict(LIGHT_THEME))
+    db.users.insert_one({"user_id": USER_ID, "ui_prefs": {"theme": token}})
+
+
+def _window_colours(page, window: str) -> dict:
+    """הרקע של המשטח והצבע של הכותרת, כשהחלון פתוח ומוצג."""
+    page.evaluate(
+        "(id) => { for (const m of document.querySelectorAll('.glass-modal')) m.hidden = m.id !== id; }", window)
+    page.wait_for_selector(f"#{window} .glass-modal__surface", state="visible")
+    poll(page, "(id) => document.getElementById(id).getAnimations({ subtree: true }).length === 0",
+         "המעברים נגמרו", window)
+    return page.evaluate(
+        "([id, title]) => ({ theme: document.documentElement.getAttribute('data-theme'),"
+        " background: getComputedStyle(document.querySelector(`#${id} .glass-modal__surface`)).backgroundColor,"
+        " text: getComputedStyle(document.getElementById(title)).color })", [window, WINDOWS[window]])
+
+
+LIGHT_WINDOW = {
+    "theme": "shared:light_paper",
+    "background": _rgb(LIGHT_THEME["colors"]["--bg-secondary"]),
+    "text": _rgb(LIGHT_THEME["colors"]["--text-primary"]),
+}
+
+
+@pytest.mark.parametrize("window", WINDOWS)
+def test_the_windows_take_the_colours_of_a_light_public_theme(context, seeded, admin_live_server, wired_mongo, window):
+    _choose_theme(wired_mongo.get_db(), "shared:light_paper")
+    page = _open_history(context, admin_live_server, seeded[3])
+    assert _window_colours(page, window) == LIGHT_WINDOW
+
+
+@pytest.mark.parametrize("window", WINDOWS)
+def test_with_the_old_fixed_surface_the_window_is_not_the_theme(
+    context, seeded, admin_live_server, wired_mongo, window,
+):
+    """ריצת בקרה: אותה מדידה, כשהעמוד מוגש עם הכחול הקבוע שהיה — והיא רואה אותו."""
+    _choose_theme(wired_mongo.get_db(), "shared:light_paper")
+
+    replaced = []
+
+    def with_the_fixed_colour(route):
+        response = route.fetch()
+        html = response.text()
+        replaced.append(html.count(SURFACE_RULE))
+        route.fulfill(response=response, body=html.replace(SURFACE_RULE, FIXED_SURFACE_RULE))
+
+    # בלי ``assert`` בתוך ה-handler: חריגה שם משאירה את הבקשה תלויה, והכישלון היה מגיע כ-timeout של הניווט.
+    context.route("**/file/*", with_the_fixed_colour)
+    page = _open_history(context, admin_live_server, seeded[3])
+    assert replaced == [1], "בקרה: הכלל של המשטח נמצא בעמוד והוחלף"
+    got = _window_colours(page, window)
+    assert got["theme"] == LIGHT_WINDOW["theme"], got
+    assert got["background"] == "rgba(18, 26, 48, 0.96)", got
+
+
+@pytest.mark.parametrize("window", WINDOWS)
+def test_in_high_contrast_the_windows_are_solid_black(context, seeded, admin_live_server, wired_mongo, window):
+    """ל-High Contrast אין ``--bg-secondary``: בלי הכלל ב-``high-contrast.css`` החלון שקוף, והעמוד נראה דרכו."""
+    _choose_theme(wired_mongo.get_db(), "high-contrast")
+    page = _open_history(context, admin_live_server, seeded[3])
+    assert _window_colours(page, window) == {
+        "theme": "high-contrast", "background": "rgb(0, 0, 0)", "text": "rgb(255, 255, 255)"}
