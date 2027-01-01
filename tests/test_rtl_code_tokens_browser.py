@@ -161,15 +161,16 @@ READY_JS = """([root, count]) => {
 }"""
 
 #: לכל שורה של כל בלוק: הטקסט, הקצה השמאלי, האם השלד מסודר משמאל לימין, ומה נמדד לכל ביטוי.
-#: שורה היא מה שבין ירידות שורה, או תא בטבלת השורות של ספריית הסניפטים.
-MEASURE_JS = r"""([root, needles, bodies]) => {
+#: שורה היא מה שבין ירידות שורה, או תא בטבלת השורות של ספריית הסניפטים. ``block`` — הבורר של בלוק, ``pre`` אם לא נשלח:
+#: בפתק כל שורת קוד היא אלמנט משלה, ולכן שם הוא ``.sticky-md-pre`` (``tests/test_sticky_code_hebrew_browser.py``).
+MEASURE_JS = r"""([root, needles, bodies, block = 'pre']) => {
   const HEB = /[֐-׿]/;
   const WORD = /[\p{L}\p{N}]/u;
   const lines = [];
-  document.querySelectorAll(root + ' pre').forEach((pre) => {
+  document.querySelectorAll(root + ' ' + block).forEach((pre) => {
     let line = null;
     let cell;
-    const rtl = pre.classList.contains('rtl-code');
+    const rtl = !!pre.closest('.rtl-code');
     const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
     let n;
     while ((n = walker.nextNode())) {
@@ -283,7 +284,7 @@ MEASURE_JS = r"""([root, needles, bodies]) => {
     needles: measured,
     wrapped: wrappers.map((w) => w.textContent),
     bidi: style && {unicodeBidi: style.unicodeBidi, direction: style.direction},
-    rtlBlockWrappers: [...document.querySelectorAll(root + ' pre.rtl-code span[dir="rtl"]')].length,
+    rtlBlockWrappers: [...document.querySelectorAll(root + ' .rtl-code span[dir="rtl"]')].length,
   };
 }"""
 

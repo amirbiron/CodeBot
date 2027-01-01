@@ -243,12 +243,18 @@ _SHORT = {"ok": True, "note": {"id": "d" * 24, "title": "קצר", "color": "#d7f
 #: קישורים (``[טקסט](כתובת)``, וכתובת חשופה עם ``https://``, שהמנוע בונה כקישור באותה צורה — ``_matchInlineAutolink``), ציטוט, קו מפריד, רשימות מקוננות, משימות, בלוקי קוד (גם בעברית ובלי שפה), טבלה עם יישור
 #: ושם קובץ בתא, אלרטים בשני התחבירים, ובלוק מתקפל עם אלרט בתוכו. ובלוק של ארבעה גרשיים בעברית שעוטף דוגמת
 #: קוד עם גדרות של שלושה — השורות שלה מסומנות ``is-ltr`` (``_appendCodeBlock``), ועוברות כאן אותה השוואה.
+#: שתי שורות קוד עם עברית שיש בה מילים באנגלית, והגופים שלהן — מה שנעטף. הראשונה נשברת לשתי שורות מסך בכרטיס, ולכן הסדר
+#: נמדד על השנייה.
+_CODE_LINES = ('<div id="md-content"><!-- כאן נכנס ה-HTML ש-markdown-it מייצר --></div>', '<p title="כותרת עם id בעברית">x</p>')
+_CODE_BODIES = ["כאן נכנס ה-HTML ש-markdown-it מייצר", "כותרת עם id בעברית"]
 _MD_CORPUS = "\n\n".join([
     "# כותרת ראשית\n## כותרת משנה\n### שלישית\nטקסט **מודגש** ו*נטוי* ו~~מחוק~~ ו`קוד בשורה` ו==מרקר==.\n"
     "קישור: [אתר](https://example.com/page) ו-[עוד אחד](https://example.org), וכתובת חשופה https://example.net\n"
     "> ציטוט בעברית\n---\nEnglish line `code` here",
     "- פריט\n  - פריט מקונן\n    - עמוק\n- [ ] משימה פתוחה\n- [x] משימה סגורה\n  - [ ] תת-משימה\n1. ממוספר\n2. שני",
     "```python\nprint('שלום')\nx = 1\n```\n```\nשורה בעברית בבלוק\nעוד שורה בעברית\n```",
+    # הערה עם מילים באנגלית ומחרוזת עברית, כל אחת עטופה בכיוון משלה (``isolateHebrewInRows``).
+    "```html\n" + "\n".join(_CODE_LINES) + "\n```",
     "| עמודה | Column |\n|:--|--:|\n| תא | `push_api.py:569` |\n| 12 | שורה |",
     "> [!NOTE]\n> הערה עם `קוד`\n\n> [!WARNING]\n> אזהרה\n\n> [!TIP]\n> טיפ\n\n> [!IMPORTANT]\n> חשוב\n\n> [!CAUTION]\n> זהירות",
     "::: note כותרת\nתוכן הערה\n:::\n::: danger\nסכנה\n:::\n::: success\nהצלחה\n:::\n::: question\nשאלה\n:::",
@@ -1101,6 +1107,35 @@ def test_an_address_and_an_english_line_read_like_in_the_webapp(chromium_executa
     assert_wrapped_from_the_left(links[_URL_LONG])
     assert [row["text"] for row in english] == ["It is short."], english
     assert opened == [{"url": _URL_HEBREW}], opened
+
+
+def test_hebrew_in_a_code_block_reads_from_right_to_left(chromium_executable, frame_host):
+    """עברית עם מילה באנגלית, בהערה או במחרוזת בתוך בלוק קוד, נקראת כמו פסקה עברית, והקוד שסביבה נשאר משמאל לימין. **הבקרה** —
+    אותו פתק, באותו דף, בלי ``window.CodeTokens``: שם אותה מדידה רואה את הסדר ההפוך. המדידה עצמה:
+    ``tests/test_rtl_code_tokens_browser.py``."""
+    from playwright.sync_api import sync_playwright
+    from test_rtl_code_tokens_browser import MEASURE_JS
+
+    with sync_playwright() as pw:
+        browser, page, view = _open(pw, chromium_executable, f"{frame_host}/md.html")
+        try:
+            _settled(page, view, "the frame took the reported height")
+            measure = lambda: view.evaluate(MEASURE_JS, [".ck-content", _CODE_BODIES[1:], _CODE_BODIES, ".sticky-md-pre"])  # noqa: E731
+            shown = measure()
+            view.evaluate("""(text) => {
+                delete window.CodeTokens;
+                const host = document.querySelector('.ck-content');
+                host.textContent = '';
+                window.StickyMdRender.render(host, text);
+            }""", _MD_CORPUS)
+            control = measure()
+        finally:
+            browser.close()
+
+    assert control["wrapped"] == [] and control["needles"][0]["found"] and not control["needles"][0]["hebrew"], control["needles"]
+    assert shown["wrapped"] == _CODE_BODIES, shown["wrapped"]
+    assert shown["needles"][0]["hebrew"], shown["needles"]
+    assert [ln["ordered"] for ln in shown["lines"] if ln["text"] in _CODE_LINES] == [True, True], shown["lines"]
 
 
 def test_opening_a_folded_block_brings_the_scroll_buttons(chromium_executable, frame_host):

@@ -2219,6 +2219,28 @@ def test_an_address_and_an_english_line_in_a_comment_read_like_in_the_note(wired
     assert [row["text"] for row in english] == ["It is short."], english
 
 
+def test_a_hebrew_comment_in_code_reads_in_a_comment_like_in_the_note(wired_mongo, admin_live_server, chromium_executable):
+    """הערה בעברית עם מילים באנגלית, בבלוק קוד בתוך תגובה, נקראת כמו פסקה עברית — גם כשסוכן שלח את התגובה עם CRLF, שנשמר
+    ומוצג כמו שנשלח. המדידה והבקרה שלה: ``tests/test_sticky_code_hebrew_browser.py``."""
+    from test_rtl_code_tokens_browser import MEASURE_JS
+
+    body = "שורה ראשונה עם id בעברית"
+    db = wired_mongo.get_db()
+    with threads_page(admin_live_server, chromium_executable, db) as tp:
+        board = _board(tp)
+        nid = _board_note(tp, board, x=300, y=200, w=420, h=260)
+        tid = _thread(db, nid, (CC, f"```yaml\r\nrun: |\r\n  {body}\r\nkey: value\r\n```", 20))
+        tp.goto(f"/boards/{board}")
+        tp.wait_bubbles(nid, 1)
+        tp.bubble(nid, tid).click()
+        tp.wait_panel(nid, "open", 1)
+        root = f'.sticky-note[data-note-id="{nid}"] .sticky-thread-comment-body'
+        shown = tp.page.evaluate(MEASURE_JS, [root, [body], [body], ".sticky-md-pre"])
+        _assert_clean(tp)
+
+    assert shown["wrapped"] == [body] and shown["needles"][0]["hebrew"], shown
+
+
 def test_markdown_in_a_comment_is_drawn_like_the_note(wired_mongo, admin_live_server, chromium_executable):
     """תגובה עם Markdown מוצגת עם Markdown — ולקריאה בלבד: בלי היסטים של עריכה, צ'קבוקס שאי אפשר לסמן, בלי
     כפתור העתקה, ו-``<script>`` כטקסט. קישור נפתח בלשונית חדשה, ולחיצה על שורה אינה נכנסת לעריכה של הפתק.
