@@ -159,6 +159,7 @@ console.log('כל תא מסומן לפי מה שמוצג בו (data-md-cell) —
     'קישור נספר לפי הטקסט שלו ולא לפי הכתובת': ['[קצר](https://example.com/a/very/long/address/that/is/hidden)', 'short'],
     'רצף רווחים נספר כרווח אחד, כמו שהוא מוצג': [`א${' '.repeat(40)}ב`, 'short'],
     'רווחים שאינם נשברים נספרים כולם': [`א${'\u00a0'.repeat(40)}ב`, 'long'],
+    'גם בקצה של תא': [`אב${'&nbsp;'.repeat(40)}`, 'long'],
     'תא ריק': ['', null],
     'תמונה בלבד — הטקסט החלופי לא מוצג': ['![טקסט חלופי](https://example.com/a.png)', null],
     'נוסחה בלבד — מקור ה-LaTeX לא מוצג': ['$\\frac{\\alpha+\\beta+\\gamma+\\delta}{\\epsilon+\\zeta}$', null],

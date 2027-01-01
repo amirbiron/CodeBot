@@ -827,12 +827,14 @@ async def test_compiled_files_are_out_of_both_the_results_and_the_count(tmp_path
     אחד החזיק 64% מהמופעים של ``function``. **מוטציה שמפילה:** להסיר את
     הדפוסים של הקבצים המקומפלים מ-``VENDORED_PATH_GLOBS``.
     """
-    mcp = _build(tmp_path, {"src/a.py": _lines(3), **_COMPILED}, monkeypatch)
+    # קובץ של מישהו ששמו רק נגמר כמו שם של חבילה — נשאר בחיפוש
+    ours = {"src/a.py": _lines(3), "src/notcodemirror.local.js": _lines(2)}
+    mcp = _build(tmp_path, {**ours, **_COMPILED}, monkeypatch)
 
     out = await _search(mcp, max_results=50)
 
-    assert out["total"] == 3
-    assert {r["path"] for r in out["results"]} == {"src/a.py"}
+    assert out["total"] == 5
+    assert {r["path"] for r in out["results"]} == set(ours)
 
 
 @requires_git

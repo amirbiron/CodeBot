@@ -70,7 +70,7 @@ GREP_STDERR_MAX_BYTES = 8192
 VENDORED_PATH_GLOBS: tuple = (
     "node_modules/*",
     "*.bundle.js",
-    "*codemirror.local.js",
+    "codemirror.local.js",
     "*.min.js",
     "*.min.css",
     "*.map",

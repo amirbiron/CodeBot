@@ -266,8 +266,9 @@
     ((inline && inline.children) || []).forEach(function (child) {
       if (NOT_DISPLAYED_TEXT.indexOf(child.type) < 0) text += child.content;
     });
-    // רצף רווחים מוצג כרווח אחד (``white-space`` הרגיל של HTML); רווח שאינו נשבר (``&nbsp;``) לא מצטמצם, ולכן לא ``\s``.
-    text = text.replace(/[ \t\n\f\r]+/g, ' ').trim();
+    // רצף רווחים מוצג כרווח אחד, ובקצה של תא הוא לא מוצג בכלל (``white-space`` הרגיל של HTML). רווח שאינו נשבר (``&nbsp;``)
+    // תמיד מוצג, ולכן לא ``\s`` ולא ``trim``, ששניהם כוללים אותו.
+    text = text.replace(/[ \t\n\f\r]+/g, ' ').replace(/^ | $/g, '');
     if (!text) return '';
     // ``Array.from`` סופר תווים ולא יחידות UTF-16: אימוג'י הוא תו אחד.
     if (Array.from(text).length > CELL_SHORT_MAX) return 'long';

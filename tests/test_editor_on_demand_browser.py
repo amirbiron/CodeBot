@@ -334,6 +334,28 @@ def test_the_two_sides_agree_after_a_diagram_was_drawn_late(visit):
     assert abs(state["editorDelta"]) <= SYNC_TOLERANCE_PX and abs(state["previewDelta"]) <= SYNC_TOLERANCE_PX, state
 
 
+def test_the_two_sides_agree_after_mermaid_did_not_load(running, visit):
+    """גם ההודעה שבמקום התרשים משנה את הגובה: היא נמוכה מהמקום ששמרנו לו. הבקשה מוחזקת עד שהגלילה נגמרה,
+    כי גלילה שבאה אחרי הכשל מיישרת את הצדדים בעצמה."""
+    running.site.refuse.add(MERMAID)
+    running.site.hold[MERMAID] = threading.Event()
+    filler = "".join(f"## פרק {i}\n\n" + "טקסט של הפרק. " * 60 + "\n\n" for i in range(12))
+    page = visit(draft=filler + DIAGRAM + "\n# אחרי התרשים\n\n" + "עוד טקסט. " * 400 + "\n\n" + filler)
+    poll(page, EDITOR_UP, "העורך עלה")
+    poll(page, READY, "התצוגה מוכנה")
+    sync.install(page)
+    line = page.evaluate("() => Number([...document.querySelectorAll('[data-preview-canvas] h1')][0].dataset.sourceLine)")
+    before = page.evaluate("() => document.querySelector('.mermaid-diagram').getBoundingClientRect().height")
+    sync.lead(page, ".cm-scroller")
+    sync.place_editor(page, line)
+    running.site.hold[MERMAID].set()
+    poll(page, "() => !!document.querySelector('.mermaid-diagram .alert-warning')", "ההודעה במקום התרשים")
+    sync.settle(page, 500)
+    assert page.evaluate("() => document.querySelector('.mermaid-diagram').getBoundingClientRect().height") < before - 100
+    state = sync.state(page, line)
+    assert abs(state["editorDelta"]) <= SYNC_TOLERANCE_PX and abs(state["previewDelta"]) <= SYNC_TOLERANCE_PX, state
+
+
 def test_typing_keeps_the_room_of_diagrams_that_were_already_drawn(visit):
     """הגובה של תרשים שצויר נזכר, ולכן הקלדה רחוק ממנו לא מכווצת את המסמך ולא מזיזה את מה שמתחתיו."""
     tall = "```mermaid\nflowchart TB\n" + "".join(f"    N{i} --> N{i + 1}\n" for i in range(9)) + "```\n"

@@ -606,10 +606,13 @@
               await ensureMermaid();
             } catch (err) {
               if (!isCurrent()) return;
-              due().forEach((item) => {
+              const failed = due();
+              failed.forEach((item) => {
                 take(item);
                 showDiagramFailure(item.holder, err);
               });
+              // ההודעה נמוכה מהמקום השמור, ולכן גם כאן הגובה של התוכן השתנה.
+              if (failed.length && options.onDiagramDrawn) options.onDiagramDrawn();
               continue;
             }
             await new Promise((resolve) => { requestAnimationFrame(() => setTimeout(resolve, 0)); });

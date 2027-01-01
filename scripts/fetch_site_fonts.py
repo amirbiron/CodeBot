@@ -38,16 +38,27 @@ def fetch(url: str) -> bytes:
 
 
 def save_fonts(folder: str, fonts: dict[str, bytes]) -> dict[str, str]:
-    """שומר כל גופן ב-``fonts/<folder>/<שם>-<hash>.woff2``, מוחק משם את מה שכבר לא בשימוש, ומחזיר כתובת יחסית ל-CSS לכל שם."""
+    """שומר כל גופן ב-``fonts/<folder>/<שם>-<hash>.woff2``, ומחזיר כתובת יחסית ל-CSS לכל שם."""
     target = STATIC / "fonts" / folder
     target.mkdir(parents=True, exist_ok=True)
     names = {name: f"{name}-{hashlib.sha256(data).hexdigest()[:8]}.woff2" for name, data in fonts.items()}
     for name, data in fonts.items():
         (target / names[name]).write_bytes(data)
-    for old in target.glob("*.woff2"):
-        if old.name not in names.values():
-            old.unlink()
     return {name: f"../fonts/{folder}/{file}" for name, file in names.items()}
+
+
+def publish_sheet(name: str, css: str, folder: str) -> None:
+    """מחליף את הגיליון, ורק אחר כך מוחק את הגופנים שהוא כבר לא מבקש.
+
+    הסדר הוא מה ששומר על האתר כשהריצה נעצרת באמצע: בכל רגע הגיליון שבדיסק מבקש רק קבצים שקיימים. ההחלפה בשינוי שם של
+    קובץ שלם, כדי שגם כתיבה שנקטעה לא תשאיר חצי גיליון."""
+    sheet = STATIC / "css" / name
+    draft = sheet.with_name(f"{name}.tmp")
+    draft.write_text(css, encoding="utf-8")
+    draft.replace(sheet)
+    for font in (STATIC / "fonts" / folder).glob("*.woff2"):
+        if f"/{font.name})" not in css:
+            font.unlink()
 
 
 def heebo() -> None:
@@ -58,7 +69,7 @@ def heebo() -> None:
     urls = save_fonts("heebo", {f"heebo-{subset}": fetch(url) for subset, url in faces})
     for subset, url in faces:
         css = css.replace(url, urls[f"heebo-{subset}"])
-    (STATIC / "css" / "heebo.css").write_text(HEEBO_HEADER + css, encoding="utf-8")
+    publish_sheet("heebo.css", HEEBO_HEADER + css, "heebo")
 
 
 def font_awesome() -> None:
@@ -70,7 +81,7 @@ def font_awesome() -> None:
     urls = save_fonts("font-awesome", {name: fetch(f"{FONT_AWESOME}/webfonts/{name}.woff2") for name in names})
     for name, url in urls.items():
         css = css.replace(f"../webfonts/{name}.woff2", url)
-    (STATIC / "css" / "font-awesome.min.css").write_text(css, encoding="utf-8")
+    publish_sheet("font-awesome.min.css", css, "font-awesome")
 
 
 if __name__ == "__main__":

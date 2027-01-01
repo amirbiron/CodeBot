@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,10 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 STATIC = REPO / "webapp" / "static"
 TEMPLATES = REPO / "webapp" / "templates"
+
+sys.path.insert(0, str(REPO))
+
+from scripts import fetch_site_fonts as script  # noqa: E402  (אחרי sys.path.insert, כמו בשאר טסטי הריפו)
 
 SHEETS = {"heebo.css": "heebo", "font-awesome.min.css": "font-awesome"}
 
@@ -71,3 +76,54 @@ def test_the_page_recognises_the_icons_by_the_address_of_the_sheet():
     link = re.search(r"filename='(css/font-awesome[^']*)'", base)
     probes = re.findall(r'link\[href\*="([^"]+)"\]', base)
     assert link and probes and any(probe in link.group(1) for probe in probes), (link, probes)
+
+
+@pytest.fixture
+def fetched(tmp_path, monkeypatch):
+    """הסקריפט מול תיקייה זמנית ובלי רשת. ``version(x)`` — מה שהאתרים מגישים מעכשיו."""
+    (tmp_path / "css").mkdir()
+    monkeypatch.setattr(script, "STATIC", tmp_path)
+
+    def version(mark: str) -> None:
+        sheet = (
+            "/* hebrew */\n@font-face { src: url(https://x/h.woff2) format('woff2'); }\n"
+            "/* latin */\n@font-face { src: url(https://x/l.woff2) format('woff2'); }\n"
+        )
+        monkeypatch.setattr(
+            script, "fetch", lambda url: sheet.encode() if url == script.HEEBO_CSS else f"{mark} {url}".encode()
+        )
+
+    def missing() -> list[str]:
+        css = (tmp_path / "css" / "heebo.css").read_text(encoding="utf-8")
+        return [url for url in re.findall(r"url\(([^)]+)\)", css) if not (tmp_path / "css" / url).is_file()]
+
+    version("old")
+    script.heebo()
+    return tmp_path, version, missing
+
+
+def test_an_update_replaces_the_fonts_and_leaves_nothing_behind(fetched):
+    root, version, missing = fetched
+    before = {path.name for path in (root / "fonts" / "heebo").iterdir()}
+    version("new")
+    script.heebo()
+    after = {path.name for path in (root / "fonts" / "heebo").iterdir()}
+    assert missing() == [] and len(after) == 2 and not after & before
+    assert [path.name for path in (root / "css").iterdir()] == ["heebo.css"]
+
+
+def test_a_run_that_stops_in_the_middle_leaves_a_sheet_whose_fonts_are_all_here(fetched, monkeypatch):
+    """הכתיבה של הגיליון החדש נכשלת: הגיליון הקודם נשאר, ועם כל הגופנים שהוא מבקש."""
+    root, version, missing = fetched
+    before = (root / "css" / "heebo.css").read_text(encoding="utf-8")
+    version("new")
+
+    def full_disk(self, *_args, **_kwargs):
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(Path, "write_text", full_disk)
+    with pytest.raises(OSError, match="no space"):
+        script.heebo()
+    monkeypatch.undo()
+    assert (root / "css" / "heebo.css").read_text(encoding="utf-8") == before
+    assert missing() == []

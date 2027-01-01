@@ -141,10 +141,9 @@ def test_the_exported_file_scrolls_a_wide_table_and_not_the_page(visit, browser,
         ctx.close()
 
 
-#: מה שנחתך בדף מודפס: תא שיוצא מהעטיפה של הטבלה, כשהיא גוללת (``overflow`` שאינו ``visible``).
+#: לכל טבלה, כמה תאים יוצאים מהעטיפה שלה. בדף מודפס אין גלילה: כשהעטיפה חותכת הם נעלמים, וכשלא — הם יוצאים לשוליים של הדף.
 CUT = """() => [...document.querySelectorAll('.md-table-scroll')].map((box) => {
   const frame = box.getBoundingClientRect();
-  if (getComputedStyle(box).overflowX === 'visible') return 0;
   return [...box.querySelectorAll('td')].filter((c) => {
     const r = c.getBoundingClientRect(); return r.left < frame.left - 1 || r.right > frame.right + 1; }).length;
 })"""
@@ -167,6 +166,9 @@ def test_the_printed_file_cuts_nothing(visit, browser, tmp_path, width):
         assert page.evaluate(CUT) == [0, 0, 0]
         m = page.evaluate(MEASURE, "body")
         assert m["page"][0] <= width, m
+        # בקרה: עם הכללים של המסך, הבדיקה רואה את התאים שנחתכים
+        page.add_style_tag(content=".md-table-scroll { overflow-x: auto } [data-md-cell] { white-space: nowrap }")
+        assert page.evaluate(CUT)[1] > 0
     finally:
         ctx.close()
 
