@@ -375,7 +375,8 @@ def test_a_short_window_and_an_announcement_turn_the_cards_into_a_strip(db, admi
 
 
 def test_without_pins_the_page_looks_like_before(db, admin_live_server, chromium_executable):
-    """נמדד על הקוד שלפני השינוי באותו מסך (1280×800): הכותרת 103–162, והחיפוש מתחיל ב-194."""
+    """נמדד על הקוד שלפני הפתקים הנעוצים באותו מסך (1280×800): הכותרת 103–162, והחיפוש מתחיל ב-194. מינואר 2027 הכול 4 פיקסלים
+    למטה: הכפתורים בסרגל העליון ב-Heebo ולא ב-Arial, ולכן הוא גבוה יותר."""
     with opened(admin_live_server, chromium_executable, "/files") as page:
         page.wait_for_timeout(800)
         box = page.evaluate("""() => {
@@ -384,7 +385,7 @@ def test_without_pins_the_page_looks_like_before(db, admin_live_server, chromium
             return {hidden: document.getElementById('filesPageNotes').hidden, top: Math.round(t.top),
                     bottom: Math.round(t.bottom), search: Math.round(s.top)};
         }""")
-        assert box == {"hidden": True, "top": 103, "bottom": 162, "search": 194}, box
+        assert box == {"hidden": True, "top": 107, "bottom": 166, "search": 198}, box
         assert page.evaluate("() => !!document.getElementById('hw-font')") is False, "הגופן לא נטען בלי כרטיסים"
 
 

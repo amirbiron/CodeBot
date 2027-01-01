@@ -785,7 +785,7 @@ CARET_JS = """() => { const v = window.editorManager.cmInstance, s = v.state.sel
 def test_an_address_in_a_hebrew_line_reads_from_left_to_right_and_the_caret_follows(edit_page):
     """כתובת בתוך שורה בעברית: משמאל לימין, וכל חלק עברי בה מימין לשמאל, כמו בתצוגה. והסמן, הלחיצה, החצים וההקלדה לפי מה
     שמצויר, גם בחלק העברי — קטע מבודד בתוך קטע מבודד."""
-    with _opened(edit_page, "/edit", size=(1400, 900)) as page:
+    with _opened(edit_page, "/edit", size=(1400, 1100)) as page:
         block = f"ראו {SITE}קוד/בלוק כאן"
         _set_text(page, "\n\n".join(["ראו CodeKeeper כאן", *URL_LINES, f"```js\n{block}\n```"]) + "\n")
         page.wait_for_timeout(300)
@@ -800,7 +800,7 @@ def test_an_address_in_a_hebrew_line_reads_from_left_to_right_and_the_caret_foll
         # השכנות שלה מאותו כתב: בקצה של רצף, אותה נקודה על המסך היא של שני מיקומים בטקסט, והדפדפן בוחר ביניהם.
         for url in (HEBREW_URL, MIXED_URL):
             line = page.evaluate(LINE_GEOMETRY, url)
-            assert line["chars"][0]["y"] < 880, "השורה בתוך המסך: מתחת לו הדפדפן לא עונה מה יש בנקודה"
+            assert line["chars"][0]["y"] < 1080, "השורה בתוך המסך: מתחת לו הדפדפן לא עונה מה יש בנקודה"
             start = line["text"].index(url)
             inner = [m.start() + start + 1 for m in re.finditer(r"(?=[א-ת]{3}|[A-Za-z]{3})", url)]
             assert len(inner) > 20, inner
@@ -1557,6 +1557,14 @@ def _gutter(page):
     return state.pop("kept"), state
 
 
+def _assert_kept(page, before, shown):
+    """הכול כמו ``before``, והשורה שבראש העורך באותו מקום עד כדי עיגול: המיקום שלה על המסך אינו מספר שלם."""
+    after, state = _gutter(page)
+    assert state == shown
+    assert {**after, "line": after["line"][0]} == {**before, "line": before["line"][0]}, (before, after)
+    assert abs(after["line"][1] - before["line"][1]) <= 1, (before, after)
+
+
 def test_the_gutter_button_hides_the_strip_and_brings_it_back(edit_page):
     """הסתרה והצגה לא מאבדות כלום: קטע מקופל נשאר מקופל, "בטל" נשמר, השורה שבראש העורך נשארת במקומה — במסמך עם שורות
     ארוכות באמצע גלילה, שבו הרוחב שהשתנה משנה את הגובה של כל שורה — והפוקוס לא זז."""
@@ -1586,10 +1594,10 @@ def test_the_gutter_button_hides_the_strip_and_brings_it_back(edit_page):
 
             page.tap(".btn-editor-gutter")
             page.wait_for_timeout(200)
-            assert _gutter(page) == (before, HIDDEN)
+            _assert_kept(page, before, HIDDEN)
             page.tap(".btn-editor-gutter")
             page.wait_for_timeout(400)
-            assert _gutter(page) == (before, SHOWN)
+            _assert_kept(page, before, SHOWN)
         finally:
             _forget_gutter_choice(page)
 

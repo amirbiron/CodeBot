@@ -1053,9 +1053,7 @@ def test_on_a_narrow_phone_the_button_stays_on_one_line(admin_live_server, chrom
     with files_page(admin_live_server, chromium_executable, search, viewport={"width": 320, "height": 700}) as page:
         search_docs(page, "טלפון")
         wait_rendered(page)
-        # באותו גופן: "לוחות פתקים" הוא קישור, ויורש את Heebo; זה ``<button>``, שלא יורש גופן ומוצג ב-Arial, והשורה שלו נמוכה יותר.
         state = page.evaluate("""(boards) => { const b = document.querySelector('[data-docs-extract]');
-          document.querySelector(boards).style.fontFamily = getComputedStyle(b).fontFamily;
           const text = b.querySelector('span'); const r = b.getBoundingClientRect();
           return { lines: text.getClientRects().length, height: r.height, left: r.left, right: r.right,
                    boards: document.querySelector(boards).getBoundingClientRect().height,

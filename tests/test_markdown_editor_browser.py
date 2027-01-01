@@ -1053,12 +1053,14 @@ def test_the_text_below_the_editor_is_open_and_scrolling_past_the_end_moves_the_
 
     for selector in (".split-preview-canvas", ".cm-scroller"):
         page.evaluate("() => { document.body.scrollTop = 0; }")
-        at_end = page.evaluate(
-            "(s) => { const e = document.querySelector(s); e.scrollTop = e.scrollHeight;"
-            " return e.scrollHeight > e.clientHeight && e.scrollTop + e.clientHeight >= e.scrollHeight - 1; }",
-            selector,
+        # הצד שגוללים בו הוא המוביל, כמו אצל משתמש. ומגיעים לסוף רק כשהתרשימים שבסוף ההדגמה צוירו: כל אחד מאריך את התצוגה.
+        sync.lead(page, selector)
+        page.wait_for_function(
+            "(s) => { const e = document.querySelector(s), end = e.scrollHeight - e.clientHeight; const there = end > 0 && e.scrollTop >= end - 1;"
+            " e.scrollTop = e.scrollHeight;"
+            " return there && (s === '.cm-scroller' || document.querySelectorAll('.mermaid-diagram > svg').length === 3); }",
+            arg=selector, polling=200, timeout=20000,
         )
-        assert at_end, f"התנאי של הבדיקה: {selector} נגלל, ועומד בסוף"
         box = page.locator(selector).bounding_box()
         page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
         for _ in range(5):

@@ -400,8 +400,14 @@
             text-size-adjust: 100%;
         }
 
-        body {
+        /* הגופן של האתר, גם לכפתורים: ``<button>`` לא יורש גופן, והדפדפן מציג אותו ב-Arial. לא ``inherit``, כי כפתור ההעתקה יושב
+           בתוך בלוק קוד והיה מקבל את הגופן של הקוד. רכיב שרוצה גופן אחר כותב אותו על המחלקה שלו. */
+        body,
+        button {
             font-family: 'Heebo', sans-serif;
+        }
+
+        body {
             background: linear-gradient(135deg, var(--primary) 0%, var(--secondary) 100%);
             min-height: 100vh;
             min-height: -webkit-fill-available;

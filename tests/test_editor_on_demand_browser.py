@@ -448,6 +448,12 @@ def test_the_font_and_the_icons_come_from_the_site(running, visit, path):
                    solid: [...document.fonts].some((f) => f.family.includes('Font Awesome 6 Free') && f.status === 'loaded')})"""
     )
     assert icons == {"missing": False, "solid": True}
+    poll(page, READY, "התצוגה מוכנה")
+    buttons = page.evaluate(
+        "() => [...document.querySelectorAll('button')].map((b) => [b.className, getComputedStyle(b).fontFamily.replaceAll('\"', '')])"
+    )
+    assert any("md-copy-btn" in name for name, _font in buttons), "התנאי של הבדיקה: יש כפתור בתוך בלוק קוד"
+    assert [b for b in buttons if not b[1].startswith("Heebo")] == []
 
 
 def test_a_second_visit_does_not_download_codemirror_again(running, visit):

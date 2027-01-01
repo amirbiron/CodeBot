@@ -22,6 +22,8 @@ TEMPLATES = REPO / "webapp" / "templates"
 
 sys.path.insert(0, str(REPO))
 
+# ``tests`` אינו חבילה — ראה את ה-docstring של ``tests/conftest.py``.
+from _css_rules import css_rules, template_css  # noqa: E402
 from scripts import fetch_site_fonts as script  # noqa: E402  (אחרי sys.path.insert, כמו בשאר טסטי הריפו)
 
 SHEETS = {"heebo.css": "heebo", "font-awesome.min.css": "font-awesome"}
@@ -68,6 +70,16 @@ def test_no_template_asks_another_site_for_them():
         if re.search(r"https://[^\"'\s]*(family=Heebo|font-?awesome)", path.read_text(encoding="utf-8"), re.IGNORECASE)
     ]
     assert away == []
+
+
+def test_buttons_are_in_the_font_of_the_site():
+    """``<button>`` לא יורש גופן, ובלי כלל משלו הדפדפן מציג אותו ב-Arial. שם הגופן כתוב במפורש ולא ``inherit``: כפתור ההעתקה יושב
+    בתוך בלוק קוד, והיה מקבל את הגופן של הקוד."""
+    fonts = {
+        selector: declarations["font-family"] for selector, declarations in css_rules(template_css(TEMPLATES / "base.html"))
+        if selector in ("body", "button") and "font-family" in declarations
+    }
+    assert fonts == {"body": "'Heebo', sans-serif", "button": "'Heebo', sans-serif"}
 
 
 def test_the_page_recognises_the_icons_by_the_address_of_the_sheet():
