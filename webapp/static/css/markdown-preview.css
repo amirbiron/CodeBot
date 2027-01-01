@@ -457,8 +457,8 @@
     margin: 0.25em 0;
 }
 
-/* Task lists */
-.markdown-preview-content .task-list-item {
+/* Task lists. ``ul >`` ולא כל רשימה: ברשימה ממוספרת של משימות המספר נשאר, והפריט לא נמשך על המקום שלו. */
+.markdown-preview-content ul > .task-list-item {
     list-style: none;
     margin-right: -1.5em;
 }
