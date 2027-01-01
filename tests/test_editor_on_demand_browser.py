@@ -169,6 +169,26 @@ def _scroll_preview_to_the_end(page) -> None:
     page.evaluate("() => { const c = document.querySelector('[data-preview-canvas]'); c.scrollTop = c.scrollHeight; }")
 
 
+def _bring_near(page, holder: int, gap: int) -> None:
+    """גולל עד שהמקום של התרשים ה-``holder`` נמצא ``gap`` פיקסלים מתחת לחלון שלו: התצוגה במסך רחב, והעמוד (``body``) בטלפון,
+    ששם התצוגה גבוהה כמו המסמך ולא נגללת בתוך עצמה."""
+    page.evaluate(
+        """([n, gap]) => {
+          const canvas = document.querySelector('[data-preview-canvas]');
+          const inside = canvas.scrollHeight > canvas.clientHeight + 1;
+          const bottom = inside ? Math.min(canvas.getBoundingClientRect().bottom, innerHeight) : innerHeight;
+          const box = document.querySelectorAll('[data-preview-canvas] .mermaid-diagram')[n].getBoundingClientRect();
+          (inside ? canvas : document.body).scrollTop += box.top - bottom - gap;
+        }""",
+        [holder, gap],
+    )
+
+
+def _fetch_turn(page) -> int:
+    """כמה פעמים העדכון של התצוגה כבר התחיל (``fetchPreview`` ב-``live-preview.js``)."""
+    return page.evaluate("() => window.livePreviewController.state.fetchTurn")
+
+
 # --- בטלפון: העורך קודם ---------------------------------------------------------------------------------------------
 
 
@@ -195,10 +215,6 @@ def test_on_a_phone_the_engine_only_downloads_and_the_tab_builds_the_preview(run
     )
     assert shown["headings"] >= 1 and shown["math"] >= 1 and shown["typed"], shown
     assert running.site.count(ENGINE) == 1, "המעבר ללשונית הוריד את המנוע פעם שנייה"
-
-    _scroll_preview_to_the_end(page)
-    poll(page, f"() => ({DRAWN})() > 0", "תרשים צויר אחרי גלילה אליו")
-    assert running.site.count(MERMAID) == 1
     assert page.errors == []
 
 
@@ -266,9 +282,13 @@ def test_a_phone_can_export_without_opening_the_preview(running, visit, missing)
 # --- במסך רחב: תרשים מצויר כשמתקרבים אליו -----------------------------------------------------------------------------
 
 
-def test_diagrams_below_the_window_wait_until_the_reader_gets_near(running, visit):
-    page = visit()
+@pytest.mark.parametrize("phone", [False, True], ids=["wide", "phone"])
+def test_diagrams_below_the_window_wait_until_the_reader_gets_near(running, visit, phone):
+    """במסך רחב נגללת התצוגה, ובטלפון נגלל העמוד. בשניהם התרשים מצויר כשמתקרבים אליו: לא בכניסה, ועוד לפני שהוא נראה."""
+    page = visit(phone=phone)
     poll(page, EDITOR_UP, "העורך עלה")
+    if phone:
+        _show_preview(page)
     poll(page, READY, "התצוגה מוכנה")
     page.wait_for_timeout(500)
     waiting = page.evaluate(
@@ -280,10 +300,14 @@ def test_diagrams_below_the_window_wait_until_the_reader_gets_near(running, visi
     assert waiting == {"total": 3, "drawn": 0, "held": True, "framed": 0}, waiting
     assert running.site.count(MERMAID) == 0, "Mermaid ירד לפני שהיה תרשים לצייר"
 
-    for _ in range(12):
-        _scroll_preview_to_the_end(page)
-        page.wait_for_timeout(250)
-    poll(page, f"() => ({DRAWN})() === 3", "כל התרשימים צוירו בגלילה עד הסוף")
+    _bring_near(page, 0, 900)
+    page.wait_for_timeout(500)
+    assert page.evaluate(DRAWN) == 0 and running.site.count(MERMAID) == 0, "צויר כשהוא עוד רחוק"
+    _bring_near(page, 0, 400)
+    poll(page, "() => !!document.querySelector('[data-preview-canvas] .mermaid-diagram > svg')", "הראשון צויר לפני שהגיעו אליו")
+    for holder in (1, 2):
+        _bring_near(page, holder, 400)
+        poll(page, f"() => ({DRAWN})() > {holder}", "גם הבא אחריו צויר")
     assert running.site.count(MERMAID) == 1
     assert page.evaluate("() => [...document.querySelectorAll('.mermaid-diagram')].every((d) => !d.style.minHeight)")
     assert page.evaluate("() => !document.querySelector('[data-preview-canvas] .alert-warning')")
@@ -375,8 +399,10 @@ def test_typing_while_the_engine_loads_renders_once_with_the_latest_text(running
           r.renderWithAnchors = (text, ...rest) => { window.__sources.push(text); return original(text, ...rest); }; }"""
     )
     for word in ("שני", "שלישי"):
+        before = _fetch_turn(page)
         _type_at_end(page, f"\n{word}\n")
-        page.wait_for_timeout(1200)  # מעבר להעתקה ל-textarea ולהשהיה של ההקלדה, כדי שכל אחת תגיע ל-``fetchPreview``
+        poll(page, f"() => window.livePreviewController.state.fetchTurn > {before}", "ההקלדה הגיעה לתצוגה, שמחכה למנוע")
+    assert page.evaluate("() => window.__sources") == []
     running.site.hold[ENGINE].set()
     poll(page, READY, "התצוגה מוכנה")
     page.wait_for_timeout(300)

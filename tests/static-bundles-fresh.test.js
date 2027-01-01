@@ -59,9 +59,11 @@ await Promise.all(BUNDLES.map(async ([options, command]) => {
   const { outputFiles } = await build({
     ...mdPreviewScript, banner: { js: '/* changed */' }, write: false, logLevel: 'silent',
   });
-  const script = outputFiles.find((file) => file.path.endsWith('.bundle.js'));
-  const same = fs.readFileSync(script.path).equals(Buffer.from(script.contents));
-  report('בקרה — שינוי בהגדרות של הבנייה נתפס', same ? 'הקובץ יצא זהה, וההשוואה לא בודקת כלום' : null);
+  const script = outputFiles.find((file) => file.path === mdPreviewScript.outfile);
+  let problem = null;
+  if (!script) problem = `הבנייה לא כתבה את ${path.relative(ROOT, mdPreviewScript.outfile)}`;
+  else if (fs.readFileSync(script.path).equals(Buffer.from(script.contents))) problem = 'הקובץ יצא זהה, וההשוואה לא בודקת כלום';
+  report('בקרה — שינוי בהגדרות של הבנייה נתפס', problem);
 }
 
 console.log(`\n${passed} עברו, ${failed} נכשלו`);

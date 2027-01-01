@@ -141,6 +141,36 @@ def test_the_exported_file_scrolls_a_wide_table_and_not_the_page(visit, browser,
         ctx.close()
 
 
+#: מה שנחתך בדף מודפס: תא שיוצא מהעטיפה של הטבלה, כשהיא גוללת (``overflow`` שאינו ``visible``).
+CUT = """() => [...document.querySelectorAll('.md-table-scroll')].map((box) => {
+  const frame = box.getBoundingClientRect();
+  if (getComputedStyle(box).overflowX === 'visible') return 0;
+  return [...box.querySelectorAll('td')].filter((c) => {
+    const r = c.getBoundingClientRect(); return r.left < frame.left - 1 || r.right > frame.right + 1; }).length;
+})"""
+
+
+@pytest.mark.parametrize("width", [718, 1047], ids=["portrait", "landscape"])
+def test_the_printed_file_cuts_nothing(visit, browser, tmp_path, width):
+    """בדף מודפס ובשמירה ל-PDF אין גלילה. הרוחבים הם A4 ב-96dpi בלי השוליים של כרומיום."""
+    s = visit(TABLET, text=DOCUMENT)
+    s.page.click("[data-md-editor-export-toggle]")
+    with s.page.expect_download() as info:
+        s.page.click('[data-md-editor-export-action="download"]')
+    exported = tmp_path / "document.html"
+    info.value.save_as(exported)
+    ctx = browser[0].new_context(viewport={"width": width, "height": 900})
+    try:
+        page = ctx.new_page()
+        page.goto(exported.as_uri())
+        page.emulate_media(media="print")
+        assert page.evaluate(CUT) == [0, 0, 0]
+        m = page.evaluate(MEASURE, "body")
+        assert m["page"][0] <= width, m
+    finally:
+        ctx.close()
+
+
 # --- רוחב העורך -------------------------------------------------------------------------------------------------------
 
 

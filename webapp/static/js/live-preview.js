@@ -544,13 +544,14 @@
         return item;
       });
 
-      // כולל הקצה, ובפיקסל נוסף: ``IntersectionObserver`` סופר גם נגיעה בקצה, ותשובה הפוכה כאן הייתה מחזירה אליו את
-      // אותו תרשים שוב ושוב.
+      // רק למה שמצויר בתוך הרינדור, לפני שהצופה ענה. מול החלק של התצוגה שרואים, ולא מול התצוגה כולה: בטלפון היא לא נגללת בתוך
+      // עצמה אלא גבוהה כמו המסמך, ומולה כל התרשימים "קרובים".
       const isNear = ({ holder }) => {
         if (!holder.getClientRects().length) return false;
         const box = holder.getBoundingClientRect();
         const view = root.getBoundingClientRect();
-        return box.bottom >= view.top - DIAGRAM_AHEAD_PX - 1 && box.top <= view.bottom + DIAGRAM_AHEAD_PX + 1;
+        return box.bottom >= Math.max(view.top, 0) - DIAGRAM_AHEAD_PX
+          && box.top <= Math.min(view.bottom, window.innerHeight) + DIAGRAM_AHEAD_PX;
       };
       const draw = async (batch) => {
         await queueDiagrams(batch, options.mermaidTheme || pageMermaidTheme(), isCurrent);
@@ -565,38 +566,62 @@
       const now = watchable ? items.filter((item) => mermaidIsLoaded() && isNear(item)) : items;
       const waiting = new Map(items.filter((item) => !now.includes(item)).map((item) => [item.holder, item]));
       if (waiting.size) {
+        // **``scrollMargin``, ובלי ``root``.** מי שנגלל תלוי בפריסה — התצוגה במסך רחב, ``body`` בטלפון — והיא מתחלפת בסיבוב.
+        // ``rootMargin`` מרחיב רק את ה-``root``, ו-``scrollMargin`` מרחיב כל גולל שבדרך אליו (MDN, "IntersectionObserver:
+        // scrollMargin property"). הוא מ-Chrome 120, ‏Firefox 141 ו-Safari 26; דפדפן ישן יותר מתעלם ממנו, ושם התרשים מצויר
+        // כשהוא נראה ולא לפני.
+        const ahead = `${DIAGRAM_AHEAD_PX}px 0px`;
         const observer = new IntersectionObserver((entries) => {
-          const due = entries.filter((entry) => entry.isIntersecting && waiting.has(entry.target)).map((entry) => {
-            const item = waiting.get(entry.target);
-            waiting.delete(entry.target);
-            observer.unobserve(entry.target);
-            return item;
-          });
-          if (due.length) drawDue(due, observer);
-        }, { root, rootMargin: `${DIAGRAM_AHEAD_PX}px 0px` });
+          noteWhatIsNear(entries);
+          drawDue(observer);
+        }, { rootMargin: ahead, scrollMargin: ahead });
         waiting.forEach((_item, holder) => observer.observe(holder));
         diagramObservers.set(root, observer);
       }
 
-      // תרשים אחד בכל פעם, עם נשימה לדפדפן ביניהם. תרשים שצויר גבוה מהמקום ששמרנו לו יכול לדחוף את הבא רחוק מהחלון, ואז
-      // הבא חוזר לחכות.
-      async function drawDue(due, observer) {
+      function noteWhatIsNear(entries) {
+        entries.forEach((entry) => {
+          const item = waiting.get(entry.target);
+          if (item) item.near = entry.isIntersecting;
+        });
+      }
+
+      // תרשים אחד בכל פעם, עם נשימה לדפדפן ביניהם. תרשים שצויר גבוה מהמקום ששמרנו לו יכול לדחוף את הבא רחוק מהחלון, ואז הבא
+      // ממשיך לחכות — ולכן לפני כל ציור עובר פריים, ושואלים את הצופה שוב (``takeRecords``: מה שהוא כבר מדד ועוד לא מסר).
+      let drawing = false;
+      async function drawDue(observer) {
+        if (drawing) return;
+        drawing = true;
+        const due = () => {
+          noteWhatIsNear(observer.takeRecords());
+          return [...waiting.values()].filter((item) => item.near);
+        };
+        const take = (item) => {
+          waiting.delete(item.holder);
+          observer.unobserve(item.holder);
+        };
         try {
-          await ensureMermaid();
-        } catch (err) {
-          due.forEach(({ holder }) => showDiagramFailure(holder, err));
-          return;
-        }
-        for (const item of due) {
-          await new Promise((resolve) => { setTimeout(resolve, 0); });
-          if (!isCurrent()) return;
-          if (!isNear(item)) {
-            waiting.set(item.holder, item);
-            observer.observe(item.holder);
-            continue;
+          while (isCurrent() && due().length) {
+            try {
+              await ensureMermaid();
+            } catch (err) {
+              if (!isCurrent()) return;
+              due().forEach((item) => {
+                take(item);
+                showDiagramFailure(item.holder, err);
+              });
+              continue;
+            }
+            await new Promise((resolve) => { requestAnimationFrame(() => setTimeout(resolve, 0)); });
+            if (!isCurrent()) return;
+            const [item] = due();
+            if (!item) return;
+            take(item);
+            await draw([item]);
+            if (isCurrent() && options.onDiagramDrawn) options.onDiagramDrawn();
           }
-          await draw([item]);
-          if (isCurrent() && options.onDiagramDrawn) options.onDiagramDrawn();
+        } finally {
+          drawing = false;
         }
       }
 

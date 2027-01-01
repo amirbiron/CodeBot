@@ -113,7 +113,6 @@
         /* טבלה רחבה נגללת בתוך המסגרת שלה, והעמוד לא נמתח. **עטיפה, ולא ``display: block`` על הטבלה** כמו בתצוגה: כאן לטבלה
            יש רקע וצל על כל הרוחב, ועם ``display: block`` השורות של טבלה צרה לא היו ממלאות אותו. הצל והפינות עוברים לעטיפה. */
         .md-table-scroll {
-            overflow-x: auto;
             margin: 1.5rem 0;
             border-radius: 10px;
             box-shadow: 0 4px 15px var(--shadow-color, rgba(0, 0, 0, 0.1));
@@ -124,12 +123,19 @@
             box-shadow: none;
         }
 
-        /* מה אסור לשבור בתא: אותם כללים כמו ב-``md-content-layout.css``, שההסבר המלא שלהם שם. */
-        [data-md-cell="number"] {
-            white-space: nowrap;
+        /* מה אסור לשבור בתא: אותם כללים כמו ב-``md-content-layout.css``, שההסבר המלא שלהם שם. הם והגלילה במסך בלבד: בהדפסה
+           ובשמירה ל-PDF אין גלילה, ומה שלא נשבר היה נחתך. */
+        @media screen {
+            .md-table-scroll {
+                overflow-x: auto;
+            }
+
+            [data-md-cell="number"] {
+                white-space: nowrap;
+            }
         }
 
-        @media (min-width: 768px) {
+        @media screen and (min-width: 768px) {
             [data-md-cell="short"] {
                 white-space: nowrap;
             }

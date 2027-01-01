@@ -1660,8 +1660,10 @@ def test_a_text_that_went_back_while_a_diagram_was_drawn_is_shown_again(session)
     page.evaluate(HOLD_MERMAID)
     session.append("\nשורה-שתבוטל\n")
     page.wait_for_function("() => window.__mermaidPending() > 0", timeout=10000)
+    turn = page.evaluate("() => window.livePreviewController.state.fetchTurn")
     _set_editor(page, original)
-    page.wait_for_timeout(1000)  # ההעתקה ל-textarea וההשהיה של ההקלדה
+    page.wait_for_function(f"() => window.livePreviewController.state.fetchTurn > {turn}", timeout=10000)
+    assert page.evaluate("() => window.__mermaidPending()") > 0, "התנאי של הבדיקה: הביטול הגיע בזמן שהתרשים עוד מצויר"
     page.evaluate("() => window.__releaseMermaid()")
     page.wait_for_function(
         "document.querySelector('[data-preview-status]').dataset.state === 'ready'", timeout=30000
