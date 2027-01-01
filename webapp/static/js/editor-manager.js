@@ -46,6 +46,7 @@
       this.loadingElement = null;
       this.isLoading = false;
       this.loadingPromise = null;
+      this.themeTurn = 0; // updateTheme
       // נשמור CDN אחיד לכל המודולים כדי למנוע חוסר תאימות בין מחלקות
       this._cdnUrl = null;
       // מצב משותף למעבר בין עורכים: "איפה המשתמש היה" (שורה אחרונה שנצפתה)
@@ -1410,10 +1411,16 @@
 
     async updateTheme(themeName) {
       if (!this.cmInstance || !window.CodeMirror6) return;
+      this.themeTurn += 1;
+      const turn = this.themeTurn;
       try {
         const { themeCompartment } = window.CodeMirror6;
         const themeExt = await this.getTheme(themeName);
-        this.cmInstance.dispatch({ effects: themeCompartment.reconfigure(themeExt || []) });
+        // כמו ב-updateLanguage: מה-CDN הערכה הכהה נטענת מהרשת והבהירה לא, ולכן בקשה ישנה יכולה לחזור אחרי החדשה. ובינתיים אפשר
+        // היה לעבור לעורך הפשוט
+        const view = this.cmInstance;
+        if (this.themeTurn !== turn || !view) return;
+        view.dispatch({ effects: themeCompartment.reconfigure(themeExt || []) });
       } catch(e) { console.warn('updateTheme failed', e); }
     }
 

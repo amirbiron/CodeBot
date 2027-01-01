@@ -509,26 +509,29 @@
       }
     }
 
-    function queueDiagrams(items, mermaidTheme, isCurrent) {
-      const run = mermaidQueue.then(() => drawDiagrams(items, mermaidTheme, isCurrent));
-      // התור ממשיך גם אחרי רינדור שנכשל: הכשל עצמו חוזר לקורא דרך ``run``, ורק השרשרת לא נעצרת בגללו.
+    function enqueue(work) {
+      const run = mermaidQueue.then(work);
+      // התור ממשיך גם אחרי עבודה שנכשלה: הכשל עצמו חוזר לקורא דרך ``run``, ורק השרשרת לא נעצרת בגללו.
       mermaidQueue = run.catch(() => {});
       return run;
     }
 
+    function queueDiagrams(items, mermaidTheme, isCurrent) {
+      return enqueue(() => drawDiagrams(items, mermaidTheme, isCurrent));
+    }
+
     // **הערכה של העמוד התחלפה** (``editor-theme.js``): כל תרשים שכבר מצויר מצויר שוב במקומו, בערכה החדשה. רק התרשימים, ולא רינדור
     // של התצוגה כולה: רינדור היה סוגר קיפולים שהקורא פתח. הרשימה והערכה נקראות כשמגיע התור ולא כאן, ולכן תרשים שעוד מצויר
-    // עכשיו נכלל; תרשים שעוד מחכה לא צריך כלום, כי הוא לוקח את הערכה ברגע הציור.
+    // עכשיו נכלל; תרשים שעוד מחכה לא צריך כלום, כי הוא לוקח את הערכה ברגע הציור. רינדור שהחליף בינתיים את התוכן מנתק את המקומות
+    // האלה, והציור נעצר: התרשימים החדשים מחכים באותו תור.
     function redrawDiagrams(root) {
-      const run = mermaidQueue.then(async () => {
+      return enqueue(async () => {
         const drawn = Array.from(root.querySelectorAll('.mermaid-diagram'))
           .filter((holder) => diagramCodes.has(holder) && holder.querySelector('svg'))
           .map((holder) => ({ holder, code: diagramCodes.get(holder) }));
-        if (drawn.length) await drawDiagrams(drawn, pageMermaidTheme(), () => root.isConnected);
+        const isCurrent = () => drawn.every(({ holder }) => root.contains(holder));
+        if (drawn.length) await drawDiagrams(drawn, pageMermaidTheme(), isCurrent);
       });
-      // כמו ב-``queueDiagrams``: הכשל חוזר לקורא דרך ``run``, והתור ממשיך.
-      mermaidQueue = run.catch(() => {});
-      return run;
     }
 
     // **תרשים שמצויר רק כשמתקרבים אליו — התצוגה החיה בלבד** (``options.diagramsOnApproach``). ציור של תרשים הוא העבודה

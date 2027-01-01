@@ -12249,7 +12249,7 @@ def markdown_editor():
     הגורפת מאותה סיבה כמו ``/gallery``.
 
     **הערכה.** לעמוד שתי ערכות ציבוריות משלו, כהה (``MARKDOWN_EDITOR_THEME_ID``) ובהירה (``MARKDOWN_EDITOR_LIGHT_THEME_ID``),
-    לכל גולש, גם מחובר. **שתיהן נשלחות, והדפדפן בוחר** (הסקריפט שאחרי בלוקי הערכה ב-``base.html``): השרת לא יודע אם
+    לכל גולש, גם מחובר. **שתיהן נשלחות, והדפדפן בוחר** (הבלוק ``page_theme_choice`` ב-``markdown_editor.html``): השרת לא יודע אם
     המכשיר כהה. הן נטענות כמו ערכה ציבורית של מבקר (``_load_shared_theme_for_request`` בלי משתמש — דרך הקאש, ובלי
     לזרוק), ומועברות לתבנית במפורש: ערך שמועבר ל-``render_template`` גובר על מה ש-``inject_globals`` מחזיר
     (``Flask.update_template_context``, נקרא ב-Flask 3.1.2). ``custom_theme`` מאופס, כי צבעי התחביר של ערכה

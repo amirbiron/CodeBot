@@ -462,9 +462,112 @@ def test_a_click_before_the_editor_is_up_reaches_it(browser):
         s.close()
 
 
+@pytest.mark.parametrize("motion", ["no-preference", "reduce"])
+def test_diagrams_follow_the_page_even_when_the_editor_did_not_switch(visit, motion):
+    """העמוד כבר בצבע החדש, ולכן התרשימים מצוירים מחדש גם כשההחלפה של העורך נכשלה. והכשל עצמו עולה, ולא נבלע."""
+    s = visit(device="dark", reduced_motion=motion)
+    page = s.page
+    poll(page, "() => !!document.querySelector('.mermaid-diagram svg')", "התרשים צויר")
+    page.evaluate("""() => {
+      window.__svg = document.querySelector('.mermaid-diagram svg');
+      window.editorManager.updateTheme = () => Promise.reject(new Error('editor theme failed'));
+    }""")
+    page.click(BUTTON)
+    poll(page, "() => { const svg = document.querySelector('.mermaid-diagram svg'); return !!svg && svg !== window.__svg; }", "התרשים צויר מחדש")
+
+    assert page.evaluate("() => document.documentElement.dataset.pageThemeMode") == "light"
+    assert s.errors and all("editor theme failed" in e for e in s.errors), s.errors
+    s.errors.clear()
+
+
+def test_a_render_in_the_middle_of_a_redraw_does_not_wait_for_the_old_diagrams(visit):
+    """הקלדה בזמן שהתרשימים מצוירים בערכה החדשה מחליפה את התוכן, והמקומות הישנים מתנתקים. הציור שלהם נעצר: נגמר רק התרשים שכבר
+    התחיל, ואחריו באים החדשים. בלי זה הם היו מחכים לכל הישנים."""
+    text = "".join(f"```mermaid\nflowchart LR\n    A{i} --> B{i}\n```\n\n" for i in range(4))
+    s = visit(device="dark", reduced_motion="reduce", text=text)
+    page = s.page
+    poll(page, "() => document.querySelectorAll('.mermaid-diagram svg').length === 4", "כל התרשימים צוירו")
+    page.evaluate("""() => {
+      window.__drawn = 0;
+      const render = window.mermaid.render.bind(window.mermaid);
+      window.mermaid.render = async (...args) => { window.__drawn += 1; await new Promise((r) => setTimeout(r, 400)); return render(...args); };
+    }""")
+    page.click(BUTTON)
+    poll(page, "() => window.__drawn === 1", "הציור מחדש התחיל")
+    page.evaluate("""() => {
+      const preview = window.livePreviewController;
+      preview.state.lastRenderedHash = null;
+      preview.scheduleUpdate(true);
+    }""")
+    poll(page, "() => document.querySelectorAll('.mermaid-diagram svg').length === 4", "הרינדור החדש צייר את כל התרשימים")
+
+    assert page.evaluate("() => window.__drawn") == 1 + 4
+
+
+def test_a_slow_editor_theme_does_not_come_back_over_a_newer_one(visit):
+    """כשהעורך נטען מה-CDN, הערכה הכהה שלו מגיעה מהרשת והבהירה מיד. שתי לחיצות מהירות — והכהה, שחזרה אחרונה, לא דורסת את הבהירה."""
+    s = visit(device="light", reduced_motion="reduce")
+    page = s.page
+    page.evaluate("""() => {
+      const api = window.CodeMirror6, theme = api.getTheme;
+      api.getTheme = (name) => (name === 'dark' ? new Promise((resolve) => setTimeout(() => { resolve(theme(name)); window.__arrived = true; }, 500)) : theme(name));
+    }""")
+    page.click(BUTTON)
+    page.click(BUTTON)
+    poll(page, "() => window.__arrived === true", "הערכה הכהה הגיעה")
+    poll(page, SETTLED, "ההחלפה נגמרה")
+
+    assert page.evaluate(STATE) == shown_as("light", saved=None)
+
+
+def test_a_choice_made_while_the_scripts_load_is_not_missed(browser):
+    """טאב אחר החליף ערכה אחרי שהסקריפט ב-``head`` בחר ולפני ש-``editor-theme.js`` נרשם לאירוע: האירוע כבר עבר, והבחירה נקראת שוב."""
+    s = Session(*browser, color_scheme="dark")
+    held = []
+    try:
+        s.page.route("**/editor-theme.js*", lambda route: held.append(route))
+        s.page.goto(URL, wait_until="commit")
+        poll(s.page, "() => !!window.pageTheme", "הסקריפט ב-head רץ")
+        for _ in range(200):
+            if held:
+                break
+            s.page.wait_for_timeout(50)
+        assert held and s.page.evaluate("() => document.documentElement.dataset.pageThemeMode") == "dark", "התנאי: העמוד עלה בכהה"
+        # כתיבה מאותו טאב לא שולחת ``storage`` — בדיוק כמו אירוע שהגיע לפני שמישהו הקשיב
+        s.page.evaluate("(key) => localStorage.setItem(key, 'light')", KEY)
+        held[0].fallback()
+        s.page.wait_for_selector(".cm-editor", timeout=30000)
+        poll(s.page, "() => !window.editorManager.isLoading", "העורך עלה")
+        poll(s.page, SETTLED, "ההחלפה נגמרה")
+        assert s.page.evaluate(STATE) == shown_as("light", saved="light")
+        assert s.errors == []
+    finally:
+        s.close()
+
+
 # ---------------------------------------------------------------------------
 # צבעים שהיו קבועים
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("site_theme", ["classic", "ocean", "rose-pine-dawn", "dark", "dim", "nebula", "high-contrast"])
+def test_in_a_site_theme_the_alerts_menu_is_opaque_with_a_border(visit, monkeypatch, site_theme):
+    """כששתי הערכות של העמוד חסרות הוא עולה בערכה של האתר. Dim ו-High Contrast לא מגדירות את כל הטוקנים, ותפריט שקוף היה מציג את
+    הפריטים מעל הטקסט."""
+    import webapp.app as wa
+
+    monkeypatch.setattr(wa, "_get_shared_theme_cached", lambda theme_id: None)
+    s = visit(text="# א")
+    s.page.evaluate("(t) => { document.documentElement.setAttribute('data-theme', t); document.documentElement.removeAttribute('data-theme-type'); }", site_theme)
+    poll(s.page, SETTLED, "מעבר הצבע נגמר")
+    menu = s.page.evaluate("""() => {
+      const c = getComputedStyle(document.querySelector('.md-toolbar-group--inline .md-toolbar-submenu'));
+      const alpha = (v) => { const m = v.match(/[\\d.]+/g); return m.length > 3 ? Number(m[3]) : 1; };
+      return {background: alpha(c.backgroundColor), border: c.borderTopStyle, width: c.borderTopWidth, line: alpha(c.borderTopColor)};
+    }""")
+
+    assert menu["background"] == 1, menu
+    assert menu["border"] == "solid" and menu["width"] == "1px" and menu["line"] > 0, menu
 
 
 @pytest.mark.parametrize("mode", ["dark", "light"])

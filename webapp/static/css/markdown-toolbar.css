@@ -331,9 +331,11 @@
   margin-block-start: 4px;
   padding: 0.5rem 0;
   overflow-y: auto;
-  /* צבעי הערכה, ולא הקופסה הכהה הקבועה של תפריט "MD" בעמודי העריכה: לעורך הציבורי יש גם ערכה בהירה. */
-  background: var(--bg-secondary);
-  border: 1px solid var(--card-border);
+  /* צבעי הערכה, ולא הקופסה הכהה הקבועה של תפריט "MD" בעמודי העריכה: לעורך הציבורי יש גם ערכה בהירה. הגיבויים — כשהעמוד עולה
+     בערכה של האתר: High Contrast לא מגדירה את ``--bg-secondary`` (בלי גיבוי התפריט שקוף), והיא ו-Dim לא מגדירות את
+     ``--card-border``. */
+  background: var(--bg-secondary, var(--md-surface));
+  border: 1px solid var(--card-border, var(--glass-border));
   border-radius: 10px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
   opacity: 0;

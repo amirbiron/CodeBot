@@ -2025,7 +2025,7 @@
     {% endif %}
 
     {# הבלוקים של ערכה ציבורית אחת. ``page_mode`` — רק בעמוד שיש לו שתי ערכות משלו (``page_themes``): המצב שהערכה הזו שייכת לו,
-       ועליו ``show`` בסקריפט שמתחת מדליק ומכבה. ``is_on=false`` — ערכה שמחכה כבויה (``media="not all"``), בלי המזהים ובלי בלוק
+       ועליו הסקריפט של העמוד מדליק ומכבה (הבלוק ``page_theme_choice``, מתחת). ``is_on=false`` — ערכה שמחכה כבויה (``media="not all"``), בלי המזהים ובלי בלוק
        ה-JSON, כדי שלא יופיעו פעמיים. ``data-theme-id`` — ה-slug שנכנס ל-``data-theme`` כשהערכה נדלקת. #}
     {% macro shared_theme_styles(shared_theme, page_mode='', is_on=true) %}
     <!-- Shared Theme Override -->
@@ -2063,47 +2063,9 @@
     {% for entry in page_themes %}
     {{ shared_theme_styles(entry.theme, page_mode=entry.mode, is_on=loop.first) }}
     {% endfor %}
-    <script>
-        // איזו משתי הערכות של העמוד דלוקה. השרת לא יודע אם המכשיר כהה, ולכן הוא שולח את שתיהן, והבחירה כאן: בתוך ה-head,
-        // לפני הציור הראשון, ולכן אין הבזק של הערכה השנייה. הכפתור, והמעקב אחרי המכשיר ואחרי טאבים אחרים — editor-theme.js.
-        (function () {
-            // הבחירה של הגולש: 'dark' או 'light', ורק כשהיא שונה ממה שהמכשיר מציג. בלי מפתח — לפי המכשיר.
-            var KEY = 'markdownEditorTheme.v1', DARK = '(prefers-color-scheme: dark)';
-            // unsaved — הבחירה כשהדפדפן לא נותן לשמור: היא מחזיקה עד שעוזבים את העמוד.
-            var root = document.documentElement, unsaved = null;
-            function choice() {
-                if (unsaved) return unsaved;
-                try {
-                    var saved = localStorage.getItem(KEY);
-                    return saved === 'dark' || saved === 'light' ? saved : 'system';
-                } catch (_) {
-                    // אחסון חסום: אין בחירה שמורה, והעמוד הולך לפי המכשיר.
-                    return 'system';
-                }
-            }
-            function deviceMode() { return window.matchMedia(DARK).matches ? 'dark' : 'light'; }
-            function wanted() { var c = choice(); return c === 'system' ? deviceMode() : c; }
-            function show(mode) {
-                document.querySelectorAll('style[data-page-theme]').forEach(function (style) {
-                    var on = style.dataset.pageTheme === mode;
-                    style.media = on ? 'all' : 'not all';
-                    if (on && style.dataset.themeId) root.setAttribute('data-theme', 'shared:' + style.dataset.themeId);
-                });
-                root.setAttribute('data-page-theme-mode', mode);
-            }
-            function save(c) {
-                try {
-                    if (c === 'system') localStorage.removeItem(KEY); else localStorage.setItem(KEY, c);
-                    unsaved = null;
-                } catch (_) {
-                    // אחסון חסום או מלא: הערכה מתחלפת בכל זאת, ורק לא תיזכר בביקור הבא.
-                    unsaved = c;
-                }
-            }
-            window.pageTheme = { KEY: KEY, DARK: DARK, wanted: wanted, deviceMode: deviceMode, show: show, save: save };
-            show(wanted());
-        })();
-    </script>
+    {# מי משתיהן דלוקה — הסקריפט של העמוד עצמו, שהוא הבעלים של הבחירה ושל המפתח שהיא נשמרת בו. כאן, מיד אחרי הבלוקים ועוד ב-head,
+       כדי שירוץ לפני הציור הראשון. #}
+    {% block page_theme_choice %}{% endblock %}
     {% elif shared_theme and shared_theme.colors %}
     {{ shared_theme_styles(shared_theme) }}
     {% endif %}

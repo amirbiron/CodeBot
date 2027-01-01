@@ -10,7 +10,7 @@
   - **הטקסט נשלח לשרת רק בלחיצה, ובשתי פעולות בלבד:** "צור קישור" בשורת "HTML מעוצב", ששומר אותו, ו"סדר את הטקסט" בחלון של "תעשה סדר" (``editor-tidy.js``), שלא נשמר. הרינדור בדפדפן בלבד (``data-preview-client-only``), כי ``/api/preview/live`` דורש התחברות; הטיוטה ב-``localStorage`` (``markdown-editor.js``).
   - **"תעשה סדר"** — כל מה שקשור אליו מרונדר רק כשהכלי מוגדר בשרת (``tidy``, מ-``_editor_tidy_page_context`` ב-``webapp/app.py``): הכפתור, החלון, ההודעה של "שחזר", וגם ההסבר מתחת לעורך והאזכורים בתיאור וב-``featureList``. בעמוד ובחלון לא כתוב לאיזה ספק הטקסט נשלח; זה במדיניות הפרטיות (החלטת המשתמש מ-24.12.2026).
   - **טקסט ההדגמה** מגיע מהראוט כמשתנה (``demo_text``), ו-Jinja מברח אותו לתוך ה-textarea. לא ``{% include %}``: בטקסט יש ``{{ __html: html }}``, ו-include היה מריץ אותו כתבנית. "טען דוגמה" קורא אותו בחזרה מ-``textarea.defaultValue``, שהוא התוכן שהשרת שלח ואינו משתנה כשכותבים בעורך.
-  - **הערכה.** לעמוד שתי ערכות משלו, כהה ובהירה (``page_themes``), וכפתור עגול בסוף שורת הפעולות שמחליף ביניהן (``editor-theme.js``). הבלוקים של שתיהן והסקריפט שבוחר לפני הציור הראשון — ב-``base.html``. כשרק אחת מהן זמינה אין ``page_themes``, ולכן אין כפתור.
+  - **הערכה.** לעמוד שתי ערכות משלו, כהה ובהירה (``page_themes``), וכפתור עגול בסוף שורת הפעולות שמחליף ביניהן (``editor-theme.js``). הבלוקים של שתיהן ב-``base.html``, והסקריפט שבוחר לפני הציור הראשון — הבלוק ``page_theme_choice`` כאן. כשרק אחת מהן זמינה אין ``page_themes``, ולכן אין כפתור.
   - **הפריסה.** בעברית העורך מימין והתצוגה משמאל, מאותו ``split-view.css`` של עמוד העריכה. בלי כרטיס עוטף: ה-Split View הוא המסגרת, שורת כלי ה-MD יושבת בראש שלו עם Live Preview בסופה, והתווית של העורך מוסתרת ויזואלית — כדי שכל הגובה ילך לכתיבה ולתצוגה.
 #}
 
@@ -480,6 +480,51 @@
     margin-block-start: 1rem;
 }
 </style>
+{% endblock %}
+
+{# הבלוק יושב ב-``base.html`` מיד אחרי שני בלוקי הערכה, ויוצא רק כשיש ``page_themes``. #}
+{% block page_theme_choice %}
+<script>
+    // איזו משתי הערכות של העמוד דלוקה. השרת לא יודע אם המכשיר כהה, ולכן הוא שולח את שתיהן, והבחירה כאן: בתוך ה-head,
+    // לפני הציור הראשון, ולכן אין הבזק של הערכה השנייה. הכפתור, והמעקב אחרי המכשיר ואחרי טאבים אחרים — editor-theme.js.
+    (function () {
+        // הבחירה של הגולש: 'dark' או 'light', ורק כשהיא שונה ממה שהמכשיר מציג. בלי מפתח — לפי המכשיר.
+        var KEY = 'markdownEditorTheme.v1', DARK = '(prefers-color-scheme: dark)';
+        // unsaved — הבחירה כשהדפדפן לא נותן לשמור: היא מחזיקה עד שעוזבים את העמוד.
+        var root = document.documentElement, unsaved = null;
+        function choice() {
+            if (unsaved) return unsaved;
+            try {
+                var saved = localStorage.getItem(KEY);
+                return saved === 'dark' || saved === 'light' ? saved : 'system';
+            } catch (_) {
+                // אחסון חסום: אין בחירה שמורה, והעמוד הולך לפי המכשיר.
+                return 'system';
+            }
+        }
+        function deviceMode() { return window.matchMedia(DARK).matches ? 'dark' : 'light'; }
+        function wanted() { var c = choice(); return c === 'system' ? deviceMode() : c; }
+        function show(mode) {
+            document.querySelectorAll('style[data-page-theme]').forEach(function (style) {
+                var on = style.dataset.pageTheme === mode;
+                style.media = on ? 'all' : 'not all';
+                if (on && style.dataset.themeId) root.setAttribute('data-theme', 'shared:' + style.dataset.themeId);
+            });
+            root.setAttribute('data-page-theme-mode', mode);
+        }
+        function save(c) {
+            try {
+                if (c === 'system') localStorage.removeItem(KEY); else localStorage.setItem(KEY, c);
+                unsaved = null;
+            } catch (_) {
+                // אחסון חסום או מלא: הערכה מתחלפת בכל זאת, ורק לא תיזכר בביקור הבא.
+                unsaved = c;
+            }
+        }
+        window.pageTheme = { KEY: KEY, DARK: DARK, wanted: wanted, deviceMode: deviceMode, show: show, save: save };
+        show(wanted());
+    })();
+</script>
 {% endblock %}
 
 {% block content %}

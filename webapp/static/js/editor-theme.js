@@ -1,8 +1,8 @@
 /**
  * העורך הציבורי (``/markdown-editor``): הכפתור העגול שמחליף בין הערכה הכהה לבהירה, בלי טעינה מחדש.
  *
- * **מה כבר קרה לפני הקובץ הזה.** שתי הערכות בעמוד, אחת דלוקה ואחת כבויה, והסקריפט שאחריהן ב-``base.html`` כבר בחר והדליק
- * לפני הציור הראשון. הוא גם הבעלים של הבחירה: ``window.pageTheme`` — מה לשמור, מה מוצג במכשיר, ומה צריך להציג עכשיו.
+ * **מה כבר קרה לפני הקובץ הזה.** שתי הערכות בעמוד, אחת דלוקה ואחת כבויה, והסקריפט שאחריהן (הבלוק ``page_theme_choice`` ב-
+ * ``markdown_editor.html``) כבר בחר והדליק לפני הציור הראשון. הוא גם הבעלים של הבחירה: ``window.pageTheme`` — מה לשמור, מה מוצג במכשיר, ומה צריך להציג עכשיו.
  *
  * - **מה נשמר.** רק בחירה ששונה ממה שהמכשיר מציג. לחיצה שמחזירה למצב של המכשיר מוחקת את הבחירה, והעמוד חוזר לעקוב אחריו.
  *   הבחירה נשמרת **לפני** התנועה, ולכן גם תנועה שהדפדפן דילג עליה לא מאבדת אותה.
@@ -42,12 +42,14 @@
     }
   }
 
+  // רץ גם כשההחלפה נכשלה באמצע (``finally``): העמוד כבר בצבע החדש, והתרשימים הולכים אחריו ולא אחרי העורך. הכשל עצמו לא נבלע, והדפדפן
+  // מדווח עליו.
   function redrawDiagrams() {
     if (window.livePreviewController) window.livePreviewController.redrawDiagrams();
   }
 
   function applyNow() {
-    if (page.wanted() !== shown()) apply().then(redrawDiagrams);
+    if (page.wanted() !== shown()) apply().finally(redrawDiagrams);
   }
 
   button.addEventListener('click', () => {
@@ -66,7 +68,7 @@
       () => root.animate({ clipPath: frames }, { ...AU.MOTION.themePaint, pseudoElement: '::view-transition-new(root)' }),
       () => { /* הדפדפן דילג על התנועה (טאב מוסתר, או לחיצה נוספת). הערכה מתחלפת בכל זאת; כשל של ``apply`` עצמו עולה מ-``finished``. */ },
     );
-    transition.finished.then(redrawDiagrams);
+    transition.finished.finally(redrawDiagrams);
   });
 
   window.matchMedia(page.DARK).addEventListener('change', applyNow);
@@ -76,6 +78,8 @@
   });
   // חזרה עם "אחורה" לעמוד שהדפדפן שמר בזיכרון: הסקריפטים לא רצים שוב, והבחירה או המכשיר יכלו להשתנות בינתיים
   window.addEventListener('pageshow', (event) => { if (event.persisted) applyNow(); });
+  // ומה שהשתנה אחרי שהסקריפט ב-head בחר ולפני שהמאזינים נרשמו. כשלא השתנה כלום — לא קורה כלום.
+  applyNow();
 
   /**
    * הצורה שהצבע החדש נחשף בה: כתם שמתחיל בנקודה ``x, y`` וגדל עד שהוא מכסה את כל החלון, עם שוליים גליים כמו של מכחול.
