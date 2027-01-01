@@ -445,6 +445,12 @@ def _measure_pages(
                     page.wait_for_selector(
                         '[data-preview-status][data-state="ready"]', state="attached", timeout=15000
                     )
+                    # המכל עובר לצבע הנייר במעבר (``transition``), שמתחיל ברינדור. עד ש-Mermaid יצא לקובץ משלו הרינדור היה
+                    # ארוך מהמעבר; עכשיו "מוכנה" מגיע לפני סופו, ומדידה מיד אחריו קוראת צבע ביניים.
+                    page.evaluate(
+                        "() => Promise.all(document.getAnimations().filter((a) => a instanceof CSSTransition)"
+                        ".map((a) => a.finished.catch(() => null)))"
+                    )
                 results[name] = page.evaluate(measure_js)
                 page.close()
         finally:

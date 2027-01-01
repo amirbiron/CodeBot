@@ -3083,13 +3083,6 @@ class ConfigService:
             description="Git Commit Hash",
             category="versioning",
         ),
-        "FA_SRI_HASH": ConfigDefinition(
-            key="FA_SRI_HASH",
-            services=("webapp", "bot"),
-            default="",
-            description="Hash SRI של FontAwesome",
-            category="versioning",
-        ),
         "MAINTENANCE_MODE": ConfigDefinition(
             key="MAINTENANCE_MODE",
             services=("webapp", "bot"),

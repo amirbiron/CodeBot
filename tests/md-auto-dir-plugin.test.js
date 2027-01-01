@@ -129,7 +129,47 @@ console.log('תאי טבלה מקבלים dir="auto", והיישור מהמסמ�
   check('כולם עם dir="auto"', cells.every((tag) => /\sdir="auto"/.test(tag)), cells);
   const right = cells.filter((tag) => /style="text-align:right"/.test(tag));
   check('שלושת התאים בעמודה שהוגדרה ---: שומרים על text-align:right', right.length === 3, right);
-  check('קוד בשורה בתוך תא — גם הוא עם dir="auto"', /<td dir="auto"><code dir="auto">foo\(\)<\/code><\/td>/.test(html), html);
+  check('קוד בשורה בתוך תא — גם הוא עם dir="auto"', /<td dir="auto" data-md-cell="short"><code dir="auto">foo\(\)<\/code><\/td>/.test(html), html);
+}
+
+console.log('כל תא מסומן לפי מה שמוצג בו (data-md-cell) — מה אסור לשבור');
+{
+  const md = pageMd().use(autoDirPlugin).use(emoji);
+  const mathWindow = loadWindow('md-math-plugin.js');
+  md.use(mathWindow.MdMathPlugin, { katex: { renderToString: () => '<span class="katex">x</span>' } });
+  const fitOf = (cell) => {
+    const td = openTags(md.render(`| כותרת |\n|---|\n| ${cell} |\n`), 'td')[0];
+    const mark = /data-md-cell="([^"]*)"/.exec(td);
+    return mark ? mark[1] : null;
+  };
+  const exactly = (n) => 'א'.repeat(n);
+  const CASES = {
+    'טווח': ['85-100', 'number'],
+    'תאריך': ['2026-12-31', 'number'],
+    'טלפון': ['050-123-4567', 'number'],
+    'טווח עם פסיקים': ['1,200-1,500', 'number'],
+    'מספר מודגש': ['**85-100**', 'number'],
+    'מספר בקוד': ['`85-100`', 'number'],
+    'אימוג\'י בלבד': ['✅', 'number'],
+    'טקסט קצר': ['ישראל ישראלי', 'short'],
+    'מספר עם מילה': ['050-123-4567 נייד', 'short'],
+    'בדיוק באורך של תא קצר': [exactly(32), 'short'],
+    'תו אחד יותר': [exactly(33), 'long'],
+    'אימוג\'י נספר כתו אחד': ['א' + '😀'.repeat(31), 'short'],
+    'קישור נספר לפי הטקסט שלו ולא לפי הכתובת': ['[קצר](https://example.com/a/very/long/address/that/is/hidden)', 'short'],
+    'רצף רווחים נספר כרווח אחד, כמו שהוא מוצג': [`א${' '.repeat(40)}ב`, 'short'],
+    'רווחים שאינם נשברים נספרים כולם': [`א${'\u00a0'.repeat(40)}ב`, 'long'],
+    'גם בקצה של תא': [`אב${'&nbsp;'.repeat(40)}`, 'long'],
+    'תא ריק': ['', null],
+    'תמונה בלבד — הטקסט החלופי לא מוצג': ['![טקסט חלופי](https://example.com/a.png)', null],
+    'נוסחה בלבד — מקור ה-LaTeX לא מוצג': ['$\\frac{\\alpha+\\beta+\\gamma+\\delta}{\\epsilon+\\zeta}$', null],
+  };
+  for (const [name, [cell, expected]] of Object.entries(CASES)) {
+    const actual = fitOf(cell);
+    check(`${name} — ${expected}`, actual === expected, actual);
+  }
+  const heads = openTags(md.render(TABLE), 'th');
+  check('גם כותרת של עמודה מסומנת', heads.every((t) => t.includes('data-md-cell="short"')), heads);
 }
 
 console.log('שם קובץ עברי בקוד בשורה: dir="rtl" והסיומת ב-<bdi>');
@@ -155,7 +195,7 @@ console.log('שם קובץ עברי בקוד בשורה: dir="rtl" והסיומ�
   check('הטקסט עובר בריחה גם כשהשם מפורק',
     one('`<b>דוח-RTL.md`') === '<code dir="rtl">&lt;b&gt;דוח-RTL.<bdi>md</bdi></code>', one('`<b>דוח-RTL.md`'));
   const html = pageMd().use(autoDirPlugin).render('| שם |\n|---|\n| `מדריך-RTL.md` |');
-  check('גם בתוך תא, והתא נשאר dir="auto"', /<td dir="auto"><code dir="rtl">מדריך-RTL\.<bdi>md<\/bdi><\/code><\/td>/.test(html), html);
+  check('גם בתוך תא, והתא נשאר dir="auto"', /<td dir="auto" data-md-cell="short"><code dir="rtl">מדריך-RTL\.<bdi>md<\/bdi><\/code><\/td>/.test(html), html);
   const both = pageMd().use(sourceLines.plugin).use(autoDirPlugin).render('`מדריך-RTL.md` ו-`foo()`');
   check('יחד עם md-source-lines-plugin.js', /<code dir="rtl">מדריך-RTL\.<bdi>md<\/bdi><\/code>/.test(both) &&
     /<code dir="auto">foo\(\)<\/code>/.test(both), both);
@@ -213,8 +253,8 @@ console.log('שורה באנגלית נעטפת ב-<bdi dir="ltr">, והבלוק
       `<p>${LTR('Before.')}<br>\n<strong>Bold over<br>\nשתי שורות.</strong><br>\n${LTR('After.')}</p>`],
     'קוד בשורה נספר, ונשאר dir="auto"': ['`foo()`.', `<p>${LTR('<code dir="auto">foo()</code>.')}</p>`],
     'תמונה לבדה — הטקסט החלופי לא נספר': ['![Alt text](x.png)', '<p><img src="x.png" alt="Alt text"></p>'],
-    'תא בטבלה — רק dir="auto"': ['| a |\n|---|\n| It is. |', '<table>\n<thead>\n<tr>\n<th dir="auto">a</th>\n</tr>\n</thead>\n'
-      + '<tbody>\n<tr>\n<td dir="auto">It is.</td>\n</tr>\n</tbody>\n</table>'],
+    'תא בטבלה — dir="auto" בלי עטיפה': ['| a |\n|---|\n| It is. |', '<table>\n<thead>\n<tr>\n<th dir="auto" data-md-cell="short">a</th>\n</tr>\n</thead>\n'
+      + '<tbody>\n<tr>\n<td dir="auto" data-md-cell="short">It is.</td>\n</tr>\n</tbody>\n</table>'],
     'אות עברית אחת — בלי עטיפה': ['CodeKeeper הוא כלי לניהול קוד.', '<p>CodeKeeper הוא כלי לניהול קוד.</p>'],
     'בלי אותיות': ['2026: 100%.', '<p>2026: 100%.</p>'],
     'אימוג\'י הוא לא טקסט באנגלית': [':smile:', '<p>😄</p>'],
@@ -387,7 +427,7 @@ console.log('כתובת בקישור: קופסה משמאל לימין סביב 
     check(`${name} — הטקסט המוצג והיעד לא משתנים`, html.replace(/<\/?bdi[^>]*>/g, '') === pageMd().use(bareAutoDirPlugin).use(emoji).renderInline(source));
   }
   const cell = md.render('| כתובת |\n|---|\n| https://a.com/א/ |');
-  check('בתא', cell.includes(`<td dir="auto">${BOX('https://a.com/%D7%90/', `https://a.com/${RTL('א')}/`)}</td>`), cell);
+  check('בתא', cell.includes(`<td dir="auto" data-md-cell="short">${BOX('https://a.com/%D7%90/', `https://a.com/${RTL('א')}/`)}</td>`), cell);
   const english = md.render('See https://example.com/docs/.').trim();
   check('שורה באנגלית עם כתובת — שתי העטיפות',
     english === `<p><bdi dir="ltr">See ${BOX('https://example.com/docs/', 'https://example.com/docs/')}.</bdi></p>`, english);

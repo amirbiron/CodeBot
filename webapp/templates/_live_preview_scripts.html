@@ -8,8 +8,13 @@
   מכבה חלק מהתצוגה בלי סימן. כך נעלמה הדגשת התחביר: ``safe-highlight.js`` לא נטען, וזה המצב
   ש-``tests/sticky-notes-target.test.js`` בודק עכשיו.
 
+  **המנוע, ``md_preview.bundle.js``, בתגית או לפי צורך.** בשלושת עמודי העורך התצוגה יכולה להיות מוסתרת או כבויה, והקובץ כבד.
+  לכן הם מציבים ``preview_engine_on_demand`` לפני ה-include, והתגית שלו לא נכללת: ``LivePreviewController`` טוען אותו כשהתצוגה
+  מוצגת, דרך ``markdown-deps.js``. עמוד הקובץ (הייצוא) ועמוד קישור השיתוף צריכים אותו מיד, ומקבלים את התגית. ``markdown-deps.js``
+  נכלל תמיד, כי דרכו נטען גם Mermaid, ``mermaid.bundle.js``, כשיש תרשים לצייר.
+
   הסדר מחייב: כולם ``defer``, כלומר רצים לפי הסדר כאן, וכל אחד לפני ``live-preview.js``.
-  ``rtl-code.js`` לא נטען כאן כשהעמוד כבר טען אותו (``rtl_code_loaded``): העורך הציבורי צריך אותו לפני הבאנדל.
+  ``rtl-code.js`` לא נטען כאן כשהעמוד כבר טען אותו (``rtl_code_loaded``): העורך הציבורי צריך אותו לפני שהעורך נבנה.
 
   ``md-code-blocks.js`` בונה את בלוק הקוד של המסמך — מסגרת, פס כותרת עם שם השפה וכפתור העתקה — אותו
   קובץ ש-``md_preview.html`` טוען. ``live-preview.js`` קורא לו מ-``enhance`` עם
@@ -22,7 +27,10 @@
   ו-``live-preview-scroll-sync.js`` מסנכרן לפיהן את הגלילה בין העורך לתצוגה. בלי הראשון לחיצה על צ'קבוקס לא
   משנה את העורך ואין גלילה מסונכרנת; בלי השני אין גלילה מסונכרנת. בשני המקרים ``live-preview.js`` מתריע בקונסול.
 #}
+{% if preview_engine_on_demand is not defined %}
 <script src="{{ url_for('static', filename='js/md_preview.bundle.js') }}?v={{ static_version }}" defer></script>
+{% endif %}
+<script src="{{ url_for('static', filename='js/markdown-deps.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/admonition-icons.js') }}?v={{ static_version }}" defer></script>
 {% if rtl_code_loaded is not defined %}
 <script src="{{ url_for('static', filename='js/utils/rtl-code.js') }}?v={{ static_version }}" defer></script>

@@ -290,6 +290,17 @@
     color: var(--text-secondary, currentColor);
 }
 
+/* **שליש מהשטח הריק בכל צד עובר לעורך ולתצוגה** (החלטת המשתמש). מרחיבים את ``.container`` כולו, ולא רק את ה-Split View, כדי
+   שהכותרת, הכפתורים והטקסט שמתחת יישארו מיושרים איתו; הסרגל העליון של האתר מחוץ ל-``.main-content`` ולא משתנה. 1320px היא
+   התקרה של ``.container`` ב-``base.html``, ו-1280px הוא הרוחב שלו בלי הריפוד, ולכן ``(100vw - 1280px)`` הוא השטח הריק של שני
+   הצדדים יחד. **מעלים את התקרה, ולא מוסיפים שוליים שליליים:** ל-``.container`` יש ``overflow-x: clip``, ומה שיוצא ממנו נחתך.
+   769px ולא 768px: עד 768 יש ל-``.container`` כלל משלו ב-``base.html``, והבורר כאן היה גובר עליו. */
+@media (min-width: 769px) {
+    .main-content > .container {
+        max-width: min(98vw, calc(1320px + (100vw - 1280px) / 3));
+    }
+}
+
 /* העורך והתצוגה בלי כרטיס עוטף: ה-Split View הוא המסגרת היחידה, וכל השטח שבתוכה הולך לכתיבה ולתצוגה. */
 .md-editor-page .split-view {
     margin-top: 0;
@@ -311,6 +322,82 @@
 
 .md-editor-page .split-preview-content {
     border-radius: 0;
+}
+
+/* **הסרגלים בטלפון** (עד 767px, כמו הלשוניות ב-``split-view.css``): שורה אחת של אימוג'ים, ומתחתיה הלשוניות וכפתור הסידור (``.editor-tidy-open``). לפני זה
+   הסרגל תפס כשליש מהמסך. מ-768px ומעלה שום דבר כאן לא חל, ועמודי העריכה וההעלאה לא טוענים את הבלוק הזה. */
+@media (max-width: 767px) {
+    /* הטקסט מוסתר מהעין ונשאר בעמוד: הוא השם של הכפתור לקורא מסך, ולכפתורי ההזרקה אין שם אחר. ``>`` — רק הכפתור שבשורה, ולא
+       השורות שבתוך תפריט ההתראות, ששם הטקסט חייב להיראות. ``.editor-tidy-open`` ו"בחר הכל" נשארים עם הטקסט (החלטת המשתמש). */
+    .md-toolbar-group.md-toolbar-group--inline .md-toolbar-dropdown > .md-toolbar-item:not(.editor-tidy-open) .item-label,
+    .md-toolbar-group.md-toolbar-group--inline .md-toolbar-submenu-trigger > .md-toolbar-item .item-label,
+    .md-editor-page .btn-editor-copy > span,
+    .md-editor-page .btn-editor-paste > span {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
+    }
+
+    /* בלי הטקסט, "הדבק" (ביחידה משלו, ``.editor-clip-tail``) נמוך מהכפתורים שלידו. */
+    .md-editor-page .btn-editor-clip {
+        align-self: stretch;
+    }
+
+    /* "הסתר תצוגה" יורד: הלשוניות כבר עושות את המעבר. **רק כשהתצוגה דלוקה**, כי רק אז הלשוניות מוצגות: מי שכיבה אותה
+       כשהטלפון לרוחב וסובב אותו חזרה היה נשאר בלי שום דרך להגיע לתצוגה. */
+    .md-editor-page .split-view.is-active .split-toolbar-controls {
+        display: none;
+    }
+
+    /* שורה ראשונה: האימוג'ים. שורה שנייה: הלשוניות בתחילתה, ו-``.editor-tidy-open`` בסופה. הכפתור יושב בתוך סרגל ה-MD והלשוניות
+       מחוצה לו, ו-``display: contents`` על שתי העטיפות של הסרגל מכניס את הכפתורים שלו לשורות של ``.split-toolbar``. ה-
+       ``::before`` הוא ירידת השורה. */
+    .md-editor-page .split-toolbar {
+        flex-flow: row wrap;
+        align-items: center;
+        justify-content: flex-start;
+        gap: 0.35rem;
+    }
+
+    .md-editor-page .split-toolbar::before {
+        content: "";
+        flex-basis: 100%;
+        order: 1;
+    }
+
+    .md-editor-page .split-toolbar > .md-toolbar-group--inline,
+    .md-editor-page .split-toolbar .md-toolbar-group--inline > .md-toolbar-dropdown {
+        display: contents;
+    }
+
+    .md-editor-page .split-tabs,
+    .md-editor-page .split-toolbar-controls {
+        order: 2;
+    }
+
+    .md-toolbar-group.md-toolbar-group--inline .md-toolbar-dropdown > .md-toolbar-item.editor-tidy-open {
+        order: 3;
+        align-self: center;
+        margin-inline-start: auto;
+    }
+
+    /* הריפוד קטן מעט, כדי שכל האימוג'ים ייכנסו בשורה אחת גם ברוחב 360. */
+    .md-toolbar-group.md-toolbar-group--inline .md-toolbar-dropdown > .md-toolbar-item:not(.editor-tidy-open),
+    .md-toolbar-group.md-toolbar-group--inline .md-toolbar-submenu-trigger > .md-toolbar-item {
+        padding-inline: 0.55rem;
+    }
+
+    /* "התראות" הוא עכשיו האחרון בשורה, ליד קצה המסך, ולכן התפריט שלו נפתח לכיוון השני. */
+    .md-toolbar-group.md-toolbar-group--inline .md-toolbar-submenu-trigger .md-toolbar-submenu {
+        inset-inline-start: auto;
+        inset-inline-end: 0;
+    }
 }
 
 .md-editor-page__about {
@@ -446,7 +533,9 @@
     <p class="md-editor-page__status" data-md-editor-status aria-live="polite"></p>
   </header>
 
-  <div id="livePreviewRoot" class="split-view" data-active-panel="editor" data-preview-mode="markdown" data-preview-autostart data-preview-client-only>
+  {# שתי המחלקות ש-``LivePreviewController`` מוסיף כשהתצוגה נדלקת (``data-preview-autostart``), כבר מהשרת: בלעדיהן העמוד מצויר פעם
+     אחת בלי הסרגל והלשוניות, והעורך קופץ למטה כשהסקריפט רץ. #}
+  <div id="livePreviewRoot" class="split-view preview-enabled is-active" data-active-panel="editor" data-preview-mode="markdown" data-preview-autostart data-preview-client-only>
     <div class="split-toolbar">
       {% call markdown_toolbar(inline=True, markdown_only=True) %}
       {%- if tidy %}
@@ -582,7 +671,7 @@
 
 {% block extra_js %}
 {# ``rtl-code.js`` לפני ``markdown-editor.js``, שבונה את העורך: העורך מחליט לפיו אילו בלוקי קוד מימין (``getTextDirectionExtension``
-   ב-``editor-manager.js``). ב-partial שלמטה הוא אחרי הבאנדל הגדול של התצוגה, והעורך לא מחכה לבאנדל: הוא היה עולה בלי הכלל,
+   ב-``editor-manager.js``). ב-partial שלמטה הוא אחרי ``markdown-editor.js``, והעורך היה יכול להיבנות לפניו: הוא היה עולה בלי הכלל,
    ובלוק עם הסבר בעברית היה עומד משמאל עד ההקלדה הראשונה. ``rtl_code_loaded`` אומר ל-partial לא לטעון אותו שוב. #}
 <script src="{{ url_for('static', filename='js/utils/rtl-code.js') }}?v={{ static_version }}" defer></script>
 {% set rtl_code_loaded = true %}
@@ -595,5 +684,6 @@
 <script src="{{ url_for('static', filename='js/utils/agent-dialog.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/editor-tidy.js') }}?v={{ static_version }}" defer></script>
 {% endif %}
+{% set preview_engine_on_demand = true %}
 {% include "_live_preview_scripts.html" %}
 {% endblock %}

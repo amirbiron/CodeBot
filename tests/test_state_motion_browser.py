@@ -30,7 +30,7 @@ import pytest
 from bson import ObjectId
 
 # ``tests`` אינו חבילה — ראה את ה-docstring של ``tests/conftest.py``.
-from _browser_harness import poll
+from _browser_harness import STILL_GOING_JS, poll
 
 pytest.importorskip("playwright", reason="playwright אינו מותקן")
 
@@ -212,7 +212,7 @@ def _board_with_note(p, *, h=220):
     })["id"]
     p.goto(f"/boards/{board}")
     p.page.wait_for_selector(NOTE_SEL.format(nid))
-    poll(p.page, "() => !document.getAnimations().some(a => a.playState === 'running')", "הלוח נרגע")
+    poll(p.page, f"() => !document.getAnimations().some({STILL_GOING_JS})", "הלוח נרגע")
     return nid
 
 
@@ -463,7 +463,7 @@ def test_recent_files_grow_out_of_the_button_that_opened_them(make_page, db, dir
     trigger = ".quick-access-item[title='קבצים שנפתחו לאחרונה']"
     poll(p.page, f"""() => {{ const r = document.querySelector("{trigger}").getBoundingClientRect();
       return r.width > 0 && !document.querySelector('#quickAccessDropdown').getAnimations({{subtree: true}})
-        .some(a => a.playState === 'running'); }}""", "החלונית נפתחה ונרגעה")
+        .some({STILL_GOING_JS}); }}""", "החלונית נפתחה ונרגעה")
     button = p.js(RECT_JS, trigger)
 
     content = ".recent-files-modal .modal-content"
@@ -529,6 +529,7 @@ CASCADE_JS = """([anchorSel, itemSel]) => {
 TOP_ROW_CLIPPED_JS = """([panelSel, itemSel]) => {
   const panel = document.querySelector(panelSel);
   panel.getAnimations({subtree: true}).forEach((a) => {
+    if (a.effect.getComputedTiming().endTime === Infinity) return;
     if (a instanceof CSSTransition || a instanceof CSSAnimation) { a.finish(); } else { a.pause(); a.currentTime = 0; }
   });
   const items = [...panel.querySelectorAll(itemSel)];
@@ -569,11 +570,7 @@ def test_the_navbar_menus_cascade_out_of_their_button(make_page, db, menu, layou
         assert p.js("() => getComputedStyle(document.querySelector('.mobile-menu-toggle')).display") != "none", \
             "בקרה: הסרגל באמת מקופל להמבורגר"
         if menu == "effects":
-            # השרביט בתוך רשימת ההמבורגר. ל-``<i>`` של הכפתור אין קופסה כשהגופן מה-CDN אינו נטען
-            # (הבקשות למארחים אחרים נקטעות), ולכן נותנים לו גודל — כמו ``_open_hamburger`` ב-
-            # ``tests/test_navbar_menus_browser.py``.
-            p.js("""() => { const i = document.querySelector('.mobile-menu-toggle i');
-              i.style.display = 'inline-block'; i.style.width = '1em'; i.style.height = '1em'; }""")
+            # השרביט בתוך רשימת ההמבורגר.
             p.page.click(".mobile-menu-toggle")
             poll(p.page, "() => document.getElementById('navMenu').classList.contains('active')"
                          " && !document.getElementById('navMenu').getAnimations({subtree: true})"
@@ -832,7 +829,7 @@ def _dashboard_with_steps(p, theme=None):
         assert p.js("(s) => getComputedStyle(document.querySelector(s)).transitionProperty", STEP_SEL) \
             .startswith("background-color"), "הכלל של dark-mode.css חל על הצעד"
     # מעברי ה-CSS של החלפת הערכה, ואנימציות של טעינת העמוד, מסתיימים לפני הלחיצה.
-    poll(p.page, "() => !document.getAnimations().some(a => a.playState === 'running')", "הדשבורד נרגע")
+    poll(p.page, f"() => !document.getAnimations().some({STILL_GOING_JS})", "הדשבורד נרגע")
     assert not p.js(STEP_OPEN_JS, STEP_SEL), "משתמש חדש — הצעד סגור"
 
 

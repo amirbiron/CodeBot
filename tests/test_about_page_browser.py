@@ -56,9 +56,10 @@ def test_nothing_is_blocked_and_the_fonts_load(open_about):
 
     assert page.evaluate("window.__csp") == []
     assert page.errors == []
-    assert set(page.external) <= {"fonts.googleapis.com", "fonts.gstatic.com"}
+    assert page.external == [], "כל הגופנים של העמוד מהאתר"
     fonts = page.evaluate("() => [...document.fonts].map((f) => [f.family.replaceAll('\"', ''), f.status])")
-    assert len(fonts) == 5 and all(status == "loaded" for _family, status in fonts), fonts
+    assert {family for family, _status in fonts} == {"Heebo", "Heebo Slogan", "Frank Ruhl Libre", "Gveret Levin"}, fonts
+    assert all(status == "loaded" for _family, status in fonts), fonts
     # בקרה: אותה מדיניות חוסמת סקריפט inline, כלומר הרישום של ההפרות עובד
     page.evaluate("() => { const s = document.createElement('script'); s.textContent = 'window.__ran = 1'; document.body.append(s); }")
     page.wait_for_timeout(50)

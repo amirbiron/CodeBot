@@ -28,7 +28,7 @@ pytest.importorskip("playwright", reason="playwright אינו מותקן")
 
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-from _browser_harness import poll  # noqa: E402
+from _browser_harness import STILL_GOING_JS, poll  # noqa: E402
 
 HOST = "ck.test"
 ORIGIN = f"https://{HOST}"
@@ -95,9 +95,9 @@ MEASURE_JS = """(kind) => {
 
 READY_JS = """(kind) => {
   if (kind === 'doc' && !document.querySelector('#md-content h2')) return 'not rendered';
-  const moving = document.getAnimations().filter((a) => a.playState === 'running').length;
+  const moving = document.getAnimations().filter(%s).length;
   return moving === 0 || 'animations: ' + moving;
-}"""
+}""" % STILL_GOING_JS
 
 
 def _override(css: str, values: dict[str, str]) -> str:

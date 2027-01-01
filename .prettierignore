@@ -11,8 +11,13 @@ docs/_static/vendor/
 # תוצרי בנייה (נוצרים על ידי npm run build-md / build-cm)
 webapp/static/js/md_preview.bundle.js
 webapp/static/js/md_preview.bundle.js.map
+webapp/static/js/mermaid.bundle.js
 webapp/static/css/md_preview.bundle.css
 webapp/static/js/codemirror.local.js
+
+# נכתבים על ידי scripts/fetch_site_fonts.py
+webapp/static/css/heebo.css
+webapp/static/css/font-awesome.min.css
 
 # תוצרי בנייה של התיעוד
 docs/_build/

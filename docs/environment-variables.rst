@@ -527,12 +527,6 @@
      - "" (ריק)
      - ``123,456``
      - WebApp
-   * - ``FA_SRI_HASH``
-     - ערך SRI עבור ספריית אייקונים (למשל FontAwesome)
-     - לא
-     - "" (ריק)
-     - ``sha384-...``
-     - WebApp
    * - ``UPTIME_PROVIDER``
      - ספק ניטור (למשל ``betteruptime``)
      - לא

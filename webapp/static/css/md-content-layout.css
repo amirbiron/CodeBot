@@ -53,6 +53,26 @@
      כ-``style`` על התא וגובר. ``direction`` לא נכתב כאן: כלל כזה היה גובר על ``dir`` של התא. */
   text-align: start;
 }
+/* **הטבלה נגללת לרוחב לפני שתא נדחס.** הטבלה היא גולל (``display: block`` עם ``overflow: auto`` למעלה), אבל היא נגללת רק כשאי
+   אפשר לדחוס אותה יותר, וכרומיום מתיר לשבור שורה אחרי מקף: ``85-100`` ירד לשתי שורות. ``data-md-cell`` אומר מה יש בתא
+   (``cellFit`` ב-``md-auto-dir-plugin.js``): מספר, תאריך או טווח נשארים שלמים בכל מסך; ומטאבלט ומעלה גם תא קצר נשאר בשורה אחת,
+   ותא ארוך יורד שורה אבל לא נדחס מתחת לרוחב המינימלי. הערך של הרוחב הוכרע עם המשתמש: רחב ממנו, וטבלה של שתי עמודות טקסט
+   נגללת בטאבלט בלי צורך. **מה לא עובד בכרומיום:** ``min-width: max-content`` ו-``calc-size()`` על תא, ו-``width: max-content`` על
+   הטבלה. **במסך בלבד:** בדף מודפס אין גלילה, ומה שלא נשבר נחתך. אותם כללים לקובץ המיוצא: ``export/_editor_export_styles.css``,
+   ו-``tests/test_table_cell_fit_css.py`` משווה. */
+@media screen {
+  #md-content [data-md-cell="number"] {
+    white-space: nowrap;
+  }
+}
+@media screen and (min-width: 768px) {
+  #md-content [data-md-cell="short"] {
+    white-space: nowrap;
+  }
+  #md-content [data-md-cell="long"] {
+    min-width: 18rem;
+  }
+}
 /* קוד (fenced) */
 #md-content pre code,
 #md-content pre > code,

@@ -91,6 +91,7 @@ def test_check_then_approve_fills_the_index_from_the_page(world, admin_live_serv
         poll(page, _shown("docs-index-approval-first_fill_or_model_change"), "הסיבה לאישור מוצגת")
         poll(page, "() => !document.getElementById('docsIndexStart').hidden", "כפתור האישור הופיע")
 
+        page.evaluate("() => document.getElementById('docsIndexStart').scrollIntoView({block: 'center', behavior: 'instant'})")
         tap_on(page, touch, "#docsIndexStart")
         poll(page, _shown("docs-index-status-complete"), "המעבר המאושר הסתיים")
         poll(page, _shown("docs-index-index-complete"), "האינדקס מוצג כשלם")

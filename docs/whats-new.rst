@@ -8,6 +8,7 @@ What's New
 .. toctree::
    :maxdepth: 1
 
+   whats-new/2027-01
    whats-new/2026-12
    whats-new/2026-11
    whats-new/2026-10

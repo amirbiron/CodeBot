@@ -2219,12 +2219,13 @@ _PARSE_RSS_PER_INPUT_BYTE = 72
 #: ``outline_densest_real`` line), the rest being the 10MB of text and the
 #: read that brought it in; the method before the reset put the parse alone
 #: at 51MiB, the 10MB read buffer hiding the difference. A ``lines=`` read of
-#: the real 7MB ``webapp/static/js/md_preview.bundle.js`` holds 29.6MiB
-#: (29.9). So the largest hold is up to 2.6 times the 35.2MiB this divisor
+#: the real ``webapp/static/js/md_preview.bundle.js``, 7MB when this was
+#: measured (split and minified on 2027-01-01, and far smaller since), holds
+#: 29.6MiB (29.9). So the largest hold is up to 2.6 times the 35.2MiB this divisor
 #: grants a thread. It stays priced by the parse because: the parse is what
 #: the public tool can cost at any moment, while the range tools sit behind
-#: ``require_admin``; the largest hold on a file that exists in the mirrors
-#: today, that bundle read, is under one thread's allowance, so it fits at
+#: ``require_admin``; the largest hold on a file that existed in the mirrors
+#: that day, that bundle read, is under one thread's allowance, so it fits at
 #: full width by construction; and the 81–92MiB shape needs a 10MB RST file
 #: that no mirrored repository has (the largest here, ``docs/mcp-server.rst``,
 #: is under 250KB on 2026-09-27). Pricing by that shape would cut the public
@@ -4922,8 +4923,8 @@ def _register_repo_tools(mcp: FastMCP, repo_backend: Any) -> None:
             "how many exist in what was searched, and appears only when exact; "
             "when counting stopped early the reply carries `total_at_least` and "
             "`truncation_reason` instead. Vendored and compiled code "
-            "(node_modules, *.bundle.js, *.min.js, *.min.css, *.map) is "
-            "skipped by default, so zero results does not mean the string is "
+            "(node_modules, *.bundle.js, *.min.js, *.min.css, *.map, "
+            "codemirror.local.js) is skipped by default, so zero results does not mean the string is "
             "absent; include_vendored=true searches it too. A folder that is "
             "not skipped by default can be left out with "
             "file_pattern=\":(exclude)<folder>\"."
@@ -4983,7 +4984,7 @@ def _register_repo_tools(mcp: FastMCP, repo_backend: Any) -> None:
                 description=(
                     "false (the default) skips vendored and compiled code — "
                     "node_modules at any depth, plus *.bundle.js, *.min.js, "
-                    "*.min.css and *.map — in both the results and the `total`. "
+                    "*.min.css, *.map and codemirror.local.js — in both the results and the `total`. "
                     "true searches it as well. Those files stay readable through "
                     "codekeeper_get_repo_file either way; this only decides "
                     "what the search looks at."

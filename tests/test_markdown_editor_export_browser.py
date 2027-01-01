@@ -167,9 +167,7 @@ class Session:
         self.page.on("pageerror", lambda exc: self.errors.append(str(exc)))
         self.page.on("dialog", lambda d: (self.dialogs.append(d.message), d.dismiss()))
         self.page.goto(URL)
-        self.page.wait_for_function(
-            "document.querySelector('[data-preview-status]').dataset.state === 'ready'", timeout=60000
-        )
+        poll(self.page, "() => document.querySelector('[data-preview-status]').dataset.state === 'ready'", "התצוגה מוכנה")
 
     def choose(self, theme_id):
         if self.page.get_attribute("[data-md-editor-export-toggle]", "aria-expanded") != "true":
@@ -463,10 +461,13 @@ def test_a_failed_export_tells_the_visitor_and_frees_the_buttons(session, status
         tab = info.value
     else:
         s.page.click("[data-md-editor-export-action=download]")
-    s.page.wait_for_function(
-        "document.querySelector('[data-md-editor-status]').textContent.trim().length > 0"
+    # ``poll``: ה-CSP של העמוד חוסם את ``wait_for_function`` בכל בדיקה חוץ מהראשונה. עד שהתרשימים של ההדגמה הפסיקו להיות
+    # מצוירים בכניסה, העמוד היה עסוק והבדיקה הראשונה הגיעה רק אחרי שהייצוא נגמר
+    poll(
+        s.page,
+        "() => document.querySelector('[data-md-editor-status]').textContent.trim().length > 0"
         " && !document.querySelector('[data-md-editor-export-action=download]').disabled",
-        timeout=60000,
+        "הייצוא נגמר בהודעה",
     )
     if tab is not None:
         # הטאב שנפתח בלחיצה נסגר, ולא נשאר ריק. בכשל מהיר הוא נסגר עוד לפני שהטסט מגיע לכאן, ולכן מחכים לאירוע
@@ -491,7 +492,7 @@ def test_a_missing_export_core_tells_the_visitor_instead_of_doing_nothing(sessio
     downloads: list = []
     s.page.on("download", lambda d: downloads.append(d))
     s.page.click("[data-md-editor-export-action=download]")
-    s.page.wait_for_function("document.querySelector('[data-md-editor-status]').textContent.trim().length > 0")
+    poll(s.page, "() => document.querySelector('[data-md-editor-status]').textContent.trim().length > 0", "ההודעה")
 
     assert "רכיב הייצוא לא נטען" in s.page.inner_text("[data-md-editor-status]")
     assert downloads == []

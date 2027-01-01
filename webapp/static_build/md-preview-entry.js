@@ -1,4 +1,5 @@
-// This entry imports libraries and exposes them on window for md_preview.html
+// This entry imports libraries and exposes them on window: תצוגת המסמך (md_preview.html) והרנדרר של live-preview.js.
+// Mermaid לא כאן: הוא נבנה לקובץ משלו (mermaid-entry.js), שנטען רק כשיש תרשים לצייר.
 import MarkdownIt from 'markdown-it';
 import { full as markdownItEmoji } from 'markdown-it-emoji';
 import markdownItTaskLists from 'markdown-it-task-lists';
@@ -10,10 +11,6 @@ import markdownItAdmonition from 'markdown-it-admonition';
 import hljs from 'highlight.js/lib/common';
 // KaTeX: md-math-plugin.js calls katex.renderToString while markdown-it renders; CSS is bundled separately
 import katex from 'katex';
-// Mermaid
-import mermaid from 'mermaid';
-// התצורה של Mermaid באתר — ההסבר ב-mermaid-site-config.mjs
-import { mermaidSiteConfig } from './mermaid-site-config.mjs';
 
 // Expose on window to keep template logic intact
 if (typeof window !== 'undefined') {
@@ -27,6 +24,4 @@ if (typeof window !== 'undefined') {
   window.markdownitAdmonition = markdownItAdmonition;
   window.hljs = hljs;
   window.katex = katex;
-  window.mermaid = mermaid;
-  window.mermaidSiteConfig = mermaidSiteConfig;
 }

@@ -14,7 +14,8 @@
  * **מה נבדק:**
  * - ``mermaidSiteConfig``: ``securityLevel: 'strict'``, ‏``startOnLoad: false``, הערכה שהועברה, ו-
  *   ``flowchart.wrappingWidth`` = ``MERMAID_WRAPPING_WIDTH``; ואובייקט חדש בכל קריאה.
- * - הבאנדל שבריפו נבנה עם התצורה, באותו רוחב (נבנה ביד ב-``npm run build-md`` ונשמר בגיט).
+ * - ``mermaid.bundle.js`` חושף את התצורה ליד Mermaid עצמו, באותו רוחב. הוא מכווץ, ולכן נקראים בו רק השמות והערכים שנשארים
+ *   אחרי הכיווץ; שהוא נבנה מהקוד שבריפו מוודא ``tests/static-bundles-fresh.test.js``.
  * - שני המקומות שמציירים מהבאנדל — ``md_preview.html`` ו-``live-preview.js`` — מאתחלים רק דרך
  *   ``window.mermaidSiteConfig``, ואינם כותבים תצורה משלהם. מצב הקריאה (``reader_mode.html``) מחוץ לבדיקה: הוא
  *   טוען Mermaid מ-CDN, ולא את הבאנדל.
@@ -85,20 +86,23 @@ check('אובייקט חדש בכל קריאה — שינוי של קורא אח
   assertEqual(mermaidSiteConfig('dark').securityLevel, 'strict', 'הקריאה השנייה');
 });
 
-check('הבאנדל שבריפו חושף את window.mermaidSiteConfig, באותו רוחב', () => {
-  const entry = read('webapp/static_build/md-preview-entry.js');
+check('mermaid.bundle.js חושף את window.mermaid ואת window.mermaidSiteConfig, באותו רוחב', () => {
+  const entry = read('webapp/static_build/mermaid-entry.js');
   if (!/window\.mermaidSiteConfig\s*=\s*mermaidSiteConfig\b/.test(entry)) {
-    throw new Error('md-preview-entry.js אינו חושף את window.mermaidSiteConfig');
+    throw new Error('mermaid-entry.js אינו חושף את window.mermaidSiteConfig');
   }
+  const bundle = read('webapp/static/js/mermaid.bundle.js');
+  if (!/window\.mermaid=/.test(bundle) || !/window\.mermaidSiteConfig=/.test(bundle)) {
+    throw new Error('mermaid.bundle.js לא נבנה מחדש: npm run build-md');
+  }
+  if (!bundle.includes(`flowchart:{wrappingWidth:${MERMAID_WRAPPING_WIDTH}}`)) {
+    throw new Error(`הרוחב ${MERMAID_WRAPPING_WIDTH} אינו בבאנדל: npm run build-md`);
+  }
+});
+
+check('הבאנדל של markdown-it בלי Mermaid — אחרת הוא יורד גם כשאין תרשים', () => {
   const bundle = read('webapp/static/js/md_preview.bundle.js');
-  if (!/window\.mermaidSiteConfig\s*=\s*mermaidSiteConfig\d*;/.test(bundle)) {
-    throw new Error('md_preview.bundle.js לא נבנה מחדש: npm run build-md');
-  }
-  const width = bundle.match(/var MERMAID_WRAPPING_WIDTH\d* = (\d+);/);
-  if (!width) throw new Error('אין MERMAID_WRAPPING_WIDTH בבאנדל: npm run build-md');
-  if (Number(width[1]) !== MERMAID_WRAPPING_WIDTH) {
-    throw new Error(`בבאנדל ${width[1]}, במודול ${MERMAID_WRAPPING_WIDTH}: npm run build-md`);
-  }
+  if (/window\.mermaid/.test(bundle)) throw new Error('md_preview.bundle.js מכיל את Mermaid');
 });
 
 for (const rel of CALL_SITES) {

@@ -38,7 +38,7 @@ import pytest
 from bson import ObjectId
 
 # ``tests`` אינו חבילה — ראה את ה-docstring של ``tests/conftest.py``.
-from _browser_harness import SHOWN_ROWS_JS, URL_STATE_JS, WAIT_S, assert_wrapped_from_the_left, poll, shown_rtl, top_note_in_overlap
+from _browser_harness import SHOWN_ROWS_JS, STILL_GOING_JS, URL_STATE_JS, WAIT_S, assert_wrapped_from_the_left, poll, shown_rtl, top_note_in_overlap
 
 pytest.importorskip("playwright", reason="playwright אינו מותקן")
 
@@ -127,7 +127,7 @@ def _browser(executable, viewport, *, scrollbars=False):
 
 
 #: אין אנימציה שרצה — הפתק נכנס באנימציית קנה מידה (``noteAppear``), ובזמנה כל המלבנים קטנים.
-SETTLED_JS = "() => !document.getAnimations().some(a => a.playState === 'running')"
+SETTLED_JS = f"() => !document.getAnimations().some({STILL_GOING_JS})"
 
 NOTE_SEL = '.sticky-note[data-note-id="{}"]'
 
@@ -2589,7 +2589,7 @@ def test_repo_browser_surface(wired_mongo, admin_live_server, chromium_executabl
 
 KNOCK_PERIOD_MS = 6000
 #: אנימציות שרצות כל הזמן כשיש שרשור שמחכה — הדפיקות. כל אנימציה אחרת (כניסה, קפיצה) נגמרת.
-KNOCK_SETTLED_JS = """() => !document.getAnimations().some(a => a.playState === 'running'
+KNOCK_SETTLED_JS = f"""() => !document.getAnimations().some((a) => {STILL_GOING_JS}(a)
     && !String(a.animationName || '').startsWith('sticky-knock'))"""
 
 #: כל מה שדופק בעמוד, עם השלב שלו בשעון: הזמן המקומי של האנימציה, פחות ההשהיה, ``mod`` המחזור. ``alignKnocks`` מציב

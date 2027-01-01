@@ -4,6 +4,7 @@
  * - כל קוד בתוך שורה וכל תא בטבלה מקבלים ``dir="auto"``, כדי שהכיוון שלהם ייקבע לפי התוכן שלהם ולא לפי העמוד.
  * - שורה שכולה באנגלית נעטפת ב-``<bdi dir="ltr">``, כדי שהפיסוק יישאר בסוף המשפט ("שורה באנגלית" למטה).
  * - קישור שהטקסט שלו הוא הכתובת עצמה נעטף ב-``<bdi dir="ltr">``, וכל חלק עברי בכתובת ב-``<bdi dir="rtl">`` ("כתובת" למטה).
+ * - וכל תא בטבלה מסומן גם לפי מה שיש בו, ``data-md-cell``, כדי שה-CSS ידע מה אסור לשבור ("תא: מספר, קצר או ארוך" למטה).
  *
  * **מה היה שבור.** העמודים בוובאפ הם ``dir="rtl"`` (``base.html``), וכל אלמנט יורש את הכיוון הזה. קוד בתוך שורה עברית
  * ותא בטבלה הם קטעים שנכתבים לרוב משמאל לימין, ובלי הכרזה משלהם אלגוריתם הכיווניות של הדפדפן מסדר אותם לפי העברית
@@ -67,6 +68,17 @@
  *   (``inside_autolink`` ב-``lib/rules_core/replacements.mjs``).
  * - הטקסט מפוצל לכמה טוקני ``text``, ולכן מה שנבנה מהם — ``id`` של כותרת, תוכן עניינים — לא משתנה.
  *
+ * **תא: מספר, קצר או ארוך — ``data-md-cell``.** בכרומיום מותר לשבור שורה אחרי מקף, ולכן ``85-100`` ירד לשתי שורות במקום
+ * שהטבלה תיגלל. CSS לא יודע מה כתוב בתא, ולכן התוסף, שכבר עובר על כל תא, כותב את זה עליו (``cellFit``):
+ *
+ * - ``number`` — תא קצר בלי אף אות: מספר, תאריך, טווח, טלפון. נשאר בשורה אחת בכל מסך.
+ * - ``short`` — עד ``CELL_SHORT_MAX`` תווים, עם אותיות. נשאר בשורה אחת מטאבלט ומעלה.
+ * - ``long`` — ארוך מזה. יורד שורה, אבל מטאבלט ומעלה לא נדחס מתחת לרוחב מינימלי.
+ *
+ * תא בלי טקסט מוצג — ריק, או רק תמונה או נוסחה — לא מסומן. הכללים עצמם ב-``md-content-layout.css`` (תצוגת המסמך והתצוגה החיה)
+ * וב-``export/_editor_export_styles.css`` (הקובץ המיוצא וקישורי השיתוף). דפדפן הריפו וכרטיסי החיפוש מקבלים את המאפיין, ואין שם
+ * CSS שקורא אותו. מגבלה ידועה: בטלפון, טווח שיושב בתא עם טקסט (``050-123-4567 נייד``) עדיין יכול להישבר.
+ *
  * **כותרת של קופסה ותוכן העניינים — ``MdAutoDirPlugin.lineHtml``.** הכותרת של ``::: note Read this!`` והפריטים של ``[[toc]]``
  * נבנים כמחרוזת בכללי הרינדור, מחוץ לתוכן של בלוק, ולכן הכלל שלמטה לא רואה אותם. מי שבונה אותם (``md_preview.html`` ו-
  * ``live-preview.js``) מעביר את הטקסט דרך הפונקציה הזו.
@@ -88,6 +100,10 @@
   'use strict';
 
   var CELL_OPEN_TYPES = ['th_open', 'td_open'];
+  /** תא עד האורך הזה, בתווים, הוא "קצר" (``cellFit``). */
+  var CELL_SHORT_MAX = 32;
+  /** טוקנים שה-``content`` שלהם אינו הטקסט שמוצג: טקסט חלופי של תמונה, תגית, ומקור LaTeX של נוסחה (``md-math-plugin.js``). */
+  var NOT_DISPLAYED_TEXT = ['image', 'html_inline', 'math_inline'];
   var warnedNoFileName = false;
   var warnedNoRtlRules = false;
 
@@ -244,6 +260,21 @@
     return rules && rules.isLatinOnly(text) ? '<bdi dir="ltr">' + html + '</bdi>' : html;
   }
 
+  /** הסימון של תא לפי הטקסט שמוצג בו — ``number``, ``short`` או ``long`` — או ``''`` כשאין בו טקסט. ההסבר בראש הקובץ. */
+  function cellFit(inline) {
+    var text = '';
+    ((inline && inline.children) || []).forEach(function (child) {
+      if (NOT_DISPLAYED_TEXT.indexOf(child.type) < 0) text += child.content;
+    });
+    // רצף רווחים מוצג כרווח אחד, ובקצה של תא הוא לא מוצג בכלל (``white-space`` הרגיל של HTML). רווח שאינו נשבר (``&nbsp;``)
+    // תמיד מוצג, ולכן לא ``\s`` ולא ``trim``, ששניהם כוללים אותו.
+    text = text.replace(/[ \t\n\f\r]+/g, ' ').replace(/^ | $/g, '');
+    if (!text) return '';
+    // ``Array.from`` סופר תווים ולא יחידות UTF-16: אימוג'י הוא תו אחד.
+    if (Array.from(text).length > CELL_SHORT_MAX) return 'long';
+    return /\p{L}/u.test(text) ? 'short' : 'number';
+  }
+
   function autoDir(state) {
     var tokens = state.tokens;
     var rules = rtlRules();
@@ -251,6 +282,9 @@
       var token = tokens[i];
       if (CELL_OPEN_TYPES.indexOf(token.type) >= 0) {
         token.attrSet('dir', 'auto');
+        // התוכן של תא הוא הטוקן שאחריו (``rules_block/table.mjs``).
+        var fit = cellFit(tokens[i + 1]);
+        if (fit) token.attrSet('data-md-cell', fit);
       } else if (token.type === 'inline' && token.children) {
         for (var j = 0; j < token.children.length; j += 1) {
           var child = token.children[j];

@@ -109,10 +109,11 @@ def open_files(browser, monkeypatch, *, files=FILES, accept: bool = True, width:
     def handle(route, request):
         u = urlsplit(request.url)
         if u.hostname != HOST:
-            if icons_css is not None and "font-awesome" in u.path and u.path.endswith(".css"):
-                return route.fulfill(status=200, content_type="text/css", body=icons_css,
-                                     headers={"access-control-allow-origin": "*"})
             return route.abort()
+        if u.path == "/static/css/font-awesome.min.css":
+            if icons_css is None:
+                return route.abort()
+            return route.fulfill(status=200, content_type="text/css", body=icons_css)
         if u.path == "/api/files/bulk-favorite" and request.method == "POST":
             body = {"success": True, "updated": 2} if accept else {"success": False, "error": "nope"}
             return route.fulfill(status=200, content_type="application/json", body=json.dumps(body))

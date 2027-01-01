@@ -58,36 +58,12 @@ graph TD
 
 ### איך זה עובד מאחורי הקלעים
 
-הרינדור מתבצע בצד הלקוח ב-`webapp/templates/md_preview.html`:
-
-```javascript
-// מתוך md_preview.html (שורות 2327-2346)
-// Mermaid: רנדר דיאגרמות בקוד fence ```mermaid
-try {
-  if (!window.mermaid) throw new Error('mermaid missing');
-  window.mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' });
-  const blocks = container.querySelectorAll('code.language-mermaid, pre code.language-mermaid');
-  let i=0;
-  for (const el of blocks) {
-    const parent = el.closest('pre') || el.parentElement;
-    const svgId = 'mmd_' + (++i);
-    const code = el.textContent;
-    const wrapper = document.createElement('div');
-    parent.replaceWith(wrapper);
-    try {
-      const { svg } = await window.mermaid.render(svgId, code);
-      wrapper.innerHTML = svg;
-    } catch(e) {
-      wrapper.innerHTML = '<div class="alert alert-warning">Mermaid render failed</div>';
-    }
-  }
-} catch(_){ }
-```
+הרינדור מתבצע בצד הלקוח: בתצוגת המסמך ב-`webapp/templates/md_preview.html` (החלק שמתחיל ב-`// Mermaid: רנדר דיאגרמות`), ובתצוגה החיה, בדפדפן הריפו ובייצוא ב-`renderMermaid` שב-`webapp/static/js/live-preview.js`.
 
 **תהליך**:
-1. הספרייה נטענת מה-bundle (`webapp/static/js/md_preview.bundle.js`)
-2. Mermaid מאותחל עם `securityLevel: 'strict'`
-3. כל בלוקי קוד עם `language-mermaid` נסרקים
+1. Mermaid יושב בקובץ משלו, `webapp/static/js/mermaid.bundle.js`, ונטען רק כשבמסמך יש בלוק `mermaid` (`loadMermaid` ב-`webapp/static/js/markdown-deps.js`)
+2. Mermaid מאותחל עם התצורה של האתר (`window.mermaidSiteConfig`, מ-`webapp/static_build/mermaid-site-config.mjs`), ובה `securityLevel: 'strict'`
+3. כל בלוקי קוד עם `language-mermaid` נסרקים. בתצוגה החיה כל תרשים מצויר רק כשמתקרבים אליו; בשאר המקומות כולם מיד
 4. כל בלוק מומר ל-SVG עם מזהה ייחודי
 5. אם הרינדור נכשל – מוצגת הודעת שגיאה
 

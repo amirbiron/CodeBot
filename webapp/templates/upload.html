@@ -185,6 +185,7 @@
 <script src="{{ url_for('static', filename='js/offline-notice.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/editor-offline-notice.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/upload-page.js') }}?v={{ static_version }}" defer></script>
+{% set preview_engine_on_demand = true %}
 {% include "_live_preview_scripts.html" %}
 {% endblock %}
 

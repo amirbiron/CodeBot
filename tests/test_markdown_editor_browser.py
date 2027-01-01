@@ -349,7 +349,7 @@ def test_on_a_phone_nothing_overflows_and_the_alerts_menu_stays_on_screen(browse
     b, client = browser
     s = Session(b, client, width=390, height=844, mobile=True)
     try:
-        s.open()
+        s.open(wait_preview=False)  # בטלפון התצוגה מוסתרת בכניסה, ומרונדרת במעבר ללשונית שלה
         s.page.tap('[data-md-action="toggle-submenu"]')
         s.page.wait_for_function(
             "getComputedStyle(document.querySelector('.md-toolbar-submenu')).visibility === 'visible'"
@@ -1053,12 +1053,14 @@ def test_the_text_below_the_editor_is_open_and_scrolling_past_the_end_moves_the_
 
     for selector in (".split-preview-canvas", ".cm-scroller"):
         page.evaluate("() => { document.body.scrollTop = 0; }")
-        at_end = page.evaluate(
-            "(s) => { const e = document.querySelector(s); e.scrollTop = e.scrollHeight;"
-            " return e.scrollHeight > e.clientHeight && e.scrollTop + e.clientHeight >= e.scrollHeight - 1; }",
-            selector,
+        # הצד שגוללים בו הוא המוביל, כמו אצל משתמש. ומגיעים לסוף רק כשהתרשימים שבסוף ההדגמה צוירו: כל אחד מאריך את התצוגה.
+        sync.lead(page, selector)
+        page.wait_for_function(
+            "(s) => { const e = document.querySelector(s), end = e.scrollHeight - e.clientHeight; const there = end > 0 && e.scrollTop >= end - 1;"
+            " e.scrollTop = e.scrollHeight;"
+            " return there && (s === '.cm-scroller' || document.querySelectorAll('.mermaid-diagram > svg').length === 3); }",
+            arg=selector, polling=200, timeout=20000,
         )
-        assert at_end, f"התנאי של הבדיקה: {selector} נגלל, ועומד בסוף"
         box = page.locator(selector).bounding_box()
         page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
         for _ in range(5):
@@ -1345,11 +1347,15 @@ def test_on_a_phone_the_tabs_come_only_with_the_preview(browser):
     """בטלפון יש לשוניות "עורך" / "תצוגה חיה" (עד נובמבר 2026: "תצוגה"), והן מוצגות רק כשהתצוגה החיה דלוקה —
     כשהיא כבויה יש רק עורך, ו"תצוגה" פתחה פאנל ריק. הנבחרת מודגשת, עם קו תחתון בצבע הטקסט שלה. הניגודיות בכל
     ערכה נמדדת ב-``tests/test_edit_page_frame_browser.py``, שם אפשר להחליף ערכה; כאן העמוד בערכה הציבורית.
+
+    הכפתור שמכבה את התצוגה מוסתר בטלפון כל עוד היא דלוקה, כי הלשוניות עושות את המעבר. הוא חוזר כשהיא כבויה — מקיצור
+    מקלדת, או מטלפון שכיבו בו אותה לרוחב וסובבו חזרה — כי אז אין לשוניות, ובלעדיו לא הייתה דרך להגיע לתצוגה.
     """
     b, client = browser
     s = Session(b, client, width=390, height=844, mobile=True)
+    toggle = '[data-action="toggle-live-preview"]'
     try:
-        s.open()
+        s.open(wait_preview=False)
         page = s.page
         tabs = page.evaluate(PHONE_TABS)
         assert [t["text"] for t in tabs] == ["עורך", "תצוגה חיה"], tabs
@@ -1366,11 +1372,17 @@ def test_on_a_phone_the_tabs_come_only_with_the_preview(browser):
             (True, True),
         ], tabs
 
-        page.click('[data-action="toggle-live-preview"]')
+        assert not page.is_visible(toggle)
+        page.keyboard.press("Control+Shift+Enter")
         page.wait_for_function(
             "() => !document.getElementById('livePreviewRoot').classList.contains('is-active')"
         )
         assert [t["shown"] for t in page.evaluate(PHONE_TABS)] == [False, False]
+        assert page.is_visible(toggle) and page.inner_text(toggle).strip() == "Live Preview"
+
+        page.tap(toggle)
+        assert [t["shown"] for t in page.evaluate(PHONE_TABS)] == [True, True]
+        assert not page.is_visible(toggle)
     finally:
         s.close()
 
@@ -1550,17 +1562,32 @@ HOLD_MERMAID = """() => {
 }"""
 
 
+def _open_with_a_diagram_beside_the_reader(session):
+    """ההדגמה עם תרשים שמתחיל לפני הכותרת השישית, ו-Mermaid כבר טעון. הרינדור מחכה רק לתרשים שליד החלון
+    (``drawOnApproach`` ב-``live-preview.js``), והתרשימים של ההדגמה עצמה יושבים בתחתית. מחזיר את שורות הכותרות."""
+    session.open()
+    page = session.page
+    sync.install(page)
+    page.evaluate("() => window.loadMermaid()")
+    lines = session.editor_text().split("\n")
+    at = sync.headings(page)[5]
+    _set_editor(page, "\n".join([*lines[:at], "```mermaid", "flowchart LR", "    A --> B", "```", "", *lines[at:]]))
+    poll(page, f"() => document.querySelectorAll('[data-preview-canvas] .mermaid-diagram').length === "
+               f"{session.editor_text().count('```mermaid')}", "התצוגה של המסמך עם התרשים")
+    headings = sync.headings(page)
+    sync.lead(page, ".cm-scroller")
+    sync.place_editor(page, headings[5])
+    poll(page, "() => !!document.querySelector('[data-preview-canvas] .mermaid-diagram svg')", "התרשים צויר")
+    sync.settle(page, 400)
+    return headings
+
+
 def test_a_scroll_while_the_preview_renders_waits_for_the_render(session):
     """גלילה בעורך בזמן שהתצוגה באמצע רינדור — התוכן כבר הוחלף, והתרשימים עוד לא — לא מזיזה את התצוגה: נקודות ההתאמה
     של הרינדור הקודם כבר לא תואמות למה שמוצג, ושל החדש עוד לא סופיות. כשהרינדור מסתיים, התצוגה מגיעה למקום שהעורך
     עומד בו. עד התיקון התצוגה זזה באמצע לפי מה שנמדד ברגע הזה."""
-    session.open()
+    second = _open_with_a_diagram_beside_the_reader(session)[18]
     page = session.page
-    sync.install(page)
-    lines = sync.headings(page)
-    first, second = lines[5], lines[18]
-    sync.lead(page, ".cm-scroller")
-    sync.place_editor(page, first)
     page.evaluate(HOLD_MERMAID)
     session.append("\n")
     page.wait_for_function("() => window.__mermaidPending() > 0", timeout=10000)
@@ -1586,13 +1613,15 @@ def test_a_render_overtaken_by_a_newer_one_does_not_take_over(session):
     """רינדור שחיכה לתרשים, ובינתיים התחיל ונגמר רינדור חדש — לא שומר את התוצאות שלו כשהוא מסתיים: התוכן בתצוגה כבר
     של החדש. עד התיקון הרינדור הישן הדליק את הגלילה המסונכרנת עם מספר השורות שלו — ואז התצוגה לא הגיעה לסוף כשהעורך
     בסוף — והחזיר לצ'קבוקסים את הטקסט הישן."""
-    session.open()
+    _open_with_a_diagram_beside_the_reader(session)
     page = session.page
     page.evaluate(HOLD_MERMAID)
     session.append("\n")
     page.wait_for_function("() => window.__mermaidPending() > 0", timeout=10000)
 
-    short = "\n".join(session.editor_text().split("\n")[:120]) + "\n"
+    lines = session.editor_text().split("\n")
+    drawn = lines.index("```mermaid")
+    short = "\n".join([*lines[:drawn], *lines[drawn + 5:125]]) + "\n"
     assert "```mermaid" not in short, "התנאי של הבדיקה: בטקסט החדש אין תרשים, ולכן הרינדור שלו לא מחכה"
     page.evaluate(
         "(t) => { const v = window.editorManager.cmInstance; v.dispatch({changes: {from: 0, to: v.state.doc.length, insert: t}}); }",
@@ -1622,6 +1651,28 @@ def test_a_render_overtaken_by_a_newer_one_does_not_take_over(session):
     assert s["editorMax"] > 500 and abs(s["editorTop"] - s["editorMax"]) <= 1, s
     assert abs(s["previewTop"] - s["previewMax"]) <= 1, s
     assert session.errors == []
+
+
+def test_a_text_that_went_back_while_a_diagram_was_drawn_is_shown_again(session):
+    """הקלדה, ובזמן שהתרשים של הטקסט החדש מצויר — ביטול שלה. התצוגה כבר החליפה את התוכן, ולכן "הטקסט הזה כבר מוצג" לא נכון:
+    עד דצמבר 2026 הרינדור של הביטול דולג, ובתצוגה נשאר הטקסט שבוטל."""
+    _open_with_a_diagram_beside_the_reader(session)
+    page = session.page
+    original = session.editor_text()
+    page.evaluate(HOLD_MERMAID)
+    session.append("\nשורה-שתבוטל\n")
+    page.wait_for_function("() => window.__mermaidPending() > 0", timeout=10000)
+    turn = page.evaluate("() => window.livePreviewController.state.fetchTurn")
+    _set_editor(page, original)
+    page.wait_for_function(f"() => window.livePreviewController.state.fetchTurn > {turn}", timeout=10000)
+    assert page.evaluate("() => window.__mermaidPending()") > 0, "התנאי של הבדיקה: הביטול הגיע בזמן שהתרשים עוד מצויר"
+    page.evaluate("() => window.__releaseMermaid()")
+    page.wait_for_function(
+        "document.querySelector('[data-preview-status]').dataset.state === 'ready'", timeout=30000
+    )
+    sync.settle(page, 500)
+    assert "שורה-שתבוטל" not in page.inner_text("[data-preview-canvas]")
+    assert page.evaluate("() => window.livePreviewController.state.taskSourceContent") == original
 
 
 # ---------------------------------------------------------------------------
