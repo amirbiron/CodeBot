@@ -37,6 +37,7 @@ FILE_OID = ObjectId("0123456789abcdef0123ad13")
 #: נשבר לשתי שורות לפחות בכל משטח, גם בתצוגה החיה, שהיא חצי מסך.
 LONG_TAIL = " שנמשכת לשורה נוספת" * 12
 LONG, LOOSE_LONG = "משימה ארוכה" + LONG_TAIL, "משימה ארוכה מרווחת" + LONG_TAIL
+NUMBERED_LOOSE_LONG = "ממוספרת ארוכה מרווחת" + LONG_TAIL
 
 MARKDOWN = f"""# משימות
 
@@ -54,6 +55,10 @@ MARKDOWN = f"""# משימות
 * רגיל מרווח
 
 * [ ] {LOOSE_LONG}
+
+1. [ ] ממוספרת מרווחת
+
+2. [ ] {NUMBERED_LOOSE_LONG}
 """
 
 #: הטקסט של כל פריט, בלי הרשימה שמקוננת בו ← הסמן שלו, הקצה הימני שלו, אם יש בו צ'קבוקס ואיפה הצ'קבוקס מתחיל, ואיפה
@@ -83,7 +88,8 @@ def site(admin_live_server, chromium_executable):
 
 
 def _exported_items(browser, server, tmp_path) -> dict:
-    """הפריטים בקובץ שיורד מהעורך הציבורי, אחרי שהמסמך נטען בו כטיוטה."""
+    """הפריטים בקובץ שיורד מהעורך הציבורי, אחרי שהמסמך נטען בו כטיוטה. הקובץ נמדד ברוחב של טלפון צר: לפסקאות שלו יש
+    ``justify``, ובשורה קצרה יש פחות רווחים שמתחלקים במתיחה. ב-1280 היא יצאה כאן קטנה מפיקסל, והבדיקה לא ראתה אותה."""
     draft = {DRAFT_KEY: json.dumps({"code": MARKDOWN, "savedAt": 1})}
     page, _touch = open_admin_page(browser, server, "/markdown-editor", viewport=TABLET, local_storage=draft)
     try:
@@ -97,6 +103,7 @@ def _exported_items(browser, server, tmp_path) -> dict:
         page.context.close()
     context, file_page, _attempts, _dialogs = open_file((browser, None), exported)
     try:
+        file_page.set_viewport_size({"width": 360, "height": 800})
         return poll(file_page, MARKERS_JS, "הקובץ המיוצא נפתח", "main.container")["items"]
     finally:
         context.close()
@@ -114,12 +121,13 @@ def _items(site, surface: str, tmp_path) -> dict:
 def test_a_task_has_a_checkbox_instead_of_a_bullet_and_other_items_keep_theirs(site, surface, tmp_path):
     items = _items(site, surface, tmp_path)
     tasks = {"משימה", "תת-משימה", LONG, "משימה מרווחת", LOOSE_LONG}
+    numbered = {"משימה ממוספרת", "ממוספרת מרווחת", NUMBERED_LOOSE_LONG}
     # תנאי מקדים: המשימות רונדרו כצ'קבוקס, והפריטים הרגילים לא.
-    assert {text for text, item in items.items() if item["box"]} == tasks | {"משימה ממוספרת"}, items
+    assert {text for text, item in items.items() if item["box"]} == tasks | numbered, items
     assert {items[task]["marker"] for task in tasks} == {"none"}, items
     assert items["רגיל"]["marker"] == items["רגיל מרווח"]["marker"] == "disc", items
     assert items["רגיל מתחת למשימה"]["marker"] not in ("none", "decimal"), items
-    assert items["משימה ממוספרת"]["marker"] == "decimal", items
+    assert {items[task]["marker"] for task in numbered} == {"decimal"}, items
     # ובמקום של פריט ממוספר רגיל: בדפדפן הריפו משימה בלי נקודה נמשכת לשוליים, ומשימה ממוספרת הייתה נמשכת על המספר שלה.
     assert abs(items["משימה ממוספרת"]["right"] - items["ממוספר רגיל"]["right"]) < 0.5, items
 
@@ -132,7 +140,7 @@ def test_the_text_of_a_task_starts_where_the_text_of_a_regular_item_starts(site,
     items = _items(site, surface, tmp_path)
     starts = {text: item["starts"] for text, item in items.items()}
     # תנאי מקדים: המשימות הארוכות באמת נשברו לכמה שורות.
-    assert len(starts[LONG]) > 1 and len(starts[LOOSE_LONG]) > 1, starts
+    assert min(len(starts[text]) for text in (LONG, LOOSE_LONG, NUMBERED_LOOSE_LONG)) > 1, starts
     for regular, lines in {
         "רגיל": [starts["משימה"][0], *starts[LONG]],
         "רגיל מתחת למשימה": starts["תת-משימה"],
@@ -140,3 +148,6 @@ def test_the_text_of_a_task_starts_where_the_text_of_a_regular_item_starts(site,
     }.items():
         assert [line for line in lines if abs(line - starts[regular][0]) > 1] == [], (regular, starts)
     assert abs(items["משימה ממוספרת"]["boxStart"] - starts["ממוספר רגיל"][0]) <= 1, items
+    # והטקסט אחרי הצ'קבוקס — באותו מקום בכל המשימות הממוספרות, קצרות וארוכות.
+    after_box = {text: starts[text][0] for text in ("משימה ממוספרת", "ממוספרת מרווחת", NUMBERED_LOOSE_LONG)}
+    assert max(after_box.values()) - min(after_box.values()) <= 1, after_box
