@@ -882,7 +882,7 @@ dialog.sticky-confirm-modal::backdrop{ background: transparent; }
  * החיפוש בתוך פתק.
  */
 
-/* כפתור הכותרת — קטן, כמו העיפרון שלידו: הוא שייך לשורת השם. */
+/* כפתור הכותרת — קטן, כמו העיפרון: הוא שייך לשורת השם. */
 .sticky-note-search-btn {
   display: inline-flex; align-items: center; justify-content: center;
   min-width: 18px; padding: 0 2px; opacity: .75;

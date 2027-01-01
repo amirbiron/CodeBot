@@ -5338,6 +5338,18 @@ check('מזהה: הכפתור בשורת השם מיד אחרי החיפוש, ו
   eq(flashes[0].target, btn, 'החיווי על כפתור המזהה עצמו, ולא על ⧉');
 });
 
+check('שורת השם: העיפרון נבנה צמוד לשדה השם, וכל כפתור אחר לפניו', () => {
+  // נופל כשכפתור חדש נכנס בין העיפרון לשם — כך החיפוש והמזהה הרחיקו אותו
+  // ממה שהוא עורך, אחד בכל פעם. החותמת "הוחלט בלעדיך" אינה כאן: היא לא
+  // נבנית עם השורה אלא נכנסת אליה כשהיא דולקת (``_stampTitleButton``).
+  const sb = fakeDomSandbox();
+  const m = new sb.window.StickyNotesManager('name-row-file');
+  m._renderNote({ id: SAVED_ID, content: 'תוכן', position: { x: 0, y: 0 } });
+  const nameRow = m.notes.get(SAVED_ID).el.querySelector('.sticky-note-drag').children.map((c) => c.className);
+  const after = nameRow.findIndex((c) => c.includes('sticky-note-edit-title')) + 1;
+  eq(nameRow[after], 'sticky-note-title', `מיד אחרי העיפרון — ${nameRow.join(' | ')}`);
+});
+
 check('מזהה: נקרא ברגע הלחיצה, ולא כשהכפתור נבנה', async () => {
   // נופל אם המזהה נלכד בבנייה (``note.id`` בסגור של המאזין): אז מועתק
   // המזהה שהפתק נשא כשרונדר, ולא זה שהוא נושא עכשיו.
