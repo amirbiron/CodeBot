@@ -914,11 +914,11 @@ def test_a_selection_inside_a_wrapped_address_is_painted_on_exactly_what_is_sele
 
 def test_the_caret_in_a_wrapped_address_follows_what_is_drawn(edit_page):
     """הסמן, הלחיצה והחצים בכתובת שנצמדה לשמאל: כל אות במקום שלה, ולמעלה, למטה, ``Home`` ו-``End`` בתוך השורה שרואים."""
-    with _opened(edit_page, "/edit", size=(1000, 900)) as page:
+    with _opened(edit_page, "/edit", size=(1000, 1100)) as page:
         _set_text(page, f"שורה בעברית\n\n{LONG_URL}\n")
         page.wait_for_timeout(300)
         line = page.evaluate(LINE_GEOMETRY, LONG_URL)
-        assert line["chars"][-1]["y"] < 880, "השורה בתוך המסך: מתחת לו הדפדפן לא עונה מה יש בנקודה"
+        assert line["chars"][-1]["y"] < 1080, "השורה בתוך המסך: מתחת לו הדפדפן לא עונה מה יש בנקודה"
         for i, c in enumerate(line["chars"]):
             assert abs(c["caret"] - c["left"]) <= 1 and c["hit"] == i, (i, c)
         ys = [c["y"] for c in line["chars"]]

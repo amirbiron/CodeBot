@@ -682,7 +682,7 @@
   // המצב של כרטיס הוא ``is-collapsed`` על החלון שלו, וכל מה שכפתור ההרחבה מראה נגזר ממנו כאן, ביחד: הטקסט,
   // האייקון ו-``aria-expanded``. כשהלחיצה עדכנה רק את הטקסט ואת ``aria-expanded``, האייקון נשאר "הרחב" גם אחרי
   // שהסעיף נפתח — והאייקון הוא מה שרואים, כי ``.btn .btn-text`` ב-``base.html`` מסתיר את הטקסט כשהאייקונים נטענו.
-  // שני האייקונים מוגדרים ב-``all.min.css`` של Font Awesome 6.4.0, שנטען ב-``base.html``. הנוסח — מהכפתור
+  // שני האייקונים מוגדרים ב-``font-awesome.min.css``, שנטען ב-``base.html``. הנוסח — מהכפתור
   // (``expandButtonHtml``): "הצג את כל הסעיף" בכרטיס של "תיעוד", ו"הצג הכל" בכרטיס של קובץ.
   function syncExpandButton(button, clip){
     const expanded = !clip.classList.contains('is-collapsed');

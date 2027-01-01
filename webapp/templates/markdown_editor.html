@@ -533,7 +533,9 @@
     <p class="md-editor-page__status" data-md-editor-status aria-live="polite"></p>
   </header>
 
-  <div id="livePreviewRoot" class="split-view" data-active-panel="editor" data-preview-mode="markdown" data-preview-autostart data-preview-client-only>
+  {# שתי המחלקות ש-``LivePreviewController`` מוסיף כשהתצוגה נדלקת (``data-preview-autostart``), כבר מהשרת: בלעדיהן העמוד מצויר פעם
+     אחת בלי הסרגל והלשוניות, והעורך קופץ למטה כשהסקריפט רץ. #}
+  <div id="livePreviewRoot" class="split-view preview-enabled is-active" data-active-panel="editor" data-preview-mode="markdown" data-preview-autostart data-preview-client-only>
     <div class="split-toolbar">
       {% call markdown_toolbar(inline=True, markdown_only=True) %}
       {%- if tidy %}

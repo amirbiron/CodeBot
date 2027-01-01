@@ -210,7 +210,8 @@ APPLY_THEME_JS = """async (theme) => {
   if (theme === 'custom' || theme.startsWith('shared:')) html.setAttribute('data-theme-type', 'custom');
   else html.removeAttribute('data-theme-type');
   void document.body.offsetHeight;
-  await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => null)));
+  // רק המעברים של החלפת הערכה: אייקון הטעינה (``fa-spin``) מסתובב בלי סוף, ו-``finished`` שלו לא מגיע.
+  await Promise.all(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished.catch(() => null)));
 }"""
 
 #: כל המאפיינים המחושבים של כל אלמנט בתצוגה, לפי מסלול ב-DOM. בלי ``paths`` חוזרת טביעה

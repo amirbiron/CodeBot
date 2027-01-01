@@ -183,7 +183,7 @@ def test_the_long_line_is_never_cut_and_in_the_narrow_variant_wraps_to_two_lines
         assert m["spanScroll"] <= m["spanClient"] + 1, f"השורה נחתכת: {m}"
         assert m["textLeft"] >= m["rootLeft"] and m["textRight"] <= m["rootRight"], f"השורה חורגת מההודעה: {m}"
         assert m["box"] >= m["span"] - 0.5, f"הגובה של השורה קטן מהטקסט — מה שמעבר נחתך: {m}"
-        # **כמה שורות — תלוי בגופן.** בייצור הגופן הוא Heebo (Google Fonts, ``base.html``), ובסביבת הבדיקה הוא לא נטען, והגופן
+        # **כמה שורות — תלוי בגופן.** באתר הגופן הוא Heebo (``heebo.css`` ב-``base.html``), והוא יכול לא להיטען, והגופן
         # החלופי רחב ממנו: בגרסה הרחבה השורה הזו נכנסת בשורה אחת ב-Heebo ויורדת לשתיים בחלופי. לכן כאן נבדק מה שנכון בכל
         # גופן — שום דבר לא נחתך; הגודל המרבי נמדד מה-CSS בזמן ריצה (``maxSize``), ולכן הוא נכון גם כשהשורה יורדת.
         if variant == "narrow":
@@ -810,9 +810,12 @@ EXPECTED_JS = """() => {
   const rects = (els) => els.map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
   const bar = document.querySelector('.split-toolbar');
   if (bar && visible(bar) && freeIn(bar.getBoundingClientRect(), rects([...bar.children])) >= width) return 'live-preview';
+  // ההודעה יושבת ליד "עורך פשוט", ולכן רק מי שבאותה שורה על המסך תופס לה מקום: בחצי רוחב הכפתורים יורדים לשתי שורות.
   const row = document.querySelector('.editor-switcher-row');
+  const beside = row && (row.querySelector('.btn-switch-editor') || row).getBoundingClientRect();
   if (row && visible(row) && freeIn(row.getBoundingClientRect(),
-      rects([...row.querySelectorAll('button, .md-toolbar-group, .code-tools-group, .editor-info-primary')])) >= width) return 'editor-row';
+      rects([...row.querySelectorAll('button, .md-toolbar-group, .code-tools-group, .editor-info-primary')])
+        .filter((r) => r.top < beside.bottom && r.bottom > beside.top)) >= width) return 'editor-row';
   const save = document.querySelector('.save-actions');
   if (save && visible(save) && freeIn(save.getBoundingClientRect(), rects([...save.children])) >= width) return 'save';
   return null;
@@ -847,18 +850,17 @@ def test_edit_page_the_first_place_that_is_seen_whole_and_has_room(real_pages, p
         _wait_testid(page, SERVER, "ההודעה מופיעה")
         seen = [_assert_placed_where_expected(page, "בראש העמוד")]
         assert seen[0] == "live-preview", seen
-        # הסרגל מעל המסך. כשהתצוגה החיה דלוקה השורה של "עורך פשוט" בחצי של העורך, ובטאבלט אין בה רוחב (נמדד: 37 פיקסלים
-        # פנויים) — ולכן אחריה שורת השמירה, או שום מקום.
+        # הסרגל מעל המסך. כשהתצוגה החיה דלוקה השורה של "עורך פשוט" בחצי של העורך, והכפתורים שבה יורדים לשתי שורות על המסך.
         _scroll_past(page, ".split-toolbar")
         seen.append(_assert_placed_where_expected(page, "הסרגל מעל המסך"))
         _scroll_past(page, ".editor-switcher-row")
         seen.append(_assert_placed_where_expected(page, "גם השורה של 'עורך פשוט' מעל המסך"))
         _scroll_to(page, ".save-actions", "end")
+        # שני פיקסלים מעבר: ``end`` מעגל, והשורה עלולה להיגמר שבריר מתחת למסך.
+        page.evaluate("() => document.body.scrollBy({ top: 2, behavior: 'instant' })")
+        page.wait_for_timeout(400)
         seen.append(_assert_placed_where_expected(page, "שורת השמירה בתחתית"))
-        if not preview:
-            assert "editor-row" in seen, seen
-        else:
-            assert "editor-row" not in seen, f"בלי רוחב בשורה — לא שם: {seen}"
+        assert "editor-row" in seen, seen
         if height == 450:
             assert "save" in seen, seen
         s = _state(page)

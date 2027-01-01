@@ -33,6 +33,12 @@
   // על גופן שמעולם לא נטען, והטקסט היה נופל ל-``cursive`` הגנרי.
   window.ensureHandwritingFont = function () {
     if (document.getElementById('hw-font')) return;
+    // החיבור לשרת של קובץ הגופן נפתח יחד עם הבקשה לגיליון, ולא רק אחרי שהיא חוזרת.
+    var early = document.createElement('link');
+    early.rel = 'preconnect';
+    early.href = 'https://fonts.gstatic.com';
+    early.crossOrigin = 'anonymous';
+    document.head.appendChild(early);
     var l = document.createElement('link');
     l.id = 'hw-font';
     l.rel = 'stylesheet';

@@ -2265,7 +2265,6 @@ DOCUMENTATION_URL = (_DOCS_URL_RAW.rstrip('/') + '/') if _DOCS_URL_RAW else 'htt
 BOT_USERNAME = os.getenv('BOT_USERNAME', 'my_code_keeper_bot')
 BOT_USERNAME_CLEAN = (BOT_USERNAME or '').lstrip('@')
 _ttl_env = os.getenv('PUBLIC_SHARE_TTL_DAYS', '7')
-FA_SRI_HASH = (os.getenv('FA_SRI_HASH') or '').strip()
 
 # --- Cache TTLs (seconds) for heavy endpoints/pages ---
 def _int_env(name: str, default: int, lo: int = 30, hi: int = 180) -> int:
@@ -2626,14 +2625,6 @@ def inject_globals():
         theme = 'classic'
         theme_type = "builtin"
 
-    # SRI map (optional): only set if provided via env to avoid mismatches
-    sri_map = {}
-    try:
-        if FA_SRI_HASH:
-            sri_map['fa'] = FA_SRI_HASH
-    except Exception:
-        sri_map = {}
-
     static_ver = _request_static_version()
 
     ui_theme_custom_id = custom_theme_id if theme == "custom" else ""
@@ -2709,8 +2700,6 @@ def inject_globals():
         'uptime_status_url': UPTIME_STATUS_URL,
         'uptime_widget_script_url': UPTIME_WIDGET_SCRIPT_URL,
         'uptime_widget_id': UPTIME_WIDGET_ID,
-        # SRI hashes for CDN assets (optional; provided via env)
-        'cdn_sri': sri_map if sri_map else None,
     }
 
     
@@ -5462,9 +5451,9 @@ def _add_default_csp(resp):
                     "script-src 'self' 'unsafe-inline' blob: https://cdn.jsdelivr.net https://unpkg.com https://esm.sh https://telegram.org; "
                     # Workers used by some CM6 language/tooling integrations
                     "worker-src 'self' blob:; "
-                    # Styles: local + inline + Google Fonts CSS + Font Awesome from cdnjs
+                    # Styles: local + inline + Google Fonts CSS (כתב היד של הפתקים) + Bootstrap Icons from cdnjs
                     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; "
-                    # Fonts: local + Google Fonts + Font Awesome webfonts + data: (icons)
+                    # Fonts: local (הגופן של האתר ו-Font Awesome) + Google Fonts + Bootstrap Icons from cdnjs + data: (icons)
                     "font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com data:; "
                     # תמונות: מהאתר, ‏data/blob (תמונות ממוזערות ותצוגות מקדימות), ומכל כתובת http/https. תמונה
                     # שהמשתמש כתב במסמך Markdown (``![alt](url)``) היא חלק מהמסמך, ו-markdown-it מרנדר אותה ל-``<img>``
@@ -12159,7 +12148,7 @@ def privacy_policy():
 #: הערכה של עמוד האודות, מתוך ``EXPORT_PRESETS`` — ערכה שבקוד, ולא הערכה הציבורית שבמסד (``MARKDOWN_EDITOR_THEME_ID``): העיצוב של העמוד נבנה עליה, וכשהמסד לא זמין הוא היה עולה בצבעים אחרים.
 ABOUT_THEME_ID = 'everforest-dark'
 
-#: ה-CSP של העמודים העצמאיים, שלא יורשים מ-``base.html``: עמוד האודות, עמוד הנחיתה ועמוד השיטה. מחמיר מהמדיניות הגורפת (``_add_default_csp``, שלא דורסת כותרת קיימת). אין בהם סקריפט inline, טופס, מסגרת או קריאה לשרת, והם טוענים רק קבצים מהאתר וגופנים מ-Google Fonts. ``'unsafe-inline'`` ב-``style-src`` הוא בשביל בלוק משתני הערכה ב-``about.html``, ומאפייני ה-``style`` ש-``explore.js``, ``topic-doc.js`` והתבנית ``topic_doc.html`` כותבים ב-HTML וב-SVG. עמוד שיוסיף טופס, תמונה מאתר אחר או ``fetch`` — ההיתר נכתב כאן, אחרת הדפדפן חוסם בלי שום עקבה בשרת.
+#: ה-CSP של העמודים העצמאיים, שלא יורשים מ-``base.html``: עמוד האודות, עמוד הנחיתה ועמוד השיטה. מחמיר מהמדיניות הגורפת (``_add_default_csp``, שלא דורסת כותרת קיימת). אין בהם סקריפט inline, טופס, מסגרת או קריאה לשרת, והם טוענים רק קבצים מהאתר, ובעמוד הנחיתה ובעמוד השיטה גם גופנים מ-Google Fonts. ``'unsafe-inline'`` ב-``style-src`` הוא בשביל בלוק משתני הערכה ב-``about.html``, ומאפייני ה-``style`` ש-``explore.js``, ``topic-doc.js`` והתבנית ``topic_doc.html`` כותבים ב-HTML וב-SVG. עמוד שיוסיף טופס, תמונה מאתר אחר או ``fetch`` — ההיתר נכתב כאן, אחרת הדפדפן חוסם בלי שום עקבה בשרת.
 _STANDALONE_PAGE_CSP = (
     "default-src 'none'; "
     "script-src 'self'; "

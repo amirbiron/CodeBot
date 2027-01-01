@@ -17,10 +17,6 @@
 מהאירוע עצמו: במגע הדפדפן יכול להצמיד נגיעה לכפתור סמוך, ולכן ``elementFromPoint``
 אינו ההוכחה.
 
-**כפתור ההמבורגר.** האייקון שלו הוא גליף של Font Awesome מ-CDN, וכאן כל בקשה החוצה
-נקטעת — ולכן לכפתור אין גודל ואי אפשר לגעת בו. הבדיקה נותנת לאייקון קופסה בגודל
-הגליף, ונוגעת בכפתור בנגיעה אמיתית.
-
 **מה לא נבדק כאן:** מכשיר אנדרואיד אמיתי — זו אמולציית מגע בכרומיום. גם לא Telegram
 Mini App, שבו ``body.telegram-mini-app .navbar`` משנה את הסרגל.
 
@@ -35,7 +31,7 @@ import pytest
 from bson import ObjectId
 
 # ``tests`` אינו חבילה — ראה את ה-docstring של ``tests/conftest.py``.
-from _browser_harness import open_admin_page, poll, tap_on
+from _browser_harness import STILL_GOING_JS, open_admin_page, poll, tap_on
 
 pytest.importorskip("playwright", reason="playwright אינו מותקן")
 
@@ -73,11 +69,11 @@ RECORD_TAPS_JS = """(sel) => {
 #: החלונית פתוחה לגמרי: מסומנת כפתוחה, אטומה, ושום מעבר כבר לא רץ עליה.
 PANEL_OPEN_JS = """(sel) => {
   const el = document.querySelector(sel);
-  const moving = document.getAnimations().some(a => a.effect && a.effect.target
+  const moving = document.getAnimations().some((a) => %s(a) && a.effect.target
       && (a.effect.target === el || el.contains(a.effect.target)));
   return {ok: el.classList.contains('active') && getComputedStyle(el).opacity === '1' && !moving,
           active: el.classList.contains('active'), opacity: getComputedStyle(el).opacity, moving};
-}"""
+}""" % STILL_GOING_JS
 
 HAMBURGER_SHOWN_JS = "() => getComputedStyle(document.querySelector('.mobile-menu-toggle')).display !== 'none'"
 
@@ -113,15 +109,7 @@ def _check_layout(page, viewport: dict) -> None:
 
 
 def _open_hamburger(page, touch) -> None:
-    """פותח את רשימת ההמבורגר בנגיעה אמיתית, אחרי שהאייקון קיבל קופסה.
-
-    הגופן אינו נטען כאן, ולכן הקופסה ניתנת ישירות לאלמנט, בערך בגודל של אות אחת. הגודל
-    המדויק אינו העניין: הבדיקה צריכה כפתור שאפשר לגעת בו, ושום טענה שלה לא נשענת עליו.
-    """
-    page.evaluate("""() => {
-      const icon = document.querySelector('.mobile-menu-toggle i');
-      icon.style.display = 'inline-block'; icon.style.width = '1em'; icon.style.height = '1em';
-    }""")
+    """פותח את רשימת ההמבורגר בנגיעה אמיתית."""
     tap_on(page, touch, ".mobile-menu-toggle")
     poll(page, "() => document.getElementById('navMenu').classList.contains('active')",
          "רשימת ההמבורגר נפתחה")

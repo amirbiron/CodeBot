@@ -411,6 +411,23 @@ def test_typing_while_the_engine_loads_renders_once_with_the_latest_text(running
     assert running.site.count(ENGINE) == 1
 
 
+@pytest.mark.parametrize("path", ["/markdown-editor", "/about"])
+def test_the_font_and_the_icons_come_from_the_site(running, visit, path):
+    """אתרים אחרים לא נפתרים כאן, ובכל זאת הטקסט ב-Heebo והאייקונים מצוירים: ``tests/test_site_fonts.py``."""
+    page = visit(path)
+    poll(page, "() => document.fonts.status === 'loaded' && [...document.fonts].some((f) => f.family.includes('Heebo')"
+               " && f.status === 'loaded')", "Heebo נטען")
+    asked = page.evaluate("() => [...document.querySelectorAll('link[rel=stylesheet], link[rel=preconnect]')].map((l) => l.href)")
+    assert not [url for url in asked if "googleapis" in url or "gstatic" in url or "cdnjs" in url], asked
+    if path == "/about":
+        return
+    icons = page.evaluate(
+        """() => ({missing: document.body.classList.contains('no-fa-icons'),
+                   solid: [...document.fonts].some((f) => f.family.includes('Font Awesome 6 Free') && f.status === 'loaded')})"""
+    )
+    assert icons == {"missing": False, "solid": True}
+
+
 def test_a_second_visit_does_not_download_codemirror_again(running, visit):
     page = visit()
     poll(page, EDITOR_UP, "העורך עלה")

@@ -196,11 +196,11 @@ def test_handwriting_font_is_requested_only_when_enabled(logged_in):
     assert re.search(r'<link[^>]*Gveret', html) is None
     # והתנאי עצמו קיים: בלעדיו הסקריפט טוען תמיד, וזה אותו מצב בדיוק.
     assert "localStorage.getItem(window.HANDWRITING_KEY) === '1'" in html
-    # **התגית המלאה ולא תת-מחרוזת.** ``preconnect`` ל-gstatic נדרש כדי
-    # שקובץ הגופן לא ישלם על handshake מלא בפעם הראשונה, והוא כבר קיים
-    # עבור Heebo — אבל בדיקת הכלה של הכתובת לבדה הייתה עוברת גם אם היא
-    # מופיעה בכל הקשר אחר בעמוד, למשל בתוך ``href`` של משהו לגמרי אחר.
-    assert '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>' in html
+    # גם החיבור המוקדם לשרת של קובץ הגופן נפתח רק שם: Heebo מוגש מהאתר, ולכן
+    # בלי כתב יד אין לעמוד מה לבקש מ-Google Fonts.
+    assert re.search(r'<link[^>]*(googleapis|gstatic)', html) is None
+    loader = html[html.index('window.ensureHandwritingFont = function'):html.index('window.applyStickyHandwriting = function')]
+    assert "early.rel = 'preconnect'" in loader and "early.href = 'https://fonts.gstatic.com'" in loader
 
 
 def test_board_id_is_escaped_not_interpolated(logged_in):

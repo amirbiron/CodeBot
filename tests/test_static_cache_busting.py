@@ -67,6 +67,10 @@ GUARDED = (
     "js/md_preview.bundle.js",
     "js/mermaid.bundle.js",
     "css/md_preview.bundle.css",
+    # הגופן והאייקונים של כל עמוד (``scripts/fetch_site_fonts.py``). השמות של קובצי הגופן כתובים בתוכם עם hash, ולכן
+    # גיליון ישן מהמטמון היה מבקש קבצים שכבר נמחקו.
+    "css/heebo.css",
+    "css/font-awesome.min.css",
     "js/live-preview.js",
     "js/md-anchors.js",
     "js/md-mark-plugin.js",

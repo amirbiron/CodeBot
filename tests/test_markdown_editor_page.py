@@ -414,6 +414,15 @@ def test_the_direction_rule_loads_once_and_before_the_editor(wa, theme_available
 EDITOR_PAGES = ("markdown_editor.html", "edit_file.html", "upload.html")
 
 
+def test_the_preview_is_already_on_in_the_html(wa, theme_available):
+    """המחלקות שהבקר מוסיף כשהתצוגה נדלקת כתובות כבר בתבנית. אחרת הסרגל והלשוניות מופיעים רק כשהסקריפט רץ, והעורך קופץ."""
+    html = wa.app.test_client().get("/markdown-editor").get_data(as_text=True)
+    classes = re.search(r'<div id="livePreviewRoot" class="([^"]*)"', html).group(1).split()
+    source = (Path(wa.__file__).parent / "static" / "js" / "live-preview.js").read_text(encoding="utf-8")
+    assert "classList.add('is-active')" in source and "classList.toggle('preview-enabled', allowed)" in source
+    assert {"split-view", "preview-enabled", "is-active"} <= set(classes), classes
+
+
 def test_the_page_does_not_carry_the_preview_engine_or_mermaid(wa, theme_available):
     """שני הקבצים הכבדים נטענים מהדפדפן, כשהתצוגה מוצגת וכשיש תרשים (``markdown-deps.js``). מתי — נבדק ב-
     ``tests/test_editor_on_demand_browser.py``; כאן, שהם לא חוזרים לעמוד כתגיות."""
