@@ -25,6 +25,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // **מנוע התצוגה של הפתק נטען לפני המודול, כמו בכל תבנית** (``sticky-md-render.js``): המודול קורא
 // ממנו את העזרים ואת הפרסר בטעינה, ובלעדיו הוא נעצר ב-``TypeError`` לפני שהוא מגדיר משהו.
 const ENGINE_PATH = path.join(__dirname, '..', 'webapp', 'static', 'js', 'sticky-md-render.js');
+// ואחריו הנייר של הפתק — הפלטה, הבורר וההתפוררות (``utils/note-paper.js``) — שהמודול קורא ממנו בטעינה באותה צורה.
+const NOTE_PAPER_PATH = path.join(__dirname, '..', 'webapp', 'static', 'js', 'utils', 'note-paper.js');
 const MODULE_PATH = path.join(__dirname, '..', 'webapp', 'static', 'js', 'sticky-notes.js');
 // **המטא-דאטה של סוגי האלרט נטענת לפני המודול, בדיוק כמו בתבניות.**
 // ``_containerSpec`` קורא את ``window.ADMONITION_TITLES`` ואת
@@ -140,6 +142,7 @@ function makeSandbox(opts = {}) {
   vm.runInContext(fs.readFileSync(TEXT_HIGHLIGHT_PATH, 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(CODE_TOKENS_PATH, 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(ENGINE_PATH, 'utf8'), sandbox);
+  vm.runInContext(fs.readFileSync(NOTE_PAPER_PATH, 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(MODULE_PATH, 'utf8'), sandbox);
   return sandbox;
 }
@@ -471,6 +474,17 @@ check('תצוגה: הסידור נספר על שורות משימה בלבד', (
   eq(boxes[0].dataset.taskIndex, '0');
   eq(boxes[1].dataset.taskIndex, '1');
   eq(boxes[1].checked, true, '[x] מסומנת');
+});
+
+check('תצוגה: לכל תיבה שם לקורא מסך — הטקסט המוצג שלה', () => {
+  const { el, view } = makeNote('- [ ] לקנות חלב\n- [x] **חשוב**');
+  fileMgr._syncTaskView(el);
+  const boxes = view.querySelectorAll('.sticky-task-box');
+  eq(boxes[0].getAttribute('aria-label'), 'לקנות חלב');
+  eq(boxes[1].getAttribute('aria-label'), view.querySelectorAll('.sticky-task-text')[1].textContent, 'בדיוק מה שמוצג לידה');
+  const empty = makeNote('- [ ] \n- [ ] חלב');
+  fileMgr._syncTaskView(empty.el);
+  eq(empty.view.querySelectorAll('.sticky-task-box')[0].getAttribute('aria-label'), 'משימה', 'ומשימה ריקה לא נשארת בלי שם');
 });
 
 check('תצוגה: X גדולה נחשבת מסומנת', () => {
@@ -4429,6 +4443,23 @@ check('חיווט: כל תבנית שטוענת sticky-notes.js טוענת לפ�
   });
 });
 
+check('חיווט: כל תבנית שטוענת sticky-notes.js טוענת לפניו את הנייר של הפתק, אחרי המנוע, בלי defer ועם ?v=', () => {
+  // אותה צורה כמו המנוע שמעל: ``sticky-notes.js`` קורא את הפלטה ואת ההתפוררות מ-``window.NotePaper`` בטעינה, והקובץ עצמו
+  // קורא ``createEl`` מהמנוע. תבנית שחסר בה אחד מהם, או בסדר אחר, מקבלת ``TypeError`` ושום פתק.
+  const loaders = templateFiles().filter((f) => readTemplate(f).includes("filename='js/sticky-notes.js'"));
+  eq(loaders.length >= 6, true, 'נמצאו התבניות שטוענות את המודול (' + loaders.length + ')');
+  loaders.forEach((f) => {
+    const src = readTemplate(f);
+    const name = path.basename(f);
+    const paper = src.indexOf("filename='js/utils/note-paper.js'");
+    eq(paper !== -1, true, name + ' טוען את הקובץ');
+    eq(src.indexOf("filename='js/sticky-md-render.js'") < paper && paper < src.indexOf("filename='js/sticky-notes.js'"), true,
+       name + ' טוען אותו אחרי המנוע ולפני sticky-notes.js');
+    eq(cacheBusted(src, 'js/utils/note-paper.js'), true, name + ' טוען אותו עם ?v=static_version');
+    eq(/\bdefer\b/.test(scriptTagFor(src, 'js/utils/note-paper.js') || ''), false, name + ' טוען אותו בלי defer');
+  });
+});
+
 check('חיווט: כל תבנית שטוענת את מנוע התצוגה טוענת לפניו את הזיהוי של הערות ומחרוזות בקוד', () => {
   // ``isolateHebrewInRows`` קורא את ``window.CodeTokens``; בתבנית שלא טוענת את הקובץ, עברית בהערות ובמחרוזות פשוט לא
   // נעטפת — בלי שגיאה ובלי סימן, כמו בבדיקות שמעל.
@@ -4976,7 +5007,7 @@ check('ריפו: פתק שהונח בקצה המסגרת נשאר שם גם כש
 // -- פלטת הצבעים: הצלבה בין שלושת הצרכנים ------------------------------
 //
 // ``NOTE_COLORS`` חי פעמיים — ב-``sticky_notes_target.py`` וב-
-// ``sticky-notes.js`` — ואי אפשר לגזור אחד מהשני בזמן ריצה בלי לטעון
+// ``utils/note-paper.js`` — ואי אפשר לגזור אחד מהשני בזמן ריצה בלי לטעון
 // פייתון בדפדפן. זו בדיוק המצוקה שכבר תועדה על ``STICKY_NOTE_FONT_SIZES``,
 // והתשובה שם היא התשובה כאן: **מקור שני מותר, בתנאי שבדיקה מצליבה
 // ביניהם**. בלעדיה, צבע שנוסף בצד אחד היה יוצא עיגול שלא נשמר, או ערך
@@ -4989,9 +5020,9 @@ function readHexList(raw) {
 
 /** חילוץ אובייקט ``NOTE_COLORS`` מקוד המקור, בלי להריץ את המודול כולו. */
 function paletteFromJs() {
-  const src = fs.readFileSync(MODULE_PATH, 'utf8');
+  const src = fs.readFileSync(NOTE_PAPER_PATH, 'utf8');
   const m = src.match(/const NOTE_COLORS = \{([\s\S]*?)\n  \};/);
-  if (!m) throw new Error('לא נמצא NOTE_COLORS ב-sticky-notes.js');
+  if (!m) throw new Error('לא נמצא NOTE_COLORS ב-utils/note-paper.js');
   const out = [];
   const re = /(\w+):\s*\{\s*hex:\s*'(#[0-9a-f]{6})',\s*label:\s*'([^']+)',\s*legacy:\s*\[([^\]]*)\]\s*\}/g;
   let hit;
@@ -5025,7 +5056,7 @@ check('הפלטה זהה ב-JS ובפייתון — מזהים, גוונים, ת
 
 check('ברירת המחדל זהה בשני הצדדים, והיא צבע שקיים בפלטה', () => {
   // ברירת מחדל שאינה בפלטה היא פתק שנולד בצבע שאי אפשר לבחור בו חזרה.
-  const jsSrc = fs.readFileSync(MODULE_PATH, 'utf8');
+  const jsSrc = fs.readFileSync(NOTE_PAPER_PATH, 'utf8');
   const pySrc = fs.readFileSync(path.join(__dirname, '..', 'sticky_notes_target.py'), 'utf8');
   const jsDefault = (jsSrc.match(/const DEFAULT_NOTE_COLOR_ID = '([^']+)'/) || [])[1];
   const pyDefault = (pySrc.match(/^DEFAULT_NOTE_COLOR_ID = "([^"]+)"/m) || [])[1];
@@ -5139,6 +5170,7 @@ function makeDomSandbox() {
   vm.runInContext(fs.readFileSync(TEXT_HIGHLIGHT_PATH, 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(CODE_TOKENS_PATH, 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(ENGINE_PATH, 'utf8'), sandbox);
+  vm.runInContext(fs.readFileSync(NOTE_PAPER_PATH, 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(MODULE_PATH, 'utf8'), sandbox);
   return sandbox;
 }
@@ -5221,17 +5253,19 @@ check('בחירת צבע מעדכנת את הרשומה מיד — פתיחה ח
 
 check('זריקת הצבע: רק בחירה בבורר מניעה אותה, ורק כשהצבע משתנה', () => {
   // "נצבע מחדש" (``.fx-paint``) במילון התנועה של המשתמש הוא צבע שהמשתמש בחר ברגע זה — "רק בתגובה ללחיצה: לא בטעינת
-  // העמוד, ולא כשהצבע השתנה ממכשיר אחר". לכן המאזין של המשבצת הוא המקום היחיד שקורא להכנה (``_preparePaintThrow``),
+  // העמוד, ולא כשהצבע השתנה ממכשיר אחר". לכן המאזין של המשבצת הוא המקום היחיד שקורא להכנה (``preparePaintThrow``),
   // וצבע מרחוק (``_applyRemoteColor``) מתחלף בשקט. החלק הראשון דרך הממשק: בחירה בצבע שכבר יש לפתק אינה מכינה כלום,
-  // ובחירה בצבע אחר מכינה פעם אחת, עם המשבצת שנלחצה וה-``hex`` שלה. החלק השני סורק את המקור: נופל על קריאה נוספת.
+  // ובחירה בצבע אחר מכינה פעם אחת, על הפתק שהבורר שלו פתוח. ההכנה עצמה סגורה בקובץ המשותף, ולכן סופרים את השאלה
+  // הראשונה שלה — ``AnimUtils.canAnimate`` על הפתק — וגם הצבע הישן והחדש שלה נבדקים שם, בשאלה. החלק השני סורק את
+  // המקור: נופל על קריאה נוספת, להכנה או לבורר.
   const sb = makeDomSandbox();
   const m = new sb.window.StickyNotesManager('abc123');
   m._queueSave = () => {};
   m._flushFor = async () => {};
   const prepared = [];
-  m._preparePaintThrow = (el, modal, swatch, ev, hex) => {
-    prepared.push({ id: swatch.getAttribute('data-color-id'), hex });
-    return null;
+  sb.window.AnimUtils = {
+    MOTION: { notePaint: {} },
+    canAnimate: (node) => { prepared.push(node); return false; },
   };
   const el = sb.document.createElement('div');
   el.dataset.noteId = 'n1';
@@ -5243,14 +5277,30 @@ check('זריקת הצבע: רק בחירה בבורר מניעה אותה, ור
   pick('green_light');
   eq(prepared.length, 0, 'הצבע שכבר יש לפתק — בלי הכנה');
   pick('pink_light');
-  eq(JSON.stringify(prepared), JSON.stringify([{ id: 'pink_light', hex: '#ffdbdf' }]), 'צבע אחר — הכנה אחת, מהמשבצת שנלחצה');
+  eq(prepared.length === 1 && prepared[0] === el, true, 'צבע אחר — הכנה אחת, על הפתק הזה');
+  // **"כבר יש לפתק" נשאל ברגע הבחירה, ולא בפתיחה:** הצבע התחלף ממכשיר אחר כשהחלון פתוח, והגולש בוחר את הצבע שהיה בפתיחה.
+  m._openColorModal(el);
+  const swatch = (id) => sb.document.body.querySelectorAll('.sticky-color-swatch').find(s => s.getAttribute('data-color-id') === id);
+  const atOpening = swatch('green_light');
+  eq(atOpening.getAttribute('aria-pressed'), 'true', 'בקרה: בפתיחה זה היה הצבע של הפתק');
+  m.notes.get('n1').data.color = 'pink_light';
+  atOpening.__fire('click');
+  eq(prepared.length, 2, 'הצבע שעל המסך באמת משתנה, ולכן התנועה רצה');
 
+  // ההגדרה של הפונקציה היא ההופעה השנייה של השם עם סוגר, ולכן נספרות רק קריאות.
+  const calls = (src, name) => (src.replace(new RegExp(`function ${name}\\(`, 'g'), '').match(new RegExp(`\\b${name}\\(`, 'g')) || []).length;
+  const paper = fs.readFileSync(NOTE_PAPER_PATH, 'utf8');
+  eq(calls(paper, 'preparePaintThrow'), 1, 'קריאה אחת להכנה בקובץ המשותף');
+  const call = paper.indexOf(': preparePaintThrow(');
+  const picker = paper.indexOf('  function openColorPicker(');
+  const next = paper.indexOf('\n  function preparePaintThrow(', picker);
+  eq(picker >= 0 && picker < call && call < next, true, 'והיא בתוך הבורר');
+  // ומי פותח את הבורר: 🎨 בפתק, דרך ``_openColorModal``, ו-🎨 בעמוד הבית. צבע מרחוק אינו ביניהם.
   const src = fs.readFileSync(MODULE_PATH, 'utf8');
-  eq((src.match(/\._preparePaintThrow\(/g) || []).length, 1, 'קריאה אחת בכל המקור');
-  const call = src.indexOf('this._preparePaintThrow(');
-  const picker = src.indexOf('    _openColorModal(el){');
-  const next = src.indexOf('\n    _applyNoteColor(el, colorId){', picker);
-  eq(picker >= 0 && picker < call && call < next, true, 'והיא בתוך _openColorModal');
+  eq(calls(src, 'openColorPicker'), 1, 'קריאה אחת לבורר ב-sticky-notes.js');
+  const open = src.indexOf('openColorPicker({');
+  const owner = src.indexOf('    _openColorModal(el){');
+  eq(owner >= 0 && owner < open && open < src.indexOf('\n    _applyNoteColor(el, colorId){', owner), true, 'והיא ב-_openColorModal');
 });
 
 check('פתק בצבע legacy פותח בורר בלי שום עיגול מסומן', () => {
@@ -7181,9 +7231,21 @@ check('מחיקה: _deleteNoteEl עובר ב-_apiFetch — עם תקרת זמן'
   const src = repoFile('webapp', 'static', 'js', 'sticky-notes.js');
   const at = src.indexOf('async _sendNoteDelete(el){');
   eq(at >= 0, true, 'בקרה: הבקשה נמצאה');
-  const body = src.slice(at, src.indexOf('_crumbleNote(el){', at));
+  const body = src.slice(at, src.indexOf('    _crumbleNote(el){', at));
   eq(/this\._apiFetch\(/.test(body), true, 'דרך _apiFetch');
   eq(/[^_.a-zA-Z]fetch\(/.test(body), false, 'ולא fetch ישיר');
+});
+
+check('התפוררות: במוצר רק מחיקה שהשרת אישר מגיעה אליה', () => {
+  // ``crumbleNote`` יושבת בקובץ משותף, ולכן הכלל נבדק כאן, אצל מי שקורא: קריאה אחת, דרך ``_crumbleNote``, ואליה — אחת,
+  // מ-``_sendNoteDelete``. ארכיון, העברה ללוח וסגירה הם הפיכים, וקריאה משם הייתה אומרת למשתמש שהפתק נמחק לתמיד.
+  const src = repoFile('webapp', 'static', 'js', 'sticky-notes.js');
+  eq((src.match(/[^_.\w]crumbleNote\(/g) || []).length, 1, 'קריאה אחת לקובץ המשותף');
+  eq((src.match(/this\._crumbleNote\(/g) || []).length, 1, 'וקריאה אחת למתודה של המנהל');
+  const send = src.indexOf('    async _sendNoteDelete(el){');
+  const end = src.indexOf('\n    }\n', send);
+  const call = src.indexOf('this._crumbleNote(', send);
+  eq(send >= 0 && call > send && call < end, true, 'והיא ב-_sendNoteDelete');
 });
 
 check('התפוררות: השכבה מעל הרקע של הפתק הפתוח ומתחת לטוסט — מה-CSS של שלושתם', () => {

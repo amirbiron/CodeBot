@@ -1576,6 +1576,9 @@
             // גם טקסט המשימה מקבל אינליין, כשהמארקדאון דלוק.
             if (wantMd) this._appendInline(span, m[3].slice(1).trim());
             else span.textContent = m[3].slice(1).trim();
+            // השם של התיבה לקורא מסך: הטקסט יושב לידה ולא בתוך ``label``, כי לחיצה עליו פותחת עריכה ולא מסמנת.
+            // משימה שעוד לא נכתב בה כלום מקבלת שם כללי, כי תווית ריקה היא כמו בלי תווית.
+            box.setAttribute('aria-label', span.textContent || 'משימה');
             row.appendChild(box);
             row.appendChild(span);
           } else if (wantMd) {

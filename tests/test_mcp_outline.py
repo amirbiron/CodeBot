@@ -2197,10 +2197,11 @@ def _densest_css_file():
 
     הקובץ אכן נמדד כמקסימום בקורפוס, ולכן הגזירה אינה מרחיבה ואינה
     מצמצמת — היא רק מפסיקה להיות תלויה בשם. **חוץ מקובץ ממוזער**
-    (``font-awesome.min.css``): הכול בו בשורה אחת, ואין בו טווחים לבדוק.
+    (``font-awesome.min.css``, ``home_notes.bundle.css``): הכול בו בשורה אחת,
+    ואין בו טווחים לבדוק. באנדל הוא עותק שנבנה מקבצים אחרים שבקורפוס.
     """
     found = max(
-        ((path, _css(path.read_text(encoding="utf-8"))) for path in _css_files() if not path.name.endswith(".min.css")),
+        ((path, _css(path.read_text(encoding="utf-8"))) for path in _css_files() if not path.name.endswith((".min.css", ".bundle.css"))),
         key=lambda pair: len(pair[1]["symbols"]),
     )
     return found[0], found[1]

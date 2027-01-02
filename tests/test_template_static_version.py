@@ -10,16 +10,24 @@
 זה גם מה שהמדיניות הכתובה של הפרויקט אומרת: ``docs/webapp/static-checklist.rst``
 מתיר ``max-age`` ארוך רק לשם עם fingerprint, ובלעדיו דורש ``no-cache``.
 
+**ושם עם fingerprint אינו צריך ``?v=``, ואסור לו לקבל אותו.** הגופנים של האתר
+נקראים לפי התוכן שלהם (``scripts/fetch_site_fonts.py``), ולכן קובץ שהשתנה הוא
+כתובת אחרת. טעינה מוקדמת של גופן חייבת לשאת בדיוק את הכתובת שב-CSS: עם ``?v=``
+זו כתובת שנייה, והדפדפן מוריד את הגופן פעמיים. הפטור נבדק מול התוכן ולא מול
+צורת השם (``_named_by_its_content``).
+
 **על ה-allowlist.** התגיות ברשימה למטה היו כאלה עוד לפני הטסט הזה. הן
 **חוב מתועד, לא אישור** — הרשימה כאן כדי שהמחלקה לא תוכל לגדול, ולא
 כדי להכשיר את מה שכבר בה. כל תגית חדשה בלי מזהה גרסה מפילה את הטסט.
 מי שמתקן אחת מהן — מוחק אותה מכאן, וזו הדרך שהרשימה מתקצרת.
 """
 
+import hashlib
 import pathlib
 import re
 
-TEMPLATES = pathlib.Path(__file__).resolve().parents[1] / "webapp" / "templates"
+WEBAPP = pathlib.Path(__file__).resolve().parents[1] / "webapp"
+TEMPLATES = WEBAPP / "templates"
 
 _TAG = re.compile(
     r"""<(?:script|link)\b[^>]*?(?:src|href)\s*=\s*"\s*\{\{\s*url_for\(\s*['"]static['"].*?\}\}([^"]*)"[^>]*>""",
@@ -36,6 +44,14 @@ KNOWN_MISSING = {
 }
 
 
+def _named_by_its_content(asset):
+    """השם נגמר ב-``-<8 תווים ראשונים של ה-sha256>``, והתוכן הוא באמת זה."""
+    path = WEBAPP / "static" / asset
+    if not path.is_file():
+        return False
+    return path.stem.endswith("-" + hashlib.sha256(path.read_bytes()).hexdigest()[:8])
+
+
 def _unversioned():
     found = set()
     for path in sorted(TEMPLATES.rglob("*.html")):
@@ -45,6 +61,8 @@ def _unversioned():
             if "v=" in match.group(1):
                 continue
             name = _FILENAME.search(match.group(0))
+            if name and _named_by_its_content(name.group(1)):
+                continue
             found.add((rel, name.group(1) if name else match.group(0)[:80]))
     return found
 
@@ -55,6 +73,20 @@ def test_no_new_static_tag_is_served_without_a_version_id():
         "תגיות סטטיות בלי ?v={{ static_version }} — מול max-age של שנה הן "
         "מגישות קוד ישן עד שנה:\n" + "\n".join(sorted(f"  {t} → {a}" for t, a in new))
     )
+
+
+def test_only_a_name_that_matches_the_content_is_exempt(tmp_path, monkeypatch):
+    """שם שנראה כמו fingerprint ואינו תואם את התוכן הוא שם קבוע, ולכן אינו פטור."""
+    static = tmp_path / "static"
+    static.mkdir()
+    digest = hashlib.sha256(b"font").hexdigest()[:8]
+    for name in (f"a-{digest}.woff2", "b-deadbeef.woff2", "c.woff2"):
+        (static / name).write_bytes(b"font")
+    monkeypatch.setitem(globals(), "WEBAPP", tmp_path)
+    assert _named_by_its_content(f"a-{digest}.woff2")
+    assert not _named_by_its_content("b-deadbeef.woff2")
+    assert not _named_by_its_content("c.woff2")
+    assert not _named_by_its_content("missing.woff2")
 
 
 def test_the_allowlist_has_no_stale_entries():

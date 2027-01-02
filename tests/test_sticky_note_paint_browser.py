@@ -1,6 +1,6 @@
 """צבע שנבחר ב-🎨 נזרק מהחלון אל הפתק ונמשך עליו במכחול — בכרומיום, מול ה-CSS וה-JS האמיתיים.
 
-התנועה (``_preparePaintThrow``, ``_throwPaint`` ו-``_coverForPaint`` ב-``sticky-notes.js``, התזמונים
+התנועה (``preparePaintThrow``, ``throwPaint`` ו-``coverForPaint`` ב-``utils/note-paper.js``, התזמונים
 ב-``MOTION.notePaint``)
 היא שכבה מעל שינוי שכבר קרה: הפתק בצבע החדש והשמירה יוצאת מיד, וקנבס בצבע **הישן** מכסה אותו עד שהמכחול עובר. לכן
 הבדיקות כאן שואלות שלוש שאלות: מה במצב (``style`` והבקשה לשרת), מה על המסך (פיקסלים), ומה נשאר ב-DOM בסוף.
@@ -28,7 +28,7 @@ import pytest
 
 pytest.importorskip("playwright", reason="playwright אינו מותקן")
 
-from test_sticky_note_delete_confirm_browser import THEMES, DeletePage  # noqa: E402
+from test_sticky_note_delete_confirm_browser import NOTE_PAPER, THEMES, DeletePage  # noqa: E402
 from test_sticky_note_search_browser import browser, note, playwright_instance  # noqa: E402,F401
 
 from sticky_notes_target import NOTE_COLORS  # noqa: E402
@@ -141,13 +141,13 @@ def test_in_every_theme_the_paint_runs_and_ends_in_the_chosen_colour(browser, th
 DROP_FILL_JS = """() => { const p = document.querySelector('.sticky-note-throw-dab path');
   return p ? getComputedStyle(p).fill : null; }"""
 #: התקלה הראשונה: הצבע החדש נקרא מהמסך אחרי ההחלפה. בערכה כהה ה-``transition`` עוד מחזיר את הישן, והתנועה אינה רצה.
-NEW_FROM_THE_SCREEN = {"js/sticky-notes.js": [(
-    "            this._throwPaint(el, t, before, after, finger, ghost);",
-    "            const seen = getComputedStyle(el).backgroundColor.match(/\\d+/g).slice(0, 3).map(Number);\n"
-    "            if (seen.join() === before.join()) return;\n"
-    "            this._throwPaint(el, t, before, seen, finger, ghost);")]}
+NEW_FROM_THE_SCREEN = {NOTE_PAPER: [(
+    "          throwPaint(note, host, t, before, after, finger, ghost);",
+    "          const seen = getComputedStyle(note).backgroundColor.match(/\\d+/g).slice(0, 3).map(Number);\n"
+    "          if (seen.join() === before.join()) return;\n"
+    "          throwPaint(note, host, t, before, seen, finger, ghost);")]}
 #: התקלה השנייה: הטיפה בלי ``fill`` מונפש משלה — עפה בצבע שהיא יורשת, ולא בצבע שנבחר.
-DROP_WITHOUT_ITS_FILL = {"js/sticky-notes.js": [("        shape.animate(frames.tint, timing);\n", "")]}
+DROP_WITHOUT_ITS_FILL = {NOTE_PAPER: [("      drop.animate(frames.tint, timing);\n", "")]}
 
 
 def _is_the_chosen_colour_thickened(fill, color_id):
@@ -192,9 +192,9 @@ def test_in_a_dark_theme_the_paint_runs_and_the_drop_flies_in_the_chosen_colour(
 
 
 #: הצבע הישן נקרא מהמסך — כמו בפתק עד המימוש. בבחירה שנייה מהירה בערכה כהה ה-``transition`` עוד באמצע.
-OLD_FROM_THE_SCREEN = {"js/sticky-notes.js": [(
-    "        const before = hexToRgb(noteColorHex(entry.data.color));",
-    "        const before = getComputedStyle(el).backgroundColor.match(/\\d+/g).slice(0, 3).map(Number);")]}
+OLD_FROM_THE_SCREEN = {NOTE_PAPER: [(
+    "      const before = hexToRgb(noteColorHex(stored));",
+    "      const before = getComputedStyle(note).backgroundColor.match(/\\d+/g).slice(0, 3).map(Number);")]}
 FIRST_CANVAS_PIXEL_JS = """(nid) => {
   const c = document.querySelector(`.sticky-note[data-note-id="${nid}"] > .sticky-note-paint`);
   return c ? [...c.getContext('2d').getImageData(c.width - 1, c.height - 1, 1, 1).data].slice(0, 3) : null; }"""
@@ -205,7 +205,7 @@ def test_a_second_quick_pick_in_a_dark_theme_starts_from_the_first_chosen_colour
     """בחירה שנייה באמצע התנועה: הקנבס הקודם יורד, והחדש נולד בצבע שנבחר בפעם הראשונה — בדיוק, ולא בגוון ביניים.
 
     ריצת הבקרה קוראת את הצבע הישן מהמסך. בערכה כהה ה-``transition`` של ``dark-mode.css`` עוד באמצע בבחירה השנייה,
-    והקנבס נולד בצבע שלא היה על הפתק. נמדד כאן — זו הסיבה שהצבע הישן נלקח מהרשומה (``_preparePaintThrow``)."""
+    והקנבס נולד בצבע שלא היה על הפתק. נמדד כאן — זו הסיבה שהצבע הישן נלקח מהרשומה (``preparePaintThrow``)."""
     mutations = OLD_FROM_THE_SCREEN if variant != "the-code" else {}
     np = DeletePage(browser, [NOTE], theme="dark", mutations=mutations)
     try:
@@ -293,21 +293,21 @@ BREAK_THE_DROP_JS = "() => { SVGPathElement.prototype.animate = () => { throw ne
 BREAK_THE_LANDING_JS = """() => { const real = Element.prototype.animate; let calls = 0;
   SVGSVGElement.prototype.animate = function (...args) {
     calls += 1; if (calls === 2) throw new Error('boom'); return real.apply(this, args); }; }"""
-#: ריצת הבקרה לחריגה באמצע: ה-``catch`` של ``_throwPaint`` אינו מוריד את השכבה.
-KEEP_THE_LAYER = {"js/sticky-notes.js": [(
-    "      } catch (err) {\n        layer.remove();\n        throw err;\n      }",
-    "      } catch (err) {\n        throw err;\n      }")]}
+#: ריצת הבקרה לחריגה באמצע: ה-``catch`` של ``throwPaint`` אינו מוריד את השכבה.
+KEEP_THE_LAYER = {NOTE_PAPER: [(
+    "    } catch (err) {\n      layer.remove();\n      throw err;\n    }",
+    "    } catch (err) {\n      throw err;\n    }")]}
 #: ריצת הבקרה לחריגה בנחיתה: הבליעה בלי ``try`` משלה.
-NO_GUARD_ON_LANDING = {"js/sticky-notes.js": [(
-    "          try {\n"
-    "            this._removeWhenDone(layer, dab.animate([{ opacity: 1 }, { opacity: 0 }],\n"
-    "              { duration: t.absorb, fill: 'forwards', easing: 'ease-in' }));\n"
-    "          } catch (err) {\n"
-    "            console.warn('sticky note: the drop could not fade into the note; the layer is removed', err);\n"
-    "            layer.remove();\n"
-    "          }",
-    "          this._removeWhenDone(layer, dab.animate([{ opacity: 1 }, { opacity: 0 }],\n"
-    "            { duration: t.absorb, fill: 'forwards', easing: 'ease-in' }));")]}
+NO_GUARD_ON_LANDING = {NOTE_PAPER: [(
+    "        try {\n"
+    "          removeWhenDone(layer, dab.animate([{ opacity: 1 }, { opacity: 0 }],\n"
+    "            { duration: t.absorb, fill: 'forwards', easing: 'ease-in' }));\n"
+    "        } catch (err) {\n"
+    "          console.warn('sticky note: the drop could not fade into the note; the layer is removed', err);\n"
+    "          layer.remove();\n"
+    "        }",
+    "        removeWhenDone(layer, dab.animate([{ opacity: 1 }, { opacity: 0 }],\n"
+    "          { duration: t.absorb, fill: 'forwards', easing: 'ease-in' }));")]}
 #: איפה החריגה: ההזרקה, האזהרה שהקוד רושם, וריצת הבקרה שמוותרת על הטיפול בה.
 FAILURES = {
     "in-flight": (BREAK_THE_DROP_JS, "the paint could not run", KEEP_THE_LAYER),
@@ -349,13 +349,13 @@ def test_an_exception_inside_the_throw_leaves_the_new_colour_and_nothing_else(br
 
 CANCEL_FLIGHT_JS = "() => document.querySelector('.sticky-note-throw-dab').getAnimations()[0].cancel()"
 #: ריצת הבקרה: מעוף שבוטל מוריד את השכבה ואינו מתחיל את המכחול.
-NO_BRUSH_ON_CANCEL = {"js/sticky-notes.js": [("        }, () => { start(); layer.remove(); });",
-                                              "        }, () => { layer.remove(); });")]}
+NO_BRUSH_ON_CANCEL = {NOTE_PAPER: [("      }, () => { start(); layer.remove(); });",
+                                    "      }, () => { layer.remove(); });")]}
 
 
 @pytest.mark.parametrize("variant", ["the-code", "control-no-brush-on-cancel"])
 def test_a_cancelled_flight_still_runs_the_brush(browser, variant):  # noqa: F811
-    """מעוף שבוטל (``cancel`` דוחה את ``finished`` — ``_removeWhenDone``) מוריד את השכבה ומתחיל את המכחול בכל זאת, כי
+    """מעוף שבוטל (``cancel`` דוחה את ``finished`` — ``removeWhenDone``) מוריד את השכבה ומתחיל את המכחול בכל זאת, כי
     הקנבס מכסה את הצבע החדש עד שהמכחול גומר. ריצת הבקרה אינה מתחילה אותו, והקנבס בצבע הישן נשאר על הפתק."""
     np = DeletePage(browser, [NOTE], theme="classic", mutations=NO_BRUSH_ON_CANCEL if variant != "the-code" else {})
     try:
@@ -381,7 +381,7 @@ SAVED_JS = ("() => { const p = window.__mgr._pending.get('n1');"
 REMOTE_COLOUR_JS = "(c) => window.__mgr._applyRemoteColor(window.__mgr.notes.get('n1'), c)"
 #: ריצת הבקרה: הצבע שהגיע אינו מוריד את הקנבס.
 COVER_STAYS = {"js/sticky-notes.js": [(
-    "        this._removePaintCover(entry.el);\n        this._syncDeleteConfirm(entry.el);",
+    "        removePaintCover(entry.el);\n        this._syncDeleteConfirm(entry.el);",
     "        this._syncDeleteConfirm(entry.el);")]}
 
 
@@ -417,15 +417,15 @@ CLIP_FRAME = "overflow:auto; height:300px; margin-top:100px;"
 TALL_SURFACE = "position:relative; height:1400px;"
 FRAME_JS = """() => { const s = document.getElementById('clipFrame'); const r = s.getBoundingClientRect();
   return { top: r.top + s.clientTop, bottom: r.top + s.clientTop + s.clientHeight }; }"""
-#: ריצת הבקרה: ``_fixedLayerClip`` מחזיר את כל אזור התצוגה, בלי החיתוך של הלוח.
-WHOLE_VIEWPORT_LANDING = {"js/sticky-notes.js": [(
-    "return this._clipBoxOf(el, { left: 0, top: 0, right: html.clientWidth, bottom: html.clientHeight });",
+#: ריצת הבקרה: ``fixedLayerClip`` מחזיר את כל אזור התצוגה, בלי החיתוך של הלוח.
+WHOLE_VIEWPORT_LANDING = {NOTE_PAPER: [(
+    "return clipBoxOf(el, { left: 0, top: 0, right: html.clientWidth, bottom: html.clientHeight });",
     "return { left: 0, top: 0, right: html.clientWidth, bottom: html.clientHeight };")]}
 
 
 @pytest.mark.parametrize("clipped", [True, False], ids=["the-code", "control-without-the-clip"])
 def test_in_a_scrolled_board_the_paint_lands_where_the_note_is_seen(browser, clipped):  # noqa: F811
-    """פתק שהחלק התחתון שלו גלול מחוץ ללוח: הצבע נוחת בחלק הגלוי (``_fixedLayerClip``), ``inset`` לפחות מהקצה — ולא מתחת
+    """פתק שהחלק התחתון שלו גלול מחוץ ללוח: הצבע נוחת בחלק הגלוי (``fixedLayerClip``), ``inset`` לפחות מהקצה — ולא מתחת
     לסרגל, היכן שאיש לא רואה אותו. ריצת הבקרה מוותרת על החיתוך, ונוחתת בחלק המוסתר."""
     n = note("n1", "שורה\n" * 10, w=360, h=320, x=60, y=250, color=OLD)
     np = DeletePage(browser, [n], surface_style=TALL_SURFACE, wrap_style=CLIP_FRAME,

@@ -132,6 +132,7 @@ CodeKeeper - תיעוד API
    webapp/code-browser
    webapp/user-interfaces
    webapp/gallery
+   webapp/home-page
    webapp/about-page
    webapp/explore-page
    webapp/topic-doc-page
