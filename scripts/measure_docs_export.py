@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """מודד את קובץ הייצוא של אתר התיעוד: הגודל, והערך הארוך ביותר בכל שדה.
 
-התקרות ב-``services/docs_export_client.py`` (``EXPORT_MAX_BYTES``, ``MAX_PATH_BYTES``,
+התקרות — ``EXPORT_MAX_BYTES`` ב-``services/docs_search_contract.py``, וב-``services/docs_export_client.py``
+התקרות על השדות (``MAX_PATH_BYTES``,
 ``MAX_TITLE_BYTES``, ``MAX_TITLE_MARKDOWN_BYTES``, ``MAX_ANCHOR_BYTES``, ``MAX_BREADCRUMB_BYTES``,
 ``MAX_DEPENDENCY_PATH_BYTES``, ``MAX_PAGE_DEPENDENCIES``) כתובות ככפולה של מדידה, והסקריפט הזה
 הוא מה שמייצר את המדידה. הוא קורא את הקובץ כמו שהוא, בלי הבדיקות של הוובאפ, כדי שאפשר יהיה

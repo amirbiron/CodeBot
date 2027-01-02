@@ -268,8 +268,9 @@ def test_a_failure_detail_is_bounded():
 
 
 def test_the_limits_are_far_above_the_measured_file():
-    """התקרות נגזרות מהמדידה (7.10.2026, ``scripts/measure_docs_export.py``), עם שוליים."""
-    assert client.EXPORT_MAX_BYTES == 2 * 2_462_043
+    """התקרות נגזרות מהמדידות (``scripts/measure_docs_export.py``), עם שוליים. התקרה על הקובץ היא זו שבחוזה, שהבנייה של
+    האתר בודקת מולה (``tests/test_docs_export_size_check.py``)."""
+    assert client.EXPORT_MAX_BYTES == contract.EXPORT_MAX_BYTES == 2 * 4_944_583
     assert client.MAX_BREADCRUMB_BYTES < 2000 - len("\n\n"), "no room left for a body in a chunk"
 
 

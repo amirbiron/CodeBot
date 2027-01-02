@@ -27,6 +27,8 @@
   ה-``needs`` שלו הצליחו.
 - ``.../contexts``: ``needs.<job_id>.result`` הוא ``success``, ``failure``, ``cancelled`` או ``skipped``; ו-"When a
   ``continue-on-error`` step fails, the ``outcome`` is ``failure``, but the final ``conclusion`` is ``success``".
+- ``continue-on-error`` של צעד יכול להיות ביטוי: הטבלה "Context availability" שב-``.../contexts`` (נקראה ב-2.1.2027)
+  מונה אותו, עם ``github``, ``needs`` ו-``steps``.
 - בצעד: ב-``actions/runner`` (קומיט ``4812b901``), ``src/Runner.Worker/Expressions/SuccessFunction.cs`` ו-
   ``FailureFunction.cs`` משווים את ``JobContext.Status`` של הג'וב הנוכחי, ו-``src/Runner.Worker/StepsRunner.cs``
   מאתחל אותו ל-``Succeeded`` ומעדכן אותו רק כשצעד נכשל. כלומר בצעד, ``failure()`` לא רואה כשל של ג'וב קודם.
@@ -307,7 +309,10 @@ def run_steps(
         outcome = outcomes.get(step_key(step), "success") if runs else "skipped"
         if runs:
             state.ran.append(step)
-        failed_job = outcome == "failure" and not step.get("continue-on-error")
+        tolerated = step.get("continue-on-error")
+        if isinstance(tolerated, str):
+            tolerated = _truthy(value_of(tolerated, {**contexts, "steps": state.steps}))
+        failed_job = outcome == "failure" and not tolerated
         if failed_job:
             state.job_status = "failure"
         if "id" in step:

@@ -122,16 +122,31 @@ def test_every_single_failure_on_main_sends_one_alert():
     [
         (("build-docs", "sphinx_main"), ("notify-failure", BUILD_ALERT)),
         (("build-docs", "export_sections"), ("build-docs", "📨 Alert Telegram about a failed sections export")),
+        (("build-docs", "export_size"), ("build-docs", "📨 Alert Telegram that the sections export is too large")),
         (("deploy-docs", None), (GUARD, DEPLOY_ALERT)),
         ((GUARD, "check"), (GUARD, "📨 Alert Telegram that the docs index did not catch up")),
     ],
-    ids=["build failed", "export failed", "deploy failed", "index did not catch up"],
+    ids=["build failed", "export failed", "export too large", "deploy failed", "index did not catch up"],
 )
 def test_each_kind_of_failure_is_reported_by_its_own_alert(failing, alert):
     assert _run_pipeline(MAIN_PUSH, failing=failing).alerts == [alert]
 
 
-@pytest.mark.parametrize("failing", [None, ("build-docs", "sphinx_pr"), ("build-docs", "export_sections")])
+def test_an_export_that_is_too_large_stops_a_pull_request_but_not_the_site():
+    """ב-PR הבנייה נכשלת, לפני המיזוג. ב-``main`` האתר עצמו תקין ונפרס, והשומר לא רץ: הוא היה מחכה לאינדקס שלא יכול
+    להתעדכן, ושולח שוב את אותו קובץ."""
+    failing = ("build-docs", "export_size")
+    pull_request = _run_pipeline(PULL_REQUEST, failing=failing)
+    assert pull_request.results["build-docs"] == "failure"
+    assert "💾 Upload documentation artifacts" in pull_request.ran["build-docs"], "האתר שנבנה עולה גם כשה-PR נכשל כאן"
+
+    main = _run_pipeline(MAIN_PUSH, failing=failing)
+    assert main.results == {"build-docs": "success", "deploy-docs": "success", GUARD: "skipped", "notify-failure": "skipped"}
+
+
+@pytest.mark.parametrize(
+    "failing", [None, ("build-docs", "sphinx_pr"), ("build-docs", "export_sections"), ("build-docs", "export_size")]
+)
 def test_a_pull_request_never_alerts_and_never_waits_for_the_index(failing):
     """ב-PR האתר לא נפרס: הכשל מוצג ב-PR עצמו, והשומר לא רץ — אין קומיט שנפרס לחכות לו."""
     pipeline = _run_pipeline(PULL_REQUEST, failing=failing)
