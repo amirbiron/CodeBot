@@ -38,6 +38,7 @@ CHECKOUT = "📥 Checkout code"
 GUARD = "check-docs-index"
 DEPLOY_ALERT = "📨 Alert Telegram that the docs deployment failed"
 BUILD_ALERT = "📨 Alert Telegram that the docs build failed"
+SIZE_ALERT = "📨 Alert Telegram that the export size check failed"
 
 #: הסדר שבו הג'ובים של הצינור רצים. ``linkcheck-nightly`` רץ רק ב-``schedule`` ואינו חלק מהפרסום של האתר.
 PIPELINE = ("build-docs", "deploy-docs", GUARD, "notify-failure")
@@ -122,11 +123,11 @@ def test_every_single_failure_on_main_sends_one_alert():
     [
         (("build-docs", "sphinx_main"), ("notify-failure", BUILD_ALERT)),
         (("build-docs", "export_sections"), ("build-docs", "📨 Alert Telegram about a failed sections export")),
-        (("build-docs", "export_size"), ("build-docs", "📨 Alert Telegram that the sections export is too large")),
+        (("build-docs", "export_size"), ("build-docs", SIZE_ALERT)),
         (("deploy-docs", None), (GUARD, DEPLOY_ALERT)),
         ((GUARD, "check"), (GUARD, "📨 Alert Telegram that the docs index did not catch up")),
     ],
-    ids=["build failed", "export failed", "export too large", "deploy failed", "index did not catch up"],
+    ids=["build failed", "export failed", "export size check failed", "deploy failed", "index did not catch up"],
 )
 def test_each_kind_of_failure_is_reported_by_its_own_alert(failing, alert):
     assert _run_pipeline(MAIN_PUSH, failing=failing).alerts == [alert]
@@ -142,6 +143,17 @@ def test_an_export_that_is_too_large_stops_a_pull_request_but_not_the_site():
 
     main = _run_pipeline(MAIN_PUSH, failing=failing)
     assert main.results == {"build-docs": "success", "deploy-docs": "success", GUARD: "skipped", "notify-failure": "skipped"}
+
+
+@pytest.mark.parametrize("message, shown", [("הקובץ גדול מדי ב-7 בתים", "הקובץ גדול מדי ב-7 בתים"), ("", "הבדיקה נעצרה")])
+def test_the_size_alert_says_too_large_only_when_the_check_said_so(message, shown):
+    """הצעד יכול להיכשל גם בלי תשובה (שגיאה בסקריפט). הפתיח של ההתראה לא טוען שהקובץ גדול, והפירוט בא מהסקריפט."""
+    alert = next(step for step in _jobs()["build-docs"]["steps"] if step.get("name") == SIZE_ALERT)
+    headline, detail, _link = alert["with"]["text"].strip().splitlines()
+
+    assert "גדול" not in headline
+    contexts = {"steps": {"export_size": {"outcome": "failure", "outputs": {"message": message}}}}
+    assert str(value_of(detail, contexts)).startswith(shown)
 
 
 @pytest.mark.parametrize(

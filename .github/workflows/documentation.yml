@@ -260,7 +260,8 @@ jobs:
       continue-on-error: ${{ github.event_name != 'pull_request' }}
       run: python scripts/docs_export_size_check.py "${SPHINX_BUILD_DIR}"
 
-    - name: 📨 Alert Telegram that the sections export is too large
+    # הסקריפט כותב message כשהוא יודע מה לא בסדר: הקובץ גדול מדי, או שהוא חסר. צעד שקרס בלי הודעה הוא לא "גדול מדי".
+    - name: 📨 Alert Telegram that the export size check failed
       if: ${{ !cancelled() && steps.sphinx_main.outcome == 'success' && steps.export_size.outcome == 'failure' }}
       continue-on-error: true
       uses: ./.github/actions/telegram-message
@@ -268,8 +269,8 @@ jobs:
         bot-token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         chat-id: ${{ secrets.TELEGRAM_CHAT_ID }}
         text: |
-          ⚠️ קובץ הייצוא של אתר התיעוד לא עבר את בדיקת הגודל, ולכן אינדקס החיפוש בתיעוד לא יתעדכן ל-${{ github.sha }}.
-          ${{ steps.export_size.outputs.message }}
+          ⚠️ בדיקת הגודל של קובץ הייצוא של אתר התיעוד נכשלה, ולא נבדק אם אינדקס החיפוש בתיעוד התעדכן ל-${{ github.sha }}.
+          ${{ steps.export_size.outputs.message || 'הבדיקה נעצרה לפני שהגיעה לתשובה. הפרטים ביומן של הריצה.' }}
           ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
   deploy-docs:

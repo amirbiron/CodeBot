@@ -12,8 +12,8 @@
 מעלה את התקרה, הוובאפ הקודם עוד יכול לסרב לקובץ שהבא אחריו יקבל, ושם הניסיון החוזר הוא מה שמתקן. הבנייה יודעת את
 שניהם, הגודל והתקרה, מאותו קומיט.
 
-**הסיום.** 0 — הקובץ נכנס; מעל :data:`WARN_SHARE` מהתקרה נכתבת גם אזהרה. 1 — הוא גדול מדי, וההודעה נכתבת
-ל-``$GITHUB_OUTPUT`` בשם ``message``. 2 — אין קובץ.
+**הסיום.** 0 — הקובץ נכנס; מעל :data:`WARN_SHARE` מהתקרה נכתבת גם אזהרה. 1 — הוא גדול מדי. 2 — אין קובץ. בשני
+הכשלים ההודעה נכתבת ל-``$GITHUB_OUTPUT`` בשם ``message``, והצעד שאחרי הבדיקה שולח אותה לטלגרם.
 
 **הרצה מקומית:** ``python scripts/docs_export_size_check.py docs/_build/html``.
 """
@@ -64,7 +64,9 @@ def main(argv: list[str]) -> int:
         return 2
     export = Path(argv[0]) / EXPORT_PATH
     if not export.is_file():
-        print(f"אין קובץ ייצוא: {export}", file=sys.stderr)
+        text = f"הייצוא הצליח, אבל אין קובץ ב-{export}."
+        print(text, file=sys.stderr)
+        _append("GITHUB_OUTPUT", f"message={text}")
         return 2
     level, text = verdict(export.stat().st_size)
     print(text)

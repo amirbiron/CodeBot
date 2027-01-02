@@ -20,6 +20,8 @@ if str(ROOT) not in sys.path:
 from scripts import docs_export_size_check as check  # noqa: E402
 from services import docs_export_client as client  # noqa: E402
 from services import docs_search_contract as contract  # noqa: E402
+# ‏``tests`` אינו חבילה — ראה את ה-docstring של ``tests/conftest.py``.
+from test_docs_export_client import _bytes as export_bytes, _document as export_document  # noqa: E402
 
 LIMIT = contract.EXPORT_MAX_BYTES
 
@@ -32,18 +34,22 @@ def test_the_level_for_each_size(size, level):
     assert check.verdict(size)[0] == level
 
 
-@pytest.mark.parametrize("extra, fits", [(0, True), (1, False)])
-def test_the_build_and_the_webapp_draw_the_line_at_the_same_byte(monkeypatch, extra, fits):
-    """קובץ בדיוק בגודל התקרה נכנס בשני הצדדים, ובבית אחד יותר נדחה בשניהם. בלי זה ה-PR היה ירוק והוובאפ מסרב."""
-    limit = 1000
+def test_the_build_and_the_webapp_draw_the_line_at_the_same_byte(monkeypatch):
+    """קובץ תקין בדיוק בגודל התקרה נקרא בוובאפ ועובר בבנייה, ואותו קובץ עם בית אחד יותר נדחה בשניהם. בלי זה ה-PR היה ירוק
+    והוובאפ מסרב. הבית הנוסף הוא רווח בסוף, שלא משנה את התוכן."""
+    export = export_bytes(export_document())
+    limit = len(export)
     monkeypatch.setattr(client, "EXPORT_MAX_BYTES", limit)
-    body = b" " * (limit + extra)
-    transport = httpx.MockTransport(lambda request: httpx.Response(200, content=body))
-    with client.new_export_http_client(transport=transport) as http, pytest.raises(client.ExportFetchError) as raised:
-        client.fetch_export(http)
 
-    assert (raised.value.code != client.EXPORT_TOO_LARGE) is fits, "קובץ שנכנס נדחה כאן רק כי התוכן שלו ריק"
-    assert (check.verdict(len(body), limit)[0] != "error") is fits
+    def fetch(body: bytes):
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, content=body))
+        with client.new_export_http_client(transport=transport) as http:
+            return client.fetch_export(http)
+
+    assert fetch(export).byte_count == limit and check.verdict(limit, limit)[0] != "error"
+    with pytest.raises(client.ExportFetchError) as raised:
+        fetch(export + b" ")
+    assert raised.value.code == client.EXPORT_TOO_LARGE and check.verdict(limit + 1, limit)[0] == "error"
 
 
 @pytest.fixture
@@ -89,9 +95,11 @@ def test_a_file_that_is_too_large_fails_and_says_what_to_do(site, capsys):
     assert command.endswith(message) and "%" not in message
 
 
-def test_a_site_without_an_export_is_not_a_pass(tmp_path, capsys):
+def test_a_site_without_an_export_is_not_a_pass_and_the_alert_says_why(tmp_path, monkeypatch):
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
     assert check.main([str(tmp_path)]) == 2
-    assert contract.EXPORT_PATH in capsys.readouterr().err
+    message = (tmp_path / "output").read_text(encoding="utf-8")
+    assert message.startswith("message=") and contract.EXPORT_PATH in message and "גדול" not in message
 
 
 def test_the_places_the_message_sends_to_exist():
