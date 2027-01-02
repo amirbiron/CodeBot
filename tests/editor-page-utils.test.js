@@ -37,7 +37,7 @@ const SHARED_NAMES = ['sleep', 'waitFor', 'debounce', 'formatTime', 'getEditorCo
  * **הבוררים של שדות הטופס** — עד דצמבר 2026 ``edit-draft.js`` ו-``upload-page.js`` החזיקו כל אחד את הרשימה ואת הקריאה שלה
  * (``collectState``), והצרכן השלישי (ההודעה "אין חיבור לשרת") היה עותק שלישי. צרכן שמחפש שדה בעצמו הוא עותק חדש.
  */
-const FIELD_SELECTORS = ['input[name="file_name"]', 'input[name="description"]', 'input[name="tags"]', 'textarea[name="code"]'];
+const FIELD_SELECTORS = ['input[name="file_name"]', 'textarea[name="description"]', 'input[name="tags"]', 'textarea[name="code"]'];
 /** מי שקורא את מצב הטופס (``collectFormState``). ``file-form-manager.js`` מנהל את העורך עצמו, ומאתר את השדות שלו לפי התצורה. */
 const FORM_STATE_CONSUMERS = ['edit-draft.js', 'upload-page.js', 'editor-offline-notice.js'];
 
@@ -208,7 +208,7 @@ check('hasFormContent — כל תוכן נחשב, רווחים לא, והשפה 
 check('formFields — לפי id, ואחרת לפי name', () => {
   const byId = { fileNameInput: 'name-by-id', languageSelect: 'lang', codeTextarea: 'code-by-id', sourceUrlInput: 'src' };
   const bySelector = {
-    'input[name="file_name"]': 'name-by-name', 'input[name="description"]': 'desc', 'input[name="tags"]': 'tags',
+    'input[name="file_name"]': 'name-by-name', 'textarea[name="description"]': 'desc', 'input[name="tags"]': 'tags',
     'textarea[name="code"]': 'code-by-name',
   };
   const document = {

@@ -13,6 +13,10 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/md-content-colors.css') }}?v={{ static_version }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/md-reading-tokens.css') }}?v={{ static_version }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/md-content-layout.css') }}?v={{ static_version }}">
+{% if not is_public|default(false) %}
+{# ההודעה "התיאור לא התעדכן" (``_description_kept_notice.html``) אחרי שמירה בעמוד העריכה. #}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/description-field.css') }}?v={{ static_version }}">
+{% endif %}
 {% if file_ask_shown and not is_public %}
 {# "שאל את המסמך" — רק כשהכפתור מוצג (``_file_ask_shown`` ב-``webapp/app.py``). #}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/md-ask.css') }}?v={{ static_version }}">
@@ -1171,6 +1175,7 @@
 {% block content %}
 <div id="md-root">
   {% include "_version_banner.html" %}
+  {% if not is_public %}{% include "_description_kept_notice.html" %}{% endif %}
   <div class="file-header" style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:1rem;">
     <div style="display:flex;align-items:center;gap:.75rem;min-width:0;">
       {# הדף הזה תמיד מציג Markdown, ולכן השפה קבועה ולא מגיעה מהקובץ #}
@@ -1468,6 +1473,9 @@
 {% endif %}
 <script src="{{ url_for('static', filename='js/utils/safe-highlight.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/restore-version.js') }}?v={{ static_version }}"></script>
+{% if not is_public %}
+<script src="{{ url_for('static', filename='js/utils/description-field.js') }}?v={{ static_version }}" defer></script>
+{% endif %}
 <script>
 // מזהה קובץ לשימוש בשמירת העדפות פר-קובץ
 const FILE_ID = "{{ file.id }}";

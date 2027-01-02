@@ -271,8 +271,8 @@ class TextUtils:
             special_chars = set("_*[]()~`>#+-=|{}.!\\")
             return "".join(("\\" + ch) if ch in special_chars else ch for ch in text)
         else:
-            # Markdown V1: נשתמש בקבוצה מצומצמת אך גם נסמן סוגריים כדי להימנע מתקלות כלליות
-            special_chars = set("_*`[()\\")
+            # Markdown V1: רק ארבעת אלה. לפני כל תו אחר טלגרם משאיר את הלוכסן בתוך הטקסט
+            special_chars = set("_*`[")
             return "".join(("\\" + ch) if ch in special_chars else ch for ch in text)
 """,
     },

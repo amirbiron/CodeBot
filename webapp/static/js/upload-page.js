@@ -151,6 +151,8 @@
       }
       if (descriptionInput && typeof draft.description === 'string') {
         descriptionInput.value = draft.description;
+        // המונה של התיבה (``utils/description-field.js``) מתעדכן ב-``input``.
+        descriptionInput.dispatchEvent(new Event('input', { bubbles: true }));
       }
       if (tagsInput && typeof draft.tags === 'string') {
         tagsInput.value = draft.tags;
@@ -178,7 +180,10 @@
 
     function resetFormFields() {
       if (fileNameInput) fileNameInput.value = '';
-      if (descriptionInput) descriptionInput.value = '';
+      if (descriptionInput) {
+        descriptionInput.value = '';
+        descriptionInput.dispatchEvent(new Event('input', { bubbles: true }));
+      }
       if (tagsInput) tagsInput.value = '';
       if (sourceUrlInput) sourceUrlInput.value = '';
       if (sourceUrlTouched) sourceUrlTouched.value = '0';

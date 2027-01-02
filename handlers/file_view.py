@@ -47,6 +47,9 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMa
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes, ConversationHandler
 
+from file_description import description_length_error
+from handlers.expanded_view import expanded_view_header, more_lines, shown_note
+from handlers.save_flow import note_too_long_text
 from handlers.states import EDIT_CODE, EDIT_NAME
 from services import code_service
 
@@ -457,7 +460,7 @@ async def handle_view_file(update, context: ContextTypes.DEFAULT_TYPE) -> int:
         # הוסף את כפתור המועדפים לפני כפתור החזרה
         keyboard.insert(-1, [InlineKeyboardButton(fav_text, callback_data=fav_cb)])
         # הוספת כפתור "הצג עוד" אם יש עוד תוכן
-        note = file_data.get('description') or ''
+        note = shown_note(file_data.get('description'))
         note_line = f"\n📝 הערה: {html_escape(note)}\n" if note else "\n📝 הערה: —\n"
         # אחידות: תמיד HTML עם <pre><code>, אך נכבד מגבלת 4096 לאחר escape
         header_html = (
@@ -483,8 +486,7 @@ async def handle_view_file(update, context: ContextTypes.DEFAULT_TYPE) -> int:
                 safe_code = html_escape(code[:preview_raw_limit])
         code_preview = code[:preview_raw_limit]
         if preview_raw_limit < len(code):
-            next_chunk = code[preview_raw_limit:preview_raw_limit + max_length]
-            next_lines = next_chunk.count('\n') or (1 if next_chunk else 0)
+            next_lines = more_lines(code, preview_raw_limit, expanded_view_header(file_name, language, note))
             show_more_label = f"הצג עוד {next_lines} שורות ⤵️"
             keyboard.insert(-1, [InlineKeyboardButton(show_more_label, callback_data=f"fv_more:idx:{file_index}:{preview_raw_limit}")])
         reply_markup = InlineKeyboardMarkup(keyboard)
@@ -581,7 +583,14 @@ async def receive_new_code(update, context: ContextTypes.DEFAULT_TYPE) -> int:
             if not doc:
                 await update.message.reply_text("❌ הקובץ לא נמצא לעדכון הערה")
                 return ConversationHandler.END
-            desc = ("" if note_text.lower() == 'מחק' else note_text)[:280]
+            desc = "" if note_text.lower() == 'מחק' else note_text
+            refusal = description_length_error(desc, doc.get('description'))
+            if refusal is not None:
+                # השיחה נשארת באותו שלב. ``editing_note_file`` כבר יצא ב-``pop`` למעלה, ובלעדיו
+                # ההודעה הבאה הייתה נקראת כקוד חדש לקובץ.
+                context.user_data['editing_note_file'] = file_name
+                await update.message.reply_text(note_too_long_text(refusal, "או 'מחק' כדי להסיר את הקיימת"))
+                return EDIT_CODE
             ok = False
             try:
                 if _facade is not None:
@@ -1227,7 +1236,7 @@ async def handle_view_direct_file(update, context: ContextTypes.DEFAULT_TYPE) ->
             fav_cb = f"fav_toggle_tok:{short_tok}"
         # הוסף את כפתור המועדפים לפני כפתור החזרה
         keyboard.insert(-1, [InlineKeyboardButton(fav_text, callback_data=fav_cb)])
-        note = file_data.get('description') or ''
+        note = shown_note(file_data.get('description'))
         note_line_html = f"\n📝 הערה: {html_escape(note)}\n\n" if note else "\n📝 הערה: —\n\n"
         large_note_html = "\n<i>זה קובץ גדול</i>\n\n" if is_large_file else ""
         header_html = (
@@ -1257,8 +1266,7 @@ async def handle_view_direct_file(update, context: ContextTypes.DEFAULT_TYPE) ->
         code_preview = code[:preview_raw_limit]
         safe_code = html_escape(code_preview)
         if preview_raw_limit < len(code):
-            next_chunk = code[preview_raw_limit:preview_raw_limit + max_length]
-            next_lines = next_chunk.count('\n') or (1 if next_chunk else 0)
+            next_lines = more_lines(code, preview_raw_limit, expanded_view_header(file_name, language, note, is_large_file))
             show_more_label = f"הצג עוד {next_lines} שורות ⤵️"
             keyboard.insert(-1, [InlineKeyboardButton(show_more_label, callback_data=f"fv_more:direct:{file_name}:{preview_raw_limit}")])
         reply_markup = InlineKeyboardMarkup(keyboard)

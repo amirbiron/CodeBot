@@ -7,6 +7,7 @@ from typing import Optional
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup
 from telegram.ext import ContextTypes, ConversationHandler
 
+from file_description import description_length_error, format_length_refusal
 from handlers.states import GET_CODE, GET_FILENAME, GET_NOTE, WAIT_ADD_CODE_MODE, LONG_COLLECT
 from services import code_service
 from utils import TextUtils
@@ -563,12 +564,29 @@ async def get_filename(update, context: ContextTypes.DEFAULT_TYPE) -> int:
     return GET_NOTE
 
 
+def note_too_long_text(refusal: dict[str, int], alternative: str) -> str:
+    """ההודעה על הערה שארוכה מ-``FILE_DESCRIPTION_MAX_CHARS``, בכל שלושת המקומות שהבוט מקבל הערה.
+
+    ``refusal`` — מ-``description_length_error``. ``alternative`` — מה עוד אפשר לשלוח בשלב הזה, כי הוא
+    שונה: בשמירה אפשר לדלג, ובעריכת הערה קיימת אפשר למחוק אותה.
+    """
+    return (
+        f"✋ ההערה ארוכה מדי: {format_length_refusal(refusal)}.\n"
+        f"היא לא נשמרה. שלח/י הערה קצרה יותר, {alternative}."
+    )
+
+
 async def get_note(update, context: ContextTypes.DEFAULT_TYPE) -> int:
     note_text = (update.message.text or '').strip()
     if note_text.lower() in {"דלג", "skip", "ללא"}:
         context.user_data['note_to_save'] = ""
     else:
-        context.user_data['note_to_save'] = note_text[:280]
+        refusal = description_length_error(note_text)
+        if refusal is not None:
+            # השיחה נשארת בשלב ההערה, והקוד והשם מחכים ב-``user_data``.
+            await update.message.reply_text(note_too_long_text(refusal, "או 'דלג' כדי לשמור בלי הערה"))
+            return GET_NOTE
+        context.user_data['note_to_save'] = note_text
     filename = context.user_data.get('pending_filename') or context.user_data.get('filename_to_save')
     user_id = update.message.from_user.id
     return await save_file_final(update, context, filename, user_id)

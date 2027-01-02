@@ -952,7 +952,10 @@ def test_the_active_line_is_painted_across_the_editor_also_on_a_short_address(ed
                 "async (t) => { const v = window.editorManager.cmInstance; v.focus();"
                 " v.dispatch({selection: {anchor: v.state.doc.toString().indexOf(t)}});"
                 " await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));"
-                " const l = [...document.querySelectorAll('.cm-line')].find((e) => e.textContent === t).getBoundingClientRect();"
+                " const row = [...document.querySelectorAll('.cm-line')].find((e) => e.textContent === t);"
+                # הצילום הוא של מה שבמסך, והעורך יושב מתחת לשדות של הטופס.
+                " row.scrollIntoView({block: 'center'});"
+                " const l = row.getBoundingClientRect();"
                 " const s = document.querySelector('.cm-scroller');"
                 " return {left: document.querySelector('.cm-content').getBoundingClientRect().left, top: l.top, bottom: l.bottom,"
                 " scrolls: s.scrollWidth - s.clientWidth}; }", text)

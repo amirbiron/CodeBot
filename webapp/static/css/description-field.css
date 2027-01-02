@@ -1,0 +1,50 @@
+/* התיבה של תיאור קובץ (``components/description_field.html``) וההודעה "התיאור לא התעדכן"
+   (``_description_kept_notice.html``). המראה של התיבה עצמה — גבול, רקע וצבע — מגיע מהמחלקה שכל עמוד מוסר
+   (``form-field``, ``desc-modal__textarea``); כאן רק מה שמשותף. */
+.description-field__input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 96px;
+  font-family: inherit; /* ברירת המחדל של textarea היא גופן ברוחב קבוע */
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.description-field__foot {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  margin-block-start: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.description-field__count {
+  margin-inline-start: auto;
+  white-space: nowrap;
+  color: var(--text-secondary); /* ``--text-muted`` חלש מדי לטקסט בגודל הזה (3.84:1, נמדד ב-``about.css``) */
+}
+
+/* תיאור ישן שארוך מהתקרה, או טיוטה ישנה ששוחזרה: המונה מעל המקסימום. */
+.description-field.is-over .description-field__count {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* הטקסט ב-``--text-primary`` והצבע רק בפס שלצידו: ``--danger`` כצבע טקסט קטן אינו קריא בכל הערכות. */
+.description-field__refusal {
+  margin: 0;
+  padding-inline-start: 0.6rem;
+  border-inline-start: 3px solid var(--danger);
+  color: var(--text-primary);
+}
+
+.description-kept-notice {
+  margin: 0 0 1rem;
+  padding: 0.85rem 1.1rem;
+  border: 1px solid var(--card-border);
+  border-inline-start: 4px solid var(--warning);
+  border-radius: 12px;
+  background: var(--card-bg);
+  color: var(--text-primary);
+}
