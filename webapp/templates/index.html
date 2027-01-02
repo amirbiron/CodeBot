@@ -36,14 +36,16 @@
 <meta property="og:description" content="{{ home_tagline }}">
 <meta property="og:url" content="{{ base_url }}{{ url_for('index') }}">
 {% include "_og_site_image.html" %}
-{# נתונים מובנים (schema.org) לגוגל: מי עומד מאחורי המוצר, בלי שורת קרדיט על המסך. ``author`` של ``WebApplication`` מקבל ``Person`` (https://schema.org/WebApplication, ירושה מ-``CreativeWork``). #}
+{# נתונים מובנים (schema.org) לגוגל: מי עומד מאחורי המוצר, בלי שורת קרדיט על המסך. ``author`` של ``WebApplication`` מקבל ``Person`` (https://schema.org/WebApplication, ירושה מ-``CreativeWork``). יש עוד מוצרים בשם הזה, ולכן גם ``url`` ו-``sameAs``: לשם נכנס רק עמוד שמזהה את המוצר בלי ספק (https://schema.org/sameAs), ולא כל קישור שקשור לפרויקט. #}
 <script type="application/ld+json">
 {{ {
     "@context": "https://schema.org",
     "@type": "WebApplication",
     "name": "CodeKeeper",
+    "url": base_url ~ url_for('index'),
     "description": home_tagline,
-    "author": {"@type": "Person", "name": "אמיר בירון"}
+    "sameAs": ["https://github.com/amirbiron/CodeBot", "https://glama.ai/mcp/servers/amirbiron/CodeBot"],
+    "author": {"@type": "Person", "name": "אמיר בירון", "url": "https://amirbiron.com"}
 } | tojson }}
 </script>
 {% endblock %}

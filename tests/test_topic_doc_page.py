@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -31,7 +32,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 #: הקובץ שמורידים מסוף העמוד ומסוף ``/explore``
 METHOD_FILE = REPO_ROOT / "webapp" / "static" / "downloads" / "topic-doc-method.md"
 
+#: הכותרת שבעמוד, שמצוירת גם על תמונת השיתוף
 HEADLINE = "איך גורמים לסוכן לזכור את מה שכבר למד"
+#: הכותרת לתוצאות החיפוש
+SEARCH_TITLE = "איך גורמים לסוכן AI לזכור בין סשנים? שיטת מסמך הנושא"
 EXPLORE_HEADLINE = "הסשן נגמר.הידע נשאר."
 DOWNLOAD = "להורדת קובץ md"
 
@@ -76,6 +80,15 @@ def test_the_page_sends_one_strict_csp_and_needs_nothing_it_forbids(wa):
 
 def test_link_preview_and_structured_data(wa):
     check_link_preview(wa, "/topic-doc", title=HEADLINE, image="og/topic-doc.jpg")
+
+
+def test_search_engines_get_their_own_title_and_the_page_keeps_its_headline(wa):
+    """התגיות עצמן, ולא ``visible``: הוא אוסף גם את ``<title>`` וגם את ``<h1>``, ולכן לא אומר מאיפה הטקסט הגיע."""
+    resp = get(wa, "/topic-doc")
+    found = re.findall(r"<(title|h1)\b[^>]*>(.*?)</\1>", resp.get_data(as_text=True), re.S)
+
+    assert found == [("title", SEARCH_TITLE), ("h1", HEADLINE)]
+    assert json.loads("".join(parse(resp).ld_json))["name"] == SEARCH_TITLE
 
 
 @pytest.mark.parametrize("key", ["og:title", "og:description"])

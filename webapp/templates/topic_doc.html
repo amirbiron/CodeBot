@@ -3,8 +3,10 @@
 
   - **עצמאי, לא יורש מ-``base.html``**. העיצוב ב-``static/css/topic-doc.css``, והתוכן של השלבים והתנועה ב-``static/js/topic-doc.js``.
   - **בלי סקריפט inline ובלי ``data:``.** ה-CSP של העמוד (``_STANDALONE_PAGE_CSP``) חוסם את שניהם בלי עקבה בשרת.
+  - **שתי כותרות, בכוונה.** ``page_title`` לתוצאות החיפוש, במילים שמחפשים בגוגל. ``page_share_title`` לשיתוף, זהה ל-``<h1>`` ולכותרת שמצוירת על תמונת השיתוף.
 #}
-{%- set page_title = 'איך גורמים לסוכן לזכור את מה שכבר למד' -%}
+{%- set page_title = 'איך גורמים לסוכן AI לזכור בין סשנים? שיטת מסמך הנושא' -%}
+{%- set page_share_title = 'איך גורמים לסוכן לזכור את מה שכבר למד' -%}
 {%- set page_description = 'הדגמה אינטראקטיבית של שיטת מסמכי הנושא: מסמך קצר אחד לכל נושא מורכב, שהסוכן קורא לפני שהוא מתחיל ומעדכן כשהוא מסיים.' -%}
 {%- set page_url = base_url ~ url_for('topic_doc') -%}
 <!DOCTYPE html>
@@ -19,7 +21,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="CodeKeeper">
 <meta property="og:locale" content="he_IL">
-<meta property="og:title" content="{{ page_title }}">
+<meta property="og:title" content="{{ page_share_title }}">
 <meta property="og:description" content="{{ page_description }}">
 <meta property="og:url" content="{{ page_url }}">
 <meta property="og:image" content="{{ base_url }}{{ static_url_by_content('og/topic-doc.jpg') }}">
