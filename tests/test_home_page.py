@@ -247,18 +247,35 @@ def test_the_page_neither_computes_nor_fetches_stats(monkeypatch):
     assert "/api/uptime" not in html
 
 
-def test_structured_data_names_the_author():
-    html = _home_html(_client())
-
+def _structured_data(html: str) -> dict:
     blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)
     assert len(blocks) == 1, blocks
-    data = json.loads(blocks[0])
+    return json.loads(blocks[0])
+
+
+def test_structured_data_names_the_author():
+    html = _home_html(_client())
+    data = _structured_data(html)
+
     assert data["@context"] == "https://schema.org"
     assert data["@type"] == "WebApplication"
     assert data["name"] == "CodeKeeper"
-    assert data["author"] == {"@type": "Person", "name": "אמיר בירון"}
+    assert data["author"] == {"@type": "Person", "name": "אמיר בירון", "url": "https://amirbiron.com"}
     # התיאור הוא אותו משפט שכתוב בפתק הפתיחה. הוא כתוב בשני מקומות — ``home_tagline`` בתבנית, ו-``content.mjs`` — ולכן מושווה כאן
     assert data["description"] and data["description"] in _HomeNotes.of(html).notes["hero"]
+
+
+def test_structured_data_says_which_codekeeper_this_is():
+    """יש עוד מוצרים בשם הזה. הרשימה מושווית במדויק: ל-``sameAs`` נכנס רק עמוד שמזהה את המוצר בלי ספק, ולא כל קישור שקשור לפרויקט (https://schema.org/sameAs)."""
+    html = _home_html(_client())
+    data = _structured_data(html)
+
+    canonical = re.findall(r'<link rel="canonical" href="([^"]+)">', html)
+    assert [data["url"]] == canonical and is_absolute_http_url(data["url"]), (data["url"], canonical)
+    assert data["sameAs"] == [
+        "https://github.com/amirbiron/CodeBot",
+        "https://glama.ai/mcp/servers/amirbiron/CodeBot",
+    ]
 
 
 def test_link_preview_tags_point_to_absolute_urls_and_a_servable_image():
@@ -280,7 +297,7 @@ def test_link_preview_tags_point_to_absolute_urls_and_a_servable_image():
     assert not title.startswith(_RLM)
     assert tags["og:title"] == _RLM + title, (tags["og:title"], title)
 
-    ld_json = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', page, re.S).group(1))
+    ld_json = _structured_data(page)
     # התיאור פותח בעברית, ולכן בלי RLM
     assert tags["og:description"] == tags["description"] == ld_json["description"]
 
