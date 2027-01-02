@@ -48,10 +48,11 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
-    # הבדיקה של האינדקס אחרי פריסה מוצלחת (check-docs-index) רצה רק כשהייצוא הצליח: בלי הקובץ אין לאינדקס ממה
-    # להתעדכן, וכשל הייצוא כבר מתריע בעצמו. outcome ולא conclusion — הצעד רץ עם continue-on-error.
+    # הבדיקה של האינדקס אחרי פריסה מוצלחת (check-docs-index) רצה רק כשיש לאינדקס ממה להתעדכן: הייצוא הצליח, והקובץ
+    # נכנס לוובאפ. שני הכשלים מתריעים בעצמם. צעד הגודל רץ רק אחרי ייצוא שהצליח, ולכן התוצאה שלו אומרת את שניהם.
+    # outcome ולא conclusion — ב-main הצעד רץ עם continue-on-error.
     outputs:
-      sections_export: ${{ steps.export_sections.outcome }}
+      sections_export: ${{ steps.export_size.outcome }}
 
     steps:
     - name: 📥 Checkout code
@@ -251,6 +252,27 @@ jobs:
             });
           }
 
+    # הצעדים האחרונים בג'וב, כדי שגם PR שנכשל כאן יעלה את האתר שנבנה.
+    # ב-PR קובץ גדול מדי מכשיל את הבנייה, לפני המיזוג. ב-main האתר עצמו תקין ולכן הוא נפרס, ונשלחת התראה.
+    - name: 📏 Check that the sections export fits the webapp
+      id: export_size
+      if: steps.export_sections.outcome == 'success'
+      continue-on-error: ${{ github.event_name != 'pull_request' }}
+      run: python scripts/docs_export_size_check.py "${SPHINX_BUILD_DIR}"
+
+    # הסקריפט כותב message כשהוא יודע מה לא בסדר: הקובץ גדול מדי, או שהוא חסר. צעד שקרס בלי הודעה הוא לא "גדול מדי".
+    - name: 📨 Alert Telegram that the export size check failed
+      if: ${{ !cancelled() && steps.sphinx_main.outcome == 'success' && steps.export_size.outcome == 'failure' }}
+      continue-on-error: true
+      uses: ./.github/actions/telegram-message
+      with:
+        bot-token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        chat-id: ${{ secrets.TELEGRAM_CHAT_ID }}
+        text: |
+          ⚠️ בדיקת הגודל של קובץ הייצוא של אתר התיעוד נכשלה, ולא נבדק אם אינדקס החיפוש בתיעוד התעדכן ל-${{ github.sha }}.
+          ${{ steps.export_size.outputs.message || 'הבדיקה נעצרה לפני שהגיעה לתשובה. הפרטים ביומן של הריצה.' }}
+          ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
   deploy-docs:
     name: 🚀 Deploy to GitHub Pages
     needs: build-docs
@@ -314,7 +336,7 @@ jobs:
   # (= GITHUB_WEBHOOK_SECRET בוובאפ).
   #
   # רץ בשני מצבים, וה-if נוקב בשניהם במפורש:
-  # - הפריסה הצליחה וקובץ הייצוא נכתב — מריץ את הבדיקה.
+  # - הפריסה הצליחה, וקובץ הייצוא נכתב ונכנס לוובאפ — מריץ את הבדיקה.
   # - הפריסה נכשלה — מתריע מיד, בלי הבדיקה, כי אין טעם לחכות לקומיט שלא נפרס. עד 29.11.2026 השומר דולג כשהפריסה
   #   נכשלה, ופריסה שנכשלה ב-28.11.2026 השאירה את האינדקס מאחור בלי שום התראה.
   # למה כך: בלי פונקציית מצב ב-if, GitHub מוסיף success() בעצמו, וג'וב שאחד מה-needs שלו נכשל או דולג — מדולג

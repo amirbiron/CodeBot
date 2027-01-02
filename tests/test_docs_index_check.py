@@ -397,9 +397,11 @@ def test_the_check_job_needs_the_deployment_and_reads_the_export_outcome():
     job = jobs["check-docs-index"]
 
     assert set(job["needs"]) == {"build-docs", "deploy-docs"}
-    assert jobs["build-docs"]["outputs"]["sections_export"] == "${{ steps.export_sections.outcome }}"
-    export_steps = [step for step in jobs["build-docs"]["steps"] if step.get("id") == "export_sections"]
-    assert len(export_steps) == 1 and export_steps[0].get("continue-on-error") is True
+    assert jobs["build-docs"]["outputs"]["sections_export"] == "${{ steps.export_size.outcome }}"
+    steps = {step["id"]: step for step in jobs["build-docs"]["steps"] if "id" in step}
+    assert steps["export_sections"].get("continue-on-error") is True
+    # הצעד שהתוצאה שלו יוצאת רץ רק אחרי ייצוא שהצליח, ולכן ``success`` אומר גם "נכתב" וגם "נכנס לוובאפ"
+    assert steps["export_size"]["if"] == "steps.export_sections.outcome == 'success'"
 
 
 def test_the_check_step_gives_the_script_what_it_reads():

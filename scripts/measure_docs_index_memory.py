@@ -2,7 +2,7 @@
 """כמה זיכרון מעבר של אינדקס התיעוד מקצה, שלב אחר שלב, על קובץ ייצוא אמיתי.
 
 **למה.** המעבר (``run_pass`` ב-``services/docs_index_service.py``) רץ בתהליך של הוובאפ ומחזיק את קובץ הייצוא
-כולו בזיכרון. ``EXPORT_MAX_BYTES`` ב-``services/docs_export_client.py`` אומר שהגדלה שלו צריכה מדידת זיכרון קודם,
+כולו בזיכרון. ``EXPORT_MAX_BYTES`` ב-``services/docs_search_contract.py`` אומר שהגדלה שלו צריכה מדידת זיכרון קודם,
 וזו המדידה. ``docs/webapp/global-search.rst`` (המעבר) ו-``docs/whats-new/2026-11.rst`` (2026-11-20) מצטטים את מה
 שהיא מדפיסה.
 
