@@ -191,7 +191,7 @@ def test_every_line_of_every_note_is_in_the_response(visitor, request):
     shown = _HomeNotes.of(_home_html(client)).notes
     source = _source_notes()
 
-    assert len(source) == 12 and set(shown) == set(source)
+    assert len(source) == 13 and set(shown) == set(source)
     for note_id, text in source.items():
         # מה שלא מוצג כטקסט: סוג התיבה, הסימון של משימה, והכתובת של קישור
         lines = re.sub(r"^(?:::: ?[a-z]*|- \[[ x]\])|(?<=\])\([^)]*\)", "", text, flags=re.M).split("\n")

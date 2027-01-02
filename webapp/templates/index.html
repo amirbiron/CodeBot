@@ -67,10 +67,14 @@
         </div>
         {% endif %}
     </div>
+    {# ישירות על הלוח, ולא בתוך ``.home-say``: הכלל של הכפתור שם היה תופס גם את "להחזיר" של הפתק #}
+    <div class="home-play">
+        {{ home_notes.play() }}
+    </div>
 
     <div class="home-say">
         <h2>הסשן נגמר. החוט נמשך.</h2>
-        <p class="home-say__text">ככה ידע עובר מסשן לסשן. אפשר לכתוב על הפתקים, לגרור, לצבוע ולמחוק. השינויים נשארים רק בדפדפן שלך.</p>
+        <p class="home-say__text">ככה ידע עובר מסשן לסשן.</p>
         <button type="button" class="home-paper" id="homeRestoreAll" hidden>להחזיר הכול למקור</button>
     </div>
     <div class="home-sewn">

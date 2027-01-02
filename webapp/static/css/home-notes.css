@@ -172,7 +172,7 @@
 .home-clip {
   position: absolute;
   z-index: 3;
-  inset-inline-end: 64px;
+  inset-inline-end: 136px;        /* אחרי "החזר מקור", שיושב בקצה הכותרת ומופיע כשהפתק השתנה */
   top: -30px;
   width: 34px;
   rotate: -6deg;
@@ -180,6 +180,11 @@
   pointer-events: none;
 }
 .home-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin-block-start: 30px; }
+
+/* "מגרש המשחקים": לבד, בצד ימין, בין הפתיחה לכותרת. החוט מפתק הפתיחה יורד מימין לו, ולא נוגע בו. */
+.home-play { max-width: 360px; margin-block-start: 52px; margin-inline-start: 17%; }
+.home-play .home-note { --home-tilt: .8deg; }
+.home-play + .home-say { margin-block-start: 60px; }
 
 .home-say { position: relative; max-width: 640px; margin: 84px auto 70px; text-align: center; }
 .home-say h2 { margin: 0 0 12px; font-size: clamp(38px, 5vw, 58px); font-weight: 400; line-height: 1.1; text-wrap: balance; }
@@ -276,6 +281,7 @@
   .home-board { --home-columns: 1; padding-block-end: 40px; }
   .home-hero { margin-block-start: 26px; }
   .home-hero .home-note { --sticky-note-font: 25px; }
+  .home-play { max-width: none; margin-inline-start: 0; }
   .home-say { margin-block: 64px 66px; }
   .home-sewn,
   .home-more { grid-template-columns: minmax(0, 1fr); gap: 84px; }

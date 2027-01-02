@@ -13,7 +13,7 @@
 
 איפה כל דבר
 -----------
-- ``content.mjs`` — הטקסט של הפתקים, **המקור היחיד שלו**.
+- ``content.mjs`` — הטקסט של הפתקים, **המקור היחיד שלו**. ``group`` קובע איפה כל פתק יושב: ``hero`` — פתק הפתיחה; ``play`` — "מגרש המשחקים", שמזמין לכתוב על הפתקים, לבד בין הפתיחה לכותרת ובלי חוט; ``thread`` — ששת הפתקים של החוט; ``more`` — חמשת הפתקים של "מה עוד יש בפנים". כל קבוצה היא macro שנבנה ב-``server-html.mjs``, ו-``index.html`` קובע את המקום שלה.
 - ``server-html.mjs`` — בונה ממנו את ה-HTML שהשרת שולח, ``webapp/templates/_home_notes.html``. ``mini-dom.mjs`` הוא ה-DOM שהמנוע רץ מעליו ב-node, ו-``note-view.mjs`` הוא מה שהעמוד מוסיף מעל המנוע, ב-node ובדפדפן.
 - ``page.mjs`` — מה שקורה כשנוגעים בפתק. ``changes.mjs`` — מה נשמר. ``red-thread.mjs`` — החוט.
 - ``webapp/static/css/home-notes.css`` — מה שמייחד את העמוד. הפתק עצמו הוא ``sticky-md-render.css`` ו-``sticky-notes.css``.

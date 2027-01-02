@@ -97,5 +97,5 @@ export function homeNotesTemplate(root, notes = NOTES) {
   const macro = (group) => `{% macro ${group}() %}\n`
     + notes.filter((note) => note.group === group).map((note) => `${notJinja(slot(note, modules, document))}\n`).join('')
     + '{% endmacro %}\n';
-  return HEADER + ['hero', 'thread', 'more'].map(macro).join('');
+  return HEADER + ['hero', 'play', 'thread', 'more'].map(macro).join('');
 }
