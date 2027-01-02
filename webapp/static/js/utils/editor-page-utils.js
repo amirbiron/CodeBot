@@ -101,7 +101,7 @@
   function formFields() {
     return {
       fileName: document.getElementById('fileNameInput') || document.querySelector('input[name="file_name"]'),
-      description: document.querySelector('input[name="description"]'),
+      description: document.querySelector('textarea[name="description"]'),
       tags: document.querySelector('input[name="tags"]'),
       language: document.getElementById('languageSelect'),
       code: document.getElementById('codeTextarea') || document.querySelector('textarea[name="code"]'),

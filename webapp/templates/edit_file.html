@@ -3,10 +3,12 @@
 {% block title %}עריכת {{ file.file_name }} - CodeKeeper{% endblock %}
 
 {% from "components/editor_components.html" import image_uploader, code_tools_toolbar, code_tools_modal, markdown_toolbar %}
+{% from "components/description_field.html" import description_field %}
 
 {% block extra_css %}
 {% include "_live_preview_styles.html" %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/file-editor.css') }}?v={{ static_version }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/description-field.css') }}?v={{ static_version }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/code-tools.css') }}?v={{ static_version }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/markdown-toolbar.css') }}?v={{ static_version }}">
 {# ההודעה "אין חיבור לשרת" (``editor-offline-notice.js``). #}
@@ -23,6 +25,7 @@
   {% if success %}
   <div class="alert alert-success">{{ success }}</div>
   {% endif %}
+  {% include "_description_kept_notice.html" %}
 
   {% set ffm_config = {
     "mode": "edit",
@@ -80,8 +83,8 @@
       </select>
     </div>
     <div>
-      <label>תיאור</label>
-      <input type="text" name="description" value="{{ file.description }}" class="form-field">
+      <label for="fileDescriptionInput">תיאור</label>
+      {{ description_field('fileDescriptionInput', value=file.description, name='description') }}
     </div>
     <div>
       <label>תגיות</label>
@@ -175,6 +178,7 @@
 {% block extra_js %}
 <script src="{{ url_for('static', filename='js/code-tools.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/markdown-toolbar.js') }}?v={{ static_version }}" defer></script>
+<script src="{{ url_for('static', filename='js/utils/description-field.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/utils/editor-page-utils.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/file-form-manager.js') }}?v={{ static_version }}" defer></script>
 {# ההודעה "אין חיבור לשרת": הרכיב, ואחריו מה שייחודי לעמוד — הבדיקה מול ``/healthz`` כשיש שינוי שלא נשמר, ושלושת המקומות. #}

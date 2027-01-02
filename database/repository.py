@@ -139,6 +139,7 @@ def update_file_metadata_in(
     file_name: Optional[str] = None,
     description: Any = _UNSET,
     tags: Any = _UNSET,
+    versioned: bool = True,
 ) -> Dict[str, Any]:
     """עדכון ``description``/``tags`` על מסמך גרסה קיים — **בלי גרסה חדשה**.
 
@@ -171,10 +172,14 @@ def update_file_metadata_in(
     לתיאור — "נקה את התיאור" היא בקשה אמיתית שהוובאפ שולח. סנטינל נפרד
     הוא הדרך היחידה להבדיל בינה לבין "השדה לא נשלח".
 
-    **הנורמליזציה שייכת לקורא, לא לכאן.** הוובאפ חותך תיאור ארוך
-    (``[:FILE_DESCRIPTION_MAX_CHARS]``) לפני הקריאה, כי אדם רואה את התיבה,
-    ושכבת ה-MCP מעבירה אותו כמו שהוא, כי סוכן שמקבל חיתוך שקט אינו יודע
-    שאיבד טקסט. מה שכן נבדק כאן הוא **טיפוס**: ערך שאינו מחרוזת (או רשימת
+    **``versioned=False`` — לאוסף ``large_files``**, שבו קובץ הוא מסמך אחד בלי גרסאות.
+    שני דברים נגזרים מזה: אין ``version`` ולכן לא נכתבת חותמת, והמסנן של "פעיל" הוא
+    ``{"$ne": False}`` ולא ``True`` — כמו בכל קריאה של קובץ גדול בוובאפ (``_user_file_filters``
+    ב-``webapp/app.py``). קובץ גדול שנשמר לפני השדה ``is_active`` נפתח בעמוד, ועם ``True``
+    שמירת התיאור שלו הייתה עונה ``not_found`` (נמדד מול MongoDB 8.0.4).
+
+    **הנורמליזציה שייכת לקורא, לא לכאן** — ``strip``, למשל, הוא החלטה של הערוץ.
+    מה שכן נבדק כאן הוא **טיפוס**: ערך שאינו מחרוזת (או רשימת
     מחרוזות, לתגיות) נדחה בקוד שגיאה ואינו מומר בשקט — ראו
     ``bugbot-rules/external-input-isinstance.md`` ב-``amir-bug-patterns``.
 
@@ -191,8 +196,8 @@ def update_file_metadata_in(
     לפני הכתיבה הייתה מחזירה את חלון ה-TOCTOU ש-``find_one_and_update`` נבחר
     כדי לסגור, ו"זהה" בפילטר לא היה
     עובד: עם המיון לפי גרסה הוא היה תופס גרסה **ישנה** שנושאת את אותו טקסט,
-    כשהאחרונה כבר נושאת אחר. הוובאפ חותך לפני הקריאה, ולכן לעולם אינו מגיע
-    לענף הזה.
+    כשהאחרונה כבר נושאת אחר. כך ב-MCP וכך בראוט של הוובאפ: שניהם מתרגמים את
+    הסירוב לתשובה שלהם, ואף אחד מהם אינו חותך.
 
     **``find_one_and_update`` ולא בדיקת בעלות ואז ``update_one``.** הצורה
     השנייה היא מה שהראוט בוובאפ עשה, ויש בה חלון TOCTOU: בין ה-``find_one``
@@ -278,9 +283,10 @@ def update_file_metadata_in(
             key: ({"$literal": value} if key in ("description", "tags") else value)
             for key, value in updates.items()
         }
-        stage[DESCRIPTION_SET_AT_VERSION_FIELD] = (
-            "$version" if updates["description"] else "$$REMOVE"
-        )
+        if versioned:
+            stage[DESCRIPTION_SET_AT_VERSION_FIELD] = (
+                "$version" if updates["description"] else "$$REMOVE"
+            )
         if over_ceiling is not None:
             unchanged_text = {"$eq": ["$description", {"$literal": updates["description"]}]}
             stage = {
@@ -292,14 +298,15 @@ def update_file_metadata_in(
         update = {"$set": updates}
 
     sort: Optional[List[Tuple[str, int]]] = None
+    active: Any = True if versioned else {"$ne": False}
     if file_id is not None:
         try:
             oid = file_id if isinstance(file_id, ObjectId) else ObjectId(str(file_id))
         except Exception:
             return {"ok": False, "error": "invalid_file_id"}
-        query: Dict[str, Any] = {"_id": oid, "user_id": int(user_id), "is_active": True}
+        query: Dict[str, Any] = {"_id": oid, "user_id": int(user_id), "is_active": active}
     elif file_name:
-        query = {"user_id": int(user_id), "file_name": str(file_name), "is_active": True}
+        query = {"user_id": int(user_id), "file_name": str(file_name), "is_active": active}
         # ``idx_snippets_latest_version`` הוא
         # ``(user_id, is_active, file_name, version DESC)`` — שלושת
         # הראשונים שוויון והרביעי הוא בדיוק המיון הזה, כלומר התאמה מלאה

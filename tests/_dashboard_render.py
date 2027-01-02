@@ -16,16 +16,17 @@ from types import SimpleNamespace
 
 import jinja2
 
+from file_description import FILE_DESCRIPTION_MAX_CHARS
 from webapp.file_name_display import TEMPLATE_FILTERS
 
 TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "webapp" / "templates"
 
 
 class _StubLoader(jinja2.FileSystemLoader):
-    """``base.html`` ותבניות משנה לא רלוונטיות כאן — מוחלפות ב-stub."""
+    """``base.html`` ותבניות משנה לא רלוונטיות כאן — מוחלפות ב-stub. התיבה של התיאור היא macro, ולכן היא נטענת כמו שהיא."""
 
     def get_source(self, environment, template):
-        if template != "dashboard.html":
+        if template not in ("dashboard.html", "components/description_field.html"):
             return ("{% block content %}{% endblock %}", template, lambda: True)
         return super().get_source(environment, template)
 
@@ -35,6 +36,7 @@ def render_dashboard(*, filters: dict | None = None, **overrides) -> str:
     env = jinja2.Environment(loader=_StubLoader(str(TEMPLATES_DIR)), autoescape=True)
     env.globals["url_for"] = lambda *a, **k: "#"
     env.globals["static_version"] = "1"
+    env.globals["FILE_DESCRIPTION_MAX_CHARS"] = FILE_DESCRIPTION_MAX_CHARS
     # כרטיס הקבצים הנעוצים מצייר אייקון שפה; האייקון עצמו אינו מה שנבדק כאן.
     env.globals["lang_icon"] = lambda *a, **k: ""
     env.globals["LANG_ICON_SIZES"] = SimpleNamespace(file_row=16)

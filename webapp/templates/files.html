@@ -447,7 +447,7 @@
                 </div>
 
                 {% if file.description and not files_compact_view %}
-                <p class="file-description-text" data-testid="file-card-description" style="margin: 1rem 0; opacity: 0.9;">{{ file.description }}</p>
+                <p class="file-description-text file-card-description" data-testid="file-card-description">{{ file.description }}</p>
                 {% endif %}
 
                 {% if file.tags %}
@@ -647,6 +647,11 @@
     overflow: hidden; /* שומר את הכפתורים והתוכן בתוך גבולות הכרטיס */
 }
 
+.file-card-description {
+    margin: 1rem 0;
+    opacity: 0.9;
+}
+
 .file-card:hover {
     transform: translateY(-2px);
     background: rgba(255,255,255,0.15);
@@ -668,6 +673,16 @@
         flex-wrap: wrap;
         gap: 1rem;
         align-items: flex-start;
+    }
+
+    /* תיאור יכול להגיע ל-``FILE_DESCRIPTION_MAX_CHARS`` תווים, ובטלפון הוא היה דוחק את שאר הכרטיסים
+       מהמסך. במסך רחב יותר הוא מוצג במלואו. */
+    .file-card-description {
+        display: -webkit-box;
+        -webkit-line-clamp: 3;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        overflow-wrap: anywhere;
     }
 }
 /* UI קומפקטי לבחירת שפות */

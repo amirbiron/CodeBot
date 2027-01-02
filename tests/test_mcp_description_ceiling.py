@@ -64,8 +64,10 @@ def _agent_report_text() -> str:
 
 
 AGENT_REPORT_TEXT = _agent_report_text()
-LONG = "ת" * 800  # תיאור שנשמר לפני שהתקרה נאכפה — ארוך ממנה
-OTHER_LONG = "ש" * 600
+# שני תיאורים שארוכים מהתקרה, באורכים שונים. נגזרים ממנה ולא מוקלדים: עד ינואר 2027 הם היו 800 ו-600,
+# וכשהתקרה עלתה ל-1,000 שניהם ירדו אל מתחתיה — והטסטים שבודקים שהעתקה לא נחסמת עברו בלי לבדוק כלום.
+LONG = "ת" * (FILE_DESCRIPTION_MAX_CHARS + 300)  # תיאור שנשמר לפני שהתקרה נאכפה
+OTHER_LONG = "ש" * (FILE_DESCRIPTION_MAX_CHARS + 100)
 STAMP_TIME = datetime(2019, 3, 7, 9, 15, tzinfo=timezone.utc)
 
 
@@ -283,7 +285,7 @@ def _seed_long_description(store, *, version=2, stamp=1):
     ("codekeeper_multi_edit_file", {"edits": [{"old_string": "שורה", "new_string": "אחרת"}]}),
 ], ids=["edit_file", "append_file", "multi_edit_file"])
 def test_editing_a_file_whose_stored_description_is_over_the_ceiling_keeps_it(mcp, store, tool, args):
-    """כלי העריכה מעתיקים תיאור של 800 תווים לגרסה החדשה — ואינם נחסמים בגללו.
+    """כלי העריכה מעתיקים תיאור שארוך מהתקרה לגרסה החדשה — ואינם נחסמים בגללו.
 
     התיאור אינו מגיע מבחוץ, ולכן התקרה אינה חלה עליו (``description_length_error``,
     "זהה לקודם"). והחותמת עוברת כמות שהיא — העתקה אינה "התיאור נבדק". זה שומר ולא
@@ -485,7 +487,7 @@ def test_real_mongo_at_the_ceiling_passes_and_one_over_writes_nothing(mongo_mcp)
 
 
 def test_real_mongo_resending_a_long_stored_description_marks_it_checked(mongo_mcp):
-    """800 תווים ששמורים — אותו טקסט חוזר: ``unchanged: true``, והחותמת מתאפסת לגרסה הנוכחית.
+    """תיאור שמור שארוך מהתקרה — אותו טקסט חוזר: ``unchanged: true``, והחותמת מתאפסת לגרסה הנוכחית.
 
     זה מה ש"זהה לקודם עובר" שומר: הכלי מסמן תיאור כנבדק גם כשהוא ארוך מהתקרה, כי הוא
     נכתב לפני שהתקרה נאכפה. הגיל נקרא בחזרה מ-``codekeeper_get_file`` — אפס. נופלת על
@@ -507,7 +509,7 @@ def test_real_mongo_resending_a_long_stored_description_marks_it_checked(mongo_m
 
 
 def test_real_mongo_a_different_long_description_is_refused_even_over_a_long_one(mongo_mcp):
-    """שמור 800, נשלח טקסט **אחר** בן 600 — ``description_too_long``, ושום דבר לא זז."""
+    """שמור ארוך, ונשלח ארוך **אחר** וקצר ממנו — ``description_too_long``, ושום דבר לא זז."""
     mcp, collection = mongo_mcp
     _insert_version(collection, 1, LONG, stamp=1)
     before = _versions(collection)
@@ -611,7 +613,7 @@ def test_the_resend_exception_gives_its_reason_in_the_words_of_the_tool(mcp):
 def test_the_descriptions_are_built_from_the_constant_the_tools_enforce(monkeypatch, store):
     """הקבוע זז — התיאורים **והאכיפה** זזים איתו, לאותו מספר.
 
-    זה מה שמבדיל תיאור שנבנה מהקבוע מתיאור שבו מישהו הקליד 500: אחרי השינוי, מספר
+    זה מה שמבדיל תיאור שנבנה מהקבוע מתיאור שבו מישהו הקליד את המספר: אחרי השינוי, מספר
     מוקלד היה משקר, וכאן הוא נופל מיד ולא רק ביום שמישהו משנה את הקבוע. השמירה עוברת
     באותו מסלול כמו בקבוצה 2, והתקרה שהיא מדווחת היא הקבוע שזז.
     """

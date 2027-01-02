@@ -1,0 +1,7 @@
+{# "הקובץ נשמר, והתיאור לא" — אחרי שמירה בעמוד העריכה עם תיאור חדש שארוך מהתקרה.
+
+   שני מסלולים, תבנית אחת: בקובץ גדול עמוד העריכה עצמו מוצג שוב, ומוסר ``description_kept_chars``; בקובץ
+   רגיל יש הפניה לעמוד הקובץ או לתצוגת ה-Markdown, ושם ההודעה מגיעה מוסתרת ו-``description-field.js``
+   ממלא בה את האורך מהכתובת. הסיבה שהשרת אינו ממלא אותה שם — ליד ``DESCRIPTION_KEPT_PARAM`` ב-``webapp/app.py``. #}
+{% set kept_chars = description_kept_chars|default(none) %}
+<div class="description-kept-notice" role="status" data-description-kept="{{ DESCRIPTION_KEPT_PARAM }}"{% if kept_chars is none %} hidden{% endif %}>הקובץ נשמר, אבל התיאור לא התעדכן: נשלחו <span data-description-kept-chars>{{ '{:,}'.format(kept_chars) if kept_chars is not none else '' }}</span> תווים, והמקסימום הוא {{ '{:,}'.format(FILE_DESCRIPTION_MAX_CHARS) }}.</div>

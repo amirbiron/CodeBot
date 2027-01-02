@@ -196,7 +196,9 @@ def get_drive_handler_from_application(application: Application) -> tuple[Any, b
         handler = fallback
         restored = True
     return handler, restored
+from file_description import description_length_error
 from handlers.documents import DocumentHandler
+from handlers.save_flow import note_too_long_text
 from file_manager import backup_manager
 from large_files_handler import large_files_handler
 from user_stats import user_stats
@@ -4867,8 +4869,24 @@ class CodeKeeperBot:
         if context.user_data.pop('suppress_code_hint_once', False):
             return
         
-        # בדיקה אם המשתמש בתהליך שמירה
-        if 'saving_file' in context.user_data:
+        # בדיקה אם המשתמש בתהליך שמירה (``/save``). שני שלבים, וההערה נבדקת ראשונה: התנאי על
+        # ``saving_file`` מתקיים בשניהם, ועד ינואר 2027 הוא תפס גם את ההערה ושמר את הקובץ בלעדיה.
+        saving_file = context.user_data.get('saving_file')
+        if saving_file is not None:
+            if saving_file.get('note_asked') and 'pending_code_buffer' in context.user_data:
+                note_text = (text or '').strip()
+                if note_text.lower() in {"דלג", "skip", "ללא", ""}:
+                    note_text = ""
+                refusal = description_length_error(note_text)
+                if refusal is not None:
+                    # ``saving_file`` והקוד נשארים, וההודעה הבאה היא שוב ההערה.
+                    await update.message.reply_text(
+                        note_too_long_text(refusal, "או 'דלג' כדי לשמור בלי הערה"))
+                    return
+                saving_file['note_value'] = note_text
+                # השמירה בפועל; השאלה על ההערה לא תישאל שוב, כי ``note_asked`` דלוק.
+                await self._save_code_snippet(update, context, context.user_data['pending_code_buffer'])
+                return
             await self._save_code_snippet(update, context, text)
             return
         
@@ -4881,16 +4899,6 @@ class CodeKeeperBot:
                 "רוצה לשמור אותו? השתמש ב/save או שלח שוב עם שם קובץ.",
                 reply_to_message_id=update.message.message_id
             )
-        # שלב ביניים לקליטת הערה אחרי קוד
-        elif 'saving_file' in context.user_data and context.user_data['saving_file'].get('note_asked') and 'pending_code_buffer' in context.user_data:
-            note_text = (text or '').strip()
-            if note_text.lower() in {"דלג", "skip", "ללא", ""}:
-                context.user_data['saving_file']['note_value'] = ""
-            else:
-                # הגבלת אורך הערה
-                context.user_data['saving_file']['note_value'] = note_text[:280]
-            # קרא שוב לשמירה בפועל (תדלג על השאלה כי note_asked=true)
-            await self._save_code_snippet(update, context, context.user_data.get('pending_code_buffer', ''))
     
     async def _save_code_snippet(self, update: Update, context: ContextTypes.DEFAULT_TYPE, code: str):
         """שמירה בפועל של קטע קוד"""
@@ -4979,7 +4987,7 @@ class CodeKeeperBot:
                 f"📁 **{saving_data['file_name']}**\n"
                 f"🔤 שפה: {detected_language}\n"
                 f"🏷️ תגיות: {', '.join(saving_data['tags']) if saving_data['tags'] else 'ללא'}\n"
-                f"📝 הערה: {note or '—'}\n"
+                f"📝 הערה: {html_escape(note) if note else '—'}\n"
                 f"📊 גודל: {len(code)} תווים"
                 f"{notice_block}",
                 parse_mode=ParseMode.HTML

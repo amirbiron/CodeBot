@@ -47,6 +47,8 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMa
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes, ConversationHandler
 
+from file_description import description_length_error
+from handlers.save_flow import note_too_long_text
 from handlers.states import EDIT_CODE, EDIT_NAME
 from services import code_service
 
@@ -581,7 +583,14 @@ async def receive_new_code(update, context: ContextTypes.DEFAULT_TYPE) -> int:
             if not doc:
                 await update.message.reply_text("❌ הקובץ לא נמצא לעדכון הערה")
                 return ConversationHandler.END
-            desc = ("" if note_text.lower() == 'מחק' else note_text)[:280]
+            desc = "" if note_text.lower() == 'מחק' else note_text
+            refusal = description_length_error(desc, doc.get('description'))
+            if refusal is not None:
+                # השיחה נשארת באותו שלב. ``editing_note_file`` כבר יצא ב-``pop`` למעלה, ובלעדיו
+                # ההודעה הבאה הייתה נקראת כקוד חדש לקובץ.
+                context.user_data['editing_note_file'] = file_name
+                await update.message.reply_text(note_too_long_text(refusal, "או 'מחק' כדי להסיר את הקיימת"))
+                return EDIT_CODE
             ok = False
             try:
                 if _facade is not None:

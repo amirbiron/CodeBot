@@ -209,9 +209,9 @@ def test_a_file_without_tags_still_has_the_hidden_row(wired_mongo):
     assert json.loads(page.tags_list["data-tags"]) == []
 
 
-def test_a_large_file_has_no_tags_item_because_quick_update_cannot_reach_it(wired_mongo):
-    """``quick-update`` כותב רק ל-``code_snippets``. קובץ גדול יושב ב-``large_files``,
-    ולכן הפריט אינו מוצג שם — והבדיקה מקבעת גם את הסיבה, ההערה בתבנית."""
+def test_a_large_file_has_no_tags_item_because_quick_update_does_not_write_its_tags(wired_mongo):
+    """``quick-update`` כותב ל-``large_files`` את התיאור בלבד, וכך גם הממשק: "ערוך תיאור" מוצג בקובץ גדול
+    ו"עדכן תגיות" לא. הבדיקה מקבעת גם את הסיבה, ההערה בתבנית — בקשה עם תגיות אינה מגיעה לשם."""
     client, _ = _seed(wired_mongo)
     large_id = ObjectId()
     wired_mongo.get_db().large_files.insert_one({
@@ -222,6 +222,7 @@ def test_a_large_file_has_no_tags_item_because_quick_update_cannot_reach_it(wire
 
     page = _parse(client.get(f"/file/{large_id}").get_data(as_text=True))
     assert "tags" not in page.menu_actions
+    assert "description" in page.menu_actions
 
     resp = _post_tags(client, large_id, "x")
     assert resp.status_code == 404, resp.get_data(as_text=True)[:300]

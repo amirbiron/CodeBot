@@ -48,6 +48,7 @@ from file_deletion import SINGLE_ACTIVE_COLLECTIONS
 # מודול שורש טהור: כתובת ה-WebApp, בלי ברירת מחדל — ``None`` כשהמשתנה חסר או פגום.
 from webapp_url import approval_notice as _approval_notice, webapp_base_url, webapp_link
 # הכפתור "צפייה ב-WebApp" נבנה במקום אחד. ``handlers.file_view`` אינו מייבא את המודול הזה ברמת המודול, ולכן אין כאן מעגל.
+from file_description import description_length_error
 from handlers.file_view import _get_webapp_button_row
 
 
@@ -2210,6 +2211,7 @@ from handlers.save_flow import get_code as get_code
 from handlers.save_flow import get_filename as get_filename
 
 from handlers.save_flow import get_note as get_note
+from handlers.save_flow import note_too_long_text as note_too_long_text
 
 from handlers.save_flow import save_file_final as save_file_final
 
@@ -2591,13 +2593,21 @@ async def receive_new_code(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             if not doc:
                 await update.message.reply_text("❌ הקובץ לא נמצא לעדכון הערה")
                 return ConversationHandler.END
+            description = "" if note_text.lower() == 'מחק' else note_text
+            refusal = description_length_error(description, doc.get('description'))
+            if refusal is not None:
+                # השיחה נשארת באותו שלב. ``editing_note_file`` כבר יצא ב-``pop`` למעלה, ובלעדיו
+                # ההודעה הבאה הייתה נקראת כקוד חדש לקובץ.
+                context.user_data['editing_note_file'] = file_name
+                await update.message.reply_text(note_too_long_text(refusal, "או 'מחק' כדי להסיר את הקיימת"))
+                return EDIT_CODE
             # צור גרסה חדשה עם אותו קוד ושם, עדכון שדה description
             ok = _save_code_snippet_with_description(
                 user_id=int(user_id),
                 file_name=str(file_name),
                 code=str((doc or {}).get('code', '') or ''),
                 programming_language=str((doc or {}).get('programming_language', 'text') or 'text'),
-                description=("" if note_text.lower() == 'מחק' else note_text)[:280],
+                description=description,
                 tags=list((doc or {}).get('tags') or []),
             )
             if ok:
@@ -3240,6 +3250,17 @@ async def handle_file_info(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
     
 
+def _expanded_view_header(file_name: str, language: str, note: Any = None, is_large_file: bool = False) -> str:
+    """הכותרת של "הצג עוד" / "הצג פחות": שם, שפה, ההערה, והציון שזה קובץ גדול — ב-HTML.
+
+    **אותה מחרוזת מוצגת וגם נמדדת.** כמה קוד נכנס בהודעה הוא מה שנשאר מ-4,096 התווים של טלגרם אחרי
+    הכותרת. עד ינואר 2027 נמדדה כותרת בלי ההערה, והערה ארוכה הפילה את ההודעה.
+    """
+    note_line = f"\n📝 הערה: {html_escape(str(note))}\n" if note else "\n"
+    large_note = "\n<i>זה קובץ גדול</i>\n" if is_large_file else ""
+    return f"📄 <b>{html_escape(file_name)}</b> ({html_escape(language)}){note_line}{large_note}\n"
+
+
 async def handle_callback_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     """מרכז בקרה מתקדם לכל הכפתורים"""
     query = update.callback_query
@@ -3366,7 +3387,7 @@ async def handle_callback_query(update: Update, context: ContextTypes.DEFAULT_TY
                 # חישוב קטע הבא
                 next_end = min(len(code), chunk_offset + max_length)
                 # הגבלת אורך הודעה ל-4096 תווים כולל כותרת ותגיות HTML בסיסיות
-                header_len = len(f"📄 <b>{html_escape(file_name)}</b> ({html_escape(language)})\n\n")
+                header_len = len(_expanded_view_header(file_name, language, file_data.get('description')))
                 tags_len = len("<pre><code>") + len("</code></pre>")
                 safe_code_limit = max(1000, 4096 - header_len - tags_len - 10)
                 if next_end <= safe_code_limit:
@@ -3416,7 +3437,7 @@ async def handle_callback_query(update: Update, context: ContextTypes.DEFAULT_TY
                 language = (doc.get('programming_language') if isinstance(doc, dict) else 'text') or 'text'
                 next_end = min(len(code), chunk_offset + max_length)
                 # הגבלת אורך הודעה ל-4096 תווים כולל כותרת ותגיות HTML
-                header_len = len(f"📄 <b>{html_escape(file_name)}</b> ({html_escape(language)})\n\n")
+                header_len = len(_expanded_view_header(file_name, language, doc.get('description'), is_large_file))
                 tags_len = len("<pre><code>") + len("</code></pre>")
                 safe_code_limit = max(1000, 4096 - header_len - tags_len - 10)
                 if next_end <= safe_code_limit:
@@ -3447,29 +3468,15 @@ async def handle_callback_query(update: Update, context: ContextTypes.DEFAULT_TY
                     keyboard.insert(-2, [InlineKeyboardButton(f"הצג פחות {prev_lines} שורות ⤴️", callback_data=f"fv_less:direct:{file_name}:{next_end}")])
                 reply_markup = InlineKeyboardMarkup(keyboard)
             # רינדור מחדש עם קטע ארוך יותר — HTML אחיד, ואינדיקציה לקובץ גדול במצב direct
-            note = ''
-            large_note_html = ''
+            header_html = _expanded_view_header(file_name, language)
             if mode == 'idx':
-                try:
-                    note = (file_data.get('description') or '') if isinstance(file_data, dict) else ''
-                except Exception:
-                    note = ''
-            else:
-                try:
-                    note = (doc.get('description') or '') if isinstance(doc, dict) else ''
-                except Exception:
-                    note = ''
-                try:
-                    if 'is_large_file' in locals() and is_large_file:
-                        large_note_html = "\n<i>זה קובץ גדול</i>\n"
-                except Exception:
-                    pass
-            note_line = f"\n📝 הערה: {html_escape(note)}\n" if note else "\n"
+                header_html = _expanded_view_header(file_name, language, file_data.get('description'))
+            elif mode == 'direct':
+                header_html = _expanded_view_header(file_name, language, doc.get('description'), is_large_file)
             safe_code_html = html_escape(code_to_show)
             try:
                 await query.edit_message_text(
-                    f"📄 <b>{html_escape(file_name)}</b> ({html_escape(language)}){note_line}{large_note_html}\n" +
-                    f"<pre><code>{safe_code_html}</code></pre>",
+                    f"{header_html}<pre><code>{safe_code_html}</code></pre>",
                     reply_markup=reply_markup,
                     parse_mode=ParseMode.HTML
                 )
@@ -3500,7 +3507,7 @@ async def handle_callback_query(update: Update, context: ContextTypes.DEFAULT_TY
                 file_name = file_data.get('file_name', 'קובץ')
                 language = file_data.get('programming_language', 'text')
                 # הגבלת אורך הודעה ל-4096 תווים כולל כותרת ותגיות HTML
-                header_len = len(f"📄 <b>{html_escape(file_name)}</b> ({html_escape(language)})\n\n")
+                header_len = len(_expanded_view_header(file_name, language, file_data.get('description')))
                 tags_len = len("<pre><code>") + len("</code></pre>")
                 safe_code_limit = max(1000, 4096 - header_len - tags_len - 10)
                 if prev_end <= safe_code_limit:
@@ -3546,7 +3553,7 @@ async def handle_callback_query(update: Update, context: ContextTypes.DEFAULT_TY
                     code = doc.get('code', '')
                 language = (doc.get('programming_language') if isinstance(doc, dict) else 'text') or 'text'
                 # הגבלת אורך הודעה ל-4096 תווים כולל כותרת ותגיות HTML
-                header_len = len(f"📄 <b>{html_escape(file_name)}</b> ({html_escape(language)})\n\n")
+                header_len = len(_expanded_view_header(file_name, language, doc.get('description'), is_large_file))
                 tags_len = len("<pre><code>") + len("</code></pre>")
                 safe_code_limit = max(1000, 4096 - header_len - tags_len - 10)
                 if prev_end <= safe_code_limit:
@@ -3576,29 +3583,15 @@ async def handle_callback_query(update: Update, context: ContextTypes.DEFAULT_TY
                 keyboard.append([InlineKeyboardButton("🔙 חזרה", callback_data=f"back_after_view:{file_name}")])
                 reply_markup = InlineKeyboardMarkup(keyboard)
             # רינדור מחדש עם קטע קצר יותר — HTML אחיד, ואינדיקציה לקובץ גדול במצב direct
-            note = ''
-            large_note_html = ''
+            header_html = _expanded_view_header(file_name, language)
             if mode == 'idx':
-                try:
-                    note = (file_data.get('description') or '') if isinstance(file_data, dict) else ''
-                except Exception:
-                    note = ''
-            else:
-                try:
-                    note = (doc.get('description') or '') if isinstance(doc, dict) else ''
-                except Exception:
-                    note = ''
-                try:
-                    if 'is_large_file' in locals() and is_large_file:
-                        large_note_html = "\n<i>זה קובץ גדול</i>\n"
-                except Exception:
-                    pass
-            note_line = f"\n📝 הערה: {html_escape(note)}\n" if note else "\n"
+                header_html = _expanded_view_header(file_name, language, file_data.get('description'))
+            elif mode == 'direct':
+                header_html = _expanded_view_header(file_name, language, doc.get('description'), is_large_file)
             safe_code_html = html_escape(code_to_show)
             try:
                 await query.edit_message_text(
-                    f"📄 <b>{html_escape(file_name)}</b> ({html_escape(language)}){note_line}{large_note_html}\n" +
-                    f"<pre><code>{safe_code_html}</code></pre>",
+                    f"{header_html}<pre><code>{safe_code_html}</code></pre>",
                     reply_markup=reply_markup,
                     parse_mode=ParseMode.HTML
                 )

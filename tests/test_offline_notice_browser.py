@@ -917,7 +917,9 @@ def test_upload_page_editor_row_next_to_the_temporary_message_and_the_file_area(
         assert s["shown"] and not _intersects(s["rect"], status), (s["rect"], status)
         # למטה: הצד השמאלי של "או העלה קובץ" — וגם שם השדה נשאר לחיץ.
         # האזור כולו — התווית, השדה וההסבר שמתחתיו — צריך להיראות; גלילה אל השדה לבדו משאירה את ההסבר מתחת לקצה.
-        page.evaluate("() => document.querySelector('input[name=\"code_file\"]').parentElement.scrollIntoView({ block: 'end', behavior: 'instant' })")
+        # שני פיקסלים של מרווח: הגלילה נעצרת על פיקסל שלם והאזור בשבר, ולפי הגובה של מה שמעליו הוא יכול לצאת 0.2 פיקסל מהמסך.
+        page.evaluate("""() => { const area = document.querySelector('input[name="code_file"]').parentElement;
+          area.style.scrollMarginBlockEnd = '2px'; area.scrollIntoView({ block: 'end', behavior: 'instant' }); }""")
         page.wait_for_timeout(400)
         assert page.evaluate(RECT_JS, ".editor-switcher-row")["bottom"] <= 0, "הבדיקה צריכה שהשורה לא תיראה"
         s = poll(page, f"""() => {{ const s = ({STATE_JS})(); const a = document.querySelector('input[name="code_file"]').parentElement.getBoundingClientRect();

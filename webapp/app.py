@@ -252,6 +252,8 @@ from file_versions import LATEST_VERSION_SORT_BY  # noqa: E402
 from file_description import (  # noqa: E402
     DESCRIPTION_SET_AT_VERSION_FIELD,
     FILE_DESCRIPTION_MAX_CHARS,
+    description_length_error,
+    format_length_refusal,
     description_stamp_for_new_version,
     normalized_version,
 )
@@ -11989,6 +11991,10 @@ app.jinja_env.globals['lang_icon'] = lang_icon
 app.jinja_env.globals['lang_slug'] = get_language_slug
 app.jinja_env.globals['lang_icon_data'] = lang_icon_data
 app.jinja_env.globals['LANG_ICON_SIZES'] = LANG_ICON_SIZES
+# התקרה של תיאור קובץ, לתיבות שבתבניות. גלובל ולא משתנה של ראוט: ה-macro ב-
+# ``components/description_field.html`` נטען ב-``{% from ... import %}``, ובלי ``with context``
+# הוא רואה רק את הגלובלים.
+app.jinja_env.globals['FILE_DESCRIPTION_MAX_CHARS'] = FILE_DESCRIPTION_MAX_CHARS
 # ``base.html`` קורא לה רק בעמוד שיש בו ערכת מסמך (``md_doc_theme``), על ה-``syntax_css`` של ערכת הממשק. global ולא
 # filter: Jinja בודק שפילטר קיים כבר בהידור, גם בענף שלא נלקח, וטסטים שמרנדרים את ``base.html`` בסביבה משלהם היו נופלים.
 app.jinja_env.globals['exclude_md_doc_theme_from_hljs_css'] = exclude_md_doc_theme_from_hljs_css
@@ -13567,7 +13573,9 @@ def _build_files_need_attention(
             'file_name': doc.get('file_name', ''),
             'language': doc.get('programming_language', 'text'),
             'icon': get_language_icon(doc.get('programming_language', '')),
-            'description': desc[:100],
+            # התיאור **המלא**, כי הערך הזה הוא מה שחלון העריכה המהירה נפתח איתו. עד ינואר
+            # 2027 נמסרו 100 התווים הראשונים, והחלון שמר אותם במקום התיאור.
+            'description': desc,
             'tags': tags[:5],  # לתצוגה ברשימה בלבד
             'tags_full': tags,  # כל התגיות - לשימוש ב-quick edit
             'tags_count': len(tags),
@@ -16410,10 +16418,13 @@ def api_file_quick_update(file_id):
     מקומי היה אומר שני עותקים של אותה כתיבה, שרק אחד מהם יקבל את התיקון
     הבא.
 
-    ``[:500]`` על התיאור נשאר **חיתוך** ולא דחייה, בכוונה: זה מה שהראוט
-    עשה מאז שנכתב, ובממשק שבו אדם רואה את הטקסט שלו בתיבה לפני השליחה
-    החיתוך גלוי. שכבת ה-MCP דוחה במקום לחתוך, כי סוכן אינו רואה את
-    התוצאה ולא ידע שאיבד טקסט.
+    **תיאור ארוך מ-**\\ ``FILE_DESCRIPTION_MAX_CHARS`` **נדחה ואינו נחתך:** 400 עם הודעה,
+    ``max_chars`` ו-``actual_chars``, ושום שדה לא נכתב — גם לא התגיות שנשלחו איתו. טקסט
+    שזהה לתיאור השמור עובר בכל אורך. עד ינואר 2027 הראוט חתך ל-500 וענה "נשמר".
+
+    **קובץ גדול — התיאור בלבד.** הוא יושב ב-``large_files``, ולכן כשהמזהה אינו ב-
+    ``code_snippets`` הכתיבה הולכת לשם. בקשה שנושאת תגיות לא מגיעה לשם: "עדכן תגיות" אינו
+    מוצע לקובץ גדול (``view_file.html``), ו-``_read_back_file_tags`` קוראת רק מ-``code_snippets``.
     """
     try:
         # ייבוא בתוך הראוט, כמו ``from database import db as _db`` בשאר
@@ -16424,9 +16435,7 @@ def api_file_quick_update(file_id):
         #
         # ובלי ``try/except`` סביבו, בניגוד לאותו projection: קבוע אפשר
         # לשכפל ועדיין לקבל התנהגות נכונה, ופונקציה — לא. כשל ייבוא כאן
-        # יגיע כ-500, ולא כ"נשמר" על כתיבה שלא קרתה. התקרה עצמה
-        # (``FILE_DESCRIPTION_MAX_CHARS``) מיובאת ברמת המודול מ-
-        # ``file_description``, המודול הטהור שהיא יושבת בו מאז #3489.
+        # יגיע כ-500, ולא כ"נשמר" על כתיבה שלא קרתה.
         from database.repository import update_file_metadata_in
 
         user_id = session['user_id']
@@ -16442,9 +16451,13 @@ def api_file_quick_update(file_id):
         fields: Dict[str, Any] = {}
 
         if 'description' in data:
-            fields['description'] = (
-                (data.get('description') or '').strip()[:FILE_DESCRIPTION_MAX_CHARS]
-            )
+            raw_description = data.get('description')
+            if raw_description is None:
+                raw_description = ''
+            if not isinstance(raw_description, str):
+                # מספר או רשימה נפלו עד כאן ב-``strip`` ל-500.
+                return jsonify({'ok': False, 'error': 'תיאור לא תקין'}), 400
+            fields['description'] = raw_description.strip()
 
         if 'tags' in data:
             # שורת טקסט (כמו שהמודאלים שולחים) או רשימת מחרוזות. החיתוך
@@ -16468,12 +16481,24 @@ def api_file_quick_update(file_id):
         if guard is not None:
             return guard
 
+        db = get_db()
         result = update_file_metadata_in(
-            get_db().code_snippets,
+            db.code_snippets,
             user_id,
             file_id=file_id,
             **fields,
         )
+        # "לא נמצא" ב-``code_snippets`` הוא התשובה הרגילה על קובץ גדול, ולא כשל.
+        # כשל של המסד חוזר כ-``update_failed`` ואינו מגיע לכאן.
+        large_coll = getattr(db, 'large_files', None)
+        if result.get('error') == 'not_found' and 'tags' not in fields and large_coll is not None:
+            result = update_file_metadata_in(
+                large_coll,
+                user_id,
+                file_id=file_id,
+                versioned=False,
+                **fields,
+            )
 
         if not result.get('ok'):
             # ``ok`` נבדק ולא רק "לא נזרקה חריגה": ערוץ הכשל של הפונקציה
@@ -16486,6 +16511,13 @@ def api_file_quick_update(file_id):
                 return jsonify({'ok': False, 'error': 'מזהה לא תקין'}), 400
             if error == 'no_fields':
                 return jsonify({'ok': False, 'error': 'לא סופקו שדות לעדכון'}), 400
+            if error == 'description_too_long':
+                return jsonify({
+                    'ok': False,
+                    'error': f"התיאור ארוך מדי: {format_length_refusal(result)}. שום דבר לא נשמר.",
+                    'max_chars': result['max_chars'],
+                    'actual_chars': result['actual_chars'],
+                }), 400
             logger.error("quick update failed: %s", error)
             return jsonify({'ok': False, 'error': 'שגיאה בעדכון'}), 500
 
@@ -17248,6 +17280,19 @@ def _sync_collection_items_after_web_rename(db, user_id: int, old_name: str, new
     except Exception:
         pass
 
+#: הפרמטר שעמוד העריכה מוסיף לכתובת של עמוד הקובץ כשהקובץ נשמר והתיאור לא, כי הוא ארוך מהתקרה.
+#: הערך הוא האורך שנשלח. **את ההודעה מציג הדפדפן** (``_description_kept_notice.html`` מגיעה מוסתרת,
+#: ו-``description-field.js`` ממלא בה את המספר), והשרת אינו קורא את הפרמטר: שני העמודים שמפנים
+#: אליהם מוגשים מקאש — 304 לפי ETag, ותצוגת ה-Markdown גם מ-Redis — והמפתחות שלהם אינם כוללים את
+#: הכתובת, ולכן הודעה שהשרת היה מציג לפי הפרמטר הייתה נשמרת בהם, או נעדרת מהם. אחרי שמירה של
+#: קובץ גדול אין הפניה, ועמוד העריכה עצמו מציג את אותה תבנית (``description_kept_chars``).
+#: ולא דגל ב-``session``: תשובה של בקשה מקבילה מחזירה את ה-cookie שלפני הכתיבה
+#: (``bugbot-rules/cookie-session-last-write-wins.md`` ב-``amir-bug-patterns``), וההודעה היא הסימן
+#: היחיד לכך שהתיאור לא נשמר.
+DESCRIPTION_KEPT_PARAM = 'description_kept'
+app.jinja_env.globals['DESCRIPTION_KEPT_PARAM'] = DESCRIPTION_KEPT_PARAM
+
+
 @app.route('/edit/<file_id>', methods=['GET', 'POST'])
 @login_required
 def edit_file_page(file_id):
@@ -17266,6 +17311,7 @@ def edit_file_page(file_id):
     original_file_name = str(file.get('file_name') or '')
     error = None
     success = None
+    description_kept_chars = None
 
     # --- Large files: עדכון במקום (ללא "גרסאות") ---
     if request.method == 'POST' and is_large:
@@ -17273,9 +17319,12 @@ def edit_file_page(file_id):
             file_name = (request.form.get('file_name') or '').strip()
             content = decode_form_newlines(request.form.get('code') or '')
             language = (request.form.get('language') or '').strip() or (file.get('programming_language') or 'text')
-            description = (request.form.get('description') or '').strip()
+            description = decode_form_newlines(request.form.get('description') or '').strip()
             raw_tags = (request.form.get('tags') or '').strip()
             tags = split_tags_text(raw_tags) if raw_tags else list(file.get('tags') or [])
+            description_refusal = description_length_error(description, file.get('description'))
+            if description_refusal is not None:
+                description = file.get('description') or ''
 
             raw_source_url = (request.form.get('source_url') or '').strip()
             source_url_state = (request.form.get('source_url_touched') or '').strip().lower()
@@ -17341,6 +17390,8 @@ def edit_file_page(file_id):
                         except Exception:
                             pass
                         success = "✅ נשמר" if modified > 0 else "✅ נשמר (ללא שינוי)"
+                        if description_refusal is not None:
+                            description_kept_chars = description_refusal['actual_chars']
                         try:
                             refreshed = large_coll.find_one(
                                 {'_id': ObjectId(file_id), 'user_id': user_id, 'is_active': {'$ne': False}}
@@ -17358,7 +17409,7 @@ def edit_file_page(file_id):
             file_name = (request.form.get('file_name') or '').strip()
             code = decode_form_newlines(request.form.get('code') or '')
             language = (request.form.get('language') or '').strip() or (file.get('programming_language') or 'text')
-            description = (request.form.get('description') or '').strip()
+            description = decode_form_newlines(request.form.get('description') or '').strip()
             raw_tags = (request.form.get('tags') or '').strip()
             # רק מה שבטופס. מה שממלא שדה ריק נקבע למטה, אחרי שידוע לאיזה
             # שם הגרסה נשמרת — ראו ``name_changed``.
@@ -17563,6 +17614,14 @@ def edit_file_page(file_id):
                 own_previous_docs = (prev,) if name_changed else (prev, file)
                 own_previous = next((d for d in own_previous_docs if d), None)
                 version = int((prev or {}).get('version', 0) or 0) + 1
+                # תיאור ארוך מהתקרה אינו נשמר, והקובץ כן: הוא נחשב כמו שדה ריק, כלומר
+                # התיאור הקודם של הקובץ שאליו שומרים נשאר. ההודעה מוצגת בעמוד שאליו
+                # מפנים למטה. ההשוואה היא גם מול ``file``, המסמך שנטען לעמוד: תיאור
+                # ישן וארוך שהגיע ממנו כמו שהוא הוא העתקה, גם בשמירה בשם אחר.
+                description_refusal = description_length_error(
+                    description, (prev or {}).get('description'), file.get('description'))
+                if description_refusal is not None:
+                    description = ''
                 if not description:
                     try:
                         description = (own_previous or {}).get('description') or ''
@@ -17807,14 +17866,17 @@ def edit_file_page(file_id):
                                 # ``FILES_PAGE_CACHE_TTL``. עד 4.11.2026 הביטול הזה
                                 # הגיע כתופעת לוואי של העברת האוספים.
                                 _invalidate_user_cache_after_write(user_id, "edit_new_name")
+                            view_args: Dict[str, Any] = {'file_id': str(res.inserted_id)}
+                            if description_refusal is not None:
+                                view_args[DESCRIPTION_KEPT_PARAM] = description_refusal['actual_chars']
                             # קבצי Markdown – מפנים ישירות לתצוגת Markdown במקום תצוגת קוד
                             if _is_markdown_file(language, file_name):
                                 if _log_webapp_user_activity():
                                     session['_skip_view_activity_once'] = True
-                                return redirect(url_for('md_preview', file_id=str(res.inserted_id)))
+                                return redirect(url_for('md_preview', **view_args))
                             if _log_webapp_user_activity():
                                 session['_skip_view_activity_once'] = True
-                            return redirect(url_for('view_file', file_id=str(res.inserted_id)))
+                            return redirect(url_for('view_file', **view_args))
                         error = 'שמירת הקובץ נכשלה'
                     except Exception as _e:
                         error = f'שמירת הקובץ נכשלה: {_e}'
@@ -17865,6 +17927,7 @@ def edit_file_page(file_id):
                          existing_images=existing_images,
                          error=error,
                          success=success,
+                         description_kept_chars=description_kept_chars,
                          bot_username=BOT_USERNAME_CLEAN)
 
 @app.route('/download/<file_id>')
@@ -19661,7 +19724,7 @@ def upload_file_web():
             file_name = (request.form.get('file_name') or '').strip()
             code = decode_form_newlines(request.form.get('code') or '')
             language = (request.form.get('language') or '').strip() or 'text'
-            description = (request.form.get('description') or '').strip()
+            description = decode_form_newlines(request.form.get('description') or '').strip()
             raw_tags = (request.form.get('tags') or '').strip()
             tags = split_tags_text(raw_tags) if raw_tags else []
             raw_source_url = request.form.get('source_url') or ''
@@ -19923,6 +19986,14 @@ def upload_file_web():
                         )
                     except Exception:
                         prev = None
+                    # כאן, בשונה מעמוד העריכה, הטופס חוזר עם כל מה שהוקלד — ולכן שגיאה, ושום
+                    # דבר לא נכתב. שם שכבר קיים הוא גרסה חדשה של אותו קובץ, ותיאור שזהה לשלו עובר.
+                    description_refusal = description_length_error(
+                        description, (prev or {}).get('description'))
+                    if description_refusal is not None:
+                        error = (f"התיאור ארוך מדי: {format_length_refusal(description_refusal)}. "
+                                 "הקובץ לא נשמר; קצרו את התיאור ונסו שוב.")
+                if not error:
                     version = int((prev or {}).get('version', 0) or 0) + 1
                     if not description:
                         try:

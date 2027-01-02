@@ -598,8 +598,8 @@ Starlette עם ``lifespan=`` משלה, ולכן ``on_startup`` אינו רץ כ�
      - 48 · 24
      - כמה ארוך שם, וכמה שמות, סירוב ``unknown_parameter`` מחזיר, ב-``mcp_server/server.py``. שם המפתח הוא קלט כמו כל ערך: בלי תקרה מפתח ארוך מאוד היה חוזר שלם בתשובה ובשורת הלוג. כל אחד פי שניים מהערך האמיתי הגדול ביותר — השם הארוך ביותר של פרמטר, ומספר הפרמטרים של הכלי הרחב ביותר; המדידה כתובה ליד הקבועים, ו-``test_the_echo_ceilings_hold_their_margin_over_the_registered_tools`` גוזר את שני הערכים מהכלים הרשומים ונכשל כשהמרווח נשחק. מעבר לתקרה השם **נספר ולא נחתך** (``parameters_not_shown``): שם חתוך הוא שם אחר. ראו ``unknown_parameter`` ב"פתרון תקלות"
    * - ``FILE_DESCRIPTION_MAX_CHARS``
-     - 500
-     - אורך ``description`` של קובץ, **בתווים ולא בבתים**, ב-``file_description.py`` שבשורש. נאכף על תיאור שנמסר מבחוץ, ולעולם לא על תיאור שמועתק לגרסה חדשה: ``codekeeper_update_file_description`` דוחה (``description_too_long``), ו-``codekeeper_save_file`` שומר את הקובץ בלי התיאור (``description_saved: false``). תיאורי הפרמטר ``description`` בשני הכלים נבנים ממנו ברישום. ראו :ref:`mcp-update-description` ו-:ref:`mcp-description-saved`
+     - 1,000
+     - אורך ``description`` של קובץ, **בתווים ולא בבתים**, ב-``file_description.py`` שבשורש. נאכף על תיאור שנמסר מבחוץ, ולעולם לא על תיאור שמועתק לגרסה חדשה: ``codekeeper_update_file_description`` דוחה (``description_too_long``), ו-``codekeeper_save_file`` שומר את הקובץ בלי התיאור (``description_saved: false``). אותו קבוע נאכף גם בוובאפ ובבוט (:ref:`webapp-file-description`). תיאורי הפרמטר ``description`` בשני הכלים נבנים ממנו ברישום. ראו :ref:`mcp-update-description` ו-:ref:`mcp-description-saved`
    * - ``UPLOAD_TTL_SECONDS``
      - 600
      - כמה זמן העלאה של ``PUT /api/agent/upload`` ממתינה לצריכה, בשניות, ב-``mcp_uploads.py``. נכתב ל-``expires_at`` של ההעלאה, ואינדקס ה-TTL מוחק בו (``expireAfterSeconds=0``). התיאור של ``upload_id`` נוקב בדקות, ונגזר ממנו. ראו :ref:`mcp-uploads`

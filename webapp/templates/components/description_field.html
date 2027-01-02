@@ -1,0 +1,19 @@
+{# התיבה של תיאור קובץ: כמה שורות, מונה, והודעה כשטקסט לא נכנס. ארבעת המקומות שעורכים בהם תיאור
+   משתמשים ב-macro הזה — עמוד העריכה, עמוד ההעלאה, "ערוך תיאור" בעמוד הקובץ והעריכה המהירה בדשבורד.
+
+   התקרה היא ``FILE_DESCRIPTION_MAX_CHARS`` (``file_description.py``), הגלובל ש-``webapp/app.py`` רושם,
+   ולא מספר שמוקלד כאן. ``description-field.js`` קורא אותה מ-``maxlength``, מסיר אותו ואוכף בעצמו: הדפדפן
+   חותך הדבקה ארוכה במקום לדחות אותה. בלי הסקריפט ה-``maxlength`` נשאר, כרשת ביטחון.
+
+   עמוד שמשתמש ב-macro טוען גם את ``css/description-field.css`` ואת ``js/utils/description-field.js``. #}
+{% macro description_field(id, value='', name=none, placeholder='', field_class='form-field') %}
+<div class="description-field" data-description-field>
+  <textarea id="{{ id }}"{% if name %} name="{{ name }}"{% endif %} class="description-field__input {{ field_class }}" rows="4"
+            maxlength="{{ FILE_DESCRIPTION_MAX_CHARS }}" placeholder="{{ placeholder }}"
+            aria-describedby="{{ id }}Count" data-description-input>{{ value or '' }}</textarea>
+  <div class="description-field__foot">
+    <p class="description-field__refusal" role="alert" data-description-refusal hidden></p>
+    <div class="description-field__count" id="{{ id }}Count"><span data-description-count>{{ '{:,}'.format((value or '')|length) }}</span>/{{ '{:,}'.format(FILE_DESCRIPTION_MAX_CHARS) }}</div>
+  </div>
+</div>
+{% endmacro %}

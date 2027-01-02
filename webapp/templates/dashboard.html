@@ -2,6 +2,14 @@
 
 {% block title %}דשבורד - CodeKeeper{% endblock %}
 
+{% from "components/description_field.html" import description_field %}
+
+{% block extra_css %}
+{# ``.form-field`` — השדות של העריכה המהירה. שאר הכללים בקובץ הם של טופסי העריכה וההעלאה, ואין כאן אלמנטים שלהם. #}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/file-editor.css') }}?v={{ static_version }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/description-field.css') }}?v={{ static_version }}">
+{% endblock %}
+
 {% block content %}
 {#- הכותרת של אירוע בציר הזמן. באירוע קובץ (``meta.file_name``, מ-``_build_file_timeline_event``) השם נבנה בפילטר
     ``file_name``, כדי ששם עברי שנגמר בחלק לטיני יוצג עם הסיומת בקצה השמאלי; הטקסט שווה ל-``event.title``. "טען עוד"
@@ -626,12 +634,7 @@
                 <p class="quick-edit-file-name" data-field="file_name_display"></p>
                 <div class="form-group">
                     <label for="quickEditDescription">תיאור</label>
-                    <input type="text" 
-                           id="quickEditDescription" 
-                           name="description" 
-                           class="form-field"
-                           maxlength="500"
-                           placeholder="מה הקובץ עושה? (תיאור קצר)">
+                    {{ description_field('quickEditDescription', name='description', placeholder='מה הקובץ עושה? (תיאור קצר)') }}
                 </div>
                 <div class="form-group">
                     <label for="quickEditTags">תגיות</label>
@@ -2919,14 +2922,20 @@ document.addEventListener('DOMContentLoaded', () => {
                 currentTags = JSON.parse(editBtn.dataset.currentTags || '""');
             } catch { currentTags = ''; }
 
-            // שמירת הערכים המקוריים להשוואה בעת שמירה
-            originalDescription = currentDesc;
-            originalTags = currentTags;
-
             quickEditForm.querySelector('[data-field="file_id"]').value = fileId;
             window.FileName.fill(quickEditForm.querySelector('[data-field="file_name_display"]'), fileName);
-            quickEditForm.querySelector('#quickEditDescription').value = currentDesc;
-            quickEditForm.querySelector('#quickEditTags').value = currentTags;
+            const descriptionInput = quickEditForm.querySelector('#quickEditDescription');
+            const tagsInput = quickEditForm.querySelector('#quickEditTags');
+            descriptionInput.value = currentDesc;
+            // המונה של התיבה (``description-field.js``) מתעדכן ב-``input``.
+            descriptionInput.dispatchEvent(new Event('input', { bubbles: true }));
+            tagsInput.value = currentTags;
+
+            // הערכים המקוריים להשוואה בשמירה נקראים **מהשדות**, באותה צורה שהשמירה קוראת אותם, ולא ממה
+            // שהשרת מסר: שדה יכול לשנות את הערך שהוא מקבל (ירידת שורה ב-``input`` נמחקת), ואז שדה
+            // שאיש לא נגע בו היה נחשב "שונה" ונשמר.
+            originalDescription = descriptionInput.value.trim();
+            originalTags = tagsInput.value.trim();
 
             quickEditModal.hidden = false;
             quickEditForm.querySelector('#quickEditDescription').focus();
@@ -3169,4 +3178,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 });
 </script>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/utils/description-field.js') }}?v={{ static_version }}" defer></script>
 {% endblock %}

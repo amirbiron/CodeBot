@@ -1,10 +1,12 @@
 {% extends "base.html" %}
 {% from "components/share_link_modal.html" import share_link_modal with context %}
+{% from "components/description_field.html" import description_field %}
 
 {% block title %}{{ file.file_name }} - CodeKeeper{% endblock %}
 
 {% block extra_css %}
 <style id="syntax-css"></style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/description-field.css') }}?v={{ static_version }}">
 <style>
 
 .source {
@@ -322,10 +324,35 @@
 
 .file-description {
     margin: 0 0 0.35rem;
+    max-width: 980px; /* שורה רחבה מזה קשה לקרוא */
     opacity: 0.9;
     font-size: 1.1rem;
     line-height: 1.5;
+    white-space: pre-line; /* ירידות השורה של התיאור */
     overflow-wrap: anywhere;
+}
+/* "הצג עוד" / "הצג פחות" — ``file-description.js`` מציג אותו רק כשהתיאור באמת נחתך. הסימון קטן, ואזור
+   הלחיצה לא: 24 פיקסלים לפחות, גם כשהגופן קטן. */
+.file-description-more {
+    align-self: flex-start;
+    min-height: 24px;
+    margin: 0 0 0.5rem;
+    padding: 0.1rem 0;
+    border: 0;
+    background: none;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.85rem;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+}
+.file-description-more[hidden] {
+    display: none;
+}
+.file-description-more:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
 }
 
 .file-tags {
@@ -647,12 +674,15 @@
 
     .file-description {
         font-size: clamp(0.95rem, 4.8vw, 1.05rem);
+        word-break: break-word;
+    }
+
+    /* ``:not([hidden])`` — ``display`` כאן גובר על ``hidden`` של הדפדפן, ותיאור ריק היה תופס מקום. */
+    .file-description:not(.is-expanded):not([hidden]) {
         display: -webkit-box;
         -webkit-line-clamp: 2;
         -webkit-box-orient: vertical;
         overflow: hidden;
-        word-break: break-word;
-        overflow-wrap: anywhere;
     }
 
     .file-actions {
@@ -795,6 +825,8 @@ body.telegram-mini-app .file-title { font-size: 1.125rem; }
      style="display:none"></div>
 <script src="{{ url_for('static', filename='js/utils/editor-page-utils.js') }}?v={{ static_version }}" defer></script>
 <script src="{{ url_for('static', filename='js/edit-draft.js') }}?v={{ static_version }}" defer></script>
+<script src="{{ url_for('static', filename='js/file-description.js') }}?v={{ static_version }}" defer></script>
+<script src="{{ url_for('static', filename='js/utils/description-field.js') }}?v={{ static_version }}" defer></script>
 <script>
 // הזרקת CSS של Pygments בבטחה לתוך style#syntax-css, ללא Jinja בתוך JS
 (function(){
@@ -813,6 +845,7 @@ body.telegram-mini-app .file-title { font-size: 1.125rem; }
    סוגר — גרסה ישנה, קובץ בסל, ומצב שלא ניתן היה לוודא — כי בשלושתם
    הפעולה הייתה פועלת על מסמך שאינו הגרסה הפעילה האחרונה. #}
 {% include "_version_banner.html" %}
+{% if not is_public %}{% include "_description_kept_notice.html" %}{% endif %}
 
 <div class="file-header">
     <div class="file-info">
@@ -833,6 +866,8 @@ body.telegram-mini-app .file-title { font-size: 1.125rem; }
         
         {# התיאור תמיד קיים ב-DOM (מוסתר כשריק) כדי שנוכל לעדכנו חי אחרי שמירה #}
         <p class="file-description file-description-text" id="fileDescriptionText"{% if not file.description %} hidden{% endif %}>{{ file.description }}</p>
+        {# מחוץ לפסקה: "ערוך תיאור" קורא ממנה את הטקסט, והשמירה כותבת לתוכה. #}
+        <button type="button" class="file-description-more" id="fileDescriptionMore" aria-controls="fileDescriptionText" aria-expanded="false" hidden>הצג עוד</button>
 
         {# תגית אחת — המקום היחיד שמגדיר איך היא נראית. גם הרשימה כאן וגם
            ``#fileTagTemplate`` (שממנו ``_renderFileTags`` בונה את הרשימה אחרי שמירה
@@ -1007,8 +1042,8 @@ body.telegram-mini-app .file-title { font-size: 1.125rem; }
                             data-file-id="{{ file.id }}">
                         <span id="descMenuLabel">{{ '📝 ערוך תיאור' if file.description else '➕ הוסף תיאור' }}</span>
                     </button>
-                    {# לא בקובץ גדול: ``quick-update`` כותב רק ל-``code_snippets``, וקובץ
-                       גדול יושב ב-``large_files`` — השמירה הייתה מחזירה "הקובץ לא נמצא". #}
+                    {# לא בקובץ גדול: ``quick-update`` כותב ל-``large_files`` את התיאור בלבד. בקשה שנושאת
+                       תגיות אינה מגיעה לשם (``api_file_quick_update``), והשמירה הייתה מחזירה "הקובץ לא נמצא". #}
                     {% if not file.is_large %}
                     <button type="button"
                             class="file-actions__menu-item"
@@ -1227,9 +1262,7 @@ body.telegram-mini-app .file-title { font-size: 1.125rem; }
     <div class="desc-modal__content" role="document">
         <h3 id="descModalTitle" class="desc-modal__title">תיאור הקובץ</h3>
         <p class="desc-modal__subtitle">תיאור קצר שיופיע מתחת לשם הקובץ.</p>
-        <textarea id="descModalTextarea" class="desc-modal__textarea" rows="4" maxlength="500"
-                  placeholder="הוסיפו תיאור לקובץ…"></textarea>
-        <div class="desc-modal__counter"><span id="descModalCount">0</span>/500</div>
+        {{ description_field('descModalTextarea', placeholder='הוסיפו תיאור לקובץ…', field_class='desc-modal__textarea') }}
         <div class="desc-modal__actions">
             <button type="button" class="btn btn-secondary" onclick="closeEditDescriptionModal()">ביטול</button>
             <button type="button" class="btn btn-primary" id="descModalSave" onclick="saveDescription()">שמירה</button>
@@ -1331,11 +1364,7 @@ body.telegram-mini-app .file-title { font-size: 1.125rem; }
     font-size: 1rem;
     line-height: 1.5;
 }
-.desc-modal__textarea {
-    resize: vertical;
-    min-height: 96px;
-}
-/* במודאל התיאור המונה יושב בין השדה לכפתורים ונותן את הרווח; כאן אין מונה */
+.desc-modal .description-field,
 .desc-modal__input {
     margin-block-end: 1rem;
 }
@@ -1343,12 +1372,6 @@ body.telegram-mini-app .file-title { font-size: 1.125rem; }
 .desc-modal__input:focus {
     outline: none;
     border-color: var(--primary);
-}
-.desc-modal__counter {
-    text-align: left;
-    font-size: 0.85rem;
-    color: var(--text-muted);
-    margin: 0.35rem 0 1rem;
 }
 .desc-modal__actions {
     display: flex;
@@ -1652,12 +1675,6 @@ function _hideQuickModal(modal) {
     }
 }
 
-function _descUpdateCount() {
-    const ta = document.getElementById('descModalTextarea');
-    const c = document.getElementById('descModalCount');
-    if (ta && c) { c.textContent = String((ta.value || '').length); }
-}
-
 function openEditDescriptionModal() {
     const modal = document.getElementById('editDescriptionModal');
     if (!modal) { return; }
@@ -1666,12 +1683,9 @@ function openEditDescriptionModal() {
     const cur = document.getElementById('fileDescriptionText');
     if (ta) {
         ta.value = (cur && !cur.hidden) ? (cur.textContent || '').trim() : '';
-        if (!ta.dataset.boundInput) {
-            ta.addEventListener('input', _descUpdateCount);
-            ta.dataset.boundInput = '1';
-        }
+        // המונה של התיבה (``description-field.js``) מתעדכן ב-``input``.
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
     }
-    _descUpdateCount();
     _showQuickModal(modal, ta, closeEditDescriptionModal);
 }
 
@@ -1697,6 +1711,7 @@ async function saveDescription() {
         // עדכון חי: התצוגה מתחת לשם + תווית פריט התפריט
         const p = document.getElementById('fileDescriptionText');
         if (p) { p.textContent = desc; p.hidden = !desc; }
+        if (window.FileDescription) { window.FileDescription.sync(); }
         const label = document.getElementById('descMenuLabel');
         if (label) { label.textContent = desc ? '📝 ערוך תיאור' : '➕ הוסף תיאור'; }
         showToast('התיאור נשמר', 'success');
