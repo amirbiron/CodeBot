@@ -724,6 +724,17 @@ def test_the_keyboard_stays_in_the_colour_window(home):
 
 
 @pytest.mark.parametrize("width", [WIDE, TALL, PHONE])
+def test_the_login_buttons_are_the_last_row_right_above_the_footer_links(home, width):
+    """מתחת לכל הפתקים, וקרוב לקישורים שבתחתית יותר מאשר לפתק שמעליהם."""
+    page = home(width, reduced=True)
+    button, links = page.evaluate(RECT_JS, ".home-actions a:last-child"), page.evaluate(RECT_JS, ".legal-footer")
+    first = page.evaluate(RECT_JS, ".home-actions a:first-child")
+    lowest = page.evaluate("() => Math.max(...[...document.querySelectorAll('.home-note')].map((n) => n.getBoundingClientRect().bottom))")
+    above, below = first["y"] - lowest, links["y"] - button["bottom"]
+    assert 24 <= below < above, (above, below)
+
+
+@pytest.mark.parametrize("width", [WIDE, TALL, PHONE])
 def test_nothing_spills_sideways_and_every_note_is_on_the_screen(home, width):
     """הגלילה לרוחב עצמה נבדקת בסוף כל בדיקה (``home``). כאן — שאף פתק לא חתוך."""
     page = home(width, reduced=True)
