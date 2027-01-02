@@ -482,6 +482,9 @@ check('תצוגה: לכל תיבה שם לקורא מסך — הטקסט המו�
   const boxes = view.querySelectorAll('.sticky-task-box');
   eq(boxes[0].getAttribute('aria-label'), 'לקנות חלב');
   eq(boxes[1].getAttribute('aria-label'), view.querySelectorAll('.sticky-task-text')[1].textContent, 'בדיוק מה שמוצג לידה');
+  const empty = makeNote('- [ ] \n- [ ] חלב');
+  fileMgr._syncTaskView(empty.el);
+  eq(empty.view.querySelectorAll('.sticky-task-box')[0].getAttribute('aria-label'), 'משימה', 'ומשימה ריקה לא נשארת בלי שם');
 });
 
 check('תצוגה: X גדולה נחשבת מסומנת', () => {

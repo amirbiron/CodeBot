@@ -133,6 +133,33 @@ check('מה שלא נכתב כי האחסון מלא לא הולך לאיבוד 
   assert.equal(changes.now('b').x, 3);
 });
 
+check('אחסון שהתפנה מקבל רק את מה שהשתנה כאן, ולא תמונה ישנה של הכול', () => {
+  const stored = storage(JSON.stringify({ a: { title: 'ישן', color: 'ivory' }, b: { x: 1 } }));
+  const here = createChanges(NOTES, COLORS);
+  const write = localStorage.setItem;
+  let full = true;
+  const real = { ...localStorage };
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get: () => ({ ...real, setItem: (...args) => { if (full) throw new Error('quota'); write(...args); } }) });
+  here.set('a', { title: 'שלי' });
+  here.reset(['b']);
+  here.set('b', { title: 'מההתחלה' });
+  assert.deepEqual([here.now('a').title, here.now('b').x], ['שלי', 0], 'בזמן שהאחסון מלא העמוד מראה את השינוי');
+  // בינתיים לשונית אחרת הצליחה לכתוב
+  write(KEY, JSON.stringify({ a: { title: 'ישן', off: true }, b: { x: 9, color: 'yellow' } }));
+  full = false;
+  here.set('a', { y: 4 });
+  assert.deepEqual(stored(), { a: { title: 'שלי', off: true, y: 4 }, b: { title: 'מההתחלה' } }, 'ופתק שהוחזר כאן למקור מתחיל ממנו');
+});
+
+check('אחסון שהתקלקל באמצע לא מוחק את מה שהגולש כבר עשה', () => {
+  const stored = storage();
+  const changes = createChanges(NOTES, COLORS);
+  changes.set('a', { title: 'שלי' });
+  localStorage.setItem(KEY, '{oops');
+  changes.set('b', { x: 2 });
+  assert.deepEqual(stored(), { a: { title: 'שלי' }, b: { x: 2 } });
+});
+
 check('שינוי בלשונית אחרת מגיע מיד, ושינוי באחסון שאינו שלנו לא', () => {
   const listeners = [];
   globalThis.window = { addEventListener: (type, listener) => { assert.equal(type, 'storage'); listeners.push(listener); } };

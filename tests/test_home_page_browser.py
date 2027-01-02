@@ -96,19 +96,19 @@ def _act(page, note_id: str, act: str) -> None:
 
 
 def test_the_served_notes_are_what_the_engine_builds_in_the_browser(home):
-    """ה-HTML נבנה מראש ב-node, מעל DOM מדומה (``mini-dom.mjs``). כאן המנוע האמיתי, בדפדפן אמיתי, בונה את כל הפתקים מחדש מאותו טקסט — "להחזיר הכול למקור" — והעץ זהה צומת-צומת. ``rebuilt`` — בקרה: כל גוף באמת נבנה מחדש, ולא הושווה לעצמו."""
-    page = home()
-    result = page.evaluate("""() => {
+    """ה-HTML נבנה מראש ב-node, מעל DOM מדומה (``mini-dom.mjs``). כאן כל הפתקים עולים עם טקסט אחר, ואז "להחזיר הכול למקור": המנוע האמיתי, בדפדפן אמיתי, בונה אותם מהטקסט המקורי, והעץ זהה צומת-צומת למה שהשרת שלח. ``other`` — בקרה: לפני כן באמת הוצג משהו אחר. ההבדל היחיד הוא תיבות הסימון, שהשרת שולח כבויות."""
+    page = home(init=_stored({note_id: {"text": "משהו אחר"} for note_id in NOTE_IDS}))
+    result = page.evaluate("""async () => {
+      const served = new DOMParser().parseFromString(await (await fetch('/')).text(), 'text/html');
+      served.querySelectorAll('.home-note .sticky-task-box').forEach((box) => { box.disabled = false; });
       const bodies = [...document.querySelectorAll('.home-note .sticky-note-tasks')];
-      const served = bodies.map((b) => [b.cloneNode(true), b.firstChild]);
+      const expected = [...served.querySelectorAll('.home-note .sticky-note-tasks')];
+      const other = bodies.map((b, i) => !b.isEqualNode(expected[i]));
       document.getElementById('homeRestoreAll').click();
-      return bodies.map((b, i) => ({
-        same: b.isEqualNode(served[i][0]), rebuilt: b.firstChild !== served[i][1],
-        served: served[i][0].innerHTML.length,
-      }));
+      return bodies.map((b, i) => ({ same: b.isEqualNode(expected[i]), other: other[i], served: expected[i].innerHTML.length }));
     }""")
     assert len(result) == len(NOTE_IDS)
-    assert all(r["same"] and r["rebuilt"] and r["served"] > 100 for r in result), result
+    assert all(r["same"] and r["other"] and r["served"] > 100 for r in result), result
 
 
 def test_without_javascript_every_note_can_be_read(browser, admin_live_server):
@@ -311,6 +311,39 @@ def test_two_tabs_keep_each_other_s_changes_and_show_them(home):
     poll(first, "() => document.querySelector('#home-note-doc .sticky-note-title').value === 'מהשנייה'", "ובחזרה")
     second.click("#homeRestoreAll")
     poll(first, "() => !document.querySelectorAll('#home-note-plan .sticky-task-box')[2].checked && !document.querySelector('#home-note-end').classList.contains('is-off') && document.querySelector('#homeRestoreAll').hidden", "להחזיר הכול — בשתיהן")
+    second.close()
+
+
+def test_a_change_in_another_window_leaves_the_other_notes_as_they_are(home):
+    """שינוי בפתק אחד בחלון אחר לא בונה מחדש פתקים אחרים: תיבה שהמיקוד עליה נשארת במיקוד, ובלוק שנפתח נשאר פתוח."""
+    first = home(reduced=True)
+    second = first.context.new_page()
+    second.goto(first.url, wait_until="load")
+    first.evaluate("() => { document.querySelector('#home-note-rtl details').open = true; }")
+    first.locator(_note("plan", ".sticky-task-box")).nth(2).click()   # גם אחרי סימון, שמשנה את הטקסט של הפתק עצמו
+    second.click(_note("end", '[data-act="rename"]'))
+    second.keyboard.type("מהשני")
+    poll(first, "() => document.querySelector('#home-note-end .sticky-note-title').value === 'מהשני'", "השינוי הגיע")
+    assert first.evaluate("() => document.activeElement === document.querySelectorAll('#home-note-plan .sticky-task-box')[2]")
+    assert first.evaluate("() => document.querySelector('#home-note-rtl details').open")
+    second.close()
+
+
+def test_a_field_that_was_left_open_gets_what_was_written_in_the_other_window(home):
+    """שני חלונות זה לצד זה, ושדה הכתיבה נשאר פתוח בראשון. מה שנכתב בשני מופיע בו, וההקלדה הבאה ממשיכה ממנו ולא מוחקת אותו."""
+    first = home(reduced=True)
+    second = first.context.new_page()
+    second.goto(first.url, wait_until="load")
+    first.click(_note("end", ".sticky-task-line.is-text >> nth=1"))
+    field = first.locator(_note("end", "textarea"))
+    second.click(_note("end", ".sticky-task-line.is-text >> nth=1"))
+    second.locator(_note("end", "textarea")).fill("נכתב בשני")
+    poll(first, "() => document.querySelector('#home-note-end textarea').value === 'נכתב בשני'", "הטקסט הגיע לשדה הפתוח")
+    field.press("End")
+    field.type(", ואז בראשון")
+    assert first.evaluate(STORED_JS) == {"end": {"text": "נכתב בשני, ואז בראשון"}}
+    field.press("Escape")
+    assert first.locator(_note("end", ".sticky-note-tasks")).inner_text().strip() == "נכתב בשני, ואז בראשון"
     second.close()
 
 

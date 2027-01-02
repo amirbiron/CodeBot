@@ -40,7 +40,7 @@ export function createChanges(notes, colors) {
     try {
       stored = JSON.parse(localStorage.getItem(KEY));
     } catch {
-      // אחסון חסום, או טקסט שאינו JSON: אין מה לקרוא, וזה מצב תקין.
+      // אחסון חסום, או טקסט שאינו JSON: אין מה לקרוא, וזה מצב תקין. מה שכבר בזיכרון נשאר: זה הדבר התקין האחרון שנקרא.
       return null;
     }
     const found = new Map();
@@ -56,21 +56,31 @@ export function createChanges(notes, colors) {
   }
 
   let changes = read() ?? new Map();
-  // השינוי האחרון לא נכתב (אחסון מלא): הוא נמצא רק בזיכרון, וקריאה מחדש הייתה מוחקת אותו.
-  let onlyHere = false;
+
+  /**
+   * מה שהעמוד הזה שינה ועוד לא נכתב: לכל פתק ``{fromOriginal, fields}`` — האם הוא הוחזר קודם למקור, ואילו שדות השתנו מאז. ריק
+   * אחרי כל כתיבה שהצליחה. **רק השינוי נשמר כאן, ולא הפתק:** כשאחסון מלא מתפנה, נכתב מה שהשתנה כאן מעל מה ששמור אז, ולא
+   * תמונה ישנה של הכול.
+   */
+  const unsaved = new Map();
 
   function refresh() {
-    if (!onlyHere) changes = read() ?? changes;
+    changes = read() ?? changes;
+    for (const [id, { fromOriginal, fields }] of unsaved) {
+      const change = trimmed({ ...(fromOriginal ? {} : changes.get(id)), ...fields }, originals.get(id));
+      if (change) changes.set(id, change);
+      else changes.delete(id);
+    }
   }
 
   function save() {
+    refresh();
     try {
       if (changes.size) localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(changes)));
       else localStorage.removeItem(KEY);
-      onlyHere = false;
+      unsaved.clear();
     } catch {
       // אחסון חסום או מלא: השינוי נשאר בעמוד עד שסוגרים אותו.
-      onlyHere = true;
     }
   }
 
@@ -80,15 +90,12 @@ export function createChanges(notes, colors) {
     changed: (id) => changes.has(id),
     any: () => changes.size > 0,
     set(id, fields) {
-      refresh();
-      const change = trimmed({ ...changes.get(id), ...fields }, originals.get(id));
-      if (change) changes.set(id, change);
-      else changes.delete(id);
+      const before = unsaved.get(id);
+      unsaved.set(id, { fromOriginal: Boolean(before?.fromOriginal), fields: { ...before?.fields, ...fields } });
       save();
     },
     reset(ids) {
-      refresh();
-      ids.forEach((id) => changes.delete(id));
+      ids.forEach((id) => unsaved.set(id, { fromOriginal: true, fields: {} }));
       save();
     },
     /** ``show`` נקרא אחרי שינוי בלשונית אחרת. הדפדפן שולח ``storage`` רק ללשוניות האחרות (MDN, "Window: storage event"). */

@@ -74,6 +74,7 @@ function start() {
     const title = find('.sticky-note-title'), gone = find('.home-gone'), goneTalk = find('.home-gone__talk'), undo = find('.home-undo');
     const now = () => changes.now(id);
     let writing = null;
+    let rendered = original.text;
     let shown = { x: 0, y: 0 };
 
     function change(fields) {
@@ -82,7 +83,8 @@ function start() {
     }
 
     function render() {
-      renderNoteBody(body, now().text, { isHero: original.group === 'hero', engine: StickyMdRender });
+      rendered = now().text;
+      renderNoteBody(body, rendered, { isHero: original.group === 'hero', engine: StickyMdRender });
       wakeTasks();
     }
 
@@ -106,10 +108,16 @@ function start() {
     /**
      * מציג את הפתק מחדש לפי מה ששמור: אחרי "החזר מקור", ואחרי שינוי בלשונית אחרת. אם המכחול עוד צובע, הקנבס שלו מראה צבע
      * שאולי כבר אינו של הפתק, ולכן הוא יורד.
+     *
+     * **הטקסט נבנה מחדש רק אם הוא השתנה**, כי בנייה מחדש מוציאה את המיקוד מתיבת סימון וסוגרת בלוק מתקפל שפתחו. **ושדה כתיבה
+     * פתוח מקבל את הטקסט החדש:** הוא נשאר פתוח כשעוברים לחלון אחר, וההקלדה הבאה בו הייתה מוחקת את מה שנכתב שם.
      */
     function show() {
       NotePaper.removePaintCover(note);
-      render();
+      const { text } = now();
+      if (writing) {
+        if (writing.value !== text) writing.value = text;
+      } else if (text !== rendered) render();
       paint();
     }
 
@@ -195,7 +203,9 @@ function start() {
       const task = offset === null ? null : StickyMdRender.TASK_LINE_RE.exec(text.slice(offset).split('\n', 1)[0]);
       if (!task) return;
       const mark = offset + task[1].length;
-      change({ text: text.slice(0, mark) + (box.checked ? 'x' : ' ') + text.slice(mark + 1) });
+      // התיבה כבר מראה את הסימון, ולכן אין מה לבנות מחדש
+      rendered = text.slice(0, mark) + (box.checked ? 'x' : ' ') + text.slice(mark + 1);
+      change({ text: rendered });
     });
     // פתיחה וסגירה של בלוק מתקפל משנות את הגובה של הפתק. האירוע ``toggle`` לא מבעבע.
     body.addEventListener('toggle', settle, true);
