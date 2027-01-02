@@ -6,7 +6,7 @@
 
   - **הפתקים נבנים מראש** (``_home_notes.html``) מהטקסט שב-``webapp/static_build/home-notes/content.mjs``, כדי שגם מי שלא מריץ
     JavaScript — גוגל, מנועי AI — יקרא אותם. שינוי נוסח נעשה שם, ואחריו ``npm run build-home``.
-  - **כאן, מחוץ להם:** הכפתורים של מי שלא התחבר, כי שם הבוט מגיע מהשרת, והכותרות שעל הלוח.
+  - **כאן, מחוץ להם:** הכפתורים של מי שלא התחבר, כי שם הבוט מגיע מהשרת, והכותרות שעל הלוח. הכפתורים בשורה האחרונה, אחרי כל הפתקים ולפני הקישורים שבתחתית (הכרעת אמיר, 2.1.2027).
   - **מי שמחובר** רואה אותו עמוד בלי הכפתורים: הדשבורד והקבצים נמצאים בסרגל העליון (הכרעת אמיר, 2.1.2027).
   - **בלי סטטיסטיקות.** העמוד לא קורא ל-``/api/public_stats`` ול-``/api/uptime``, וה-route לא קורא ל-``fetch_external_uptime``. שני ה-API נשארו, כי הם API ציבורי מתועד (``docs/openapi.yaml``).
 #}
@@ -60,17 +60,15 @@
 <div class="home-board sticky-handwriting" id="homeBoard">
     <div class="home-hero">
         {{ home_notes.hero() }}
-        {% if not logged_in %}
-        <div class="home-actions" data-testid="home-actions-guest">
-            <a href="/login" class="home-paper home-paper--go">התחבר עם Telegram</a>
-            <a href="https://t.me/{{ bot_username }}" target="_blank" rel="noopener" class="home-paper">פתח את הבוט</a>
-        </div>
-        {% endif %}
+    </div>
+    {# ישירות על הלוח, ולא בתוך ``.home-say``: הכלל של הכפתור שם היה תופס גם את "להחזיר" של הפתק #}
+    <div class="home-play">
+        {{ home_notes.play() }}
     </div>
 
     <div class="home-say">
         <h2>הסשן נגמר. החוט נמשך.</h2>
-        <p class="home-say__text">ככה ידע עובר מסשן לסשן. אפשר לכתוב על הפתקים, לגרור, לצבוע ולמחוק. השינויים נשארים רק בדפדפן שלך.</p>
+        <p class="home-say__text">ככה ידע עובר מסשן לסשן.</p>
         <button type="button" class="home-paper" id="homeRestoreAll" hidden>להחזיר הכול למקור</button>
     </div>
     <div class="home-sewn">
@@ -83,6 +81,13 @@
     <div class="home-more">
         {{ home_notes.more() }}
     </div>
+
+    {% if not logged_in %}
+    <div class="home-actions" data-testid="home-actions-guest">
+        <a href="/login" class="home-paper home-paper--go">התחבר עם Telegram</a>
+        <a href="https://t.me/{{ bot_username }}" target="_blank" rel="noopener" class="home-paper">פתח את הבוט</a>
+    </div>
+    {% endif %}
 
     <svg class="home-thread" aria-hidden="true"></svg>
     <span class="home-thread-label">והמסמך מתעדכן</span>

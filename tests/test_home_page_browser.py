@@ -25,7 +25,7 @@ from sticky_notes_target import NOTE_COLORS  # noqa: E402
 #: המסך של אמיר: טאבלט לרוחב ולאורך. והטלפון.
 WIDE, TALL, PHONE = 1376, 846, 390
 KEY = "ck-home-notes"
-NOTE_IDS = ("hero", "end", "doc", "plan", "thread", "find", "next", "code", "md", "look", "rtl", "bot")
+NOTE_IDS = ("hero", "play", "end", "doc", "plan", "thread", "find", "next", "code", "md", "look", "rtl", "bot")
 
 #: הדפדפן חוסם כל גישה לאחסון, כמו ב-Chrome כשחוסמים את כל ה-cookies.
 BLOCKED_STORAGE = "Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('denied', 'SecurityError'); } });"
@@ -656,6 +656,48 @@ def test_a_taller_window_sews_more_of_the_thread_without_scrolling(home):
     assert page.evaluate("() => document.body.scrollTop") == 0
 
 
+# --- "מגרש המשחקים", והאטב ----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("width", [701, 760, TALL, 1080, 1081, WIDE, 1920])
+def test_the_thread_passes_beside_the_playground_note(home, width):
+    """הפתק לבד, בין הפתיחה לכותרת, והחוט מפתק הפתיחה יורד לידו בלי לגעת — גם משני הצדדים של נקודת השבירה. ``near`` — המרחק הקטן ביותר, לאורך כל הגובה של הפתק."""
+    page = home(width, reduced=True)
+    near = page.evaluate("""() => {
+      const origin = document.getElementById('homeBoard').getBoundingClientRect(), line = document.querySelector('.home-thread-line');
+      const note = document.querySelector('#home-note-play .home-note').getBoundingClientRect(), gaps = [];
+      for (let at = 0; at <= line.getTotalLength(); at += 2) {
+        const p = line.getPointAtLength(at), x = p.x + origin.left, y = p.y + origin.top;
+        if (y > note.top && y < note.bottom) gaps.push(x < note.left ? note.left - x : x - note.right);
+      }
+      return gaps.length > 20 ? Math.min(...gaps) : null;
+    }""")
+    assert near is not None, "בקרה: החוט באמת עובר בגובה של הפתק"
+    assert near >= 20, near
+
+
+@pytest.mark.parametrize("width", [WIDE, TALL, PHONE])
+def test_the_clip_does_not_cover_the_undo_button(home, width):
+    """האטב מוחזק מעל הכותרת של פתק הפתיחה, ו"החזר מקור" מופיע שם כשהפתק השתנה."""
+    page = home(width, reduced=True, init=_stored({"hero": {"color": "ivory"}}))
+    clip, undo = page.evaluate(RECT_JS, _note("hero", ".home-clip")), page.evaluate(RECT_JS, _note("hero", ".home-undo"))
+    assert undo["w"] > 40 and clip["x"] > undo["right"], (clip, undo)
+
+
+@pytest.mark.parametrize("width", [WIDE, PHONE])
+def test_the_playground_note_can_be_deleted_and_restored_in_its_place(home, width):
+    """"להחזיר" של הפתק יושב באמצע המקום הריק שלו, ולא מקבל את המיקום של "להחזיר הכול למקור" שבכותרת שמתחתיו."""
+    page = home(width, reduced=True)
+    note = page.evaluate(RECT_JS, _note("play", ".home-note"))
+    _act(page, "play", "delete")
+    gap, button = page.evaluate(RECT_JS, _note("play", ".home-gone")), page.evaluate(RECT_JS, _note("play", '[data-act="restore"]'))
+    assert abs(gap["h"] - note["h"]) < 8, (note, gap)
+    assert gap["y"] < button["y"] and button["bottom"] < gap["bottom"], (gap, button)
+    assert abs((button["x"] + button["right"]) - (gap["x"] + gap["right"])) < 2, (gap, button)
+    _act(page, "play", "restore")
+    assert page.locator(_note("play", ".home-note")).is_visible() and page.evaluate(STORED_JS) is None
+
+
 # --- חלון הצבעים ---------------------------------------------------------------------------------------------------------
 
 
@@ -679,6 +721,17 @@ def test_the_keyboard_stays_in_the_colour_window(home):
 
 
 # --- רוחבים, ערכות, הפחתת תנועה, ואחסון ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("width", [WIDE, TALL, PHONE])
+def test_the_login_buttons_are_the_last_row_right_above_the_footer_links(home, width):
+    """מתחת לכל הפתקים, וקרוב לקישורים שבתחתית יותר מאשר לפתק שמעליהם."""
+    page = home(width, reduced=True)
+    button, links = page.evaluate(RECT_JS, ".home-actions a:last-child"), page.evaluate(RECT_JS, ".legal-footer")
+    first = page.evaluate(RECT_JS, ".home-actions a:first-child")
+    lowest = page.evaluate("() => Math.max(...[...document.querySelectorAll('.home-note')].map((n) => n.getBoundingClientRect().bottom))")
+    above, below = first["y"] - lowest, links["y"] - button["bottom"]
+    assert 24 <= below < above, (above, below)
 
 
 @pytest.mark.parametrize("width", [WIDE, TALL, PHONE])

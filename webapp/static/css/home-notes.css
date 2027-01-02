@@ -32,7 +32,6 @@
   --home-ink: #2b3f6a;
   --sticky-note-font: 20px;
   position: relative;
-  padding-block-end: 70px;
   font-family: 'Gveret Levin', cursive;
   font-size: 20px;
   line-height: 1.4;
@@ -172,14 +171,17 @@
 .home-clip {
   position: absolute;
   z-index: 3;
-  inset-inline-end: 64px;
+  inset-inline-end: 136px;        /* אחרי "החזר מקור", שיושב בקצה הכותרת ומופיע כשהפתק השתנה */
   top: -30px;
   width: 34px;
   rotate: -6deg;
   filter: drop-shadow(0 3px 3px rgba(0, 0, 0, .3));
   pointer-events: none;
 }
-.home-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin-block-start: 30px; }
+/* "מגרש המשחקים": לבד, בצד ימין, בין הפתיחה לכותרת. החוט מפתק הפתיחה יורד מימין לו, ולא נוגע בו. */
+.home-play { max-width: 360px; margin-block-start: 52px; margin-inline-start: 17%; }
+.home-play .home-note { --home-tilt: .8deg; }
+.home-play + .home-say { margin-block-start: 60px; }
 
 .home-say { position: relative; max-width: 640px; margin: 84px auto 70px; text-align: center; }
 .home-say h2 { margin: 0 0 12px; font-size: clamp(38px, 5vw, 58px); font-weight: 400; line-height: 1.1; text-wrap: balance; }
@@ -249,12 +251,15 @@
 
 /* ---------- שאר הלוח ---------- */
 
-.home-more { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 58px 0; align-items: start; }
+.home-more { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 58px 0; align-items: start; padding-block-end: 70px; }
 .home-slot[data-note="code"] { grid-column: 2 / 7; --home-tilt: .5deg; }
 .home-slot[data-note="md"] { grid-column: 8 / 13; margin-block-start: 26px; --home-tilt: -.5deg; }
 .home-slot[data-note="look"] { grid-column: 1 / 6; --home-tilt: -.6deg; }
 .home-slot[data-note="rtl"] { grid-column: 7 / 13; margin-block-start: 20px; --home-tilt: .4deg; }
 .home-slot[data-note="bot"] { grid-column: 3 / 11; --home-tilt: -.3deg; }
+
+/* השורה האחרונה בלוח, למי שלא התחבר: קרובה לקישורים שבתחתית העמוד יותר מאשר לפתק שמעליה. */
+.home-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; }
 
 /* ---------- מסכים צרים ---------- */
 
@@ -273,13 +278,14 @@
 
 /* טלפון: טור אחד, בלי גרירה, בלי החוט מפתק הפתיחה ובלי החוט שחוזר למסמך. */
 @media (max-width: 700px) {
-  .home-board { --home-columns: 1; padding-block-end: 40px; }
+  .home-board { --home-columns: 1; }
   .home-hero { margin-block-start: 26px; }
   .home-hero .home-note { --sticky-note-font: 25px; }
+  .home-play { max-width: none; margin-inline-start: 0; }
   .home-say { margin-block: 64px 66px; }
   .home-sewn,
   .home-more { grid-template-columns: minmax(0, 1fr); gap: 84px; }
-  .home-more { gap: 34px; }
+  .home-more { gap: 34px; padding-block-end: 46px; }
   .home-sewn > .home-slot:nth-child(n),
   .home-more > .home-slot.home-slot { grid-column: auto; margin: 0; }
   .home-slot .home-note { rotate: calc(var(--home-tilt, 0deg) * .6); }

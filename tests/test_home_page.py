@@ -82,7 +82,8 @@ def _home_html(client) -> str:
     return resp.get_data(as_text=True)
 
 
-def test_guest_gets_login_and_bot_at_the_top():
+def test_guest_gets_login_and_bot_in_the_last_row_before_the_footer():
+    """הכפתורים אחרי כל הפתקים ולפני הקישורים שבתחתית (הכרעת אמיר, 2.1.2027)."""
     from webapp import app as webapp_app
 
     html = _home_html(_client())
@@ -90,6 +91,8 @@ def test_guest_gets_login_and_bot_at_the_top():
     guest = _actions(html, "home-actions-guest")
     assert guest.found
     assert guest.hrefs == ["/login", f"https://t.me/{webapp_app.BOT_USERNAME_CLEAN}"]
+    last_note, footer = html.rindex("data-note="), html.index('<footer class="legal-footer">')
+    assert last_note < html.index('data-testid="home-actions-guest"') < footer
     assert not _actions(html, "home-actions-member").found
 
 
@@ -191,7 +194,7 @@ def test_every_line_of_every_note_is_in_the_response(visitor, request):
     shown = _HomeNotes.of(_home_html(client)).notes
     source = _source_notes()
 
-    assert len(source) == 12 and set(shown) == set(source)
+    assert len(source) == 13 and set(shown) == set(source)
     for note_id, text in source.items():
         # מה שלא מוצג כטקסט: סוג התיבה, הסימון של משימה, והכתובת של קישור
         lines = re.sub(r"^(?:::: ?[a-z]*|- \[[ x]\])|(?<=\])\([^)]*\)", "", text, flags=re.M).split("\n")
