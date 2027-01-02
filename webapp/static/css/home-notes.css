@@ -63,7 +63,9 @@
   border-radius: calc(var(--note-radius) - 1px) calc(var(--note-radius) - 1px) 0 0;
   cursor: grab;
 }
-.home-note .sticky-note-drag { flex: 1 1 120px; min-width: 0; cursor: inherit; }
+/* ``touch-action``: בפתק במוצר הידית חוסמת גלילה ב-CSS, וזה חל גם על ✎ ועל "החזר מקור" שבתוכה. כאן ``page.mjs`` חוסם, ורק
+   כשהאצבע לא על כפתור. */
+.home-note .sticky-note-drag { flex: 1 1 120px; min-width: 0; cursor: inherit; touch-action: auto; }
 .home-note .sticky-note-btn { min-height: 30px; }
 /* ⧉, 🎨, ✎ ו-✕ אינם ב-Heebo, והדפדפן לוקח אותם מגופן של המכשיר. אבל הם נמצאים בטווחים ש-``heebo.css`` מצהיר עליהם, ולכן עם
    Heebo ברשימה הוא מוריד קודם שני קבצים (סמלים ומתמטיקה, כ-39KB) ולא מוצא בהם כלום. בלעדיו — אותם תווים, בלי ההורדה. */
@@ -116,8 +118,6 @@
   z-index: 2;
   display: grid;
   place-content: center;
-  justify-items: center;
-  gap: 12px;
   min-height: 200px;
   border: 2px dashed color-mix(in srgb, currentColor 45%, transparent);
   border-radius: 10px;
@@ -126,8 +126,9 @@
   transition: none;               /* החוט נמדד מיד אחרי שהמיקום נכתב. בהפחתת תנועה כל אלמנט מקבל מעבר קצרצר, והמדידה הייתה מהמקום הקודם */
   pointer-events: none;
 }
-.home-gone > span { padding: 2px 12px; border-radius: 8px; background-color: var(--bg-primary, #000); }
-.home-gone > .home-paper { pointer-events: auto; }
+.home-gone__talk { display: grid; justify-items: center; gap: 12px; }
+.home-gone__talk > span { padding: 2px 12px; border-radius: 8px; background-color: var(--bg-primary, #000); }
+.home-gone__talk > .home-paper { pointer-events: auto; }
 /* ``!important``: הדפדפן מסתיר ``[hidden]`` בכלל שלו, וכל ``display`` שכתוב כאן או ב-``sticky-notes.css`` גובר עליו. */
 .home-board [hidden] { display: none !important; }
 
@@ -283,7 +284,7 @@
   .home-more > .home-slot.home-slot { grid-column: auto; margin: 0; }
   .home-slot .home-note { rotate: calc(var(--home-tilt, 0deg) * .6); }
   .home-note .sticky-note-header { cursor: default; }
-  .home-note .sticky-note-drag { touch-action: auto; cursor: default; }
+  .home-note .sticky-note-drag { cursor: default; }
   .home-note .sticky-note-btn { min-width: 36px; min-height: 42px; }
   .home-note .sticky-note-actions { gap: 4px; }
   .home-thread-label.home-thread-label { display: none; }

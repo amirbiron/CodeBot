@@ -74,7 +74,7 @@ function slot(note, { engine, paper }, document) {
     + `<div class="sticky-note-tasks" tabindex="0" role="group" aria-label="תוכן הפתק, הקישו Enter כדי לערוך">${body.innerHTML}</div>`
     + (threaded ? THREAD : '')
     + '</article>'
-    + '<div class="home-gone" hidden><span>הפתק הוסר</span><button type="button" class="home-paper" data-act="restore">להחזיר</button></div>'
+    + '<div class="home-gone" hidden><div class="home-gone__talk"><span>הפתק הוסר</span><button type="button" class="home-paper" data-act="restore">להחזיר</button></div></div>'
     + '</div>';
 }
 

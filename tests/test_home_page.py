@@ -127,8 +127,8 @@ class _HomeNotes(HTMLParser):
         self._depth = 0
         self._board = 0
         self._heading: str | None = None
-        #: לכל תיבת סימון: האם היא מגיעה כבויה.
-        self.task_boxes: list[bool] = []
+        #: לכל תיבת סימון: האם היא מגיעה כבויה, והשם שלה לקורא מסך.
+        self.task_boxes: list[tuple[bool, str | None]] = []
 
     @classmethod
     def of(cls, html: str) -> "_HomeNotes":
@@ -140,7 +140,7 @@ class _HomeNotes(HTMLParser):
         attrs = dict(attrs)
         self.h1_count += tag == "h1"
         if self._note and tag == "input" and attrs.get("type") == "checkbox":
-            self.task_boxes.append("disabled" in attrs)
+            self.task_boxes.append(("disabled" in attrs, attrs.get("aria-label")))
         if attrs.get("id") == "homeBoard":
             self._board = 1
         elif self._board and tag not in _VOID_TAGS:
@@ -201,10 +201,11 @@ def test_every_line_of_every_note_is_in_the_response(visitor, request):
         assert missing == [], (note_id, missing)
 
 
-def test_the_tasks_arrive_turned_off():
-    """בלי JavaScript אין מי שישמור סימון, ולכן התיבות כבויות עד שהסקריפט מדליק אותן (``wakeTasks`` ב-``page.mjs``)."""
+def test_the_tasks_arrive_turned_off_and_named():
+    """בלי JavaScript אין מי שישמור סימון, ולכן התיבות כבויות עד שהסקריפט מדליק אותן (``wakeTasks`` ב-``page.mjs``). ולכל תיבה שם לקורא מסך: הטקסט שלה יושב לידה ולא בתוך ``label``."""
     boxes = _HomeNotes.of(_home_html(_client())).task_boxes
-    assert boxes and all(boxes), boxes
+    tasks = re.findall(r"^- \[[ x]\] (.+)$", "\n".join(_source_notes().values()), re.M)
+    assert boxes and boxes == [(True, task) for task in tasks], boxes
 
 
 def test_the_headings_of_the_page_are_real_and_in_order():

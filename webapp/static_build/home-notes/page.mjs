@@ -35,19 +35,24 @@ function start() {
   });
 
   /**
-   * **כל מה שמשנה את הפריסה של הלוח עובר כאן:** קודם כל פתק שנגרר חוזר לתוך הגבולות החדשים, ורק אז החוט נמדד. פתק אחד
-   * שהתקצר מקצר את הלוח, ופתק אחר שנגרר עד התחתית שלו היה נשאר מתחתיו.
+   * **אחרי כל שינוי שיכול להזיז פתקים אחרים:** קודם כל פתק שנגרר חוזר לתוך הגבולות החדשים, ורק אז החוט נמדד. פתק אחד שהתקצר
+   * מקצר את הלוח, ופתק אחר שנגרר עד התחתית שלו היה נשאר מתחתיו. בזמן גרירה זז רק הפתק שביד, ולכן שם נמדד רק החוט.
    */
   function settle() {
     views.forEach((view) => view.place());
     thread.draw();
   }
 
+  function showAll() {
+    views.forEach((view) => view.show());
+    settle();
+  }
+
   restoreAll.addEventListener('click', () => {
     changes.reset(NOTES.map((note) => note.id));
-    views.forEach((view) => view.revert());
-    settle();
+    showAll();
   });
+  changes.onChangeElsewhere(showAll);
 
   new ResizeObserver(settle).observe(board);
   // גם שינוי בגובה החלון בלבד, שהלוח לא מרגיש בו: החוט מתקדם לפי מה שרואים.
@@ -66,7 +71,7 @@ function start() {
     const slot = board.querySelector(`#home-note-${id}`);
     const find = (selector) => slot.querySelector(selector);
     const note = find('.home-note'), body = find('.sticky-note-tasks'), header = find('.sticky-note-header');
-    const title = find('.sticky-note-title'), gone = find('.home-gone'), undo = find('.home-undo');
+    const title = find('.sticky-note-title'), gone = find('.home-gone'), goneTalk = find('.home-gone__talk'), undo = find('.home-undo');
     const now = () => changes.now(id);
     let writing = null;
     let shown = { x: 0, y: 0 };
@@ -98,8 +103,11 @@ function start() {
       place();
     }
 
-    /** הפתק חזר למקור. אם המכחול עוד צובע, הקנבס שלו מראה צבע שכבר אינו של הפתק, ולכן הוא יורד. */
-    function revert() {
+    /**
+     * מציג את הפתק מחדש לפי מה ששמור: אחרי "החזר מקור", ואחרי שינוי בלשונית אחרת. אם המכחול עוד צובע, הקנבס שלו מראה צבע
+     * שאולי כבר אינו של הפתק, ולכן הוא יורד.
+     */
+    function show() {
       NotePaper.removePaintCover(note);
       render();
       paint();
@@ -109,10 +117,12 @@ function start() {
      * המקום שאליו הפתק נגרר. **הפתק תמיד נשאר בהישג יד:** מיקום שנשמר במסך רחב היה יוצא כולו מהמסך של טאבלט לאורך, ולכן
      * מה שמוצג (``shown``) נעצר בגבול הלוח, ומה שנשמר לא משתנה עד שגוררים שוב. בטלפון אין גרירה, והפתק במקום שלו.
      *
-     * ``--home-moved`` על המקום של הפתק ולא על הפתק עצמו, כי גם "הפתק הוסר" יושב לפיו.
+     * ``--home-moved`` על המקום של הפתק ולא על הפתק עצמו, כי גם "הפתק הוסר" יושב לפיו. **"להחזיר" נעצר בגבול הלוח לבד:** הוא
+     * באמצע המקום הריק, וכשרק הקצה של המקום הריק בתוך הלוח הכפתור היה יוצא מהמסך, בלי דרך להגיע אליו.
      */
     function place({ x, y } = now()) {
-      let next = { x: 0, y: 0 };
+      const removed = !gone.hidden;
+      let next = { x: 0, y: 0 }, talk = { x: 0, y: 0 };
       if ((x || y) && columnsOf(board) > 1) {
         const area = board.getBoundingClientRect(), home = slot.getBoundingClientRect();
         const within = (value, low, high) => Math.min(Math.max(value, Math.min(low, 0)), Math.max(high, 0));
@@ -120,7 +130,15 @@ function start() {
           x: within(x, area.left - home.right + ALWAYS_IN_REACH, area.right - home.left - ALWAYS_IN_REACH),
           y: within(y, area.top - home.top, area.bottom - home.top - ALWAYS_IN_REACH),
         };
+        const inside = (center, half, low, high) => Math.min(Math.max(0, low + half - center), high - half - center);
+        if (removed) {
+          talk = {
+            x: inside(home.left + home.width / 2 + next.x, goneTalk.offsetWidth / 2, area.left, area.right),
+            y: inside(home.top + home.height / 2 + next.y, goneTalk.offsetHeight / 2, area.top, area.bottom),
+          };
+        }
       }
+      if (removed) goneTalk.style.translate = `${talk.x}px ${talk.y}px`;
       if (next.x === shown.x && next.y === shown.y) return;
       shown = next;
       slot.style.setProperty('--home-moved', `${shown.x}px ${shown.y}px`);
@@ -262,7 +280,7 @@ function start() {
       rename: () => rename(title.readOnly),
       undo() {
         changes.reset([id]);
-        revert();
+        show();
         settle();
         body.focus({ preventScroll: true });
       },
@@ -283,8 +301,8 @@ function start() {
     // ----- גרירה מהכותרת. בטלפון אין: שם הכותרת גוללת את העמוד כרגיל. -----
 
     const startsDrag = (target) => !target.closest('button, .is-editing-title input') && columnsOf(board) > 1;
-    // **החסימה של הגלילה כאן ולא ב-CSS**, כמו בפתק במוצר: ``touch-action: none`` על הכותרת חל גם על הכפתורים שבתוכה, והחלקה
-    // שמתחילה על כפתור לא הייתה גוללת את העמוד (ההסבר והמדידה — ``sticky-notes.css``, ליד ``.sticky-note-drag``).
+    // **החסימה של הגלילה כאן ולא ב-CSS:** ``touch-action: none`` על אלמנט חל גם על הכפתורים שבתוכו, והחלקה שמתחילה על כפתור
+    // לא הייתה גוללת את העמוד (ההסבר והמדידה — ``sticky-notes.css``, ליד ``.sticky-note-drag``).
     header.addEventListener('touchstart', (event) => { if (startsDrag(event.target)) event.preventDefault(); }, { passive: false });
     header.addEventListener('pointerdown', (event) => {
       if (event.button || !startsDrag(event.target)) return;
@@ -314,6 +332,6 @@ function start() {
     if (now().text !== original.text) render();
     else wakeTasks();
     paint();
-    return { note, place, revert, box: () => (now().off ? gone : note), draggedDown: () => shown.y };
+    return { note, place, show, box: () => (now().off ? gone : note), draggedDown: () => shown.y };
   }
 }

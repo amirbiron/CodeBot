@@ -109,6 +109,51 @@ for (const broken of ['gone', 'read', 'write']) {
   });
 }
 
+check('שתי לשוניות לא דורסות זו את זו: כל שינוי חל על מה ששמור עכשיו', () => {
+  const stored = storage();
+  const first = createChanges(NOTES, COLORS);
+  const second = createChanges(NOTES, COLORS);
+  first.set('a', { title: 'מהראשונה' });
+  second.set('b', { x: 7 });
+  second.set('a', { color: 'ivory' });
+  assert.deepEqual(stored(), { a: { title: 'מהראשונה', color: 'ivory' }, b: { x: 7 } });
+  first.reset(['a']);
+  assert.deepEqual(stored(), { b: { x: 7 } }, 'החזרה של פתק אחד לא נוגעת באחרים');
+  second.reset(['b']);
+  assert.equal(stored(), null);
+  assert.equal(second.any(), false, 'ומה שהוחזר בלשונית אחרת לא חוזר');
+});
+
+check('מה שלא נכתב כי האחסון מלא לא הולך לאיבוד בשינוי הבא', () => {
+  storage(undefined, 'write');
+  const changes = createChanges(NOTES, COLORS);
+  changes.set('a', { title: 'רק בזיכרון' });
+  changes.set('b', { x: 3 });
+  assert.equal(changes.now('a').title, 'רק בזיכרון');
+  assert.equal(changes.now('b').x, 3);
+});
+
+check('שינוי בלשונית אחרת מגיע מיד, ושינוי באחסון שאינו שלנו לא', () => {
+  const listeners = [];
+  globalThis.window = { addEventListener: (type, listener) => { assert.equal(type, 'storage'); listeners.push(listener); } };
+  try {
+    storage();
+    const here = createChanges(NOTES, COLORS);
+    const seen = [];
+    here.onChangeElsewhere(() => seen.push(here.now('a').title));
+    createChanges(NOTES, COLORS).set('a', { title: 'משם' });
+    listeners[0]({ key: 'user_theme' });
+    assert.deepEqual(seen, []);
+    listeners[0]({ key: KEY });
+    assert.deepEqual(seen, ['משם']);
+    localStorage.removeItem(KEY);
+    listeners[0]({ key: null });
+    assert.deepEqual(seen, ['משם', 'שם'], 'ניקוי של כל האחסון');
+  } finally {
+    delete globalThis.window;
+  }
+});
+
 check('טקסט של פתק אינו קוד של Jinja, גם כשכתוב בו ``endraw``', () => {
   const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
   const html = homeNotesTemplate(root, [{ id: 'x', group: 'hero', color: 'yellow', title: '{{ title }}', text: 'א {% endraw %} {{ 7 * 7 }} {# הערה #}' }]);

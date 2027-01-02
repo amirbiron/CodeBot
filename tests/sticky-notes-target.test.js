@@ -476,6 +476,14 @@ check('תצוגה: הסידור נספר על שורות משימה בלבד', (
   eq(boxes[1].checked, true, '[x] מסומנת');
 });
 
+check('תצוגה: לכל תיבה שם לקורא מסך — הטקסט המוצג שלה', () => {
+  const { el, view } = makeNote('- [ ] לקנות חלב\n- [x] **חשוב**');
+  fileMgr._syncTaskView(el);
+  const boxes = view.querySelectorAll('.sticky-task-box');
+  eq(boxes[0].getAttribute('aria-label'), 'לקנות חלב');
+  eq(boxes[1].getAttribute('aria-label'), view.querySelectorAll('.sticky-task-text')[1].textContent, 'בדיוק מה שמוצג לידה');
+});
+
 check('תצוגה: X גדולה נחשבת מסומנת', () => {
   const { el, view } = makeNote('- [X] בוצע');
   fileMgr._syncTaskView(el);

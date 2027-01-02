@@ -184,17 +184,19 @@ def test_a_finger_drags_a_note_down_and_the_thread_follows(home, variant):
     assert offset == "-80px 40px"
 
 
-@pytest.mark.parametrize("act", ["copy", "color", "delete"])
+@pytest.mark.parametrize("act", ["copy", "color", "delete", "rename", "undo"])
 @pytest.mark.parametrize("width", [WIDE, TALL])
 def test_a_swipe_that_starts_on_a_button_of_the_note_scrolls_the_page(home, width, act):
-    """הכפתורים אינם חלק מהגרירה, ולכן האצבע גוללת מהם את העמוד כמו מכל מקום אחר — והפתק לא זז, והכפתור לא נלחץ."""
-    page = home(width, reduced=True)
+    """הכפתורים אינם חלק מהגרירה — גם לא ✎ ו"החזר מקור", שיושבים בתוך הידית — ולכן האצבע גוללת מהם את העמוד כמו מכל מקום אחר, והפתק לא זז, והכפתור לא נלחץ."""
+    changed = {"end": {"color": "ivory"}}
+    page = home(width, reduced=True, init=_stored(changed))
     page.evaluate("() => { const r = document.querySelector('#home-note-end .home-note').getBoundingClientRect(); document.body.scrollTop += r.top - 500; }")
     scroll = page.evaluate("() => document.body.scrollTop")
     button = page.evaluate(RECT_JS, _note("end", f'[data-act="{act}"]'))
     Touch(page.context.new_cdp_session(page)).swipe(button["x"] + button["w"] / 2, button["y"] + button["h"] / 2, 0, -200)
     poll(page, f"() => document.body.scrollTop > {scroll} + 100", "העמוד נגלל")
-    assert page.evaluate(STORED_JS) is None and page.locator(".sticky-color-modal").count() == 0
+    assert page.evaluate(STORED_JS) == changed and page.locator(".sticky-color-modal").count() == 0
+    assert not page.locator(_note("end", ".sticky-note-title")).is_editable()
 
 
 def test_a_mouse_drags_too_and_a_phone_does_not_drag_at_all(home):
@@ -290,6 +292,36 @@ def test_writing_renaming_and_ticking_are_kept_and_can_be_undone(home):
     assert page.evaluate(STORED_JS) is None
     assert title.input_value() == "שיטת התיעוד"
     assert page.locator("#homeRestoreAll").is_hidden()
+
+
+def test_two_tabs_keep_each_other_s_changes_and_show_them(home):
+    """שתי לשוניות פתוחות: שינוי באחת מופיע מיד בשנייה, ושינוי בשנייה לא מוחק אותו."""
+    first = home(reduced=True)
+    second = first.context.new_page()
+    second.goto(first.url, wait_until="load")
+    first.locator(_note("plan", ".sticky-task-box")).nth(2).check()
+    first.evaluate("() => document.querySelector('#home-note-end [data-act=\"delete\"]').click()")
+    poll(second, "() => document.querySelectorAll('#home-note-plan .sticky-task-box')[2].checked && document.querySelector('#home-note-end').classList.contains('is-off')", "השינוי מהלשונית הראשונה מוצג בשנייה")
+    assert second.locator("#homeRestoreAll").is_visible()
+
+    second.click(_note("doc", '[data-act="rename"]'))
+    second.keyboard.type("מהשנייה")
+    second.keyboard.press("Enter")
+    assert set(second.evaluate(STORED_JS)) == {"plan", "end", "doc"}
+    poll(first, "() => document.querySelector('#home-note-doc .sticky-note-title').value === 'מהשנייה'", "ובחזרה")
+    second.click("#homeRestoreAll")
+    poll(first, "() => !document.querySelectorAll('#home-note-plan .sticky-task-box')[2].checked && !document.querySelector('#home-note-end').classList.contains('is-off') && document.querySelector('#homeRestoreAll').hidden", "להחזיר הכול — בשתיהן")
+    second.close()
+
+
+def test_every_task_has_a_name_also_after_writing(home):
+    page = home(reduced=True)
+    page.get_by_role("checkbox", name="סוכן הקוד מממש", exact=True).check()
+    page.click(_note("plan", ".sticky-task-line.is-text >> nth=0"))
+    page.locator(_note("plan", "textarea")).fill("- [ ] לקנות **חלב** ולחם")
+    page.keyboard.press("Escape")
+    page.get_by_role("checkbox", name="לקנות חלב ולחם", exact=True).check()
+    assert page.evaluate(STORED_JS)["plan"]["text"] == "- [x] לקנות **חלב** ולחם"
 
 
 def test_a_tick_that_was_undone_does_not_come_back_after_a_reload(home):
@@ -549,6 +581,21 @@ def test_a_note_that_was_dragged_and_deleted_leaves_its_gap_where_it_was(home):
     page.evaluate("() => { document.querySelector('#home-note-end .home-note').getAnimations().forEach((a) => a.finish()); }")
     back = page.evaluate("(sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2 + document.body.scrollTop].map(Math.round); }", _note("end", ".home-note"))
     assert abs(back[0] - note[0]) <= 1 and page.evaluate(STORED_JS) == {"end": {"x": -460, "y": 330}}
+
+
+@pytest.mark.parametrize("width", [WIDE, TALL])
+@pytest.mark.parametrize("note_id,moved", [("hero", {"x": -5000}), ("hero", {"x": 5000}), ("end", {"y": 90000}), ("end", {"x": -5000, "y": 90000})])
+def test_restore_can_be_reached_also_when_only_the_edge_of_the_gap_is_on_the_board(home, width, note_id, moved):
+    """פתק שנגרר עד הקצה ונמחק משאיר בתוך הלוח רק קצה של המקום הריק. "להחזיר" נשאר כולו בתוך הלוח, והלחיצה עליו עובדת."""
+    page = home(width, reduced=True, init=_stored({note_id: moved}))
+    page.evaluate("(sel) => document.querySelector(sel).click()", _note(note_id, '[data-act="delete"]'))
+    # בהפחתת תנועה לכל אלמנט יש מעבר של 0.01ms, ולכן מודדים אחרי שהפריים הבא צויר
+    page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    board, button = page.evaluate(RECT_JS, "#homeBoard"), page.evaluate(RECT_JS, _note(note_id, '[data-act="restore"]'))
+    assert button["x"] >= max(board["x"], 0) - 1 and button["right"] <= min(board["right"], width) + 1, (board, button)
+    assert button["y"] >= board["y"] - 1 and button["bottom"] <= board["bottom"] + 1, (board, button)
+    _act(page, note_id, "restore")
+    assert page.locator(_note(note_id, ".home-note")).is_visible() and page.evaluate(STORED_JS) == {note_id: moved}
 
 
 def test_dragging_the_last_note_above_the_first_does_not_stop_the_thread(home):

@@ -27,33 +27,50 @@ function trimmed(change, note) {
  *
  * **אחסון חסום, מלא או פגום לא מפיל את העמוד:** הוא עובד כרגיל, ורק לא זוכר. דפדפן יכול לחסום את ``localStorage`` (ואז גם
  * הגישה אליו זורקת), ומה ששמור שם יכול להיות מגרסה אחרת או ערוך ביד — ולכן כל שדה נבדק, ולא רק שה-JSON נקרא.
+ *
+ * **האחסון משותף לכל הלשוניות, ולכן הוא המקור ולא מה שבזיכרון:** כל שינוי קורא אותו מחדש ומחיל עליו רק את עצמו. כתיבה של מה
+ * שנקרא כשהעמוד עלה הייתה מוחקת את מה שנעשה מאז בלשונית אחרת.
  */
 export function createChanges(notes, colors) {
   const originals = new Map(notes.map((note) => [note.id, { ...note, x: 0, y: 0, off: false }]));
-  const changes = new Map();
 
-  let stored = null;
-  try {
-    stored = JSON.parse(localStorage.getItem(KEY));
-  } catch {
-    // אחסון חסום, או טקסט שאינו JSON: אין מה לקרוא, וזה מצב תקין.
-  }
-  if (stored && typeof stored === 'object') {
+  /** מה ששמור עכשיו, או ``null`` כשאי אפשר לקרוא. */
+  function read() {
+    let stored;
+    try {
+      stored = JSON.parse(localStorage.getItem(KEY));
+    } catch {
+      // אחסון חסום, או טקסט שאינו JSON: אין מה לקרוא, וזה מצב תקין.
+      return null;
+    }
+    const found = new Map();
+    if (!stored || typeof stored !== 'object') return found;
     for (const [id, note] of originals) {
       const entry = Object.hasOwn(stored, id) ? stored[id] : null;
       if (!entry || typeof entry !== 'object') continue;
       const valid = Object.entries(entry).filter(([field, value]) => Object.hasOwn(FIELDS, field) && FIELDS[field](value, { colors }));
       const change = trimmed(Object.fromEntries(valid), note);
-      if (change) changes.set(id, change);
+      if (change) found.set(id, change);
     }
+    return found;
+  }
+
+  let changes = read() ?? new Map();
+  // השינוי האחרון לא נכתב (אחסון מלא): הוא נמצא רק בזיכרון, וקריאה מחדש הייתה מוחקת אותו.
+  let onlyHere = false;
+
+  function refresh() {
+    if (!onlyHere) changes = read() ?? changes;
   }
 
   function save() {
     try {
       if (changes.size) localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(changes)));
       else localStorage.removeItem(KEY);
+      onlyHere = false;
     } catch {
       // אחסון חסום או מלא: השינוי נשאר בעמוד עד שסוגרים אותו.
+      onlyHere = true;
     }
   }
 
@@ -63,14 +80,25 @@ export function createChanges(notes, colors) {
     changed: (id) => changes.has(id),
     any: () => changes.size > 0,
     set(id, fields) {
+      refresh();
       const change = trimmed({ ...changes.get(id), ...fields }, originals.get(id));
       if (change) changes.set(id, change);
       else changes.delete(id);
       save();
     },
     reset(ids) {
+      refresh();
       ids.forEach((id) => changes.delete(id));
       save();
+    },
+    /** ``show`` נקרא אחרי שינוי בלשונית אחרת. הדפדפן שולח ``storage`` רק ללשוניות האחרות (MDN, "Window: storage event"). */
+    onChangeElsewhere(show) {
+      window.addEventListener('storage', (event) => {
+        // ``key`` ריק: כל האחסון נוקה.
+        if (event.key !== null && event.key !== KEY) return;
+        refresh();
+        show();
+      });
     },
   };
 }

@@ -52,28 +52,32 @@ def fetch(url: str) -> bytes:
         return response.read()
 
 
+def replace_file(path: Path, data: bytes) -> None:
+    """מחליף קובץ בשינוי שם של קובץ שלם: כתיבה שנקטעה לא משאירה חצי קובץ, והקודם נשאר במקומו. גם גופן שכבר קיים נכתב מחדש
+    בכל ריצה, תחת אותו שם, ולכן גם הוא עובר כאן."""
+    draft = path.with_name(f"{path.name}.tmp")
+    try:
+        draft.write_bytes(data)
+        draft.replace(path)
+    finally:
+        draft.unlink(missing_ok=True)
+
+
 def save_fonts(folder: str, fonts: dict[str, bytes]) -> dict[str, str]:
     """שומר כל גופן ב-``fonts/<folder>/<שם>-<hash>.woff2``, ומחזיר כתובת יחסית ל-CSS לכל שם."""
     target = STATIC / "fonts" / folder
     target.mkdir(parents=True, exist_ok=True)
     names = {name: f"{name}-{hashlib.sha256(data).hexdigest()[:8]}.woff2" for name, data in fonts.items()}
     for name, data in fonts.items():
-        (target / names[name]).write_bytes(data)
+        replace_file(target / names[name], data)
     return {name: f"../fonts/{folder}/{file}" for name, file in names.items()}
-
-
-def replace_file(path: Path, text: str) -> None:
-    """מחליף קובץ בשינוי שם של קובץ שלם: כתיבה שנקטעה לא משאירה חצי קובץ, והקודם נשאר במקומו."""
-    draft = path.with_name(f"{path.name}.tmp")
-    draft.write_text(text, encoding="utf-8")
-    draft.replace(path)
 
 
 def publish_sheet(name: str, css: str, folder: str) -> None:
     """מחליף את הגיליון, ורק אחר כך מוחק את הגופנים שהוא כבר לא מבקש.
 
     הסדר הוא מה ששומר על האתר כשהריצה נעצרת באמצע: בכל רגע הגיליון שבדיסק מבקש רק קבצים שקיימים."""
-    replace_file(STATIC / "css" / name, css)
+    replace_file(STATIC / "css" / name, css.encode("utf-8"))
     for font in (STATIC / "fonts" / folder).glob("*.woff2"):
         if f"/{font.name})" not in css:
             font.unlink()
@@ -104,7 +108,7 @@ def gveret_levin() -> None:
         + font.removeprefix("../") + "') }}\">\n"
         for font in fonts
     )
-    replace_file(TEMPLATES / "_gveret_levin_preload.html", GVERET_LEVIN_PRELOAD_HEADER + links)
+    replace_file(TEMPLATES / "_gveret_levin_preload.html", (GVERET_LEVIN_PRELOAD_HEADER + links).encode("utf-8"))
     publish_sheet("gveret-levin.css", GVERET_LEVIN_HEADER + css, "gveret-levin")
 
 
