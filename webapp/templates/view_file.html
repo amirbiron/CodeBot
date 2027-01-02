@@ -1675,6 +1675,10 @@ function _hideQuickModal(modal) {
     }
 }
 
+// הטקסט שחלון התיאור נפתח איתו. שמירה בלי שינוי אינה נשלחת, כמו בחלון התגיות: החלון מציג את התיאור בלי
+// רווחים בקצוות ועם סופי שורה אחידים, והשמירה הייתה כותבת אותו כך ומאפסת את החותמת שלו.
+let descModalOriginal = '';
+
 function openEditDescriptionModal() {
     const modal = document.getElementById('editDescriptionModal');
     if (!modal) { return; }
@@ -1683,6 +1687,7 @@ function openEditDescriptionModal() {
     const cur = document.getElementById('fileDescriptionText');
     if (ta) {
         ta.value = (cur && !cur.hidden) ? (cur.textContent || '').trim() : '';
+        descModalOriginal = ta.value;
         // המונה של התיבה (``description-field.js``) מתעדכן ב-``input``.
         ta.dispatchEvent(new Event('input', { bubbles: true }));
     }
@@ -1699,6 +1704,11 @@ async function saveDescription() {
     const ta = document.getElementById('descModalTextarea');
     const btn = document.getElementById('descModalSave');
     const desc = (ta ? ta.value : '').trim();
+    if (desc === descModalOriginal) {
+        closeEditDescriptionModal();
+        showToast('לא בוצעו שינויים', 'info');
+        return;
+    }
     if (btn) { btn.disabled = true; }
     try {
         const res = await fetch('/api/file/{{ file.id }}/quick-update', {

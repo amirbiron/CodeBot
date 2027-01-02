@@ -215,6 +215,20 @@ def test_undo_still_works_after_refused_text(box, how):
     assert all("ב" not in value for value in seen), seen
 
 
+def test_undo_stops_at_a_text_that_was_refused_before_the_box_was_filled_again(box):
+    """תיאור ישן שארוך מהתקרה יכול להיות בדיוק מה שנדחה קודם. אחרי מילוי מחדש זה צעד רגיל של "בטל"."""
+    box.set("")
+    box.compose("א" * (MAX + 1))
+    _refused(box.state(), "", MAX + 1)
+
+    box.set("א" * (MAX + 2))
+    for key in ("Backspace", "ArrowLeft", "Backspace"):  # תזוזת הסמן מפרידה בין שתי המחיקות בהיסטוריה
+        box.page.keyboard.press(key)
+    assert len(box.state()["value"]) == MAX
+    box.page.keyboard.press("Control+Z")
+    assert len(box.state()["value"]) == MAX + 1
+
+
 def test_the_box_has_a_name_and_the_count_is_read_once_typing_stops(box):
     """לקורא מסך: לכל תיבה יש שם שאינו ה-placeholder, והמונה מוקרא פעם אחת ולא אחרי כל תו."""
     name = box.page.evaluate(
@@ -325,6 +339,32 @@ def test_a_typed_description_survives_a_reload_in_the_draft(new_page, insert):
     page.click("#restoreEditDraftBtn")
     state = _Box(page, "#fileDescriptionInput").state()
     assert state["value"] == "שורה חדשה\nועוד" and state["count"] == f"14/{MAX:,}"
+
+
+def test_saving_the_dialog_without_a_change_sends_nothing(new_page, insert, db):
+    """החלון מציג את התיאור בלי רווחים בקצוות ועם LF. שמירה שלו כמו שהוא הייתה כותבת אותו כך ומאפסת את החותמת."""
+    description = "  שורה\r\nשנייה \n"
+    oid = insert(description)
+    page = new_page(f"/file/{oid}")
+    sent = []
+    page.on("request", lambda request: sent.append(request.post_data_json) if "quick-update" in request.url else None)
+
+    _tap_menu_description(page)
+    assert page.input_value("#descModalTextarea") == "שורה\nשנייה"
+    page.click("#descModalSave")
+    poll(page, "() => document.getElementById('editDescriptionModal').hidden", "החלון נסגר")
+    stored = db.code_snippets.find_one({"_id": ObjectId(oid)})
+    assert (stored["description"], stored["updated_at"], stored[DESCRIPTION_SET_AT_VERSION_FIELD]) == (description, STAMP, 1)
+    assert sent == [] and page.get_by_text("לא בוצעו שינויים").count() == 1
+
+    # אותו חלון, עם שינוי: נשלח ונשמר. ושוב בלי שינוי — מול מה שנשמר עכשיו, ולא מול מה שהיה בטעינה.
+    for text, requests in (("שורה\nשלישית", 1), ("שורה\nשלישית", 1), ("", 2)):
+        _tap_menu_description(page)
+        page.fill("#descModalTextarea", text)
+        page.click("#descModalSave")
+        poll(page, "() => document.getElementById('editDescriptionModal').hidden", "החלון נסגר")
+        assert len(sent) == requests, (text, sent)
+        assert db.code_snippets.find_one({"_id": ObjectId(oid)})["description"] == text
 
 
 def test_the_dialog_saves_a_large_file(new_page, db):

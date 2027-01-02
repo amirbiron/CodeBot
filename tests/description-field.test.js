@@ -223,6 +223,16 @@ check('"בטל" אחרי הרכבה שנדחתה חוזר אל מה שהיה ל�
   eq(p.counter.textContent, '5');
 });
 
+check('טקסט שנדחה לפני שקוד מילא את התיבה הוא כבר לא "נדחה": "בטל" עוצר בו ולא מדלג', () => {
+  const p = open();
+  p.compose('א'.repeat(11));
+  p.fill('א'.repeat(12));
+  for (let i = 0; i < 2; i += 1) { p.select(0, 1); p.enter(''); }
+  eq(p.field.value.length, 10);
+  p.undo();
+  eq(p.field.value.length, 11);
+});
+
 check('הרכבה שנדחתה מעל טקסט מסומן מחזירה אותו, עם ירידת השורה שבו', () => {
   const p = open();
   p.enter('אב\nגד');

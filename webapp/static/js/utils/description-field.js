@@ -130,8 +130,10 @@
         if (added > 1) refuse(length);
       } else {
         refusal.hidden = true;
-        // בלי ``inputType`` זה קוד שמילא את התיבה. מי שנכנס אליה שומע את המונה דרך ``aria-describedby``.
+        // בלי ``inputType`` זה קוד שמילא את התיבה. מי שנכנס אליה שומע את המונה דרך ``aria-describedby``, והמילוי
+        // מחק את ההיסטוריה של "בטל", ולכן גם מה שנדחה לפניו כבר לא בה.
         if (event.inputType) speakCount();
+        else refused.clear();
       }
       render();
     });

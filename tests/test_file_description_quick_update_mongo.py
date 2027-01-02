@@ -71,10 +71,11 @@ def either(request):
 
 def test_a_description_at_the_ceiling_is_saved_whole(client, either):
     oid, stored = either()
+    before = stored()
     resp = _post(client, oid, description=AT_CEILING)
     assert resp.status_code == 200, resp.get_data(as_text=True)
     assert stored()["description"] == AT_CEILING
-    assert stored()["updated_at"] != STAMP.replace(tzinfo=None)
+    assert before["updated_at"] == STAMP != stored()["updated_at"]
 
 
 def test_a_longer_description_is_refused_with_the_numbers_and_nothing_moves(client, either):
