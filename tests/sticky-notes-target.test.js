@@ -5267,6 +5267,14 @@ check('זריקת הצבע: רק בחירה בבורר מניעה אותה, ור
   eq(prepared.length, 0, 'הצבע שכבר יש לפתק — בלי הכנה');
   pick('pink_light');
   eq(prepared.length === 1 && prepared[0] === el, true, 'צבע אחר — הכנה אחת, על הפתק הזה');
+  // **"כבר יש לפתק" נשאל ברגע הבחירה, ולא בפתיחה:** הצבע התחלף ממכשיר אחר כשהחלון פתוח, והגולש בוחר את הצבע שהיה בפתיחה.
+  m._openColorModal(el);
+  const swatch = (id) => sb.document.body.querySelectorAll('.sticky-color-swatch').find(s => s.getAttribute('data-color-id') === id);
+  const atOpening = swatch('green_light');
+  eq(atOpening.getAttribute('aria-pressed'), 'true', 'בקרה: בפתיחה זה היה הצבע של הפתק');
+  m.notes.get('n1').data.color = 'pink_light';
+  atOpening.__fire('click');
+  eq(prepared.length, 2, 'הצבע שעל המסך באמת משתנה, ולכן התנועה רצה');
 
   // ההגדרה של הפונקציה היא ההופעה השנייה של השם עם סוגר, ולכן נספרות רק קריאות.
   const calls = (src, name) => (src.replace(new RegExp(`function ${name}\\(`, 'g'), '').match(new RegExp(`\\b${name}\\(`, 'g')) || []).length;

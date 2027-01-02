@@ -51,8 +51,8 @@
 {% block extra_css %}
 {% include "_gveret_levin_preload.html" %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/home_notes.bundle.css') }}?v={{ static_version }}">
-{# בלי JavaScript הפתקים נשארים לקריאה, והכפתורים שלהם לא עושים כלום #}
-<noscript><style>.home-note .sticky-note-actions, .home-note .sticky-note-edit-title { visibility: hidden; }</style></noscript>
+{# בלי JavaScript הפתקים נשארים לקריאה, והכפתורים שלהם לא עושים כלום. ``.sticky-threads`` — הבועה של השרשור, עם הקו שמחבר אותה #}
+<noscript><style>.home-note button, .home-note .sticky-threads { visibility: hidden; }</style></noscript>
 {% endblock %}
 
 {% block content %}

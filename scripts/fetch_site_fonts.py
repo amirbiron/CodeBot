@@ -62,15 +62,18 @@ def save_fonts(folder: str, fonts: dict[str, bytes]) -> dict[str, str]:
     return {name: f"../fonts/{folder}/{file}" for name, file in names.items()}
 
 
+def replace_file(path: Path, text: str) -> None:
+    """מחליף קובץ בשינוי שם של קובץ שלם: כתיבה שנקטעה לא משאירה חצי קובץ, והקודם נשאר במקומו."""
+    draft = path.with_name(f"{path.name}.tmp")
+    draft.write_text(text, encoding="utf-8")
+    draft.replace(path)
+
+
 def publish_sheet(name: str, css: str, folder: str) -> None:
     """מחליף את הגיליון, ורק אחר כך מוחק את הגופנים שהוא כבר לא מבקש.
 
-    הסדר הוא מה ששומר על האתר כשהריצה נעצרת באמצע: בכל רגע הגיליון שבדיסק מבקש רק קבצים שקיימים. ההחלפה בשינוי שם של
-    קובץ שלם, כדי שגם כתיבה שנקטעה לא תשאיר חצי גיליון."""
-    sheet = STATIC / "css" / name
-    draft = sheet.with_name(f"{name}.tmp")
-    draft.write_text(css, encoding="utf-8")
-    draft.replace(sheet)
+    הסדר הוא מה ששומר על האתר כשהריצה נעצרת באמצע: בכל רגע הגיליון שבדיסק מבקש רק קבצים שקיימים."""
+    replace_file(STATIC / "css" / name, css)
     for font in (STATIC / "fonts" / folder).glob("*.woff2"):
         if f"/{font.name})" not in css:
             font.unlink()
@@ -101,7 +104,7 @@ def gveret_levin() -> None:
         + font.removeprefix("../") + "') }}\">\n"
         for font in fonts
     )
-    (TEMPLATES / "_gveret_levin_preload.html").write_text(GVERET_LEVIN_PRELOAD_HEADER + links, encoding="utf-8")
+    replace_file(TEMPLATES / "_gveret_levin_preload.html", GVERET_LEVIN_PRELOAD_HEADER + links)
     publish_sheet("gveret-levin.css", GVERET_LEVIN_HEADER + css, "gveret-levin")
 
 

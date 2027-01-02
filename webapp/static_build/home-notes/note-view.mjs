@@ -6,17 +6,13 @@
  *
  * - **כותרות אמיתיות.** המנוע בונה כותרת כ-``div``, כי בלוח אין לפתק מקום במבנה של העמוד. כאן הפתקים הם התוכן: שם המוצר
  *   בפתק הפתיחה הוא ה-``h1`` היחיד, וכל כותרת אחרת היא ``h3``, מתחת לשתי ה-``h2`` שעל הלוח. המחלקות וההיסט נשארים.
- * - **צ'קבוקס לחיץ.** במצב קריאה בלבד המנוע מכבה אותו. ``data-task`` — המקום שלו בין המשימות של הפתק, שלפיו הסימון נכתב
- *   בטקסט. ``checked`` נכתב גם כתכונה, כי ה-HTML שהשרת שולח אינו נושא מאפיינים.
+ * - **הסימון של משימה נכתב גם כתכונה** (``checked``), כי ה-HTML שהשרת שולח אינו נושא מאפיינים. התיבה עצמה נשארת כבויה, כמו
+ *   שהמנוע בונה אותה במצב קריאה בלבד, ו-``page.mjs`` מדליק אותה: בלי JavaScript אין מי שישמור את הסימון.
  */
 export function renderNoteBody(body, text, { isHero, engine }) {
   const document = body.ownerDocument;
   engine.render(body, text, { sourceOffsets: true });
-  body.querySelectorAll('.sticky-task-box').forEach((box, i) => {
-    box.disabled = false;
-    box.dataset.task = String(i);
-    if (box.checked) box.setAttribute('checked', '');
-  });
+  body.querySelectorAll('.sticky-task-box').forEach((box) => { if (box.checked) box.setAttribute('checked', ''); });
   body.querySelectorAll('.sticky-md-h').forEach((line, i) => {
     const heading = document.createElement(isHero && i === 0 ? 'h1' : 'h3');
     for (const { name, value } of [...line.attributes]) heading.setAttribute(name, value);

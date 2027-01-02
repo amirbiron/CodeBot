@@ -5,10 +5,14 @@
  * (קובץ עצמאי שמריץ את הבדיקות בעצמו ויוצא בקוד 1 בכישלון: ``.github/workflows/ci.yml`` מריץ את
  *  ``tests/*.test.js`` בלולאה עם ``node "$f"``.)
  *
- * שני דברים חייבים להישאר נכונים: **נשמר רק מה שהשתנה**, אחרת תיקון נוסח שלנו לא יגיע למי שכבר שיחק בעמוד; ו**מה שבאחסון
- * לא מפיל את העמוד**, גם כשהוא חסום, מלא, מגרסה אחרת או ערוך ביד. איך זה נראה בעמוד — ``tests/test_home_page_browser.py``.
+ * שני דברים חייבים להישאר נכונים: **נשמר רק מה שהשתנה**, אחרת תיקון נוסח שלנו לא יגיע למי שרק גרר פתק או צבע אותו; ו**מה
+ * שבאחסון לא מפיל את העמוד**, גם כשהוא חסום, מלא, מגרסה אחרת או ערוך ביד. איך זה נראה בעמוד —
+ * ``tests/test_home_page_browser.py``. ועוד דבר אחד על ה-HTML שנבנה מראש (``server-html.mjs``): טקסט של פתק אינו קוד של Jinja.
  */
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { homeNotesTemplate } from '../webapp/static_build/home-notes/server-html.mjs';
 import { createChanges } from '../webapp/static_build/home-notes/changes.mjs';
 
 const KEY = 'ck-home-notes';
@@ -104,6 +108,14 @@ for (const broken of ['gone', 'read', 'write']) {
     assert.equal(changes.any(), false);
   });
 }
+
+check('טקסט של פתק אינו קוד של Jinja, גם כשכתוב בו ``endraw``', () => {
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const html = homeNotesTemplate(root, [{ id: 'x', group: 'hero', color: 'yellow', title: '{{ title }}', text: 'א {% endraw %} {{ 7 * 7 }} {# הערה #}' }]);
+  const inside = /\{% macro hero\(\) %\}([\s\S]*?)\{% endmacro %\}/.exec(html)[1];
+  assert.match(inside, /א &#123;% endraw %&#125; &#123;&#123; 7 \* 7 &#125;&#125; &#123;# הערה #&#125;/);
+  assert.doesNotMatch(inside, /[{}]/);
+});
 
 console.log(`\n${passed} עברו, ${failed} נכשלו`);
 process.exit(failed === 0 ? 0 : 1);

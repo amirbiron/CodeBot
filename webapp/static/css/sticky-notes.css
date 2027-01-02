@@ -733,8 +733,9 @@
   --sticky-confirm-danger: var(--error, var(--danger));
 }
 /* האיפוס של ``<dialog>`` — (0,1,1) מול ה-UA. ``auto`` בשני הצירים, יחד עם ``inset: 0`` שבכלל המקובץ למעלה, ממתח אותו על
-   כל המסך; ``margin: 0`` במפורש, כי ``margin: auto`` של ה-UA הוא מה שממרכז ``<dialog>`` מודאלי בגודל התוכן. */
-dialog.sticky-confirm-modal{
+   כל המסך; ``margin: 0`` במפורש, כי ``margin: auto`` של ה-UA הוא מה שממרכז ``<dialog>`` מודאלי בגודל התוכן.
+   בורר הצבע הוא ``<dialog>`` מאותה סיבה, וההעתק שלו בזריקה (``preparePaintThrow``) הוא ``<dialog>`` כי הוא העתק. */
+dialog:is(.sticky-confirm-modal, .sticky-color-modal, .sticky-note-throw-window){
   inline-size: auto;
   block-size: auto;
   max-inline-size: none;
@@ -747,8 +748,8 @@ dialog.sticky-confirm-modal{
   overflow: visible;
 }
 /* ``display: flex`` בכלל המקובץ גובר על ``display: none`` שה-UA נותן ל-``<dialog>`` סגור. */
-dialog.sticky-confirm-modal:not([open]){ display: none; }
-dialog.sticky-confirm-modal::backdrop{ background: transparent; }
+dialog:is(.sticky-confirm-modal, .sticky-color-modal):not([open]){ display: none; }
+dialog:is(.sticky-confirm-modal, .sticky-color-modal)::backdrop{ background: transparent; }
 .sticky-confirm-icon{ background: color-mix(in srgb, var(--sticky-confirm-danger) 28%, transparent); }
 .sticky-confirm-icon svg{ inline-size: 16px; block-size: 16px; }
 .sticky-confirm-note{

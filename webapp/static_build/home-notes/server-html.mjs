@@ -1,8 +1,8 @@
 // ה-HTML של הפתקים בעמוד הבית, כמו שהשרת שולח אותו — נבנה מראש מ-``content.mjs`` ונשמר בגיט כתבנית
 // (``webapp/templates/_home_notes.html``).
 //
-// **למה מראש.** המנוע של הפתקים רץ רק בדפדפן, וגוגל ומנועי AI קוראים גם בלי להריץ JavaScript. וגם הגולש רואה את הפתקים
-// מיד, ולא אחרי שהסקריפט הגיע. הדפדפן לא בונה את הפתקים מחדש: ``page.mjs`` מתחבר למה שכבר בעמוד, ומרנדר מחדש רק פתק
+// **למה מראש.** המנוע של הפתקים הוא JavaScript, והשרת הוא Python: בלי בנייה מראש הפתקים היו נוצרים רק בדפדפן, וגוגל ומנועי AI
+// קוראים גם בלי להריץ JavaScript. לכן המנוע רץ כאן, ב-node, בזמן הבנייה. וגם הגולש רואה את הפתקים מיד, ולא אחרי שהסקריפט הגיע. הדפדפן לא בונה את הפתקים מחדש: ``page.mjs`` מתחבר למה שכבר בעמוד, ומרנדר מחדש רק פתק
 // שהשתנה.
 //
 // הבנייה — ``npm run build-home``. ``tests/static-bundles-fresh.test.js`` נכשל כשהתבנית שבגיט אינה מה שיוצא מכאן.
@@ -84,12 +84,18 @@ const HEADER = `{#
 #}
 `;
 
-/** התבנית המלאה. \`\`raw\`\` — טקסט של פתק עם סוגריים מסולסלים אינו קוד של Jinja. */
-export function homeNotesTemplate(root) {
+/**
+ * טקסט של פתק אינו קוד של Jinja: סוגר מסולסל נכתב כישות, והדפדפן מציג אותו כסוגר. לא ``{% raw %}``, כי פתק שכתוב בו
+ * ``{% endraw %}`` היה סוגר את הבלוק באמצע.
+ */
+const notJinja = (html) => html.replace(/[{}]/g, (brace) => `&#${brace.charCodeAt(0)};`);
+
+/** התבנית המלאה. */
+export function homeNotesTemplate(root, notes = NOTES) {
   const document = createMiniDocument();
   const modules = loadNoteModules(root, document);
-  const macro = (group) => `{% macro ${group}() %}{% raw %}\n`
-    + NOTES.filter((note) => note.group === group).map((note) => `${slot(note, modules, document)}\n`).join('')
-    + '{% endraw %}{% endmacro %}\n';
+  const macro = (group) => `{% macro ${group}() %}\n`
+    + notes.filter((note) => note.group === group).map((note) => `${notJinja(slot(note, modules, document))}\n`).join('')
+    + '{% endmacro %}\n';
   return HEADER + ['hero', 'thread', 'more'].map(macro).join('');
 }

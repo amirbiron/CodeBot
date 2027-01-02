@@ -118,7 +118,10 @@ def test_without_javascript_every_note_can_be_read(browser, admin_live_server):
     for note_id in NOTE_IDS:
         assert page.locator(_note(note_id, ".sticky-note-tasks")).is_visible(), note_id
     assert page.locator("h1").inner_text() == "CodeKeeper"
-    assert not page.locator(_note("end", '[data-act="delete"]')).is_visible(), "כפתור שלא עושה כלום"
+    controls = page.locator(".home-board :is(button, input[type=checkbox])").all()
+    assert len(controls) > 60
+    useless = [c.evaluate("(e) => e.outerHTML") for c in controls if c.is_visible() and c.is_enabled()]
+    assert useless == [], "פקד שנראה פעיל ולא עושה כלום"
     context.close()
 
 
@@ -140,12 +143,18 @@ HOLE_JS = """() => { const r = document.querySelectorAll('.home-thread-hole')[2]
   return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }"""
 
 
-@pytest.mark.parametrize("variant", ["the-code", "control-without-touch-action"])
+#: בלי שתי החסימות של הגלילה בגרירה: ``preventDefault`` על ``touchstart`` (``page.mjs``) ו-``touch-action`` על הידית (``sticky-notes.css``).
+NOTHING_STOPS_SCROLLING_JS = """() => { const real = Event.prototype.preventDefault;
+  Event.prototype.preventDefault = function () { if (this.type !== 'touchstart') real.call(this); };
+  document.head.append(Object.assign(document.createElement('style'), { textContent: '.home-board * { touch-action: auto !important; }' })); }"""
+
+
+@pytest.mark.parametrize("variant", ["the-code", "control-nothing-stops-scrolling"])
 def test_a_finger_drags_a_note_down_and_the_thread_follows(home, variant):
-    """גרירה כלפי **מטה**, שבלי ``touch-action: none`` על הכותרת הדפדפן קורא כגלילה ומבטל את המגע באמצע (ריצת הבקרה). הפתק זז בדיוק כמו האצבע, העמוד לא נגלל, והחור של החוט זז איתו. אחרי רענון הפתק איפה שהונח."""
+    """גרירה כלפי **מטה**, שבלי חסימה הדפדפן קורא כגלילה ומבטל את המגע באמצע (ריצת הבקרה). הפתק זז בדיוק כמו האצבע, העמוד לא נגלל, והחור של החוט זז איתו. אחרי רענון הפתק איפה שהונח."""
     page = home(reduced=True)
     if variant != "the-code":
-        page.add_style_tag(content=".home-board .home-slot .home-note .sticky-note-header, .home-board .home-slot .home-note .sticky-note-header * { touch-action: auto !important; }")
+        page.evaluate(NOTHING_STOPS_SCROLLING_JS)
     page.evaluate("() => { const r = document.querySelector('#home-note-end .home-note').getBoundingClientRect(); document.body.scrollTop += r.top - 400; }")
     before, hole, scroll = page.evaluate(RECT_JS, _note("end", ".home-note")), page.evaluate(HOLE_JS), page.evaluate("() => document.body.scrollTop")
     touch = Touch(page.context.new_cdp_session(page))
@@ -163,7 +172,7 @@ def test_a_finger_drags_a_note_down_and_the_thread_follows(home, variant):
     moved_down = (round(down["x"] - after["x"]), round(down["y"] - after["y"]))
     scrolled = page.evaluate("() => document.body.scrollTop") - scroll
     if variant != "the-code":
-        assert scrolled != 0 or moved_down != (40, 190), ("בקרה: בלי touch-action הגרירה נשברת", moved, moved_down, scrolled)
+        assert scrolled != 0 or moved_down != (40, 190), ("בקרה: בלי החסימה הגרירה נשברת", moved, moved_down, scrolled)
         return
     assert (moved, moved_down, scrolled) == ((-120, -150), (40, 190), 0)
     hole_after = page.evaluate(HOLE_JS)
@@ -173,6 +182,19 @@ def test_a_finger_drags_a_note_down_and_the_thread_follows(home, variant):
     page.reload(wait_until="load")
     offset = page.evaluate("() => getComputedStyle(document.querySelector('#home-note-end .home-note')).translate")
     assert offset == "-80px 40px"
+
+
+@pytest.mark.parametrize("act", ["copy", "color", "delete"])
+@pytest.mark.parametrize("width", [WIDE, TALL])
+def test_a_swipe_that_starts_on_a_button_of_the_note_scrolls_the_page(home, width, act):
+    """הכפתורים אינם חלק מהגרירה, ולכן האצבע גוללת מהם את העמוד כמו מכל מקום אחר — והפתק לא זז, והכפתור לא נלחץ."""
+    page = home(width, reduced=True)
+    page.evaluate("() => { const r = document.querySelector('#home-note-end .home-note').getBoundingClientRect(); document.body.scrollTop += r.top - 500; }")
+    scroll = page.evaluate("() => document.body.scrollTop")
+    button = page.evaluate(RECT_JS, _note("end", f'[data-act="{act}"]'))
+    Touch(page.context.new_cdp_session(page)).swipe(button["x"] + button["w"] / 2, button["y"] + button["h"] / 2, 0, -200)
+    poll(page, f"() => document.body.scrollTop > {scroll} + 100", "העמוד נגלל")
+    assert page.evaluate(STORED_JS) is None and page.locator(".sticky-color-modal").count() == 0
 
 
 def test_a_mouse_drags_too_and_a_phone_does_not_drag_at_all(home):
@@ -205,6 +227,23 @@ def test_a_note_that_was_left_far_away_can_still_be_grabbed(home, width):
         inside = min(header["right"], width) - max(header["x"], 0)
         assert inside >= 60, (note_id, header)
         assert board["y"] - 5 <= header["y"] <= board["bottom"] - 60, (note_id, header, board)
+
+
+def test_when_the_board_gets_shorter_a_note_at_its_bottom_moves_up_with_it(home):
+    """פתק שנגרר עד תחתית הלוח נשאר בתוכו גם כשפתק **אחר** מתקצר: כאן בלוק מתקפל שנפתח ונסגר ב"עברית"."""
+    page = home(reduced=True, init=_stored({"end": {"y": 90000}}))
+    inside = """() => { const top = document.querySelector('#home-note-end .home-note').getBoundingClientRect().top;
+      return Math.round(document.getElementById('homeBoard').getBoundingClientRect().bottom - top); }"""
+    height = "() => Math.round(document.getElementById('homeBoard').offsetHeight)"
+    closed, at_first = page.evaluate(height), page.evaluate(inside)
+    page.evaluate("() => document.querySelectorAll('#home-note-rtl details').forEach((d) => { d.open = true; })")
+    page.wait_for_timeout(200)
+    assert page.evaluate(height) > closed + 60, "בקרה: הפתיחה מאריכה את הלוח"
+    assert abs(page.evaluate(inside) - at_first) <= 2, "והפתק יורד עם התחתית"
+    page.evaluate("() => document.querySelectorAll('#home-note-rtl details').forEach((d) => { d.open = false; })")
+    page.wait_for_timeout(200)
+    assert page.evaluate(height) == closed
+    assert abs(page.evaluate(inside) - at_first) <= 2 and at_first >= 60
 
 
 # --- כתיבה, שם, משימה, והחזרה למקור ------------------------------------------------------------------------------------
@@ -264,6 +303,20 @@ def test_a_tick_that_was_undone_does_not_come_back_after_a_reload(home):
     page.wait_for_timeout(200)
     assert not box.is_checked()
     assert page.locator(_note("plan", ".home-undo")).is_hidden()
+
+
+def test_a_tick_marks_the_task_that_was_clicked_and_not_one_inside_a_code_block(home):
+    """שורה שנראית כמו משימה בתוך בלוק קוד או בכותרת של טבלה נשארת טקסט, ואינה תיבה. הסימון נכתב בשורה שנלחצה, ורק תו אחד בטקסט משתנה."""
+    text = "```\n- [ ] בתוך קוד\n```\n\n- [ ] בכותרת | עמודה\n--- | ---\nא | ב\n\n- [ ] ראשונה\n- [x] שנייה\n\n::: details עוד\n- [ ] שלישית\n:::"
+    page = home(reduced=True, init=_stored({"plan": {"text": text}}))
+    boxes = page.locator(_note("plan", ".sticky-task-box"))
+    assert boxes.count() == 3, "בקרה: רק שלוש מהשורות הן תיבות"
+    expected = text
+    for at, line, mark in ((0, "ראשונה", "x"), (1, "שנייה", " "), (2, "שלישית", "x"), (0, "ראשונה", " ")):
+        page.evaluate("() => document.querySelectorAll('#home-note-plan details').forEach((d) => { d.open = true; })")
+        boxes.nth(at).click()
+        expected = re.sub(rf"- \[.\] {line}", f"- [{mark}] {line}", expected)
+        assert page.evaluate(STORED_JS)["plan"]["text"] == expected, line
 
 
 # --- מחיקה -----------------------------------------------------------------------------------------------------------
@@ -468,6 +521,81 @@ def test_the_thread_stays_tied_to_a_note_that_was_deleted(home):
       const x = h.x + h.width / 2, y = h.y + h.height / 2;
       return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; }""")
     assert gap is True
+
+
+def test_a_note_that_was_dragged_and_deleted_leaves_its_gap_where_it_was(home):
+    """"להחזיר" נשאר איפה שהגולש מחק, ולא במקום המקורי של הפתק, שיכול להיות מחוץ למסך — והפתק חוזר לשם. כשהמקום הריק יושב מעל פתק אחר, רק הכפתור תופס לחיצות."""
+    page = home(reduced=True, init=_stored({"end": {"x": -460, "y": 330}}))
+    middle = "(sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2].map(Math.round); }"
+    note, hole = page.evaluate(middle, _note("end", ".home-note")), page.evaluate(HOLE_JS)
+    page.evaluate("() => document.querySelector('#home-note-end [data-act=\"delete\"]').click()")
+    gap = page.evaluate(middle, _note("end", ".home-gone"))
+    assert abs(gap[0] - note[0]) <= 1 and abs(gap[1] - note[1]) <= 1, (note, gap)
+    after = page.evaluate(HOLE_JS)
+    assert abs(after["x"] - hole["x"]) < 12 and abs(after["y"] - hole["y"]) < 12, ("החוט לא קופץ", hole, after)
+    # וגם בביקור הבא: שם המקום הריק כבר מוצג כשהוא מקבל את המיקום שלו, ומעבר של ``translate`` — גם של 0.01ms, כמו בהפחתת
+    # תנועה — היה נותן לחוט את המקום הקודם.
+    page.reload(wait_until="load")
+    page.wait_for_timeout(200)
+    hole_in_gap = page.evaluate("""() => { const h = document.querySelectorAll('.home-thread-hole')[2].getBoundingClientRect(), g = document.querySelector('#home-note-end .home-gone').getBoundingClientRect();
+      const x = h.x + h.width / 2, y = h.y + h.height / 2; return x > g.left && x < g.right && y > g.top && y < g.bottom; }""")
+    assert hole_in_gap, "אחרי רענון החוט מחובר למקום הריק"
+    page.evaluate("() => { document.body.scrollTop = 0; }")
+    frame = page.evaluate("""() => { const r = document.querySelector('#home-note-end .home-gone').getBoundingClientRect();
+      document.body.scrollTop += r.top - 300; const now = document.querySelector('#home-note-end .home-gone').getBoundingClientRect();
+      return [[now.left + 12, now.top + 12], [now.right - 12, now.bottom - 12]].map(([x, y]) => document.elementFromPoint(x, y).closest('.home-gone') !== null); }""")
+    assert frame == [False, False], "המסגרת לא חוסמת את מה שמתחתיה"
+    _act(page, "end", "restore")
+    page.evaluate("() => { document.querySelector('#home-note-end .home-note').getAnimations().forEach((a) => a.finish()); }")
+    back = page.evaluate("(sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2 + document.body.scrollTop].map(Math.round); }", _note("end", ".home-note"))
+    assert abs(back[0] - note[0]) <= 1 and page.evaluate(STORED_JS) == {"end": {"x": -460, "y": 330}}
+
+
+def test_dragging_the_last_note_above_the_first_does_not_stop_the_thread(home):
+    """הקצב של החוט נקבע לפי המקומות של הפתקים בלוח. "הסשן הבא" שנגרר אל ראש הלוח לא עוצר אותו, ולא משנה את הקצב: באותה גלילה נתפר אותו מספר קטעים."""
+    holes = {}
+    for name, init in (("as-is", ""), ("dragged", _stored({"next": {"y": -3000}}))):
+        page = home(init=init)
+        sewn = []
+        for scroll in (0, 500, 900, 1300, 9000):
+            page.evaluate("(y) => { document.body.scrollTop = y; }", scroll)
+            page.wait_for_timeout(1300)
+            sewn.append(page.evaluate(SEWN_JS))
+        holes[name] = sewn
+    assert holes["as-is"][-1] == {"holes": 14, "label": True}
+    assert holes["dragged"] == holes["as-is"], holes
+
+
+def test_a_taller_window_sews_more_of_the_thread_without_scrolling(home):
+    """החוט מתקדם עד מה שרואים, וגם חלון שרק נעשה גבוה יותר מראה יותר."""
+    page = home(height=500)
+    page.wait_for_timeout(1300)
+    before = page.evaluate(SEWN_JS)["holes"]
+    page.set_viewport_size({"width": WIDE, "height": 1700})
+    poll(page, f"() => [...document.querySelectorAll('.home-thread-hole')].filter((h) => h.style.opacity === '1').length > {before}", "עוד קטעים נתפרו")
+    assert page.evaluate("() => document.body.scrollTop") == 0
+
+
+# --- חלון הצבעים ---------------------------------------------------------------------------------------------------------
+
+
+def test_the_keyboard_stays_in_the_colour_window(home):
+    """``Tab`` לא מגיע לפקדים שמאחורי החלון — לא קדימה ולא אחורה — ו-``Escape`` סוגר, מחזיר את המיקוד ל-🎨 ומשחרר את העמוד. מחוץ לחלון מותר רק ``body``: אחרי הפקד האחרון המיקוד עובר לממשק של הדפדפן עצמו, וחוזר."""
+    page = home(reduced=True)
+    _act(page, "end", "color")
+    where = "() => { const at = document.activeElement; return at === document.body ? 'browser' : at.closest('.sticky-color-modal') ? 'window' : at.outerHTML.slice(0, 90); }"
+    assert page.evaluate(where) == "window"
+    for key in ("Tab", "Shift+Tab"):
+        seen = []
+        for _ in range(14):
+            page.keyboard.press(key)
+            seen.append(page.evaluate(where))
+        assert set(seen) <= {"window", "browser"} and seen.count("window") > 8, (key, seen)
+    page.keyboard.press("Escape")
+    assert page.locator(".sticky-color-modal").count() == 0
+    assert page.evaluate("() => document.activeElement === document.querySelector('#home-note-end [data-act=\"color\"]')")
+    _act(page, "end", "rename")
+    assert page.locator(_note("end", ".sticky-note-title")).is_editable(), "העמוד לא נשאר מושבת"
 
 
 # --- רוחבים, ערכות, הפחתת תנועה, ואחסון ----------------------------------------------------------------------------------

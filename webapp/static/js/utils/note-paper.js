@@ -433,17 +433,19 @@
    * - ``onPick(colorId)`` — צובע את הפתק ושומר את **המזהה**. בלוח זו שמירה לשרת (``_applyNoteColor``), ובעמוד הבית
    *   שמירה בדפדפן.
    * - ``host`` — איפה החלון והשכבה של הזריקה נתלים. ``returnFocus()`` — האלמנט שמקבל את המיקוד כשהחלון נסגר.
+   *
+   * **``<dialog>`` שנפתח ב-``showModal()``**, כמו חלון המחיקה (``_openDeleteConfirm`` ב-``sticky-notes.js``, ושם ההסבר והמקור):
+   * הדפדפן עצמו משבית את שאר העמוד, ולכן ``Tab`` לא מגיע לפקדים שמאחורי הרקע. עד ינואר 2027 זה היה ``div`` עם
+   * ``aria-modal``, שהבטיח את זה לקורא מסך בלי שזה היה נכון.
    */
   function openColorPicker({ note, color, host, onPick, returnFocus }){
     try {
       const existing = document.querySelector('.sticky-color-modal');
       if (existing) { try { existing.remove(); } catch(_) {} }
 
-      const modal = createEl('div', 'sticky-color-modal');
+      const modal = createEl('dialog', 'sticky-color-modal', { 'aria-label': 'בחירת צבע לפתק' });
       const backdrop = createEl('div', 'sticky-color-backdrop');
-      const card = createEl('div', 'sticky-color-card', {
-        role: 'dialog', 'aria-modal': 'true', 'aria-label': 'בחירת צבע לפתק'
-      });
+      const card = createEl('div', 'sticky-color-card');
       const head = createEl('div', 'sticky-color-header');
       const title = createEl('div', 'sticky-color-title');
       title.textContent = 'צבע הפתק';
@@ -455,6 +457,8 @@
       modal.appendChild(backdrop); modal.appendChild(card);
 
       const close = () => {
+        // ההורדה לבדה משחררת את העמוד: ``<dialog>`` שיורד יוצא גם מהשכבה העליונה (נבדק בכרומיום,
+        // ``test_the_keyboard_stays_in_the_colour_window``). בלי ``modal.close()``, כי הוא שולח ``close``, והניקוי היה רץ פעמיים.
         try { modal.remove(); } catch(_) {}
         try { document.removeEventListener('keydown', onKey, true); } catch(_) {}
         // המיקוד חוזר לכפתור שפתח — אחרת משתמש מקלדת נזרק לראש המסמך.
@@ -497,9 +501,11 @@
           //
           // **הצבע עף מהמשבצת אל הפתק ונמשך עליו במכחול** — אבל רק אחרי שהמצב כבר השתנה: ההכנה מודדת
           // את מה שנעלם ברגע הבא (הצבע הישן, המשבצת, החלון), הצבע והשמירה יוצאים כמו תמיד, והתנועה רצה
-          // כשכבה מעל (``preparePaintThrow``). בחירה בצבע שכבר יש לפתק אינה מניעה כלום.
-          const paint = colorId === currentId ? null
-            : preparePaintThrow({ note, before: color(), host, modal, swatch, ev, hex: spec.hex });
+          // כשכבה מעל (``preparePaintThrow``). בחירה בצבע שכבר יש לפתק אינה מניעה כלום — **שכבר יש לו עכשיו**, ולא
+          // בפתיחה: צבע שהגיע ממכשיר אחר כשהחלון פתוח הוא זה שעל המסך.
+          const stored = color();
+          const paint = colorId === noteColorId(stored) ? null
+            : preparePaintThrow({ note, before: stored, host, modal, swatch, ev, hex: spec.hex });
           onPick(colorId);
           close();
           if (paint) paint();
@@ -510,7 +516,12 @@
       backdrop.addEventListener('click', close);
       closeBtn.addEventListener('click', close);
       document.addEventListener('keydown', onKey, true);
+      // בקשת סגירה של הדפדפן שלא עברה ב-``onKey``: הוא סוגר את החלון בעצמו, והניקוי אותו ניקוי.
+      modal.addEventListener('close', close);
+      // אחרי ההוספה, ועם ``open`` רגיל למי שאין לו ``showModal`` — כמו ב-``_openDeleteConfirm``, ושם הנימוק לשניהם.
       host.appendChild(modal);
+      if (typeof modal.showModal === 'function') modal.showModal();
+      else modal.setAttribute('open', '');
       // מיקוד ראשוני על הצבע הפעיל, או על הראשון — כדי שניווט מקלדת
       // יתחיל בתוך המודאל ולא מאחוריו.
       try {

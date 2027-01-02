@@ -28,18 +28,32 @@ function start() {
     svg: board.querySelector('.home-thread'),
     label: board.querySelector('.home-thread-label'),
     noteBox: (id) => views.get(id).box(),
+    draggedDown: (id) => views.get(id).draggedDown(),
     onReach: (id) => motion(views.get(id).note, [
       { transform: 'none' }, { transform: 'translate(5px, -5px) rotate(.7deg)' }, { transform: 'none' },
     ], 'homeTug'),
   });
 
+  /**
+   * **כל מה שמשנה את הפריסה של הלוח עובר כאן:** קודם כל פתק שנגרר חוזר לתוך הגבולות החדשים, ורק אז החוט נמדד. פתק אחד
+   * שהתקצר מקצר את הלוח, ופתק אחר שנגרר עד התחתית שלו היה נשאר מתחתיו.
+   */
+  function settle() {
+    views.forEach((view) => view.place());
+    thread.draw();
+  }
+
   restoreAll.addEventListener('click', () => {
     changes.reset(NOTES.map((note) => note.id));
     views.forEach((view) => view.revert());
-    thread.draw();
+    settle();
   });
 
-  window.addEventListener('resize', () => views.forEach((view) => view.paint()));
+  new ResizeObserver(settle).observe(board);
+  // גם שינוי בגובה החלון בלבד, שהלוח לא מרגיש בו: החוט מתקדם לפי מה שרואים.
+  window.addEventListener('resize', settle);
+  // הגופן שהגיע משנה את הגובה של הפתקים. ``ResizeObserver`` רואה רק שינוי בגובה הלוח כולו, ולא הזזה שבתוכו.
+  document.fonts.ready.then(settle);
 
   function motion(el, keyframes, name) {
     const utils = window.AnimUtils;
@@ -64,6 +78,12 @@ function start() {
 
     function render() {
       renderNoteBody(body, now().text, { isHero: original.group === 'hero', engine: StickyMdRender });
+      wakeTasks();
+    }
+
+    /** המנוע, במצב קריאה בלבד, מכבה את תיבות הסימון, וכך הן גם מגיעות מהשרת. כאן יש מי שמקשיב להן. */
+    function wakeTasks() {
+      body.querySelectorAll('.sticky-task-box').forEach((box) => { box.disabled = false; });
     }
 
     /** כל מה שנראה חוץ מהטקסט: הצבע, המקום, השם, והאם הפתק כאן. */
@@ -75,7 +95,7 @@ function start() {
       undo.hidden = !changes.changed(id);
       restoreAll.hidden = !changes.any();
       if (title.readOnly) title.value = state.title;
-      place(state);
+      place();
     }
 
     /** הפתק חזר למקור. אם המכחול עוד צובע, הקנבס שלו מראה צבע שכבר אינו של הפתק, ולכן הוא יורד. */
@@ -87,16 +107,23 @@ function start() {
 
     /**
      * המקום שאליו הפתק נגרר. **הפתק תמיד נשאר בהישג יד:** מיקום שנשמר במסך רחב היה יוצא כולו מהמסך של טאבלט לאורך, ולכן
-     * מה שמוצג (``shown``) נעצר בגבול הלוח, ומה שנשמר לא משתנה עד שגוררים שוב.
+     * מה שמוצג (``shown``) נעצר בגבול הלוח, ומה שנשמר לא משתנה עד שגוררים שוב. בטלפון אין גרירה, והפתק במקום שלו.
+     *
+     * ``--home-moved`` על המקום של הפתק ולא על הפתק עצמו, כי גם "הפתק הוסר" יושב לפיו.
      */
-    function place({ x, y }) {
-      const area = board.getBoundingClientRect(), home = slot.getBoundingClientRect();
-      const within = (value, low, high) => Math.min(Math.max(value, Math.min(low, 0)), Math.max(high, 0));
-      shown = {
-        x: within(x, area.left - home.right + ALWAYS_IN_REACH, area.right - home.left - ALWAYS_IN_REACH),
-        y: within(y, area.top - home.top, area.bottom - home.top - ALWAYS_IN_REACH),
-      };
-      note.style.setProperty('--home-moved', `${shown.x}px ${shown.y}px`);
+    function place({ x, y } = now()) {
+      let next = { x: 0, y: 0 };
+      if ((x || y) && columnsOf(board) > 1) {
+        const area = board.getBoundingClientRect(), home = slot.getBoundingClientRect();
+        const within = (value, low, high) => Math.min(Math.max(value, Math.min(low, 0)), Math.max(high, 0));
+        next = {
+          x: within(x, area.left - home.right + ALWAYS_IN_REACH, area.right - home.left - ALWAYS_IN_REACH),
+          y: within(y, area.top - home.top, area.bottom - home.top - ALWAYS_IN_REACH),
+        };
+      }
+      if (next.x === shown.x && next.y === shown.y) return;
+      shown = next;
+      slot.style.setProperty('--home-moved', `${shown.x}px ${shown.y}px`);
     }
 
     // ----- כתיבה -----
@@ -114,7 +141,7 @@ function start() {
       field.focus({ preventScroll: true });
       const at = caret === null ? field.value.length : caret;
       field.setSelectionRange(at, at);
-      field.addEventListener('input', () => { change({ text: field.value }); thread.draw(); });
+      field.addEventListener('input', () => { change({ text: field.value }); settle(); });
       field.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape' && !(event.key === 'Enter' && (event.ctrlKey || event.metaKey))) return;
         event.preventDefault();
@@ -126,9 +153,9 @@ function start() {
         field.remove();
         body.hidden = false;
         render();
-        thread.draw();
+        settle();
       });
-      thread.draw();
+      settle();
     }
 
     body.addEventListener('click', (event) => {
@@ -143,15 +170,17 @@ function start() {
     body.addEventListener('change', (event) => {
       const box = event.target.closest('.sticky-task-box');
       if (!box) return;
-      const lines = now().text.split('\n');
-      const tasks = lines.flatMap((line, i) => (StickyMdRender.TASK_LINE_RE.test(line) ? [i] : []));
-      const at = tasks[Number(box.dataset.task)];
-      if (at === undefined) return;
-      lines[at] = lines[at].replace(/\[[ xX]\]/, box.checked ? '[x]' : '[ ]');
-      change({ text: lines.join('\n') });
+      // לפי ההיסט של השורה במקור, ולא לפי המקום של התיבה בין התיבות: שורה כמו ``- [ ]`` בתוך בלוק קוד נשארת טקסט, וספירה
+      // של תיבות הייתה מסמנת אותה במקום את המשימה. הסימון הוא תו אחד במקום תו אחד, ולכן ההיסטים של שאר השורות נשארים.
+      const offset = StickyMdRender.sourceOffsetAt(box);
+      const { text } = now();
+      const task = offset === null ? null : StickyMdRender.TASK_LINE_RE.exec(text.slice(offset).split('\n', 1)[0]);
+      if (!task) return;
+      const mark = offset + task[1].length;
+      change({ text: text.slice(0, mark) + (box.checked ? 'x' : ' ') + text.slice(mark + 1) });
     });
     // פתיחה וסגירה של בלוק מתקפל משנות את הגובה של הפתק. האירוע ``toggle`` לא מבעבע.
-    body.addEventListener('toggle', () => thread.draw(), true);
+    body.addEventListener('toggle', settle, true);
 
     // ----- השם -----
 
@@ -221,20 +250,20 @@ function start() {
         }
         change({ off: true });
         motion(gone, [{ opacity: 0 }, { opacity: 0, offset: 0.75 }, { opacity: 1 }], 'homeGone');
-        thread.draw();
+        settle();
         find('[data-act="restore"]').focus({ preventScroll: true });
       },
       restore() {
         change({ off: false });
         motion(note, [{ opacity: 0, transform: 'scale(.9)' }, { opacity: 1, transform: 'none' }], 'homeBack');
-        thread.draw();
+        settle();
         body.focus({ preventScroll: true });
       },
       rename: () => rename(title.readOnly),
       undo() {
         changes.reset([id]);
         revert();
-        thread.draw();
+        settle();
         body.focus({ preventScroll: true });
       },
       thread() {
@@ -243,7 +272,7 @@ function start() {
         bubble.classList.toggle('is-active', !panel.hidden);
         bubble.setAttribute('aria-expanded', String(!panel.hidden));
         if (panel.hidden) bubble.focus({ preventScroll: true });
-        thread.draw();
+        settle();
       },
     };
     slot.addEventListener('click', (event) => {
@@ -253,8 +282,12 @@ function start() {
 
     // ----- גרירה מהכותרת. בטלפון אין: שם הכותרת גוללת את העמוד כרגיל. -----
 
+    const startsDrag = (target) => !target.closest('button, .is-editing-title input') && columnsOf(board) > 1;
+    // **החסימה של הגלילה כאן ולא ב-CSS**, כמו בפתק במוצר: ``touch-action: none`` על הכותרת חל גם על הכפתורים שבתוכה, והחלקה
+    // שמתחילה על כפתור לא הייתה גוללת את העמוד (ההסבר והמדידה — ``sticky-notes.css``, ליד ``.sticky-note-drag``).
+    header.addEventListener('touchstart', (event) => { if (startsDrag(event.target)) event.preventDefault(); }, { passive: false });
     header.addEventListener('pointerdown', (event) => {
-      if (event.button || event.target.closest('button, .is-editing-title input') || columnsOf(board) === 1) return;
+      if (event.button || !startsDrag(event.target)) return;
       event.preventDefault();
       const startX = event.clientX - shown.x, startY = event.clientY - shown.y;
       let moved = false;
@@ -271,7 +304,7 @@ function start() {
         header.removeEventListener('pointercancel', drop);
         note.classList.remove('is-held');
         if (moved) change({ x: Math.round(shown.x), y: Math.round(shown.y) });
-        thread.draw();
+        settle();
       };
       header.addEventListener('pointermove', move);
       header.addEventListener('pointerup', drop);
@@ -279,7 +312,8 @@ function start() {
     });
 
     if (now().text !== original.text) render();
+    else wakeTasks();
     paint();
-    return { note, paint, revert, box: () => (now().off ? gone : note) };
+    return { note, place, revert, box: () => (now().off ? gone : note), draggedDown: () => shown.y };
   }
 }

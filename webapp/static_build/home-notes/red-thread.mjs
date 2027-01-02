@@ -78,11 +78,13 @@ function path(link, a, b, first, columns) {
 
 /**
  * ``board`` — הלוח; ``svg`` — השכבה הריקה שבתבנית; ``label`` — "והמסמך מתעדכן"; ``noteBox(id)`` — האלמנט שהחוט מחובר אליו
- * עכשיו (הפתק, או המקום הריק שהוא השאיר); ``onReach(id)`` — החוט הגיע לפתק.
+ * עכשיו (הפתק, או המקום הריק שהוא השאיר); ``draggedDown(id)`` — כמה פיקסלים הוא נגרר למטה מהמקום שלו (שלילי: למעלה);
+ * ``onReach(id)`` — החוט הגיע לפתק.
  *
- * מחזיר ``{draw}``: לצייר שוב אחרי שפתק זז או שינה גודל. שינוי בגודל הלוח, גלילה והגופן שהגיע נקלטים לבד.
+ * מחזיר ``{draw}``: למדוד ולצייר שוב. מי שקורא אחראי לקרוא לו בכל שינוי בפריסה או בחלון (``settle`` ב-``page.mjs``); רק
+ * הגלילה נקלטת כאן לבד.
  */
-export function createRedThread({ board, svg, label, noteBox, onReach }) {
+export function createRedThread({ board, svg, label, noteBox, draggedDown, onReach }) {
   const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
   const links = ROUTE.map(([from, to]) => ({
     from, to, back: from === 'next', reached: false,
@@ -112,7 +114,7 @@ export function createRedThread({ board, svg, label, noteBox, onReach }) {
       const route = path(link, box(link.from), box(link.to), first, columns);
       link.line.setAttribute('d', route.d);
       link.shade.setAttribute('d', route.shadow);
-      link.startY = route.start[1];
+      link.restY = route.start[1] - draggedDown(link.from);
       link.length = link.line.getTotalLength();
       link.shadeLength = link.shade.getTotalLength();
       link.inTheGap = link.back && columns < 3;
@@ -164,7 +166,12 @@ export function createRedThread({ board, svg, label, noteBox, onReach }) {
     if (sewn !== target) frame = requestAnimationFrame(step);
   }
 
-  /** עד איפה החוט צריך להגיע לפי הגלילה. רק קדימה: מי שגולל בחזרה רואה את מה שכבר נתפר. */
+  /**
+   * עד איפה החוט צריך להגיע לפי הגלילה. רק קדימה: מי שגולל בחזרה רואה את מה שכבר נתפר.
+   *
+   * **הקצב נקבע לפי המקומות של הפתקים בלוח** (``restY``), **ולא לפי המקום שאליו גררו אותם.** בלוח הפתק האחרון תמיד מתחת
+   * לפתיחה, ולכן הטווח חיובי. לפי המקום שעל המסך, "הסשן הבא" שנגרר אל ראש הלוח הפך את הטווח לשלילי, והחוט נעצר.
+   */
   function follow() {
     const route = live();
     if (calm.matches) {
@@ -172,23 +179,19 @@ export function createRedThread({ board, svg, label, noteBox, onReach }) {
       show();
       return;
     }
-    const from = route[0].startY, to = route.at(-1).startY;
+    const from = route[0].restY, to = route.at(-1).restY;
     const line = window.innerHeight * 0.76 - board.getBoundingClientRect().top;
     target = Math.max(target, Math.min(route.length, Math.max(0, (line - from) / (to - from + 60)) * route.length));
     if (!frame && target !== sewn) frame = requestAnimationFrame(step);
   }
 
-  const draw = () => { measure(); show(); };
-  const redraw = () => { draw(); follow(); };
+  const draw = () => { measure(); show(); follow(); };
 
   // **בשלב הלכידה:** ב-``base.html`` מי שגולל הוא ``body`` ולא החלון, ואירוע ``scroll`` של אלמנט לא מבעבע. מאזין רגיל על
   // ``window`` לא היה נקרא אף פעם, והחוט לא היה זז.
   document.addEventListener('scroll', follow, { passive: true, capture: true });
-  calm.addEventListener('change', redraw);
-  new ResizeObserver(redraw).observe(board);
-  // הגופן שהגיע משנה את הגובה של הפתקים. ``ResizeObserver`` רואה רק שינוי בגובה הלוח כולו, ולא הזזה שבתוכו.
-  document.fonts.ready.then(redraw);
-  redraw();
+  calm.addEventListener('change', draw);
+  draw();
 
   return { draw };
 }

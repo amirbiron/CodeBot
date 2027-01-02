@@ -151,18 +151,28 @@ def test_an_update_replaces_the_fonts_and_leaves_nothing_behind(fetched):
     assert [path.name for path in (root / "templates").iterdir()] == ([PRELOAD] if name == "gveret-levin" else [])
 
 
-def test_a_run_that_stops_in_the_middle_leaves_a_sheet_whose_fonts_are_all_here(fetched, monkeypatch):
-    """הכתיבה של הגיליון החדש נכשלת: הגיליון הקודם נשאר, ועם כל הגופנים שהוא מבקש."""
+@pytest.mark.parametrize("failing", ["the-first-write", "the-last-write"])
+def test_a_run_that_stops_in_the_middle_leaves_files_whose_fonts_are_all_here(fetched, monkeypatch, failing):
+    """כתיבה נקטעת אחרי חצי קובץ: מה שהאתר מגיש — הגיליון, ובכתב היד גם התבנית של הטעינה המוקדמת — נשאר שלם, ועם כל הגופנים שהוא מבקש. תבנית קטועה הייתה מפילה את עמוד הבית."""
     root, version, missing, run, name = fetched
-    before = (root / "css" / f"{name}.css").read_text(encoding="utf-8")
+    sheet, preload = root / "css" / f"{name}.css", root / "templates" / PRELOAD
+    before = {path: path.read_text(encoding="utf-8") for path in (sheet, preload) if path.exists()}
     version("new")
+    real, writes = Path.write_text, []
 
-    def full_disk(self, *_args, **_kwargs):
+    def full_disk(self, text, *args, **kwargs):
+        writes.append(self.name)
+        if failing == "the-last-write" and len(writes) < len(before):
+            return real(self, text, *args, **kwargs)
+        real(self, text[: len(text) // 2], *args, **kwargs)
         raise OSError("no space left on device")
 
     monkeypatch.setattr(Path, "write_text", full_disk)
     with pytest.raises(OSError, match="no space"):
         run()
     monkeypatch.undo()
-    assert (root / "css" / f"{name}.css").read_text(encoding="utf-8") == before
+    assert sheet.read_text(encoding="utf-8") == before[sheet]
+    if preload in before:
+        text = preload.read_text(encoding="utf-8")
+        assert text == before[preload] or (failing == "the-last-write" and text.endswith("\n") and text.count("<link ") == 2)
     assert missing() == []

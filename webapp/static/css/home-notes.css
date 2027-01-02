@@ -44,7 +44,7 @@
 .home-slot { position: relative; }
 
 /* בלוח הפתק ממוקם ``fixed``, נכנס באנימציה וחותך את מה שיוצא ממנו. כאן הוא חלק מהפריסה של העמוד, והבועה של השרשור יוצאת
-   ממנו. ``--home-moved`` נכתב ב-``page.mjs`` כשגוררים. */
+   ממנו. ``--home-moved`` נכתב ב-``page.mjs`` על ``.home-slot`` כשגוררים; בטלפון אין גרירה, והוא אפס. */
 .home-slot .home-note {
   position: relative;
   z-index: 1;
@@ -62,10 +62,8 @@
 .home-note .sticky-note-header {
   border-radius: calc(var(--note-radius) - 1px) calc(var(--note-radius) - 1px) 0 0;
   cursor: grab;
-  touch-action: none;             /* בלעדיו גרירה באצבע כלפי מטה הופכת לגלילה */
 }
 .home-note .sticky-note-drag { flex: 1 1 120px; min-width: 0; cursor: inherit; }
-.home-note.is-editing-title :is(.sticky-note-header, .sticky-note-drag) { touch-action: auto; }
 .home-note .sticky-note-btn { min-height: 30px; }
 /* ⧉, 🎨, ✎ ו-✕ אינם ב-Heebo, והדפדפן לוקח אותם מגופן של המכשיר. אבל הם נמצאים בטווחים ש-``heebo.css`` מצהיר עליהם, ולכן עם
    Heebo ברשימה הוא מוריד קודם שני קבצים (סמלים ומתמטיקה, כ-39KB) ולא מוצא בהם כלום. בלעדיו — אותם תווים, בלי ההורדה. */
@@ -109,9 +107,13 @@
   cursor: pointer;
 }
 
-/* פתק שנמחק: הוא מוסתר ולא יורד, כי אפשר להחזיר אותו, ובמקומו מקום ריק באותו גובה. */
+/* פתק שנמחק: הוא מוסתר ולא יורד, כי אפשר להחזיר אותו, ובמקומו מקום ריק באותו גובה. פתק שנגרר משאיר אותו איפה שהוא היה, ולא
+   במקום המקורי: שם הגולש מסתכל, ולשם הפתק חוזר. המקום הריק יכול לשבת אז מעל פתק אחר, ולכן המסגרת לא תופסת לחיצות, והכיתוב
+   על רקע הלוח. ``#000``: בניגודיות גבוהה ``--bg-primary`` לא מוגדר, והרקע שם שחור. */
 .home-slot.is-off > :is(.home-note, .home-clip) { display: none; }
 .home-gone {
+  position: relative;
+  z-index: 2;
   display: grid;
   place-content: center;
   justify-items: center;
@@ -120,7 +122,12 @@
   border: 2px dashed color-mix(in srgb, currentColor 45%, transparent);
   border-radius: 10px;
   text-align: center;
+  translate: var(--home-moved, none);
+  transition: none;               /* החוט נמדד מיד אחרי שהמיקום נכתב. בהפחתת תנועה כל אלמנט מקבל מעבר קצרצר, והמדידה הייתה מהמקום הקודם */
+  pointer-events: none;
 }
+.home-gone > span { padding: 2px 12px; border-radius: 8px; background-color: var(--bg-primary, #000); }
+.home-gone > .home-paper { pointer-events: auto; }
 /* ``!important``: הדפדפן מסתיר ``[hidden]`` בכלל שלו, וכל ``display`` שכתוב כאן או ב-``sticky-notes.css`` גובר עליו. */
 .home-board [hidden] { display: none !important; }
 
@@ -274,8 +281,8 @@
   .home-more { gap: 34px; }
   .home-sewn > .home-slot:nth-child(n),
   .home-more > .home-slot.home-slot { grid-column: auto; margin: 0; }
-  .home-slot .home-note { rotate: calc(var(--home-tilt, 0deg) * .6); translate: none; }
-  .home-note .sticky-note-header,
+  .home-slot .home-note { rotate: calc(var(--home-tilt, 0deg) * .6); }
+  .home-note .sticky-note-header { cursor: default; }
   .home-note .sticky-note-drag { touch-action: auto; cursor: default; }
   .home-note .sticky-note-btn { min-width: 36px; min-height: 42px; }
   .home-note .sticky-note-actions { gap: 4px; }
