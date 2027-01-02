@@ -198,14 +198,39 @@ def test_replacing_a_selection_is_counted_after_the_replacement(box, how):
     _refused(box.state(), before, MAX + 1)
 
 
-def test_undo_still_works_after_a_refused_paste(box):
-    """ההדבקה מבוטלת לפני שהתיבה משתנה. ערך שנכתב מקוד מוחק את ההיסטוריה של "בטל"."""
+@pytest.mark.parametrize("how", ["paste", "insert_text", "compose"])
+def test_undo_still_works_after_refused_text(box, how):
+    """ערך שנכתב מקוד מוחק את ההיסטוריה של "בטל", ולכן הדבקה מבוטלת מראש והרכבה מוחזרת כעריכה.
+    הטקסט שנדחה לא חוזר לתיבה, לא ב"בטל" ולא ב"בצע שוב"."""
     box.set("")
     box.page.keyboard.type("שלום")
-    box.paste("ב" * MAX)
+    getattr(box, how)("ב" * MAX)
     _refused(box.state(), "שלום", MAX + 4)
-    box.page.keyboard.press("Control+Z")
-    assert len(box.state()["value"]) < 4
+
+    seen = []
+    for key in ["Control+Z"] * 6 + ["Control+Shift+Z"] * 6:
+        box.page.keyboard.press(key)
+        seen.append(box.state()["value"])
+    assert seen[5] == "" and seen[11] == "שלום", seen
+    assert all("ב" not in value for value in seen), seen
+
+
+def test_the_box_has_a_name_and_the_count_is_read_once_typing_stops(box):
+    """לקורא מסך: לכל תיבה יש שם שאינו ה-placeholder, והמונה מוקרא פעם אחת ולא אחרי כל תו."""
+    name = box.page.evaluate(
+        """(s) => { const t = document.querySelector(s), by = t.getAttribute('aria-labelledby');
+            return (by ? document.getElementById(by) : t.labels[0])?.textContent.trim(); }""", box.selector)
+    assert name in ("תיאור", "תיאור הקובץ")
+    assert box.page.get_by_role("textbox", name=name, exact=True).count() == 1
+
+    box.page.evaluate(
+        """(s) => { const spoken = document.querySelector(s).closest('[data-description-field]').querySelector('[aria-live]');
+            window.__said = []; new MutationObserver(() => window.__said.push(spoken.textContent))
+              .observe(spoken, { childList: true, characterData: true, subtree: true }); }""", box.selector)
+    box.set("")
+    box.page.keyboard.type("שלום", delay=60)
+    poll(box.page, "() => window.__said.length > 0", "המונה הוקרא")
+    assert box.page.evaluate("() => window.__said") == [f"4 מתוך {MAX:,} תווים"]
 
 
 def test_typing_stops_at_the_ceiling_without_a_message(box):
@@ -410,3 +435,15 @@ def test_the_card_in_the_files_page(new_page, insert, viewport, lines):
         return { rows: tops(all.filter((x) => x.top < end - 1)), cut: t.scrollHeight > t.clientHeight + 1 }; }""")
     assert card["cut"] is (lines is not None), card
     assert card["rows"] > 3 if lines is None else card["rows"] == lines, card
+
+
+@pytest.mark.parametrize("viewport", [TABLET, TABLET_PORTRAIT, PHONE], ids=["landscape", "portrait", "phone"])
+def test_a_long_word_in_the_description_stays_in_the_card_with_its_buttons(new_page, insert, viewport):
+    """כתובת או מזהה ארוכים הרחיבו את העמודה, והכפתורים נחתכו אל מחוץ לכרטיס."""
+    insert("x" * 600)
+    page = new_page("/files", viewport)
+    spot = page.evaluate("""() => { const card = document.querySelector('.file-card'), box = card.getBoundingClientRect();
+        const r = document.createRange(); r.selectNodeContents(card.querySelector('[data-testid="file-card-description"]'));
+        const rects = [...r.getClientRects(), card.querySelector('.file-card-actions').getBoundingClientRect()];
+        return { card: [box.left, box.right], inside: [Math.min(...rects.map((x) => x.left)), Math.max(...rects.map((x) => x.right))] }; }""")
+    assert spot["card"][0] <= spot["inside"][0] and spot["inside"][1] <= spot["card"][1], spot

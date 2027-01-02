@@ -15128,7 +15128,7 @@ def view_file(file_id):
                                  'file_name': file['file_name'],
                                  'language': 'binary',
                                  'icon': '🔒',
-                                 'description': 'קובץ בינארי - לא ניתן להציג',
+                                 'description': file.get('description', ''),
                                  'tags': file.get('tags', []),
                                  'size': format_file_size(len(code.encode('utf-8')) if code else 0),
                                  'lines': 0,
@@ -17293,6 +17293,19 @@ DESCRIPTION_KEPT_PARAM = 'description_kept'
 app.jinja_env.globals['DESCRIPTION_KEPT_PARAM'] = DESCRIPTION_KEPT_PARAM
 
 
+def _stored_description_if_untouched(sent: str, *stored_descriptions: Any) -> str:
+    """התיאור השמור כמו שהוא, כשמה שחזר מהטופס הוא אותו טקסט; אחרת — מה שנשלח.
+
+    תיאור שעובר דרך ``textarea`` ו-``strip`` חוזר בלי רווחים בקצוות ועם LF במקום CRLF או CR. בלי ההשוואה
+    הזו שמירה שלא נגעה בתיאור הייתה כותבת אותו בצורה אחרת ומאפסת את החותמת שלו, ותיאור ישן שארוך מהתקרה
+    היה נדחה כאילו המשתמש כתב אותו עכשיו.
+    """
+    for stored in stored_descriptions:
+        if isinstance(stored, str) and stored.replace('\r\n', '\n').replace('\r', '\n').strip() == sent:
+            return stored
+    return sent
+
+
 @app.route('/edit/<file_id>', methods=['GET', 'POST'])
 @login_required
 def edit_file_page(file_id):
@@ -17322,6 +17335,7 @@ def edit_file_page(file_id):
             description = decode_form_newlines(request.form.get('description') or '').strip()
             raw_tags = (request.form.get('tags') or '').strip()
             tags = split_tags_text(raw_tags) if raw_tags else list(file.get('tags') or [])
+            description = _stored_description_if_untouched(description, file.get('description'))
             description_refusal = description_length_error(description, file.get('description'))
             if description_refusal is not None:
                 description = file.get('description') or ''
@@ -17618,8 +17632,9 @@ def edit_file_page(file_id):
                 # התיאור הקודם של הקובץ שאליו שומרים נשאר. ההודעה מוצגת בעמוד שאליו
                 # מפנים למטה. ההשוואה היא גם מול ``file``, המסמך שנטען לעמוד: תיאור
                 # ישן וארוך שהגיע ממנו כמו שהוא הוא העתקה, גם בשמירה בשם אחר.
-                description_refusal = description_length_error(
-                    description, (prev or {}).get('description'), file.get('description'))
+                previous_descriptions = ((prev or {}).get('description'), file.get('description'))
+                description = _stored_description_if_untouched(description, *previous_descriptions)
+                description_refusal = description_length_error(description, *previous_descriptions)
                 if description_refusal is not None:
                     description = ''
                 if not description:

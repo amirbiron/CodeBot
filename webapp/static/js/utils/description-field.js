@@ -13,7 +13,7 @@
  * 1. ``beforeinput`` — הקלדה, הדבקה, וטקסט שלם שהמקלדת מכניסה כ-``insertText`` בלי אירוע ``paste``. האורך שאחרי
  *    השינוי מחושב מראש, וכשהוא מעל התקרה השינוי מבוטל.
  * 2. ``input`` — כשאי אפשר לבטל (``insertCompositionText``, הדרך של מקלדת אנדרואיד) או לחשב מראש. הטקסט כבר
- *    בתיבה, ומוחזר הערך שהיה לפניו.
+ *    בתיבה, ומוחזר מה שהיה לפניו — כעריכה ולא בהצבה ל-``value``, כדי ש"בטל" ימשיך לעבוד (``takeBack``).
  *
  * הקלדה של תו אחד מעל התקרה נעצרת בשקט. ההודעה היא לטקסט שלם שנדחה: הדבקה, או מילה שהמקלדת הכניסה בבת אחת.
  */
@@ -22,6 +22,9 @@
 
   /** סוגי קלט שאפשר לחשב מהם את התוצאה: הטקסט מחליף את מה שמסומן. */
   const PREDICTABLE = new Set(['insertText', 'insertLineBreak', 'insertFromPaste']);
+
+  /** כמה זמן אחרי התו האחרון קורא המסך שומע את המונה. */
+  const SPEAK_AFTER_MS = 1000;
 
   /** כמו ``len()`` בפייתון — קוד-פוינטים. */
   function codePointLength(text) {
@@ -44,13 +47,17 @@
     const box = field.closest('[data-description-field]');
     const counter = box && box.querySelector('[data-description-count]');
     const refusal = box && box.querySelector('[data-description-refusal]');
+    const spoken = box && box.querySelector('[data-description-spoken]');
     const max = field.maxLength;
-    if (!counter || !refusal || !(max > 0)) return;
+    if (!counter || !refusal || !spoken || !(max > 0)) return;
 
     /** מה שהיה בתיבה לפני השינוי שרץ עכשיו. */
     let before = null;
     /** אורך הטקסט שההרכבה הנוכחית כבר מחזיקה. כל עדכון שלה מוסר את כולו מחדש, ולכן רק ההפרש הוא חדש. */
     let composed = 0;
+    /** ערכים שנדחו. הם נשארים בהיסטוריה של "בטל", ואסור שיחזרו דרכה לתיבה. */
+    const refused = new Set();
+    let speakTimer = 0;
 
     // תיאור ישן יכול להיות ארוך מהתקרה. אפשר לקצר אותו ולהחליף בו טקסט, ואי אפשר להאריך אותו.
     const fits = (next, current) => {
@@ -69,10 +76,33 @@
       refusal.hidden = false;
     };
 
+    /** המונה לקורא מסך, אחרי שההקלדה נעצרה: הכרזה על כל תו הייתה קוטעת את מה שהוא מקריא. */
+    const speakCount = () => {
+      clearTimeout(speakTimer);
+      speakTimer = setTimeout(() => {
+        spoken.textContent = `${formatNumber(codePointLength(field.value))} מתוך ${formatNumber(max)} תווים`;
+      }, SPEAK_AFTER_MS);
+    };
+
+    /**
+     * מחזיר את מה שהיה לפני ההכנסה, דרך ``execCommand``: בכרומיום 159 הצבה ל-``value`` השאירה את "בטל" בלי השפעה,
+     * ו"בצע שוב" אחריה הכניס לתיבה טקסט משובש (נמדד). מה שהוחלף חוזר למקומו, והתוצאה נבדקת ולא מונחת.
+     */
+    const takeBack = ({ value, start, end }) => {
+      refused.add(field.value);
+      const replaced = value.slice(start, end);
+      field.setSelectionRange(start, field.value.length - (value.length - end));
+      document.execCommand(replaced ? 'insertText' : 'delete', false, replaced);
+      if (field.value === value) return;
+      field.value = value;
+      // סמן ולא בחירה: בזמן הרכבה ``start``/``end`` הם טווח המילה שמורכבת, וסימון שלה היה גורם לתו הבא למחוק אותה.
+      field.setSelectionRange(end, end);
+    };
+
     field.addEventListener('compositionstart', () => { composed = 0; });
 
     field.addEventListener('beforeinput', (event) => {
-      before = { value: field.value, caret: field.selectionEnd };
+      before = { value: field.value, start: field.selectionStart, end: field.selectionEnd };
       if (!PREDICTABLE.has(event.inputType) || !event.cancelable || event.isComposing) return;
       const text = insertedText(event);
       if (text === null) return;
@@ -83,6 +113,9 @@
     });
 
     field.addEventListener('input', (event) => {
+      // "בטל" ו"בצע שוב" עוברים גם בערך שנדחה. ממשיכים עוד צעד באותו כיוון, והאירוע שלו מעדכן את המונה.
+      const step = { historyUndo: 'undo', historyRedo: 'redo' }[event.inputType];
+      if (step && refused.has(field.value) && document.execCommand(step)) return;
       const previous = before;
       before = null;
       // ``inputType`` חסר באירוע שקוד שולח אחרי שהוא ממלא את התיבה (טיוטה ששוחזרה, חלון שנפתח), ו"בטל" הוא
@@ -93,13 +126,12 @@
       if (event.inputType === 'insertCompositionText') composed = text;
       if (previous && inserted && !fits(field.value, previous.value)) {
         const length = codePointLength(field.value);
-        field.value = previous.value;
-        // סמן ולא בחירה: בזמן הרכבה ``selectionStart``/``selectionEnd`` הם טווח המילה שמורכבת, וסימון שלה היה גורם
-        // לתו הבא למחוק אותה.
-        field.setSelectionRange(previous.caret, previous.caret);
+        takeBack(previous);
         if (added > 1) refuse(length);
       } else {
         refusal.hidden = true;
+        // בלי ``inputType`` זה קוד שמילא את התיבה. מי שנכנס אליה שומע את המונה דרך ``aria-describedby``.
+        if (event.inputType) speakCount();
       }
       render();
     });

@@ -650,6 +650,7 @@
 .file-card-description {
     margin: 1rem 0;
     opacity: 0.9;
+    overflow-wrap: anywhere; /* מילה ארוכה הייתה מרחיבה את העמודה ודוחפת את הכפתורים אל מחוץ לכרטיס */
 }
 
 .file-card:hover {
@@ -682,7 +683,6 @@
         -webkit-line-clamp: 3;
         -webkit-box-orient: vertical;
         overflow: hidden;
-        overflow-wrap: anywhere;
     }
 }
 /* UI קומפקטי לבחירת שפות */

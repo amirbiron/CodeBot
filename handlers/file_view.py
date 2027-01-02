@@ -48,6 +48,7 @@ from telegram.constants import ParseMode
 from telegram.ext import ContextTypes, ConversationHandler
 
 from file_description import description_length_error
+from handlers.expanded_view import expanded_view_header, more_lines
 from handlers.save_flow import note_too_long_text
 from handlers.states import EDIT_CODE, EDIT_NAME
 from services import code_service
@@ -485,8 +486,7 @@ async def handle_view_file(update, context: ContextTypes.DEFAULT_TYPE) -> int:
                 safe_code = html_escape(code[:preview_raw_limit])
         code_preview = code[:preview_raw_limit]
         if preview_raw_limit < len(code):
-            next_chunk = code[preview_raw_limit:preview_raw_limit + max_length]
-            next_lines = next_chunk.count('\n') or (1 if next_chunk else 0)
+            next_lines = more_lines(code, preview_raw_limit, expanded_view_header(file_name, language, note))
             show_more_label = f"הצג עוד {next_lines} שורות ⤵️"
             keyboard.insert(-1, [InlineKeyboardButton(show_more_label, callback_data=f"fv_more:idx:{file_index}:{preview_raw_limit}")])
         reply_markup = InlineKeyboardMarkup(keyboard)
@@ -1266,8 +1266,7 @@ async def handle_view_direct_file(update, context: ContextTypes.DEFAULT_TYPE) ->
         code_preview = code[:preview_raw_limit]
         safe_code = html_escape(code_preview)
         if preview_raw_limit < len(code):
-            next_chunk = code[preview_raw_limit:preview_raw_limit + max_length]
-            next_lines = next_chunk.count('\n') or (1 if next_chunk else 0)
+            next_lines = more_lines(code, preview_raw_limit, expanded_view_header(file_name, language, note, is_large_file))
             show_more_label = f"הצג עוד {next_lines} שורות ⤵️"
             keyboard.insert(-1, [InlineKeyboardButton(show_more_label, callback_data=f"fv_more:direct:{file_name}:{preview_raw_limit}")])
         reply_markup = InlineKeyboardMarkup(keyboard)

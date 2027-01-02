@@ -17,8 +17,9 @@ def test_escape_markdown_v2_and_v1():
     out_v2 = TextUtils.escape_markdown(s, version=2)
     assert out_v2 == "a\\_b\\[c\\]\\(d\\)"
     out_v1 = TextUtils.escape_markdown(s, version=1)
-    # V1 אצלנו בורח גם את ')', ולכן התוצאה דטרמיניסטית כך:
-    assert out_v1 == "a\\_b\\[c]\\(d\\)"
+    # לוכסן לפני תו אחר נשאר בהודעה: ב-V1 טלגרם מסיר אותו רק לפני קו תחתון, כוכבית, גרש הפוך ו-``[``.
+    assert out_v1 == "a\\_b\\[c](d)"
+    assert TextUtils.escape_markdown("fix (a\\b)", version=1) == "fix (a\\b)"
 
 
 def test_clean_filename_and_hashtags_and_highlight():

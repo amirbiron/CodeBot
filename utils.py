@@ -343,8 +343,10 @@ class TextUtils:
             special_chars = set("_*[]()~`>#+-=|{}.!\\")
             return "".join(("\\" + ch) if ch in special_chars else ch for ch in text)
         else:
-            # Markdown V1: נשתמש בקבוצה מצומצמת אך גם נסמן סוגריים כדי להימנע מתקלות כלליות
-            special_chars = set("_*`[()\\")
+            # Markdown V1: רק ארבעת אלה. לפני כל תו אחר טלגרם משאיר את הלוכסן בתוך הטקסט, ולכן
+            # ``(parser)`` הוצג כ-``\(parser\)``. מקור: ``parse_markdown`` ב-``td/telegram/MessageEntity.cpp``
+            # של tdlib, ואותה רשימה ב-``telegram/helpers.py`` של python-telegram-bot 22.5.
+            special_chars = set("_*`[")
             return "".join(("\\" + ch) if ch in special_chars else ch for ch in text)
     
     @staticmethod

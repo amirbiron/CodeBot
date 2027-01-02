@@ -255,6 +255,17 @@ class _RecordingCollection:
                 "description": OLD_DESCRIPTION, "tags": []}
 
 
+def test_a_large_file_is_never_chosen_by_its_name():
+    """ב-``large_files`` השם אינו ייחודי ואין ``version`` למיין לפיו, ולכן כתיבה לפי שם הייתה נוחתת על מסמך מקרי."""
+    from database.repository import update_file_metadata_in
+
+    collection = _RecordingCollection()
+    result = update_file_metadata_in(
+        collection, USER_ID, file_name=FILE_NAME, description=NEW_DESCRIPTION, versioned=False)
+    assert result == {"ok": False, "error": "missing_target"}
+    assert collection.calls == []
+
+
 async def test_the_latest_version_is_chosen_by_an_explicit_sort_not_by_luck():
     """``sort=[("version", -1)]`` נשלח למונגו — **טענה על השאילתה**.
 

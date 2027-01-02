@@ -9,7 +9,8 @@
 נשארת באותו שלב כך שההודעה הבאה היא שוב הערה. הטקסט בעברית, כדי שספירה של בתים תיפול.
 
 ובסוף — ההודעות שמציגות הערה ארוכה: ``/versions``, ו"הצג עוד" / "הצג פחות". טלגרם דוחה הודעה שארוכה מ-
-``TELEGRAM_MAX_LENGTH``, ולכן הערה בתקרה שם היא הודעה שלא נשלחת.
+``TELEGRAM_MAX_LENGTH``, ולכן הערה בתקרה שם היא הודעה שלא נשלחת. ומה שההערה תופסת אינו נשאר לקוד, ולכן
+ב"הצג עוד" נבדק גם שהקוד רציף: אף שורה לא נופלת בין שני חלונות.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from _bot_chat import USER, Chat, conversation, entry_callback, save_command_cal
 from _save_layer_harness import clear_local_cache, install_fake_collections, latest, load_production_config
 
 from file_description import FILE_DESCRIPTION_MAX_CHARS
-from handlers.advisor_text import TELEGRAM_MAX_LENGTH
+from handlers.advisor_text import TELEGRAM_MAX_LENGTH, utf16_length
 from handlers.states import EDIT_CODE, GET_CODE, GET_FILENAME, GET_NOTE
 
 NAME = "note.py"
@@ -233,25 +234,108 @@ def test_versions_of_a_file_with_many_versions_say_how_many_are_left_out(store):
     assert message.endswith(f"ועוד {80 - len(shown)} גרסאות ישנות יותר")
 
 
+def test_the_oldest_version_is_shown_when_it_exactly_fits(store):
+    """מקום לשורת ההשמטה נשמר רק כשיש מה להשמיט: רשימה שנכנסת כולה מוצגת כולה."""
+    def message(note_length, oldest_length):
+        store.code_snippets.docs.clear()
+        return _versions_message(store, [
+            _doc(_id=i, version=i, description="א" * (note_length if i > 1 else oldest_length)) for i in range(1, 31)])
+
+    def spare(note_length):
+        return TELEGRAM_MAX_LENGTH - utf16_length(message(note_length, 1))
+
+    # האורך של שאר ההערות שמשאיר לגרסה הישנה מקום של פחות מהערה מלאה, ואז היא ממלאת אותו בדיוק.
+    others = next(n for n in range(1, 100) if 0 <= spare(n) < 99 and "ועוד" not in message(n, 1))
+    oldest = 1 + spare(others)
+
+    full = message(others, oldest)
+    assert utf16_length(full) == TELEGRAM_MAX_LENGTH
+    assert "**גרסה 1**" in full and "ועוד" not in full
+
+    over = message(others, oldest + 1)
+    assert utf16_length(over) <= TELEGRAM_MAX_LENGTH
+    assert "**גרסה 2**" in over and "**גרסה 1**" not in over
+    assert over.endswith("ועוד גרסה אחת ישנה יותר")
+
+
+def test_the_line_about_older_versions_never_pushes_the_message_over(store):
+    """אורכי הערה שונים, כדי שהמקום שנשאר אחרי הגרסה האחרונה שנכנסה יהיה בכל גודל, גם קצר מהשורה עצמה."""
+    for length in range(60, 100):
+        store.code_snippets.docs.clear()
+        message = _versions_message(store, [_doc(_id=i, version=i, description="א" * length) for i in range(1, 51)])
+        assert "ועוד" in message and utf16_length(message) <= TELEGRAM_MAX_LENGTH, length
+
+
+def test_versions_with_emoji_are_measured_like_every_other_message(store):
+    """ב-UTF-16, כמו ``split_message``: שם אימוג'י הוא שניים."""
+    message = _versions_message(store, [_doc(_id=i, version=i, description="💫" * 200) for i in range(1, 41)])
+    assert "ועוד" in message and utf16_length(message) <= TELEGRAM_MAX_LENGTH
+
+
 def test_versions_escape_the_note_so_that_the_cut_leaves_no_open_markdown(store):
     """סימן ``*`` פתוח הוא הודעה שטלגרם דוחה, והקיצור יכול להשאיר כזה גם מהערה תקינה."""
     message = _versions_message(store, [_doc(description="*" + "א" * 200 + "* _x_")])
     assert "\\*" + "א" * 98 + "…" in message
 
 
-@pytest.mark.parametrize("mode", ["idx", "direct"])
-@pytest.mark.parametrize("action, offset", [("fv_more", 3500), ("fv_less", 7000)])
-def test_more_and_less_fit_in_one_message_with_a_note_at_the_ceiling(store, mode, action, offset):
-    """הכותרת שנמדדה לא כללה את ההערה, ולכן הקוד מילא את כל ההודעה והיא לא נשלחה."""
-    import conversation_handlers as ch
+def test_versions_show_brackets_and_backslashes_as_they_are(store):
+    assert "📝 fix (parser) a\\b\n" in _versions_message(store, [_doc(description="fix (parser) a\\b")])
 
-    doc = _doc(code="x = 1\n" * 2000, description=AT_CEILING)
+
+# ---------------------------------------------------------------------------
+# "הצג עוד" / "הצג פחות"
+# ---------------------------------------------------------------------------
+
+CODE = "".join(f"line_{i:04d} = {i * 7919}\n" for i in range(900))
+
+
+def _span(message):
+    """היכן בקוד מתחיל ונגמר מה שההודעה מציגה. כל שורה ב-``CODE`` שונה, ולכן המקום יחיד."""
+    block = re.search(r"<pre><code>(.*)</code></pre>", message, re.S)
+    shown = html.unescape(block.group(1)) if block else re.search(r"```python\n(.*)```", message, re.S).group(1)
+    shown = shown.removeprefix("…\n")
+    if CODE.count(shown) == 0:
+        shown = shown.removesuffix("\n")  # MarkdownV2 מוסיף שורה לפני סגירת הבלוק
+    assert CODE.count(shown) == 1, shown[:80]
+    start = CODE.index(shown)
+    return start, start + len(shown)
+
+
+@pytest.mark.parametrize("mode", ["idx", "direct"])
+@pytest.mark.parametrize("note", ["", AT_CEILING, "💫" * FILE_DESCRIPTION_MAX_CHARS], ids=["no_note", "ceiling", "emoji"])
+def test_more_and_less_walk_through_the_whole_file_without_gaps(store, monkeypatch, mode, note):
+    """מהתצוגה הראשונה ועד סוף הקובץ ובחזרה: כל חלון נוגע בקודם, והמספר שעל הכפתור הוא מה שנוסף."""
+    import conversation_handlers as ch
+    from src.infrastructure import composition
+
+    doc = _doc(code=CODE, description=note)
     store.code_snippets.insert_one(dict(doc))
+    monkeypatch.setattr(composition, "get_files_facade", lambda: store.dbm, raising=False)
     chat = Chat()
     chat.user_data["files_cache"] = {"0": doc}
-    chat.tap(ch.handle_callback_query, f"{action}:{mode}:{'0' if mode == 'idx' else NAME}:{offset}")
 
-    assert len(chat.replies) == 1, chat.replies
-    shown = html.unescape(re.sub(r"</?(?:b|i|pre|code)>", "", chat.replies[0]))
-    assert AT_CEILING in shown and "x = 1\nx = 1" in shown
-    assert len(shown) <= TELEGRAM_MAX_LENGTH
+    def tap(data, length=utf16_length):
+        chat.tap(ch.handle_callback_query, data)
+        message = chat.replies[-1]
+        assert note in html.unescape(message)
+        visible = html.unescape(re.sub(r"</?(?:b|i|pre|code)>", "", message))
+        assert length(visible) <= TELEGRAM_MAX_LENGTH
+        return _span(message)
+
+    # התצוגה הראשונה נבנית ב-``handlers/file_view.py``, ושם המדידה בתווים.
+    start, end = tap("view_0" if mode == "idx" else f"view_direct_{NAME}", length=len)
+    assert start == 0
+    steps = 0
+    while (more := chat.button("הצג עוד")) is not None:
+        new_start, new_end = tap(more.callback_data)
+        assert new_start <= end < new_end, "נפל קוד בין שני חלונות"
+        assert int(re.search(r"\d+", more.text).group()) == CODE[end:new_end].count("\n")
+        start, end, steps = new_start, new_end, steps + 1
+    assert end == len(CODE) and steps > 3
+
+    while (less := chat.button("הצג פחות")) is not None:
+        new_start, new_end = tap(less.callback_data)
+        assert start <= new_end < end, "נפל קוד בין שני חלונות"
+        assert int(re.search(r"\d+", less.text).group()) == CODE[new_end:end].count("\n")
+        start, end = new_start, new_end
+    assert start == 0, "'הצג פחות' נגמר לפני תחילת הקובץ"

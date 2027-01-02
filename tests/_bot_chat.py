@@ -1,5 +1,7 @@
 """שיחה עם הבוט דרך ה-handlers הרשומים, בלי טלגרם: הודעה או לחיצה נכנסת, והתשובות נאספות.
 
+``Chat.markup`` הוא המקלדת של העריכה האחרונה, ו-``Chat.button`` מוצא בה כפתור לפי תחילת הטקסט שלו.
+
 ``user_data`` נשמר בין ההודעות, כמו ב-PTB. בטסטים ``telegram.ext`` הוא הסטאב של ``tests/_telegram_stubs.py``,
 ששומר את ``states`` ואת ``entry_points`` ב-``kwargs``.
 """
@@ -35,8 +37,9 @@ class Message:
 
 
 class Query:
-    def __init__(self, data: str, replies: List[str]):
+    def __init__(self, data: str, replies: List[str], on_markup=lambda markup: None):
         self.data = data
+        self._on_markup = on_markup
         self.from_user = SimpleNamespace(id=USER, username="tester", first_name="T")
         self.message = Message("", replies)
         self._replies = replies
@@ -46,6 +49,7 @@ class Query:
 
     async def edit_message_text(self, text, *args, **kwargs):
         self._replies.append(text)
+        self._on_markup(kwargs.get("reply_markup"))
 
 
 class Chat:
@@ -54,6 +58,7 @@ class Chat:
     def __init__(self):
         self.user_data: Dict[str, Any] = {}
         self.replies: List[str] = []
+        self.markup: Any = None
         self.context = SimpleNamespace(
             user_data=self.user_data,
             chat_data={},
@@ -78,7 +83,14 @@ class Chat:
         return asyncio.run(handler(self._update(message=Message(text, self.replies)), self.context))
 
     def tap(self, handler, data: str):
-        return asyncio.run(handler(self._update(query=Query(data, self.replies)), self.context))
+        query = Query(data, self.replies, lambda markup: setattr(self, "markup", markup))
+        return asyncio.run(handler(self._update(query=query), self.context))
+
+    def button(self, prefix: str):
+        rows = self.markup.inline_keyboard if self.markup is not None else []
+        found = [b for row in rows for b in row if b.text.startswith(prefix)]
+        assert len(found) <= 1, [b.text for b in found]
+        return found[0] if found else None
 
 
 def conversation():

@@ -1262,7 +1262,7 @@ body.telegram-mini-app .file-title { font-size: 1.125rem; }
     <div class="desc-modal__content" role="document">
         <h3 id="descModalTitle" class="desc-modal__title">תיאור הקובץ</h3>
         <p class="desc-modal__subtitle">תיאור קצר שיופיע מתחת לשם הקובץ.</p>
-        {{ description_field('descModalTextarea', placeholder='הוסיפו תיאור לקובץ…', field_class='desc-modal__textarea') }}
+        {{ description_field('descModalTextarea', placeholder='הוסיפו תיאור לקובץ…', field_class='desc-modal__textarea', labelledby='descModalTitle') }}
         <div class="desc-modal__actions">
             <button type="button" class="btn btn-secondary" onclick="closeEditDescriptionModal()">ביטול</button>
             <button type="button" class="btn btn-primary" id="descModalSave" onclick="saveDescription()">שמירה</button>

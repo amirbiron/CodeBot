@@ -97,7 +97,7 @@ def utf16_length(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2
 
 
-def _utf16_prefix(text: str, limit: int) -> int:
+def utf16_prefix(text: str, limit: int) -> int:
     """כמה תווי פייתון יש בתחילית הארוכה ביותר שאורכה ב-UTF-16 אינו עולה על limit."""
     units = 0
     for index, ch in enumerate(text):
@@ -122,7 +122,7 @@ def split_message(text: str, limit: int = TELEGRAM_MAX_LENGTH) -> list[str]:
     rest = text.strip()
     while utf16_length(rest) > limit:
         # לפחות תו אחד בכל סיבוב, כדי שהלולאה תתקדם תמיד
-        size = max(1, _utf16_prefix(rest, limit))
+        size = max(1, utf16_prefix(rest, limit))
         window = rest[:size]
         cut = size  # אין מפריד בחצי השני של החלון — חיתוך קשיח
         for sep in ("\n\n", "\n", " "):

@@ -32,7 +32,7 @@ from telegram.ext import ApplicationHandlerStop
 from services import code_service as code_processor
 from services import code_image_render
 from utils import TelegramUtils, TextUtils  # עריכות בטוחות + אסקייפ ל-Markdown
-from handlers.advisor_text import TELEGRAM_MAX_LENGTH
+from handlers.advisor_text import TELEGRAM_MAX_LENGTH, utf16_length
 try:
     from services.image_generator import CodeImageGenerator
 except Exception:  # pragma: no cover
@@ -50,6 +50,12 @@ except Exception:  # pragma: no cover
     yaml = None  # type: ignore
 #: כמה תווים מהתיאור מוצגים לכל גרסה ב-``/versions``, כולל ה-"…" כשהוא ארוך יותר.
 VERSIONS_DESCRIPTION_PREVIEW_CHARS = 100
+
+
+def _older_versions_line(count: int) -> str:
+    """השורה שבסוף ``/versions`` כשלא כל הגרסאות נכנסו בהודעה."""
+    return "ועוד גרסה אחת ישנה יותר" if count == 1 else f"ועוד {count} גרסאות ישנות יותר"
+
 
 # Reporter מוזרק בזמן ריצה כדי למנוע יצירה בזמן import
 class _NoopReporter:
@@ -1445,9 +1451,12 @@ class AdvancedBotHandlers:
                 entry += f"📝 {TextUtils.escape_markdown(preview, version=1)}\n"
             entry += "\n"
             
-            left_out = f"ועוד {len(versions) - index} גרסאות ישנות יותר"
-            if len(response) + len(entry) + len(left_out) > TELEGRAM_MAX_LENGTH:
-                response += left_out
+            # מקום לשורת ההשמטה נשמר רק כשאחרי הגרסה הזו יש עוד. בלי ההבחנה הזו רשימה שנכנסת כולה
+            # הייתה מאבדת את הגרסה האחרונה.
+            older = len(versions) - index - 1
+            tail = _older_versions_line(older) if older else ""
+            if utf16_length(response + entry + tail) > TELEGRAM_MAX_LENGTH:
+                response += _older_versions_line(older + 1)
                 break
             response += entry
         

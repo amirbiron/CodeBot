@@ -177,6 +177,8 @@ def update_file_metadata_in(
     ``{"$ne": False}`` ולא ``True`` — כמו בכל קריאה של קובץ גדול בוובאפ (``_user_file_filters``
     ב-``webapp/app.py``). קובץ גדול שנשמר לפני השדה ``is_active`` נפתח בעמוד, ועם ``True``
     שמירת התיאור שלו הייתה עונה ``not_found`` (נמדד מול MongoDB 8.0.4).
+    ושם מזהים קובץ רק ב-``file_id``. השם אינו ייחודי, ובלי ``version`` אין לפי מה לבחור
+    מסמך אחד מכמה, ולכן ``file_name`` לבדו נענה ``missing_target`` ולא כותב למסמך מקרי.
 
     **הנורמליזציה שייכת לקורא, לא לכאן** — ``strip``, למשל, הוא החלטה של הערוץ.
     מה שכן נבדק כאן הוא **טיפוס**: ערך שאינו מחרוזת (או רשימת
@@ -305,7 +307,7 @@ def update_file_metadata_in(
         except Exception:
             return {"ok": False, "error": "invalid_file_id"}
         query: Dict[str, Any] = {"_id": oid, "user_id": int(user_id), "is_active": active}
-    elif file_name:
+    elif file_name and versioned:
         query = {"user_id": int(user_id), "file_name": str(file_name), "is_active": active}
         # ``idx_snippets_latest_version`` הוא
         # ``(user_id, is_active, file_name, version DESC)`` — שלושת

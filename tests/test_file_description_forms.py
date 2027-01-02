@@ -151,6 +151,39 @@ def test_a_long_description_over_a_legacy_one_is_still_refused(db, client):
     assert _kept_param(resp) == [str(len(OVER))]
 
 
+#: תיאורים ששמורים בצורה שאינה עוברת ``textarea`` ו-``strip`` כמו שהיא.
+RAW_STORED = ["שורה\r\nשנייה", "ישן\rמאוד", "  רווחים בקצוות \n", LEGACY + "\r\nסוף "]
+
+
+@pytest.mark.parametrize("description", RAW_STORED, ids=["crlf", "cr", "spaces", "legacy_long"])
+@pytest.mark.parametrize("name", ["a.py", "b.py"], ids=["same_name", "new_name"])
+def test_a_description_the_user_did_not_touch_stays_as_it_was_stored(db, client, description, name):
+    """שינוי שם או קוד אינו עריכה של התיאור, גם כשהדפדפן מחזיר אותו בסופי שורה אחרים ובלי הרווחים שבקצוות."""
+    _store(db, description=description)
+    resp = _edit(client, file_name=name, code="x = 2\n")
+    saved = _newest(db, name)
+    assert (saved["code"], saved["description"]) == ("x = 2\n", description)
+    assert _kept_param(resp) is None
+    if name == "a.py":
+        assert saved[DESCRIPTION_SET_AT_VERSION_FIELD] == 2
+
+
+def test_a_change_of_one_word_in_such_a_description_is_saved(db, client):
+    _store(db, description="שורה\r\nשנייה ")
+    _edit(client, description="שורה\nשלישית")
+    saved = _newest(db, "a.py")
+    assert (saved["description"], saved[DESCRIPTION_SET_AT_VERSION_FIELD]) == ("שורה\nשלישית", 6)
+
+
+def test_a_binary_file_shows_its_own_description(db, client):
+    """"ערוך תיאור" נפתח עם מה שמוצג. טקסט קבוע במקום התיאור היה נשמר מעליו."""
+    _store(db, file_name="a.bin", code="\x00\x01\x02", description="התיאור שלי")
+    html = client.get(f"/file/{FILE_OID}").get_data(as_text=True)
+    assert "קובץ בינארי - לא ניתן להציג את התוכן" in html, "התנאי של הבדיקה: המסלול של קובץ בינארי"
+    shown = re.search(r'id="fileDescriptionText"[^>]*>(.*?)</', html, re.S).group(1)
+    assert shown.strip() == "התיאור שלי"
+
+
 @pytest.fixture
 def large(db):
     db["large_files"].insert_one({
@@ -164,6 +197,14 @@ def test_a_large_file_keeps_line_breaks_and_the_ceiling(client, large):
     assert (large()["content"], large()["description"]) == ("y\n", "שורה אחת\nשורה שנייה")
     _edit(client, description=AT_CEILING)
     assert large()["description"] == AT_CEILING
+
+
+@pytest.mark.parametrize("description", RAW_STORED, ids=["crlf", "cr", "spaces", "legacy_long"])
+def test_a_large_file_keeps_an_untouched_description_as_it_was_stored(client, large, description):
+    large()["description"] = description
+    resp = _edit(client, code="y\n")
+    assert (large()["content"], large()["description"]) == ("y\n", description)
+    assert re.search(r'<div[^>]*data-description-kept="[^"]*">', resp.get_data(as_text=True)) is None, "ההודעה מוצגת"
 
 
 def test_a_large_file_with_a_longer_description_is_saved_and_says_so(client, large):

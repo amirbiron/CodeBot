@@ -7,7 +7,8 @@
  *
  * **למה לצד בדיקות הדפדפן:** ב-CI אין דפדפן, ו-``tests/test_file_description_browser.py`` מדולג שם. כאן התיבה היא דמה,
  * והאירועים נשלחים בסדר ובשדות שנמדדו בכרומיום 159: ``beforeinput``, שינוי הערך, ``input``; ובהרכבה ``beforeinput``
- * שאי אפשר לבטל, ובחירה שהיא טווח המילה שמורכבת. שהדפדפן באמת מתנהג כך — נבדק שם, לא כאן.
+ * שאי אפשר לבטל, ובחירה שהיא טווח המילה שמורכבת. וכך גם ההיסטוריה: ``execCommand`` נרשם בה ושולח ``input`` בלי
+ * ``beforeinput``, והצבה ל-``value`` מוחקת אותה. שהדפדפן באמת מתנהג כך — נבדק שם, לא כאן.
  */
 
 import fs from 'fs';
@@ -20,17 +21,23 @@ const SOURCE = fs.readFileSync(path.join(ROOT, 'webapp/static/js/utils/descripti
 const MAX = 10;
 
 /** עמוד עם תיבה אחת, והתיבה מתנהגת כמו textarea: אירוע שבוטל אינו משנה את הערך. */
-function open({ value = '', href = 'https://ck.test/file/1', notice = false } = {}) {
+function open({ value = '', href = 'https://ck.test/file/1', notice = false, edits = true } = {}) {
   const listeners = {};
   const classes = new Set();
   const counter = { textContent: '' };
   const refusal = { textContent: '', hidden: true };
+  const spoken = { textContent: '' };
+  const timers = new Map();
   const box = {
-    querySelector: (s) => ({ '[data-description-count]': counter, '[data-description-refusal]': refusal })[s] || null,
+    querySelector: (s) => ({ '[data-description-count]': counter, '[data-description-refusal]': refusal,
+      '[data-description-spoken]': spoken })[s] || null,
     classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) },
   };
+  let text = value, history = [value], at = 0;
   const field = {
-    value, maxLength: MAX, selectionStart: value.length, selectionEnd: value.length,
+    get value() { return text; },
+    set value(next) { text = next; history = [next]; at = 0; },
+    maxLength: MAX, selectionStart: value.length, selectionEnd: value.length,
     closest: () => box,
     removeAttribute(name) { if (name === 'maxlength') this.maxLength = -1; },
     setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; },
@@ -42,7 +49,23 @@ function open({ value = '', href = 'https://ck.test/file/1', notice = false } = 
   const replaced = [];
   const sandbox = {
     URL, Set, Object,
+    setTimeout: (fn) => { timers.set(timers.size + 1, fn); return timers.size; },
+    clearTimeout: (id) => { if (timers.has(id)) timers.set(id, null); },
     document: {
+      execCommand(command, _ui, inserted) {
+        if (!edits) return false;
+        if (command === 'undo' || command === 'redo') {
+          const next = at + (command === 'undo' ? -1 : 1);
+          if (next < 0 || next >= history.length) return false;
+          at = next;
+          text = history[at];
+          fire('input', { inputType: command === 'undo' ? 'historyUndo' : 'historyRedo', data: null });
+          return true;
+        }
+        apply(command === 'delete' ? '' : inserted, field.selectionStart, field.selectionEnd);
+        fire('input', { inputType: command === 'delete' ? 'deleteContentBackward' : command, data: inserted || null });
+        return true;
+      },
       readyState: 'complete',
       querySelectorAll: () => [field],
       querySelector: () => (notice ? noticeEl : null),
@@ -52,13 +75,19 @@ function open({ value = '', href = 'https://ck.test/file/1', notice = false } = 
   vm.createContext(sandbox);
   vm.runInContext(SOURCE, sandbox);
 
-  const apply = (text, start, end) => {
-    field.value = field.value.slice(0, start) + text + field.value.slice(end);
-    field.setSelectionRange(start + text.length, start + text.length);
+  const record = (next) => { history = [...history.slice(0, at + 1), next]; at += 1; text = next; };
+  const apply = (inserted, start, end) => {
+    record(text.slice(0, start) + inserted + text.slice(end));
+    field.setSelectionRange(start + inserted.length, start + inserted.length);
   };
   let composing = null;
   return {
-    field, counter, refusal, classes, replaced, kept, noticeEl,
+    field, counter, refusal, classes, replaced, kept, noticeEl, spoken,
+    /** Ctrl+Z ו-Ctrl+Shift+Z. */
+    undo() { sandbox.document.execCommand('undo'); },
+    redo() { sandbox.document.execCommand('redo'); },
+    /** הזמן שאחרי ההקלדה עבר. מחזיר כמה הכרזות חיכו. */
+    wait() { const due = [...timers.values()].filter(Boolean); timers.clear(); due.forEach((fn) => fn()); return due.length; },
     select(a, b) { field.setSelectionRange(a, b); },
     /** קלט שאפשר לבטל: הקלדה, הדבקה, או טקסט שהמקלדת מכניסה בבת אחת. מחזיר אם הוא בוטל לפני שהתיבה השתנתה. */
     enter(text, inputType = 'insertText') {
@@ -178,6 +207,51 @@ check('הרכבה תו אחר תו נעצרת בשקט, והמילה לא נשא
   eq(p.field.value, 'א'.repeat(8) + 'בג');
   eq(p.refusal.hidden, true, 'ההודעה');
   eq(`${p.field.selectionStart},${p.field.selectionEnd}`, '10,10', 'הסמן');
+});
+
+check('"בטל" אחרי הרכבה שנדחתה חוזר אל מה שהיה לפניה, והטקסט שנדחה לא חוזר לתיבה בשום כיוון', () => {
+  const p = open({ value: '' });
+  p.enter('אאאאא');
+  p.compose('בבבבבב');
+  p.compose('גגגגגגג');
+  const seen = [];
+  for (let i = 0; i < 4; i += 1) { p.undo(); seen.push(p.field.value); }
+  eq(seen[3], '', 'סוף ההיסטוריה');
+  for (let i = 0; i < 4; i += 1) { p.redo(); seen.push(p.field.value); }
+  eq(seen[7], 'אאאאא', '"בצע שוב"');
+  eq(seen.every((v) => v === '' || v === 'אאאאא'), true, JSON.stringify(seen));
+  eq(p.counter.textContent, '5');
+});
+
+check('הרכבה שנדחתה מעל טקסט מסומן מחזירה אותו, עם ירידת השורה שבו', () => {
+  const p = open();
+  p.enter('אב\nגד');
+  p.select(1, 4);
+  p.compose('ה'.repeat(9));
+  eq(p.field.value, 'אב\nגד');
+  eq(`${p.field.selectionStart},${p.field.selectionEnd}`, '4,4', 'הסמן');
+  p.undo();
+  p.undo();
+  eq(p.field.value, '', '"בטל"');
+});
+
+check('דפדפן שלא מבצע את execCommand: הערך מוחזר בהצבה, והסמן במקומו', () => {
+  const p = open({ value: 'אאאאא', edits: false });
+  p.select(2, 2);
+  p.compose('בבבבבב');
+  eq(p.field.value, 'אאאאא');
+  eq(`${p.field.selectionStart},${p.field.selectionEnd}`, '2,2', 'הסמן');
+  eq(p.refusal.hidden, false);
+});
+
+check('קורא מסך שומע את המונה פעם אחת אחרי שההקלדה נעצרה, ולא כשקוד ממלא את התיבה', () => {
+  const p = open({ value: 'אא' });
+  p.fill('אאא');
+  eq(p.wait(), 0, 'מילוי מקוד');
+  ['ב', 'ב', 'ב'].forEach((c) => p.enter(c));
+  eq(p.spoken.textContent, '', 'באמצע ההקלדה');
+  eq(p.wait(), 1, 'הכרזות');
+  eq(p.spoken.textContent, '6 מתוך 10 תווים');
 });
 
 check('תיאור ישן שארוך מהתקרה: אפשר לקצר ולהחליף בו, ואי אפשר להאריך', () => {
