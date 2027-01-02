@@ -152,7 +152,7 @@ def test_a_long_description_over_a_legacy_one_is_still_refused(db, client):
 
 
 #: תיאורים ששמורים בצורה שאינה עוברת ``textarea`` ו-``strip`` כמו שהיא.
-RAW_STORED = ["שורה\r\nשנייה", "ישן\rמאוד", "  רווחים בקצוות \n", LEGACY + "\r\nסוף "]
+RAW_STORED = ["שורה\r\nשנייה", "ישן\rמאוד", "\n  רווחים בקצוות \n", LEGACY + "\r\nסוף "]
 
 
 @pytest.mark.parametrize("description", RAW_STORED, ids=["crlf", "cr", "spaces", "legacy_long"])
@@ -166,6 +166,24 @@ def test_a_description_the_user_did_not_touch_stays_as_it_was_stored(db, client,
     assert _kept_param(resp) is None
     if name == "a.py":
         assert saved[DESCRIPTION_SET_AT_VERSION_FIELD] == 2
+
+
+def test_removing_the_spaces_at_the_edges_is_a_change(db, client):
+    _store(db, description="  תיאור \n")
+    _edit(client, description="תיאור")
+    saved = _newest(db, "a.py")
+    assert (saved["description"], saved[DESCRIPTION_SET_AT_VERSION_FIELD]) == ("תיאור", 6)
+
+
+def test_a_save_over_another_file_takes_the_description_of_the_page_and_not_of_that_file(db, client):
+    """התיאור של קובץ היעד הוא אותו טקסט בסופי שורה אחרים. המשתמש ראה את זה שבעמוד."""
+    _store(db, description="שורה\nשנייה")
+    db["code_snippets"].insert_one({
+        "_id": ObjectId(), "user_id": USER_ID, "file_name": "b.py", "programming_language": "python", "code": "y\n",
+        "description": "שורה\r\nשנייה", "tags": [], "version": 3, "is_active": True})
+    _edit(client, file_name="b.py")
+    saved = _newest(db, "b.py")
+    assert (saved["version"], saved["description"]) == (4, "שורה\nשנייה")
 
 
 def test_a_change_of_one_word_in_such_a_description_is_saved(db, client):

@@ -17293,17 +17293,18 @@ DESCRIPTION_KEPT_PARAM = 'description_kept'
 app.jinja_env.globals['DESCRIPTION_KEPT_PARAM'] = DESCRIPTION_KEPT_PARAM
 
 
-def _stored_description_if_untouched(sent: str, *stored_descriptions: Any) -> str:
-    """התיאור השמור כמו שהוא, כשמה שחזר מהטופס הוא אותו טקסט; אחרת — מה שנשלח.
+def _description_from_edit_form(stored: Any) -> str:
+    """התיאור שבטופס העריכה; וכשהמשתמש לא נגע בו — ``stored``, התיאור השמור, כמו שהוא.
 
-    תיאור שעובר דרך ``textarea`` ו-``strip`` חוזר בלי רווחים בקצוות ועם LF במקום CRLF או CR. בלי ההשוואה
-    הזו שמירה שלא נגעה בתיאור הייתה כותבת אותו בצורה אחרת ומאפסת את החותמת שלו, ותיאור ישן שארוך מהתקרה
-    היה נדחה כאילו המשתמש כתב אותו עכשיו.
+    ``stored`` הוא התיאור של המסמך שמילא את הטופס, ולא של הקובץ שאליו שומרים: בשם אחר אלה שני קבצים.
+    הטופס מחזיר את מה שה-``textarea`` החזיק, כלומר את הטקסט השמור עם LF במקום CRLF או CR. ההשוואה היא לפני
+    ``strip``, ולכן הסרה של רווחים בקצוות היא שינוי. בלעדיה שמירה שלא נגעה בתיאור הייתה כותבת אותו בצורה
+    אחרת ומאפסת את החותמת שלו, ותיאור ישן שארוך מהתקרה היה נדחה כאילו המשתמש כתב אותו עכשיו.
     """
-    for stored in stored_descriptions:
-        if isinstance(stored, str) and stored.replace('\r\n', '\n').replace('\r', '\n').strip() == sent:
-            return stored
-    return sent
+    sent = decode_form_newlines(request.form.get('description') or '')
+    if isinstance(stored, str) and sent == stored.replace('\r\n', '\n').replace('\r', '\n'):
+        return stored
+    return sent.strip()
 
 
 @app.route('/edit/<file_id>', methods=['GET', 'POST'])
@@ -17332,10 +17333,9 @@ def edit_file_page(file_id):
             file_name = (request.form.get('file_name') or '').strip()
             content = decode_form_newlines(request.form.get('code') or '')
             language = (request.form.get('language') or '').strip() or (file.get('programming_language') or 'text')
-            description = decode_form_newlines(request.form.get('description') or '').strip()
+            description = _description_from_edit_form(file.get('description'))
             raw_tags = (request.form.get('tags') or '').strip()
             tags = split_tags_text(raw_tags) if raw_tags else list(file.get('tags') or [])
-            description = _stored_description_if_untouched(description, file.get('description'))
             description_refusal = description_length_error(description, file.get('description'))
             if description_refusal is not None:
                 description = file.get('description') or ''
@@ -17423,7 +17423,7 @@ def edit_file_page(file_id):
             file_name = (request.form.get('file_name') or '').strip()
             code = decode_form_newlines(request.form.get('code') or '')
             language = (request.form.get('language') or '').strip() or (file.get('programming_language') or 'text')
-            description = decode_form_newlines(request.form.get('description') or '').strip()
+            description = _description_from_edit_form(file.get('description'))
             raw_tags = (request.form.get('tags') or '').strip()
             # רק מה שבטופס. מה שממלא שדה ריק נקבע למטה, אחרי שידוע לאיזה
             # שם הגרסה נשמרת — ראו ``name_changed``.
@@ -17632,9 +17632,8 @@ def edit_file_page(file_id):
                 # התיאור הקודם של הקובץ שאליו שומרים נשאר. ההודעה מוצגת בעמוד שאליו
                 # מפנים למטה. ההשוואה היא גם מול ``file``, המסמך שנטען לעמוד: תיאור
                 # ישן וארוך שהגיע ממנו כמו שהוא הוא העתקה, גם בשמירה בשם אחר.
-                previous_descriptions = ((prev or {}).get('description'), file.get('description'))
-                description = _stored_description_if_untouched(description, *previous_descriptions)
-                description_refusal = description_length_error(description, *previous_descriptions)
+                description_refusal = description_length_error(
+                    description, (prev or {}).get('description'), file.get('description'))
                 if description_refusal is not None:
                     description = ''
                 if not description:

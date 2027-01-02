@@ -22,6 +22,20 @@ def test_escape_markdown_v2_and_v1():
     assert TextUtils.escape_markdown("fix (a\\b)", version=1) == "fix (a\\b)"
 
 
+@pytest.mark.parametrize("text", ["\\_", "\\*", "\\`", "\\[", "C:\\_x\\\\[y](z)\\*", "\\", "a_b*c`d[e]"])
+def test_escape_markdown_v1_shows_the_text_as_it_was_typed(text):
+    """גם כשהמשתמש כתב לוכסן לפני תו מיוחד. הפענוח כאן הוא הכלל של טלגרם: לוכסן נבלע רק לפני ארבעת התווים
+    (``parse_markdown`` ב-``td/telegram/MessageEntity.cpp``), משמאל לימין."""
+    shown, rest = "", TextUtils.escape_markdown(text, version=1)
+    while rest:
+        if rest[0] == "\\" and rest[1:2] and rest[1] in "_*`[":
+            rest = rest[1:]
+        else:
+            assert rest[0] not in "_*`[", "סימון פתוח"
+        shown, rest = shown + rest[0], rest[1:]
+    assert shown == text
+
+
 def test_clean_filename_and_hashtags_and_highlight():
     assert TextUtils.clean_filename("a:b/c*d?e|f.txt") == "a_b_c_d_e_f.txt"
     assert TextUtils.extract_hashtags("hello #tag1 and #tag2!") == ["tag1", "tag2"]

@@ -225,6 +225,8 @@ def test_the_box_has_a_name_and_the_count_is_read_once_typing_stops(box):
 
     box.page.evaluate(
         """(s) => { const spoken = document.querySelector(s).closest('[data-description-field]').querySelector('[aria-live]');
+            const size = spoken.getBoundingClientRect();
+            if (size.width > 1 || size.height > 1) throw new Error('המונה לקורא מסך מוצג על המסך');
             window.__said = []; new MutationObserver(() => window.__said.push(spoken.textContent))
               .observe(spoken, { childList: true, characterData: true, subtree: true }); }""", box.selector)
     box.set("")
@@ -298,10 +300,10 @@ def test_adding_a_tag_in_quick_edit_does_not_touch_the_description(new_page, ins
     assert (stored["tags"], stored["description"]) == (["new"], description)
 
 
-def test_saving_only_the_code_keeps_the_description_to_the_letter(new_page, insert, db):
-    description = "שורה ראשונה\n\n  - פריט מוזח\nסוף 💫"
+@pytest.mark.parametrize("description", ["שורה ראשונה\n\n  - פריט מוזח\nסוף 💫", "\n  ישן\r\nמאוד \n"], ids=["plain", "raw"])
+def test_saving_only_the_code_keeps_the_description_to_the_letter(new_page, insert, db, description):
     page = new_page(f"/edit/{insert(description)}")
-    assert page.input_value("#fileDescriptionInput") == description
+    assert page.input_value("#fileDescriptionInput") == description.replace("\r\n", "\n")
     poll(page, "() => !!(window.editorManager && window.editorManager.textarea)", "העורך עלה")
     page.evaluate("() => window.EditorPageUtils.setEditorContent('print(2)\\n', document.getElementById('codeTextarea'))")
     with page.expect_navigation(url="**/file/*"):

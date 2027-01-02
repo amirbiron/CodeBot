@@ -25,16 +25,6 @@
   color: var(--text-secondary); /* ``--text-muted`` חלש מדי לטקסט בגודל הזה (3.84:1, נמדד ב-``about.css``) */
 }
 
-/* לקורא מסך בלבד. כלל משלו ולא ``.sr-only``: זה מוגדר בגיליונות של רכיבים אחרים, ולא בכל עמוד. */
-.description-field__spoken {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 /* תיאור ישן שארוך מהתקרה, או טיוטה ישנה ששוחזרה: המונה מעל המקסימום. */
 .description-field.is-over .description-field__count {
   color: var(--text-primary);

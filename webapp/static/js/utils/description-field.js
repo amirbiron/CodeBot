@@ -78,7 +78,6 @@
 
     /** המונה לקורא מסך, אחרי שההקלדה נעצרה: הכרזה על כל תו הייתה קוטעת את מה שהוא מקריא. */
     const speakCount = () => {
-      clearTimeout(speakTimer);
       speakTimer = setTimeout(() => {
         spoken.textContent = `${formatNumber(codePointLength(field.value))} מתוך ${formatNumber(max)} תווים`;
       }, SPEAK_AFTER_MS);
@@ -113,6 +112,7 @@
     });
 
     field.addEventListener('input', (event) => {
+      clearTimeout(speakTimer);
       // "בטל" ו"בצע שוב" עוברים גם בערך שנדחה. ממשיכים עוד צעד באותו כיוון, והאירוע שלו מעדכן את המונה.
       const step = { historyUndo: 'undo', historyRedo: 'redo' }[event.inputType];
       if (step && refused.has(field.value) && document.execCommand(step)) return;

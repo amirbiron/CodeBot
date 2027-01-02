@@ -48,7 +48,7 @@ from telegram.constants import ParseMode
 from telegram.ext import ContextTypes, ConversationHandler
 
 from file_description import description_length_error
-from handlers.expanded_view import expanded_view_header, more_lines
+from handlers.expanded_view import expanded_view_header, more_lines, shown_note
 from handlers.save_flow import note_too_long_text
 from handlers.states import EDIT_CODE, EDIT_NAME
 from services import code_service
@@ -460,7 +460,7 @@ async def handle_view_file(update, context: ContextTypes.DEFAULT_TYPE) -> int:
         # הוסף את כפתור המועדפים לפני כפתור החזרה
         keyboard.insert(-1, [InlineKeyboardButton(fav_text, callback_data=fav_cb)])
         # הוספת כפתור "הצג עוד" אם יש עוד תוכן
-        note = file_data.get('description') or ''
+        note = shown_note(file_data.get('description'))
         note_line = f"\n📝 הערה: {html_escape(note)}\n" if note else "\n📝 הערה: —\n"
         # אחידות: תמיד HTML עם <pre><code>, אך נכבד מגבלת 4096 לאחר escape
         header_html = (
@@ -1236,7 +1236,7 @@ async def handle_view_direct_file(update, context: ContextTypes.DEFAULT_TYPE) ->
             fav_cb = f"fav_toggle_tok:{short_tok}"
         # הוסף את כפתור המועדפים לפני כפתור החזרה
         keyboard.insert(-1, [InlineKeyboardButton(fav_text, callback_data=fav_cb)])
-        note = file_data.get('description') or ''
+        note = shown_note(file_data.get('description'))
         note_line_html = f"\n📝 הערה: {html_escape(note)}\n\n" if note else "\n📝 הערה: —\n\n"
         large_note_html = "\n<i>זה קובץ גדול</i>\n\n" if is_large_file else ""
         header_html = (

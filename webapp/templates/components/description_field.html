@@ -8,16 +8,20 @@
    לכל תיבה יש שם: ``<label for>`` בעמוד, או ``labelledby`` — המזהה של הכותרת — במקום שאין בו תווית.
    ``data-description-spoken`` הוא המונה לקורא מסך: הוא מתעדכן כשההקלדה נעצרת, ולא אחרי כל תו.
 
+   ירידת השורה אחרי ``<textarea>`` אינה חלק מהערך: הדפדפן מתעלם מאחת כזו, ובלעדיה הוא היה בולע ירידת שורה
+   שהתיאור עצמו מתחיל בה (HTML Living Standard, 13.1.2.5).
+
    עמוד שמשתמש ב-macro טוען גם את ``css/description-field.css`` ואת ``js/utils/description-field.js``. #}
 {% macro description_field(id, value='', name=none, placeholder='', field_class='form-field', labelledby=none) %}
 <div class="description-field" data-description-field>
   <textarea id="{{ id }}"{% if name %} name="{{ name }}"{% endif %} class="description-field__input {{ field_class }}" rows="4"
             maxlength="{{ FILE_DESCRIPTION_MAX_CHARS }}" placeholder="{{ placeholder }}"{% if labelledby %} aria-labelledby="{{ labelledby }}"{% endif %}
-            aria-describedby="{{ id }}Count" data-description-input>{{ value or '' }}</textarea>
+            aria-describedby="{{ id }}Count" data-description-input>
+{{ value or '' }}</textarea>
   <div class="description-field__foot">
     <p class="description-field__refusal" role="alert" data-description-refusal hidden></p>
     <div class="description-field__count" id="{{ id }}Count"><span data-description-count>{{ '{:,}'.format((value or '')|length) }}</span>/{{ '{:,}'.format(FILE_DESCRIPTION_MAX_CHARS) }}</div>
-    <div class="description-field__spoken" aria-live="polite" data-description-spoken></div>
+    <div class="sr-only" aria-live="polite" data-description-spoken></div>
   </div>
 </div>
 {% endmacro %}

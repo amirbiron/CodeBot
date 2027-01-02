@@ -4,7 +4,9 @@
 לקוד. צעד של :data:`EXPANDED_VIEW_STEP` תווים עם חלון קצר ממנו היה מדלג על הקוד שביניהם, ו"הצג פחות" היה נעצר
 לפני תחילת הקובץ.
 
-המדידה ב-UTF-16, כמו ``split_message`` ב-``handlers/advisor_text.py``, ושם ההסבר למה.
+המדידה היא של מה שמוצג, ולא של ה-HTML: טלגרם סופר אחרי פענוח התגים ("1-4096 characters after entity parsing",
+https://core.telegram.org/bots/api#editmessagetext). והיא ב-UTF-16, כמו ``split_message`` ב-
+``handlers/advisor_text.py``, ושם ההסבר למה.
 """
 
 from __future__ import annotations
@@ -12,7 +14,9 @@ from __future__ import annotations
 from html import escape as html_escape
 from typing import Any, NamedTuple
 
-from handlers.advisor_text import TELEGRAM_MAX_LENGTH, utf16_length, utf16_prefix
+from file_description import FILE_DESCRIPTION_MAX_CHARS
+from handlers.advisor_text import TELEGRAM_MAX_LENGTH, html_to_plain, utf16_length, utf16_prefix
+from utils import TextUtils
 
 #: כמה תווים לכל היותר נוספים בלחיצה אחת.
 EXPANDED_VIEW_STEP = 3500
@@ -29,12 +33,21 @@ class CodeWindow(NamedTuple):
     less_lines: int
 
 
+def shown_note(note: Any) -> str:
+    """ההערה כמו שהיא מוצגת מעל הקוד.
+
+    כל הערה שעומדת בתקרה מוצגת במלואה. הערה ישנה שארוכה ממנה נחתכת כאן עם "…", כי אחרת היא ממלאת את ההודעה,
+    לא נשאר מקום לקוד וטלגרם דוחה אותה. מה ששמור לא משתנה.
+    """
+    return TextUtils.truncate_text(str(note or ""), FILE_DESCRIPTION_MAX_CHARS, "…")
+
+
 def expanded_view_header(file_name: str, language: str, note: Any = None, is_large_file: bool = False) -> str:
     """הכותרת של "הצג עוד" / "הצג פחות": שם, שפה, ההערה, והציון שזה קובץ גדול — ב-HTML.
 
     **אותה מחרוזת מוצגת וגם נמדדת.** עד ינואר 2027 נמדדה כותרת בלי ההערה, והערה ארוכה הפילה את ההודעה.
     """
-    note_line = f"\n📝 הערה: {html_escape(str(note))}\n" if note else "\n"
+    note_line = f"\n📝 הערה: {html_escape(shown_note(note))}\n" if note else "\n"
     large_note = "\n<i>זה קובץ גדול</i>\n" if is_large_file else ""
     return f"📄 <b>{html_escape(file_name)}</b> ({html_escape(language)}){note_line}{large_note}\n"
 
@@ -62,9 +75,7 @@ def more_lines(code: str, end: int, header_html: str) -> int:
 
 
 def _room(header_html: str) -> int:
-    # הרצפה היא למקרה של הערה ישנה שארוכה בהרבה מהתקרה: בלעדיה הצעד היה אפס.
-    used = utf16_length(f"{header_html}<pre><code>{_CUT_MARK}</code></pre>") + 10
-    return max(1000, TELEGRAM_MAX_LENGTH - used)
+    return TELEGRAM_MAX_LENGTH - utf16_length(html_to_plain(header_html) + _CUT_MARK)
 
 
 def _end_after(code: str, start: int, room: int) -> int:

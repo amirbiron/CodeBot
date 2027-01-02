@@ -302,9 +302,15 @@ def _span(message):
 
 
 @pytest.mark.parametrize("mode", ["idx", "direct"])
-@pytest.mark.parametrize("note", ["", AT_CEILING, "💫" * FILE_DESCRIPTION_MAX_CHARS], ids=["no_note", "ceiling", "emoji"])
+@pytest.mark.parametrize("note", [
+    "", AT_CEILING, "💫" * FILE_DESCRIPTION_MAX_CHARS, '"' * FILE_DESCRIPTION_MAX_CHARS, "א" * 5000,
+], ids=["no_note", "ceiling", "emoji", "escaped", "legacy"])
 def test_more_and_less_walk_through_the_whole_file_without_gaps(store, monkeypatch, mode, note):
-    """מהתצוגה הראשונה ועד סוף הקובץ ובחזרה: כל חלון נוגע בקודם, והמספר שעל הכפתור הוא מה שנוסף."""
+    """מהתצוגה הראשונה ועד סוף הקובץ ובחזרה: כל חלון נוגע בקודם, והמספר שעל הכפתור הוא מה שנוסף.
+
+    הערה ישנה שארוכה מהתקרה (``legacy``) מוצגת חתוכה: במלואה היא לבדה ארוכה מהודעה. ``escaped`` — תו שב-HTML
+    הוא שישה, ובהודעה אחד.
+    """
     import conversation_handlers as ch
     from src.infrastructure import composition
 
@@ -317,7 +323,8 @@ def test_more_and_less_walk_through_the_whole_file_without_gaps(store, monkeypat
     def tap(data, length=utf16_length):
         chat.tap(ch.handle_callback_query, data)
         message = chat.replies[-1]
-        assert note in html.unescape(message)
+        plain = html.unescape(message)
+        assert note in plain if len(note) <= FILE_DESCRIPTION_MAX_CHARS else AT_CEILING[1:] + "…\n" in plain
         visible = html.unescape(re.sub(r"</?(?:b|i|pre|code)>", "", message))
         assert length(visible) <= TELEGRAM_MAX_LENGTH
         return _span(message)
