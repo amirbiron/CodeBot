@@ -3802,6 +3802,7 @@ function goBackTwoSteps(ev){
 <!-- מנוע התצוגה של הפתק (sticky-md-render.js) — לפני sticky-notes.js ואחרי התלויות שהוא קורא מ-window, ובלי defer:
      המודול קורא ממנו בטעינה. ההסבר בראש הקובץ. -->
 <script src="{{ url_for('static', filename='js/sticky-md-render.js') }}?v={{ static_version }}"></script>
+<script src="{{ url_for('static', filename='js/utils/note-paper.js') }}?v={{ static_version }}"></script>
 <!-- ההודעה "אין חיבור לשרת" — המנהל של הפתקים בונה אותה כששמירה נכשלת בגלל ניתוק (``_offlineNoticeController``). -->
 <script src="{{ url_for('static', filename='js/offline-notice.js') }}?v={{ static_version }}"></script>
 <script src="{{ url_for('static', filename='js/sticky-notes.js') }}?v={{ static_version }}"></script>

@@ -385,7 +385,7 @@ def _board_html(notes, theme="dark"):
                        ("sticky-md-render.css", "sticky-notes.css", "offline-notice.css", "high-contrast.css", "dark-mode.css"))
     scripts = "\n".join(f'<script src="/js/{s}"></script>' for s in (
         "admonition-icons.js", "utils/file-name.js", "utils/rtl-code.js", "utils/animations.js", "utils/text-highlight.js",
-        "sticky-md-render.js", "offline-notice.js", "sticky-notes.js"))
+        "sticky-md-render.js", "utils/note-paper.js", "offline-notice.js", "sticky-notes.js"))
     return f"""<!doctype html>
 <html dir="rtl" lang="he" data-theme="{theme}"><head><meta charset="utf-8">
 <style>{template_css(BASE_TEMPLATE)}</style>

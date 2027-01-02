@@ -1,0 +1,75 @@
+// מה שהגולש שינה בפתקים של עמוד הבית, ב-``localStorage`` של הדפדפן. לשרת לא נשלח כלום.
+//
+// **נשמר רק מה שהשתנה, ולא הפתק כולו:** שדה שחזר לערך המקורי יורד. כך תיקון נוסח שלנו מגיע גם למי שכבר שיחק בעמוד,
+// ו"השתנה" הוא פשוט "יש לו רשומה".
+
+const KEY = 'ck-home-notes';
+
+/** השדות שאפשר לשנות, ומה נחשב ערך תקין לכל אחד. מה שלא כאן, או לא תקין, לא נקרא מהאחסון. */
+const FIELDS = {
+  text: (value) => typeof value === 'string',
+  title: (value) => typeof value === 'string',
+  color: (value, { colors }) => typeof value === 'string' && Object.hasOwn(colors, value),
+  x: Number.isFinite,
+  y: Number.isFinite,
+  off: (value) => value === true,
+};
+
+/** ההפרש בין ``change`` למקור, בלי שדות ששווים לו. ``null`` כשלא נשאר כלום. */
+function trimmed(change, note) {
+  const kept = Object.entries(change).filter(([field, value]) => value !== note[field]);
+  return kept.length ? Object.fromEntries(kept) : null;
+}
+
+/**
+ * ``notes`` — הפתקים המקוריים (``content.mjs``); ``colors`` — הפלטה.
+ *
+ * **אחסון חסום, מלא או פגום לא מפיל את העמוד:** הוא עובד כרגיל, ורק לא זוכר. דפדפן יכול לחסום את ``localStorage`` (ואז גם
+ * הגישה אליו זורקת), ומה ששמור שם יכול להיות מגרסה אחרת או ערוך ביד — ולכן כל שדה נבדק, ולא רק שה-JSON נקרא.
+ */
+export function createChanges(notes, colors) {
+  const originals = new Map(notes.map((note) => [note.id, { ...note, x: 0, y: 0, off: false }]));
+  const changes = new Map();
+
+  let stored = null;
+  try {
+    stored = JSON.parse(localStorage.getItem(KEY));
+  } catch {
+    // אחסון חסום, או טקסט שאינו JSON: אין מה לקרוא, וזה מצב תקין.
+  }
+  if (stored && typeof stored === 'object') {
+    for (const [id, note] of originals) {
+      const entry = Object.hasOwn(stored, id) ? stored[id] : null;
+      if (!entry || typeof entry !== 'object') continue;
+      const valid = Object.entries(entry).filter(([field, value]) => Object.hasOwn(FIELDS, field) && FIELDS[field](value, { colors }));
+      const change = trimmed(Object.fromEntries(valid), note);
+      if (change) changes.set(id, change);
+    }
+  }
+
+  function save() {
+    try {
+      if (changes.size) localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(changes)));
+      else localStorage.removeItem(KEY);
+    } catch {
+      // אחסון חסום או מלא: השינוי נשאר בעמוד עד שסוגרים אותו.
+    }
+  }
+
+  return {
+    /** הפתק כמו שהוא עכשיו: המקור, ומעליו מה שהשתנה. */
+    now: (id) => ({ ...originals.get(id), ...changes.get(id) }),
+    changed: (id) => changes.has(id),
+    any: () => changes.size > 0,
+    set(id, fields) {
+      const change = trimmed({ ...changes.get(id), ...fields }, originals.get(id));
+      if (change) changes.set(id, change);
+      else changes.delete(id);
+      save();
+    },
+    reset(ids) {
+      ids.forEach((id) => changes.delete(id));
+      save();
+    },
+  };
+}

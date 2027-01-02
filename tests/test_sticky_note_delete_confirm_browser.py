@@ -7,7 +7,7 @@
 (``extra_css``), ``high-contrast.css`` ו-``dark-mode.css``, ולערכה מיובאת — המשתנים שלה ב-``:root[data-theme="custom"]``,
 כמו ``<style id="user-custom-theme">``. החלון נבנה מה-JS האמיתי, בלחיצה על ×.
 
-**ההתפוררות** (``_crumbleNote``) — השכבה, החיתוך, הגלילה, הניקוי והפחתת התנועה.
+**ההתפוררות** (``crumbleNote`` ב-``utils/note-paper.js``) — השכבה, החיתוך, הגלילה, הניקוי והפחתת התנועה.
 
 מדולג כשאין Chromium (``chromium_executable`` ב-``tests/conftest.py``). אינו רץ ב-CI — ראו "מה לבדוק, ובמה" ב-
 ``docs/dev/sticky_notes_extending_ui.rst``.
@@ -34,6 +34,8 @@ from services.theme_parser_service import (  # noqa: E402
 
 BASE_TEMPLATE = REPO_ROOT / "webapp" / "templates" / "base.html"
 CSS_DIR = STATIC_DIR / "css"
+#: הקובץ המשותף עם ההתפוררות, בורר הצבע והמכחול — ריצות הבקרה מחליפות בו קטעים (``mutations``).
+NOTE_PAPER = "js/utils/note-paper.js"
 
 #: ארבע הערכות המיובאות של המשתמש (נשמרו ב-Ck, ופורסמו כציבוריות). מכל קובץ נלקחו רק המפתחות ש-``parse_vscode_theme``
 #: קורא (``VSCODE_TO_CSS_MAP``), ובלוק ``variables`` כשיש — ונבדק ב-18.12.2026 שהם נותנים בדיוק את אותם משתנים כמו הקובץ
@@ -239,7 +241,7 @@ def _page_html(notes, *, theme, surface_style, base_css=None, extra_css="", wrap
     custom = f"<style>{_imported_vars(theme)}</style>" if theme in IMPORTED_THEMES else ""
     scripts = "\n".join(f'<script src="/{s}"></script>' for s in (
         "js/admonition-icons.js", "js/utils/file-name.js", "js/utils/rtl-code.js", "js/utils/animations.js",
-        "js/utils/text-highlight.js", "js/sticky-md-render.js", "js/sticky-notes.js"))
+        "js/utils/text-highlight.js", "js/sticky-md-render.js", NOTE_PAPER, "js/sticky-notes.js"))
     return f"""<!doctype html>
 <html dir="rtl" lang="he" {_theme_attrs(theme)}><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -561,8 +563,8 @@ def test_the_crumble_is_clipped_where_the_note_is_clipped(browser):
 def test_without_the_clip_the_crumble_leaks_out_of_the_surface(browser):
     """ריצת בקרה: השכבה ממלאת את כל המסך במקום את האזור שהמשטח מראה."""
     n = note("n1", "שורה\n" * 10, w=300, h=240, x=60, y=40)
-    np = DeletePage(browser, [n], surface_style=TALL_SURFACE, wrap_style=CLIP_FRAME, mutations={"js/sticky-notes.js": [(
-        "return this._clipBoxOf(el, { left: 0, top: 0, right: html.clientWidth, bottom: html.clientHeight });",
+    np = DeletePage(browser, [n], surface_style=TALL_SURFACE, wrap_style=CLIP_FRAME, mutations={NOTE_PAPER: [(
+        "return clipBoxOf(el, { left: 0, top: 0, right: html.clientWidth, bottom: html.clientHeight });",
         "return { left: 0, top: 0, right: html.clientWidth, bottom: html.clientHeight };")]})
     try:
         np.page.evaluate(SCROLL_THE_FRAME)
@@ -599,8 +601,8 @@ SCROLL_NOTES = {
     "scrollLeft": note("n1", "- [ ] משימה\n\n" + WIDE_TABLE, w=300, h=240, x=60, y=40),
 }
 SCROLL_COPY = (
-    "        if (node.scrollTop) twin.scrollTop = node.scrollTop;\n"
-    "        if (node.scrollLeft) twin.scrollLeft = node.scrollLeft;\n"
+    "      if (node.scrollTop) twin.scrollTop = node.scrollTop;\n"
+    "      if (node.scrollLeft) twin.scrollLeft = node.scrollLeft;\n"
 )
 
 
@@ -610,7 +612,7 @@ def test_a_scrolled_note_crumbles_from_where_it_was_scrolled(browser, copy_scrol
     """``cloneNode`` אינו מעתיק גלילה — לא לגובה ולא לרוחב. **כל אלמנט שנגלל, ובהעתק אותו אלמנט באותו היסט**, עם הסימן
     שלו: לא "יש בהעתק משהו גלול", שהיה עובר גם אם הגלילה הגיעה לאלמנט אחר. בלי ההעתקה (ריצת הבקרה) ההעתק של פתק ארוך
     שגלול באמצע קופץ לראש, וטבלה שגלולה לרוחב קופצת להתחלה."""
-    mutations = {} if copy_scroll else {"js/sticky-notes.js": [(SCROLL_COPY, "")]}
+    mutations = {} if copy_scroll else {NOTE_PAPER: [(SCROLL_COPY, "")]}
     size, client = ("scrollHeight", "clientHeight") if axis == "scrollTop" else ("scrollWidth", "clientWidth")
     np = DeletePage(browser, [SCROLL_NOTES[axis]], mutations=mutations)
     try:
@@ -696,12 +698,10 @@ THREADED = note("n1", "גוף", w=340, h=220, x=60, y=90, title="עם שרשור
 def test_thread_bubbles_above_the_note_stay_whole_until_the_wipe_reaches_them(browser, measured):
     """הבועות יושבות מעל הפתק (``.sticky-note-outside``). ההעתק נחתך מעליו במרחק שנמדד עד אליהן, ולא ב-30 קבועים —
     שבריצת הבקרה חותכים את ראש הבועה כבר בפריים הראשון."""
-    # הקטע כולל את השורה שלפניו: לולאה זהה על ``.sticky-note-outside`` יושבת גם ב-``_offlineObstacles``, ובלי השורה
-    # הבקרה לא מצאה קטע אחד בדיוק ונכשלה לפני שבדקה משהו.
-    mutations = {} if measured else {"js/sticky-notes.js": [(
+    mutations = {} if measured else {NOTE_PAPER: [(
         "let reachTop = 30, reachBottom = 40, reachLeft = 30;\n"
-        "      for (const part of el.querySelectorAll('.sticky-note-outside')) {",
-        "let reachTop = 30, reachBottom = 40, reachLeft = 30;\n      for (const part of []) {")]}
+        "    for (const part of el.querySelectorAll('.sticky-note-outside')) {",
+        "let reachTop = 30, reachBottom = 40, reachLeft = 30;\n    for (const part of []) {")]}
     np = DeletePage(browser, [THREADED], mutations=mutations)
     try:
         bubbles = np.page.evaluate(BUBBLES_JS)

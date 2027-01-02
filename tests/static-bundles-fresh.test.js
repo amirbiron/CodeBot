@@ -1,6 +1,7 @@
 /**
  * הקבצים שנבנים מ-``webapp/static_build`` ונשמרים בגיט — ``md_preview.bundle.js``, ``mermaid.bundle.js``,
- * ``code_tokens.bundle.js``, ``codemirror.local.js`` ו-``md_preview.bundle.css`` — נבנו מהקוד שבריפו.
+ * ``code_tokens.bundle.js``, ``codemirror.local.js``, ``md_preview.bundle.css``, ומה שעמוד הבית מגיש: ``home_notes.bundle.js``,
+ * ``home_notes.bundle.css`` וה-HTML של הפתקים (``_home_notes.html``) — נבנו מהקוד שבריפו.
  *
  * הרצה:  node tests/static-bundles-fresh.test.js
  * (קובץ עצמאי שמריץ את הבדיקות בעצמו ויוצא בקוד 1 בכישלון: ``.github/workflows/ci.yml`` מריץ את
@@ -14,13 +15,16 @@
  * המקור: ``tests/md-preview-mermaid-label-wrap.test.js``, ``tests/test_mermaid_pie_legend_rule.py`` ו-
  * ``tests/rtl-code-editor-blocks.test.js``. מה שמחבר בין המקור לבין מה שהדפדפן מקבל הוא הקובץ הזה.
  *
- * נכשל? ``npm run build-md`` או ``npm run build-cm``, לפי הקובץ.
+ * נכשל? ``npm run build-md``, ``npm run build-cm`` או ``npm run build-home``, לפי הקובץ. **עמוד הבית נבנה מהקבצים של הפתקים
+ * במוצר**, ולכן גם שינוי ב-``sticky-md-render.js``, ב-``note-paper.js`` או ב-``sticky-notes.css`` מפיל כאן עד ש-
+ * ``npm run build-home`` רץ.
  */
 import fs from 'fs';
 import path from 'path';
 import { build } from 'esbuild';
 import {
-  ROOT, codeMirrorScript, codeTokensScript, mdPreviewScript, mdPreviewStyles, mermaidScript,
+  ROOT, codeMirrorScript, codeTokensScript, homeNotesScript, homeNotesStyles, homeNotesTemplate,
+  mdPreviewScript, mdPreviewStyles, mermaidScript,
 } from '../webapp/static_build/bundles.mjs';
 
 let passed = 0;
@@ -44,6 +48,8 @@ const BUNDLES = [
   [codeTokensScript, 'npm run build-md'],
   [mdPreviewStyles, 'npm run build-md'],
   [codeMirrorScript, 'npm run build-cm'],
+  [homeNotesScript, 'npm run build-home'],
+  [homeNotesStyles, 'npm run build-home'],
 ];
 
 await Promise.all(BUNDLES.map(async ([options, command]) => {
@@ -54,6 +60,11 @@ await Promise.all(BUNDLES.map(async ([options, command]) => {
     .map((file) => path.relative(ROOT, file.path));
   report(path.basename(options.outfile), stale.length ? `לא נבנה מחדש: ${stale.join(', ')} — ${command}` : null);
 }));
+
+// ה-HTML של הפתקים בעמוד הבית: המנוע רץ כאן על ``content.mjs``, והתוצאה מושווית לתבנית שבגיט.
+report(path.basename(homeNotesTemplate.outfile),
+  fs.readFileSync(homeNotesTemplate.outfile, 'utf8') === homeNotesTemplate.render()
+    ? null : `לא נבנה מחדש: ${path.relative(ROOT, homeNotesTemplate.outfile)} — npm run build-home`);
 
 // בקרה: ההשוואה מסוגלת ליפול. אותה בנייה עם שינוי אחד בהגדרות נותנת קובץ אחר.
 {

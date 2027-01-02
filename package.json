@@ -10,7 +10,8 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "build-md": "node ./webapp/static_build/build-md-preview.mjs",
-    "build-cm": "node ./webapp/static_build/build-cm.mjs"
+    "build-cm": "node ./webapp/static_build/build-cm.mjs",
+    "build-home": "node ./webapp/static_build/build-home-notes.mjs"
   },
   "repository": {
     "type": "git",

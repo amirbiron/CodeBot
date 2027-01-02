@@ -1,0 +1,7 @@
+{#
+  טעינה מוקדמת של כתב היד בעמוד הבית. נכתב על ידי scripts/fetch_site_fonts.py; לא לערוך ביד.
+
+  ``crossorigin`` חובה גם מאותו אתר: גופן נטען ב-CORS, ובלעדיו הדפדפן מוריד את הקובץ פעמיים (MDN, ``rel="preload"``).
+#}
+<link rel="preload" as="font" type="font/woff2" crossorigin href="{{ url_for('static', filename='fonts/gveret-levin/gveret-levin-hebrew-8c865542.woff2') }}">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="{{ url_for('static', filename='fonts/gveret-levin/gveret-levin-latin-61e41c88.woff2') }}">

@@ -1,15 +1,19 @@
 {% extends "base.html" %}
 
 {#
-  עמוד הבית. המבנה והטקסטים לפי העיצוב ``codekeeper-landing.html`` (שמור ב-CodeKeeper), והצבעים מערכת הנושא ולא מהעיצוב.
+  עמוד הבית: לוח אחד של פתקים, כמו בלוחות של המוצר, וחוט אדום שתופר אותם בזמן הגלילה. הגולש כותב עליהם, גורר, צובע ומוחק,
+  והשינויים נשמרים בדפדפן שלו. ההסבר — ``docs/webapp/home-page.rst``.
 
-  - **צבעים.** הכרטיסים הם ``glass-card`` והכפתורים ``btn-primary`` / ``btn-secondary``, שכבר מעוצבים בכל הערכות, כולל High Contrast (``static/css/high-contrast.css``). הטקסט נצבע ב-``--text-primary`` / ``--text-secondary``, עם ``currentColor`` כנפילה לערכה שאינה מגדירה אותם (High Contrast). ראו ``docs/webapp/theming_and_css.rst``.
-  - **הכותרת בלי גרדיאנט, בכוונה.** בעיצוב היא גרדיאנט בין שני צבעי המותג. בערכה, הצבעים האלה הם ``--primary`` ו-``--secondary``: ב-Classic זה בדיוק הגרדיאנט של רקע העמוד, וב-High Contrast שניהם שחורים על רקע שחור — בשתיהן הכותרת נעלמת.
-  - **אייקונים.** html ו-markdown הם אייקוני השפה, מהספרייט, דרך ``lang_icon`` (``docs/webapp/language-icons.rst``). חמשת האחרים אינם שפות, ולכן הם כאן ולא בספרייט, שכל ``<symbol>`` בו הוא שפה ב-``LANG_ICON_SLUGS``. המזהים שלהם בקידומת ``home-``, כי הספרייט מוזרק בכל דף, ושני אייקונים עם אותו מזהה מקבלים את הגרדיאנט של הראשון.
+  - **הפתקים נבנים מראש** (``_home_notes.html``) מהטקסט שב-``webapp/static_build/home-notes/content.mjs``, כדי שגם מי שלא מריץ
+    JavaScript — גוגל, מנועי AI — יקרא אותם. שינוי נוסח נעשה שם, ואחריו ``npm run build-home``.
+  - **כאן, מחוץ להם:** הכפתורים של מי שלא התחבר, כי שם הבוט מגיע מהשרת, והכותרות שעל הלוח.
+  - **מי שמחובר** רואה אותו עמוד בלי הכפתורים: הדשבורד והקבצים נמצאים בסרגל העליון (הכרעת אמיר, 2.1.2027).
   - **בלי סטטיסטיקות.** העמוד לא קורא ל-``/api/public_stats`` ול-``/api/uptime``, וה-route לא קורא ל-``fetch_external_uptime``. שני ה-API נשארו, כי הם API ציבורי מתועד (``docs/openapi.yaml``).
 #}
+{% import "_home_notes.html" as home_notes %}
 
 {% set home_title = 'CodeKeeper - המקום לקוד, למסמכים ול-AI שלך' %}
+{# המשפט הזה הוא גם הטקסט של פתק הפתיחה. ``tests/test_home_page.py`` משווה ביניהם. #}
 {% set home_tagline = 'המקום לשמור את הקוד, המסמכים והפתקים שלך, ולחבר אליהם את סוכני ה-AI שלך.' %}
 
 {% block title %}{{ home_title }}{% endblock %}
@@ -45,285 +49,48 @@
 {% endblock %}
 
 {% block extra_css %}
-<style>
-.home-hero {
-    text-align: center;
-    /* בעיצוב 5rem מהסרגל; ‎.main-content כבר מוסיף 2rem משלו */
-    padding: 3rem 0 4rem;
-}
-
-.home-hero__inner {
-    max-width: 56rem;
-    margin: 0 auto;
-}
-
-.home-hero__title {
-    font-size: 3rem;
-    font-weight: 700;
-    line-height: 1;
-    letter-spacing: -0.025em;
-    margin-bottom: 1.5rem;
-    color: var(--text-primary, currentColor);
-}
-
-.home-hero__tagline {
-    font-size: 1.25rem;
-    font-weight: 300;
-    line-height: 1.625;
-    max-width: 42rem;
-    margin: 0 auto 2.5rem;
-    color: var(--text-secondary, currentColor);
-}
-
-.home-hero__greeting {
-    margin-bottom: 1.5rem;
-}
-
-.home-hero__actions {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 1rem;
-}
-
-.home-hero__actions .btn {
-    padding: 0.75rem 2rem;
-    border-radius: 0.5rem;
-    font-size: 1.125rem;
-    font-weight: 500;
-}
-
-@media (min-width: 640px) {
-    .home-hero__actions {
-        flex-direction: row;
-    }
-}
-
-@media (min-width: 768px) {
-    .home-hero__title {
-        font-size: 3.75rem;
-    }
-
-    .home-hero__tagline {
-        font-size: 1.5rem;
-    }
-}
-
-.home-features {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 1.5rem;
-    padding-bottom: 6rem;
-}
-
-@media (min-width: 768px) {
-    .home-features {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-}
-
-@media (min-width: 1024px) {
-    .home-features {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-}
-
-/* ‎.main-content .glass-card ב-base.html נותן לכרטיס שוליים ורוחב משלו, נגד חיתוך בקצוות. בתוך ה-grid הרווח בין הכרטיסים הוא ה-gap. */
-.home-features > .home-feature {
-    margin: 0;
-    width: auto;
-    padding: 1.5rem;
-    border-radius: 0.75rem;
-}
-
-/* המחלקה כפולה בכוונה: ‎[data-theme="dark"] * ב-dark-mode.css קובע transition באותה ספציפיות כמו מחלקה אחת, ונטען אחרי הבלוק הזה — ובלי ההכפלה ההרמה לא הייתה מונפשת בערכות הכהות (docs/webapp/theming_and_css.rst, "מלכודת ספציפיות ב-transition"). */
-.home-feature.home-feature {
-    transition: transform 0.3s ease, background-color 0.3s ease;
-}
-
-.home-feature:hover {
-    transform: translateY(-5px);
-    background: var(--glass-hover);
-}
-
-.home-feature__icon {
-    display: flex;
-    margin-bottom: 1.25rem;
-}
-
-.home-icon {
-    display: block;
-    flex-shrink: 0;
-}
-
-.home-feature__title {
-    font-size: 1.25rem;
-    font-weight: 700;
-    margin-bottom: 1rem;
-    color: var(--text-primary, currentColor);
-}
-
-.home-feature__list {
-    list-style: none;
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-}
-
-.home-feature__list--roomy {
-    gap: 1rem;
-}
-
-.home-feature__list,
-.home-feature__text {
-    font-size: 1rem;
-    line-height: 1.625;
-    color: var(--text-secondary, currentColor);
-}
-
-.home-feature__list strong,
-.home-feature__text strong {
-    color: var(--text-primary, currentColor);
-}
-
-.home-feature__label--block {
-    display: block;
-    margin-bottom: 0.25rem;
-}
-
-.home-feature--split {
-    display: flex;
-    flex-direction: column;
-    gap: 1.5rem;
-}
-
-.home-feature__head {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    margin-bottom: 0.75rem;
-}
-
-.home-feature__head .home-feature__title {
-    margin-bottom: 0;
-}
-
-.home-feature__divider {
-    border: 0;
-    border-top: 1px solid var(--glass-border);
-}
-</style>
+{% include "_gveret_levin_preload.html" %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/home_notes.bundle.css') }}?v={{ static_version }}">
+{# בלי JavaScript הפתקים נשארים לקריאה, והכפתורים שלהם לא עושים כלום #}
+<noscript><style>.home-note .sticky-note-actions, .home-note .sticky-note-edit-title { visibility: hidden; }</style></noscript>
 {% endblock %}
 
 {% block content %}
-<section class="home-hero">
-    <div class="home-hero__inner">
-        <h1 class="home-hero__title">CodeKeeper</h1>
-        <p class="home-hero__tagline">{{ home_tagline }}</p>
-
-        {% if logged_in %}
-        <h2 class="home-hero__greeting">שלום {{ user.first_name }}! 👋</h2>
-        <div class="home-hero__actions" data-testid="home-actions-member">
-            <a href="/dashboard" class="btn btn-primary btn-icon">
-                <i class="fas fa-chart-line"></i>
-                לדשבורד שלי
-            </a>
-            <a href="/files" class="btn btn-secondary btn-icon">
-                <i class="far fa-folder-open"></i>
-                לקבצים שלי
-            </a>
-        </div>
-        {% else %}
-        <h2 class="home-hero__greeting">התחל עכשיו!</h2>
-        <div class="home-hero__actions" data-testid="home-actions-guest">
-            <a href="/login" class="btn btn-primary btn-icon">
-                <i class="fab fa-telegram"></i>
-                התחבר עם Telegram
-            </a>
-            <a href="https://t.me/{{ bot_username }}" target="_blank" class="btn btn-secondary btn-icon">
-                <i class="fas fa-robot"></i>
-                פתח את הבוט
-            </a>
+{# ``sticky-handwriting`` כאן ולא על ``<html>``, כדי שלא תתערבב עם ההגדרה האישית של המשתמש #}
+<div class="home-board sticky-handwriting" id="homeBoard">
+    <div class="home-hero">
+        {{ home_notes.hero() }}
+        {% if not logged_in %}
+        <div class="home-actions" data-testid="home-actions-guest">
+            <a href="/login" class="home-paper home-paper--go">התחבר עם Telegram</a>
+            <a href="https://t.me/{{ bot_username }}" target="_blank" rel="noopener" class="home-paper">פתח את הבוט</a>
         </div>
         {% endif %}
     </div>
-</section>
 
-<section class="home-features" aria-label="מה אפשר לעשות ב-CodeKeeper">
-    <div class="glass-card home-feature">
-        <div class="home-feature__icon">{{ lang_icon('html', LANG_ICON_SIZES.feature_card) }}</div>
-        <h3 class="home-feature__title">קוד וקבצים</h3>
-        <ul class="home-feature__list">
-            <li><strong>שמירת קוד:</strong> קטעי קוד וקבצים עם הדגשת תחביר מלאה לכל שפה.</li>
-            <li><strong>אוספים:</strong> קיבוץ קבצים לפי פרויקט, נושא או כל סדר שנוח לך.</li>
-            <li><strong>חיפוש סמנטי:</strong> חיפוש לפי משמעות ולא רק לפי מילים מדויקות, כך שהקובץ נמצא גם כשלא זוכרים איך קראת לו.</li>
-        </ul>
+    <div class="home-say">
+        <h2>הסשן נגמר. החוט נמשך.</h2>
+        <p class="home-say__text">ככה ידע עובר מסשן לסשן. אפשר לכתוב על הפתקים, לגרור, לצבוע ולמחוק. השינויים נשארים רק בדפדפן שלך.</p>
+        <button type="button" class="home-paper" id="homeRestoreAll" hidden>להחזיר הכול למקור</button>
+    </div>
+    <div class="home-sewn">
+        {{ home_notes.thread() }}
     </div>
 
-    <div class="glass-card home-feature">
-        <div class="home-feature__icon">{{ lang_icon('markdown', LANG_ICON_SIZES.feature_card) }}</div>
-        <h3 class="home-feature__title">Markdown</h3>
-        <ul class="home-feature__list">
-            <li><strong>תצוגה עשירה:</strong> מסמכי md מוצגים מעוצבים, כולל תיבות הדגשה לטיפים, אזהרות והערות.</li>
-            <li><strong>ייצוא ל-HTML:</strong> הופכים מסמך Markdown לדף HTML מעוצב בלחיצה.</li>
-            <li><strong>עורך אונליין:</strong> <a href="{{ url_for('markdown_editor') }}">עורך Markdown עם תצוגה חיה</a>, שאפשר לנסות גם בלי הרשמה.</li>
-        </ul>
+    <div class="home-say">
+        <h2>מה עוד יש בפנים</h2>
+    </div>
+    <div class="home-more">
+        {{ home_notes.more() }}
     </div>
 
-    <div class="glass-card home-feature">
-        <div class="home-feature__icon">
-            <svg class="home-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="48" height="48" aria-hidden="true"><defs><linearGradient id="g-home-notes" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="#f7d070"></stop><stop offset="1" stop-color="#c27f14"></stop></linearGradient><g id="m-home-notes"><path d="M18 14h28a4 4 0 0 1 4 4v19L37 50H18a4 4 0 0 1-4-4V18a4 4 0 0 1 4-4z" fill="currentColor"></path></g></defs><rect x="2" y="2" width="60" height="60" rx="15" fill="url(#g-home-notes)"></rect><rect x="3" y="3" width="58" height="58" rx="14" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.6"></rect><use href="#m-home-notes" transform="translate(0 1.8)" color="#141010" opacity=".22"></use><use href="#m-home-notes" color="#ffffff"></use><path d="M50 37H41a4 4 0 0 0-4 4v9z" fill="#c27f14" opacity=".55"></path><g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="#c27f14" stroke-width="5"><path d="M22 24h20M22 32.5h12"></path></g></svg>
-        </div>
-        <h3 class="home-feature__title">פתקים</h3>
-        <ul class="home-feature__list">
-            <li><strong>לוחות פתקים דביקים:</strong> פתקים עם תמיכה ב-Markdown, מסודרים על לוחות.</li>
-            <li><strong>תזכורות:</strong> קובעים תזכורת לפתק ומקבלים התראת פוש בזמן.</li>
-        </ul>
-    </div>
-
-    <div class="glass-card home-feature">
-        <div class="home-feature__icon">
-            <svg class="home-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="48" height="48" aria-hidden="true"><defs><linearGradient id="g-home-ai" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="#86e0a3"></stop><stop offset="1" stop-color="#1f8245"></stop></linearGradient><g id="m-home-ai"><rect x="15" y="23" width="34" height="26" rx="8" fill="currentColor"></rect><circle cx="32" cy="13.5" r="3.6" fill="currentColor"></circle><g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor" stroke-width="5"><path d="M32 17v6M9.5 32v8M54.5 32v8"></path></g></g></defs><rect x="2" y="2" width="60" height="60" rx="15" fill="url(#g-home-ai)"></rect><rect x="3" y="3" width="58" height="58" rx="14" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.6"></rect><use href="#m-home-ai" transform="translate(0 1.8)" color="#141010" opacity=".22"></use><use href="#m-home-ai" color="#ffffff"></use><g fill="#1f8245"><circle cx="25" cy="34" r="3.8"></circle><circle cx="39" cy="34" r="3.8"></circle></g><path d="M27.5 42h9" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="#1f8245" stroke-width="3.4"></path></svg>
-        </div>
-        <h3 class="home-feature__title">AI וסוכנים</h3>
-        <ul class="home-feature__list">
-            <li><strong>שרת MCP:</strong> מחבר את Claude וסוכני AI לקבצים, למסמכים ולפתקים שלך, כך שהם יכולים לקרוא ולכתוב בהם ישירות.<br>מאפשר ליצור זיכרון מתמשך או תיעוד חי לפרויקט.</li>
-            <li><strong>הפריימר:</strong> בלוק הנחיות שעורכים באתר, והוא נטען לסוכן בתחילת כל סשן עבודה.</li>
-        </ul>
-    </div>
-
-    <div class="glass-card home-feature home-feature--split">
-        <div>
-            <div class="home-feature__head">
-                <svg class="home-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="40" height="40" aria-hidden="true"><defs><linearGradient id="g-home-palette" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="#f294c0"></stop><stop offset="1" stop-color="#ad2d6a"></stop></linearGradient><g id="m-home-palette"><path d="M32 12C20.4 12 12 20.6 12 31.5S20.6 52 31 52c3.3 0 5-1.9 5-4.4 0-1.4-.6-2.4-1.2-3.4-.7-1.1-.3-3.2 2.2-3.2h4.5C47.4 41 52 37 52 30.3 52 20 43.2 12 32 12z" fill="currentColor"></path></g></defs><rect x="2" y="2" width="60" height="60" rx="15" fill="url(#g-home-palette)"></rect><rect x="3" y="3" width="58" height="58" rx="14" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.6"></rect><use href="#m-home-palette" transform="translate(0 1.8)" color="#141010" opacity=".22"></use><use href="#m-home-palette" color="#ffffff"></use><g fill="#ad2d6a"><circle cx="21.5" cy="31" r="3.7"></circle><circle cx="26" cy="21.5" r="3.7"></circle><circle cx="36.5" cy="20" r="3.7"></circle><circle cx="44" cy="27.5" r="3.7"></circle></g></svg>
-                <h3 class="home-feature__title">התאמה אישית</h3>
-            </div>
-            <p class="home-feature__text"><strong>ערכות נושא:</strong> ייבוא ערכות נושא מקובץ JSON בפורמט של VS Code.</p>
-        </div>
-
-        <hr class="home-feature__divider">
-
-        <div>
-            <div class="home-feature__head">
-                <svg class="home-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="40" height="40" aria-hidden="true"><defs><linearGradient id="g-home-backup" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="#74dcc9"></stop><stop offset="1" stop-color="#147c6b"></stop></linearGradient><g id="m-home-backup"><path d="M20 47a10.5 10.5 0 0 1-1.6-20.9A14 14 0 0 1 45.4 24a11.5 11.5 0 0 1-1.4 23z" fill="currentColor"></path></g></defs><rect x="2" y="2" width="60" height="60" rx="15" fill="url(#g-home-backup)"></rect><rect x="3" y="3" width="58" height="58" rx="14" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.6"></rect><use href="#m-home-backup" transform="translate(0 1.8)" color="#141010" opacity=".22"></use><use href="#m-home-backup" color="#ffffff"></use><g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="#147c6b" stroke-width="5"><path d="M32 41.5V29.5m-6.5 6l6.5-6.5 6.5 6.5"></path></g></svg>
-                <h3 class="home-feature__title">גיבוי</h3>
-            </div>
-            <p class="home-feature__text"><strong>גיבוי אוטומטי:</strong> כל הקבצים שלך מגובים לשרת ול-Google Drive.</p>
-        </div>
-    </div>
-
-    <div class="glass-card home-feature">
-        <div class="home-feature__icon">
-            <svg class="home-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="48" height="48" aria-hidden="true"><defs><linearGradient id="g-home-telegram" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="#78c8f2"></stop><stop offset="1" stop-color="#1c6aa8"></stop></linearGradient><g id="m-home-telegram"><path d="M48.6 14.4L12.2 28.6c-2 .8-1.9 3.6.2 4.2l9.3 2.8 3.6 11.6c.5 1.6 2.5 2 3.6.8l5.4-5.6 9.8 7.2c1.4 1 3.4.3 3.7-1.4l6-29.5c.4-2.2-1.6-4-3.2-3.3z" fill="currentColor"></path></g></defs><rect x="2" y="2" width="60" height="60" rx="15" fill="url(#g-home-telegram)"></rect><rect x="3" y="3" width="58" height="58" rx="14" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.6"></rect><use href="#m-home-telegram" transform="translate(0 1.8)" color="#141010" opacity=".22"></use><use href="#m-home-telegram" color="#ffffff"></use><g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="#1c6aa8" stroke-width="3.6"><path d="M22 35.4l19-12.2-13 14.6-1 8"></path></g></svg>
-        </div>
-        <h3 class="home-feature__title">בוט טלגרם</h3>
-        <ul class="home-feature__list home-feature__list--roomy">
-            <li><strong class="home-feature__label--block">גיבוי ריפו מגיטהאב:</strong> הורדה ושמירה של ריפו שלם מגיטהאב כקובץ ZIP, ושחזור הריפו לגיטהאב מהקובץ בכל רגע. סוכן AI הרס לך את הריפו? משחזרים אותו מהגיבוי בכמה לחיצות.</li>
-            <li><strong class="home-feature__label--block">ריפו חדש בגיטהאב מקובץ ZIP:</strong> מעלים ZIP, והבוט יוצר ריפו חדש בגיטהאב עם כל הקבצים, במבנה התיקיות המקורי.</li>
-            <li><strong class="home-feature__label--block">תמונות קוד מעוצבות:</strong> הופך כל סניפט שלך לתמונה מעוצבת עם הדגשת תחביר, מוכנה לשיתוף.</li>
-        </ul>
-    </div>
-</section>
+    <svg class="home-thread" aria-hidden="true"></svg>
+    <span class="home-thread-label">והמסמך מתעדכן</span>
+</div>
 
 {% include "_legal_footer.html" %}
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/home_notes.bundle.js') }}?v={{ static_version }}" defer></script>
 {% endblock %}

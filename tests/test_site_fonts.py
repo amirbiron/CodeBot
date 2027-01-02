@@ -1,4 +1,4 @@
-"""הגופן (Heebo) והאייקונים (Font Awesome) מוגשים מהאתר, ומה שהגיליונות שלהם מבקשים באמת קיים.
+"""הגופן (Heebo), כתב היד של עמוד הבית (Gveret Levin) והאייקונים (Font Awesome) מוגשים מהאתר, ומה שהגיליונות שלהם מבקשים באמת קיים.
 
 **למה.** שני הגיליונות עוצרים את הציור של כל עמוד באתר. עד ינואר 2027 הם הגיעו מ-Google Fonts ומ-cdnjs, ולכן כל עמוד חיכה לשני
 אתרים זרים. עכשיו ``scripts/fetch_site_fonts.py`` כותב אותם לריפו, והקובץ הזה שומר על מה שאין עליו שגיאה בשרת: כתובת של גופן
@@ -26,7 +26,8 @@ sys.path.insert(0, str(REPO))
 from _css_rules import css_rules, template_css  # noqa: E402
 from scripts import fetch_site_fonts as script  # noqa: E402  (אחרי sys.path.insert, כמו בשאר טסטי הריפו)
 
-SHEETS = {"heebo.css": "heebo", "font-awesome.min.css": "font-awesome"}
+SHEETS = {"heebo.css": "heebo", "gveret-levin.css": "gveret-levin", "font-awesome.min.css": "font-awesome"}
+PRELOAD = "_gveret_levin_preload.html"
 
 
 def _sheet(name: str) -> str:
@@ -51,6 +52,19 @@ def test_heebo_covers_the_weights_and_the_scripts_of_the_site():
     assert all("font-display: swap" in face for face in faces), "הטקסט מוצג מיד בגופן חלופי, ולא מחכה לקובץ"
     ranges = " ".join(re.findall(r"unicode-range: ([^;]+);", _sheet("heebo.css")))
     assert "U+0590-05FF" in ranges and "U+0000-00FF" in ranges, "עברית ולטינית"
+
+
+def test_the_handwriting_covers_hebrew_and_english_and_is_preloaded():
+    """עמוד הבית מלא באנגלית, ולכן לא הגופן החתוך של עמוד האודות (``fonts/about/``). הטעינה המוקדמת מבקשת בדיוק את הקבצים של
+    הגיליון: כתובת אחרת הייתה מורידה גופן שאיש לא משתמש בו, ואת הנכון רק אחרי הגיליון."""
+    css = _sheet("gveret-levin.css")
+    ranges = " ".join(re.findall(r"unicode-range: ([^;]+);", css))
+    assert "U+0590-05FF" in ranges and "U+0000-00FF" in ranges
+    assert css.count("font-display: swap") == css.count("@font-face") > 0
+    links = re.findall(r"<link [^>]+>", (TEMPLATES / PRELOAD).read_text(encoding="utf-8"))
+    assert links and all(f' {attribute}' in link for link in links for attribute in ('rel="preload"', 'as="font"', "crossorigin"))
+    preloaded = {re.search(r"filename='(fonts/[^']+)'", link).group(1) for link in links}
+    assert preloaded == {url.removeprefix("../") for url in re.findall(r"url\(([^)]+)\)", css)}
 
 
 def test_font_awesome_is_whole():
@@ -90,11 +104,19 @@ def test_the_page_recognises_the_icons_by_the_address_of_the_sheet():
     assert link and probes and any(probe in link.group(1) for probe in probes), (link, probes)
 
 
-@pytest.fixture
-def fetched(tmp_path, monkeypatch):
+#: הגיליונות שבאים מ-Google Fonts: הפונקציה, הכתובת, ושם התיקייה והגיליון.
+GOOGLE_FONTS = {"heebo": (script.heebo, script.HEEBO_CSS), "gveret-levin": (script.gveret_levin, script.GVERET_LEVIN_CSS)}
+
+
+@pytest.fixture(params=GOOGLE_FONTS)
+def fetched(request, tmp_path, monkeypatch):
     """הסקריפט מול תיקייה זמנית ובלי רשת. ``version(x)`` — מה שהאתרים מגישים מעכשיו."""
+    name = request.param
+    run, address = GOOGLE_FONTS[name]
     (tmp_path / "css").mkdir()
+    (tmp_path / "templates").mkdir()
     monkeypatch.setattr(script, "STATIC", tmp_path)
+    monkeypatch.setattr(script, "TEMPLATES", tmp_path / "templates")
 
     def version(mark: str) -> None:
         sheet = (
@@ -102,32 +124,37 @@ def fetched(tmp_path, monkeypatch):
             "/* latin */\n@font-face { src: url(https://x/l.woff2) format('woff2'); }\n"
         )
         monkeypatch.setattr(
-            script, "fetch", lambda url: sheet.encode() if url == script.HEEBO_CSS else f"{mark} {url}".encode()
+            script, "fetch", lambda url: sheet.encode() if url == address else f"{mark} {url}".encode()
         )
 
     def missing() -> list[str]:
-        css = (tmp_path / "css" / "heebo.css").read_text(encoding="utf-8")
-        return [url for url in re.findall(r"url\(([^)]+)\)", css) if not (tmp_path / "css" / url).is_file()]
+        """מה שהגיליון — וגם הטעינה המוקדמת, כשיש — מבקש ואינו בדיסק."""
+        css = (tmp_path / "css" / f"{name}.css").read_text(encoding="utf-8")
+        asked = [tmp_path / "css" / url for url in re.findall(r"url\(([^)]+)\)", css)]
+        for template in (tmp_path / "templates").iterdir():
+            asked += [tmp_path / font for font in re.findall(r"filename='([^']+)'", template.read_text(encoding="utf-8"))]
+        return [str(path) for path in asked if not path.is_file()]
 
     version("old")
-    script.heebo()
-    return tmp_path, version, missing
+    run()
+    return tmp_path, version, missing, run, name
 
 
 def test_an_update_replaces_the_fonts_and_leaves_nothing_behind(fetched):
-    root, version, missing = fetched
-    before = {path.name for path in (root / "fonts" / "heebo").iterdir()}
+    root, version, missing, run, name = fetched
+    before = {path.name for path in (root / "fonts" / name).iterdir()}
     version("new")
-    script.heebo()
-    after = {path.name for path in (root / "fonts" / "heebo").iterdir()}
+    run()
+    after = {path.name for path in (root / "fonts" / name).iterdir()}
     assert missing() == [] and len(after) == 2 and not after & before
-    assert [path.name for path in (root / "css").iterdir()] == ["heebo.css"]
+    assert [path.name for path in (root / "css").iterdir()] == [f"{name}.css"]
+    assert [path.name for path in (root / "templates").iterdir()] == ([PRELOAD] if name == "gveret-levin" else [])
 
 
 def test_a_run_that_stops_in_the_middle_leaves_a_sheet_whose_fonts_are_all_here(fetched, monkeypatch):
     """הכתיבה של הגיליון החדש נכשלת: הגיליון הקודם נשאר, ועם כל הגופנים שהוא מבקש."""
-    root, version, missing = fetched
-    before = (root / "css" / "heebo.css").read_text(encoding="utf-8")
+    root, version, missing, run, name = fetched
+    before = (root / "css" / f"{name}.css").read_text(encoding="utf-8")
     version("new")
 
     def full_disk(self, *_args, **_kwargs):
@@ -135,7 +162,7 @@ def test_a_run_that_stops_in_the_middle_leaves_a_sheet_whose_fonts_are_all_here(
 
     monkeypatch.setattr(Path, "write_text", full_disk)
     with pytest.raises(OSError, match="no space"):
-        script.heebo()
+        run()
     monkeypatch.undo()
-    assert (root / "css" / "heebo.css").read_text(encoding="utf-8") == before
+    assert (root / "css" / f"{name}.css").read_text(encoding="utf-8") == before
     assert missing() == []

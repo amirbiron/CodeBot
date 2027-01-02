@@ -1,0 +1,293 @@
+/* עמוד הבית: לוח אחד של פתקים, וחוט אדום שתופר אותם. ההסבר — docs/webapp/home-page.rst.
+ *
+ * **הפתק עצמו אינו כאן.** הוא בא מ-``sticky-md-render.css`` ומ-``sticky-notes.css``, כמו בלוח, ונכנס איתם לבאנדל אחד
+ * (``webapp/static_build/home-notes/entry.css``). כאן רק מה ששונה בעמוד הזה, ולכן כל כלל על ``.sticky-*`` תחום בו
+ * (``.home-note``). הקובץ נטען רק ב-``index.html``.
+ *
+ * **שתי משפחות צבעים.** מה שעל הלוח — הרקע, הנקודות, הכותרות והמקום של פתק שנמחק — עובר בטוקנים של הערכה (הכרעת אמיר,
+ * 2.1.2027). מה שעל נייר — הפתקים, כפתורי הנייר, החוט והתווית שלו — קשיח, כמו הפתקים במוצר
+ * (docs/webapp/theming_and_css.rst, "שימושים נוספים וחריגים").
+ *
+ * **מחלקה כפולה** (``.home-paper.home-paper``): ``dark-mode.css`` נטען אחרי הקובץ הזה, וקובע בערכות הכהות ``transition`` לכל
+ * אלמנט וצבע לכל קישור. ההכפלה גוברת עליו בלי ``!important``, כמו ``a.board-action.board-action`` ב-``note-boards.css``. */
+
+/* ---------- הלוח ---------- */
+
+/* הרקע על ``.main-content`` ולא על הלוח: הוא ברוחב המסך, והמכל שבתוכו לא. אותם טוקנים ואותה רשת כמו ``.board-surface``
+   ב-``note-boards.css``. הנפילה ל-``transparent`` ול-``currentColor`` היא בשביל ניגודיות גבוהה, שלא מגדירה את שניהם: שם
+   הרקע של העמוד שחור והטקסט לבן, ולוח לבן היה מעלים אותו. */
+.main-content {
+  background-color: var(--bg-primary, transparent);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--text-primary, currentColor) 26%, transparent) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* המכל של האתר חותך לרוחב, ופתק שנגרר אל השוליים היה נעלם בקו שלא רואים. ``.main-content`` חותך במקומו, בקצה המסך. */
+.main-content > .container { overflow: visible; }
+
+.home-board {
+  --home-columns: 3;              /* נקרא גם ב-``red-thread.mjs`` וב-``page.mjs``: נקודות השבירה כתובות רק כאן */
+  --home-thread: #f0616d;
+  --home-thread-ink: #2a0d10;
+  --home-ink: #2b3f6a;
+  --sticky-note-font: 20px;
+  position: relative;
+  padding-block-end: 70px;
+  font-family: 'Gveret Levin', cursive;
+  font-size: 20px;
+  line-height: 1.4;
+  color: var(--text-primary, currentColor);
+}
+
+/* ---------- הפתק ---------- */
+
+.home-slot { position: relative; }
+
+/* בלוח הפתק ממוקם ``fixed``, נכנס באנימציה וחותך את מה שיוצא ממנו. כאן הוא חלק מהפריסה של העמוד, והבועה של השרשור יוצאת
+   ממנו. ``--home-moved`` נכתב ב-``page.mjs`` כשגוררים. */
+.home-slot .home-note {
+  position: relative;
+  z-index: 1;
+  overflow: visible;
+  animation: none;
+  backdrop-filter: none;
+  box-shadow: 0 18px 30px -14px rgba(0, 0, 0, .55), 0 5px 12px rgba(0, 0, 0, .24);
+  rotate: var(--home-tilt, 0deg);
+  translate: var(--home-moved, none);
+  transition: box-shadow .2s;
+}
+.home-slot .home-note.is-held { z-index: 20; scale: 1.02; box-shadow: 0 44px 60px -18px rgba(0, 0, 0, .7); }
+
+/* הפתק לא חותך, ולכן הכותרת מעגלת את הפינות של עצמה — בפנים הגבול, כמו בפתק של לוח שלא חותך. */
+.home-note .sticky-note-header {
+  border-radius: calc(var(--note-radius) - 1px) calc(var(--note-radius) - 1px) 0 0;
+  cursor: grab;
+  touch-action: none;             /* בלעדיו גרירה באצבע כלפי מטה הופכת לגלילה */
+}
+.home-note .sticky-note-drag { flex: 1 1 120px; min-width: 0; cursor: inherit; }
+.home-note.is-editing-title :is(.sticky-note-header, .sticky-note-drag) { touch-action: auto; }
+.home-note .sticky-note-btn { min-height: 30px; }
+/* ⧉, 🎨, ✎ ו-✕ אינם ב-Heebo, והדפדפן לוקח אותם מגופן של המכשיר. אבל הם נמצאים בטווחים ש-``heebo.css`` מצהיר עליהם, ולכן עם
+   Heebo ברשימה הוא מוריד קודם שני קבצים (סמלים ומתמטיקה, כ-39KB) ולא מוצא בהם כלום. בלעדיו — אותם תווים, בלי ההורדה. */
+.home-note :is(.sticky-note-copy, .sticky-note-color, .sticky-note-edit-title, .sticky-thread-close) { font-family: sans-serif; }
+
+/* הרקע, המסגרת והצל במפורש: ``dark-mode.css`` צובע כל ``input`` ו-``textarea`` בערכות הכהות, ו-``base.html`` כל ``input``
+   ב-rose-pine-dawn. שם הבורר הוא (0,4,1), ומכאן השרשרת הארוכה. */
+:root .home-board .home-slot .home-note .sticky-note-title {
+  border: 0;
+  background-color: transparent;
+  color: var(--note-ink);
+  font-size: 17px;
+  box-shadow: none;
+}
+.home-note .sticky-note-title::placeholder { color: var(--note-ink-muted); }
+:root .home-board .home-slot .home-note.is-editing-title .sticky-note-title { background-color: rgba(255, 255, 255, .55); }
+.home-note .sticky-note-tasks { min-height: 90px; padding: 10px 14px 18px; overflow: visible; }
+.home-note textarea.sticky-note-content {
+  min-height: 200px;
+  padding: 10px 14px 18px;
+  border: 0;
+  border-radius: 0 0 calc(var(--note-radius) - 1px) calc(var(--note-radius) - 1px);
+  outline: 2px solid #1d4ed8;
+  outline-offset: -3px;
+  color-scheme: light;
+  field-sizing: content;
+}
+.home-note .sticky-task-box { width: 18px; height: 18px; color-scheme: light; }
+
+/* כותרות אמיתיות (``h1``, ``h3``): ``dark-mode.css`` צובע כל כותרת בצבע הטקסט של הערכה, שהוא בהיר, והנייר נשאר בהיר. */
+.home-note .sticky-md-h { color: inherit; font-family: inherit; letter-spacing: 0; }
+
+.home-undo {
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  color: #a3262f;
+  font-family: inherit;
+  font-size: 17px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* פתק שנמחק: הוא מוסתר ולא יורד, כי אפשר להחזיר אותו, ובמקומו מקום ריק באותו גובה. */
+.home-slot.is-off > :is(.home-note, .home-clip) { display: none; }
+.home-gone {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  min-height: 200px;
+  border: 2px dashed color-mix(in srgb, currentColor 45%, transparent);
+  border-radius: 10px;
+  text-align: center;
+}
+/* ``!important``: הדפדפן מסתיר ``[hidden]`` בכלל שלו, וכל ``display`` שכתוב כאן או ב-``sticky-notes.css`` גובר עליו. */
+.home-board [hidden] { display: none !important; }
+
+/* ``sticky-notes.css`` מסתיר פתקים בהדפסה, כי בלוח הם מעל מסמך. כאן הם התוכן. */
+@media print {
+  .home-slot:not(.is-off) > .home-note { display: flex !important; }
+}
+
+/* ---------- כפתורי הנייר ---------- */
+
+.home-paper.home-paper {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 6px 22px;
+  border: 1px solid rgba(0, 0, 0, .14);
+  border-radius: 10px;
+  background-color: #fffff0;
+  color: var(--home-ink);
+  font-family: inherit;
+  font-size: 21px;
+  text-decoration: none;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, .28);
+  cursor: pointer;
+  transition: translate .15s;
+}
+.home-paper.home-paper:hover { translate: 0 -2px; color: var(--home-ink); opacity: 1; }
+.home-paper.home-paper--go,
+.home-paper.home-paper--go:hover { background-color: var(--home-thread); color: var(--home-thread-ink); }
+.home-paper.home-paper:focus-visible,
+.home-undo:focus-visible { outline: 3px solid var(--text-primary, currentColor); outline-offset: 2px; }
+.home-undo:focus-visible { outline-color: #1d4ed8; }
+
+/* ---------- הפתיחה והכותרות שעל הלוח ---------- */
+
+.home-hero { width: min(100%, 600px); margin: 34px auto 0; }
+.home-hero .home-note { --sticky-note-font: 30px; --home-tilt: -.7deg; }
+.home-hero .sticky-note-tasks { padding: 18px 20px 26px; }
+.home-hero h1.sticky-md-h { margin: .1em 0 .15em; font-size: 1.75em; line-height: 1.1; }
+.home-clip {
+  position: absolute;
+  z-index: 3;
+  inset-inline-end: 64px;
+  top: -30px;
+  width: 34px;
+  rotate: -6deg;
+  filter: drop-shadow(0 3px 3px rgba(0, 0, 0, .3));
+  pointer-events: none;
+}
+.home-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin-block-start: 30px; }
+
+.home-say { position: relative; max-width: 640px; margin: 84px auto 70px; text-align: center; }
+.home-say h2 { margin: 0 0 12px; font-size: clamp(38px, 5vw, 58px); font-weight: 400; line-height: 1.1; text-wrap: balance; }
+.home-say .home-say__text { margin: 0; color: inherit; font-size: 21px; text-wrap: balance; }
+/* יושב ברווח שמתחת לטקסט, ולכן העמוד לא זז כשהוא מופיע. */
+.home-say .home-paper {
+  position: absolute;
+  inset-block-start: calc(100% + 12px);
+  inset-inline: 0;
+  width: max-content;
+  min-height: 44px;
+  margin-inline: auto;
+  font-size: 19px;
+}
+
+/* ---------- ששת הפתקים של החוט ---------- */
+
+.home-sewn { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 118px 88px; align-items: start; }
+.home-sewn > .home-slot:nth-child(3n + 2) { margin-block-start: 44px; }
+.home-slot[data-note="end"] { --home-tilt: -1.1deg; }
+.home-slot[data-note="doc"] { --home-tilt: .8deg; }
+.home-slot[data-note="plan"] { --home-tilt: -.5deg; }
+.home-slot[data-note="thread"] { --home-tilt: .7deg; }
+.home-slot[data-note="find"] { --home-tilt: -.8deg; }
+.home-slot[data-note="next"] { --home-tilt: .6deg; }
+
+/* החלונית של השרשור היא הרכיב של המוצר. בלוח היא מכסה את הפתק, וכאן נשמר לה מקום מתחת לטקסט. הגופן שלה הוא הרגיל של
+   האתר, כמו בפתק אמיתי עם כתב יד. */
+.home-slot[data-note="thread"] .sticky-note-tasks { min-height: 0; }
+.home-slot[data-note="thread"] .sticky-thread-panel {
+  position: relative;
+  inset: auto;
+  width: auto;
+  max-height: none;
+  margin: 0 10px 12px;
+  font-family: 'Heebo', sans-serif;
+}
+.home-slot[data-note="thread"] .sticky-thread-arrow { inset-inline-start: 16px; }
+.home-slot[data-note="thread"] .sticky-thread-bubble { font-family: 'Heebo', sans-serif; }
+
+/* ---------- החוט ---------- */
+
+/* מעל הפתקים ושקוף ללחיצות. ריק עד שהסקריפט מצייר אותו. */
+.home-thread { position: absolute; inset: 0; z-index: 30; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.home-thread-line { fill: none; stroke: var(--home-thread); stroke-width: 3.6; stroke-linecap: round; }
+.home-thread-shade { fill: none; stroke: rgba(0, 0, 0, .35); stroke-width: 4; stroke-linecap: round; }
+.home-thread-hole { fill: #3a2226; }
+/* ``left`` ו-``top`` פיזיים בכוונה: ``red-thread.mjs`` כותב כאן נקודה במערכת הצירים של ה-SVG, שמתחילה משמאל. */
+.home-thread-label.home-thread-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 31;
+  translate: -50% -50%;
+  padding: 3px 14px;
+  border-radius: 99px;
+  background-color: var(--home-thread);
+  color: var(--home-thread-ink);
+  font-size: 18px;
+  line-height: 1.3;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .4s;
+}
+.home-thread-label.home-thread-label.is-on { opacity: 1; }
+
+/* ---------- שאר הלוח ---------- */
+
+.home-more { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 58px 0; align-items: start; }
+.home-slot[data-note="code"] { grid-column: 2 / 7; --home-tilt: .5deg; }
+.home-slot[data-note="md"] { grid-column: 8 / 13; margin-block-start: 26px; --home-tilt: -.5deg; }
+.home-slot[data-note="look"] { grid-column: 1 / 6; --home-tilt: -.6deg; }
+.home-slot[data-note="rtl"] { grid-column: 7 / 13; margin-block-start: 20px; --home-tilt: .4deg; }
+.home-slot[data-note="bot"] { grid-column: 3 / 11; --home-tilt: -.3deg; }
+
+/* ---------- מסכים צרים ---------- */
+
+/* טאבלט לאורך: שני טורים, והחוט שחוזר למסמך עובר ברווח שביניהם. */
+@media (max-width: 1080px) {
+  .home-board { --home-columns: 2; }
+  .home-sewn { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 110px 70px; }
+  .home-sewn > .home-slot:nth-child(n) { margin-block-start: 0; }
+  .home-sewn > .home-slot:nth-child(even) { margin-block-start: 44px; }
+  .home-slot[data-note="code"],
+  .home-slot[data-note="look"] { grid-column: 1 / 7; margin-inline-end: 18px; }
+  .home-slot[data-note="md"],
+  .home-slot[data-note="rtl"] { grid-column: 7 / 13; margin-inline-start: 18px; }
+  .home-slot[data-note="bot"] { grid-column: 2 / 12; }
+}
+
+/* טלפון: טור אחד, בלי גרירה, בלי החוט מפתק הפתיחה ובלי החוט שחוזר למסמך. */
+@media (max-width: 700px) {
+  .home-board { --home-columns: 1; padding-block-end: 40px; }
+  .home-hero { margin-block-start: 26px; }
+  .home-hero .home-note { --sticky-note-font: 25px; }
+  .home-say { margin-block: 64px 66px; }
+  .home-sewn,
+  .home-more { grid-template-columns: minmax(0, 1fr); gap: 84px; }
+  .home-more { gap: 34px; }
+  .home-sewn > .home-slot:nth-child(n),
+  .home-more > .home-slot.home-slot { grid-column: auto; margin: 0; }
+  .home-slot .home-note { rotate: calc(var(--home-tilt, 0deg) * .6); translate: none; }
+  .home-note .sticky-note-header,
+  .home-note .sticky-note-drag { touch-action: auto; cursor: default; }
+  .home-note .sticky-note-btn { min-width: 36px; min-height: 42px; }
+  .home-note .sticky-note-actions { gap: 4px; }
+  .home-thread-label.home-thread-label { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-paper.home-paper:hover { translate: none; }
+}
+
+/* ---------- ניגודיות גבוהה ---------- */
+
+/* ``high-contrast.css`` נותן רקע שחור ומסגרת לבנה ל-``button`` ולא ל-``a``, והטקסט של כל קישור צהוב — כלומר כמעט לא נראה על
+   נייר. כאן הקישור מקבל את הרקע והמסגרת של הכפתור שלידו, כמו ``a.board-action`` ב-``note-boards.css``. */
+:root[data-theme="high-contrast"] a.home-paper.home-paper { border: 2px solid #fff; background-color: #000; }

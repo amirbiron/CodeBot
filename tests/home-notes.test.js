@@ -1,0 +1,109 @@
+/**
+ * מה שעמוד הבית שומר בדפדפן (``webapp/static_build/home-notes/changes.mjs``) — הכלל, בלי דפדפן.
+ *
+ * הרצה:  node tests/home-notes.test.js
+ * (קובץ עצמאי שמריץ את הבדיקות בעצמו ויוצא בקוד 1 בכישלון: ``.github/workflows/ci.yml`` מריץ את
+ *  ``tests/*.test.js`` בלולאה עם ``node "$f"``.)
+ *
+ * שני דברים חייבים להישאר נכונים: **נשמר רק מה שהשתנה**, אחרת תיקון נוסח שלנו לא יגיע למי שכבר שיחק בעמוד; ו**מה שבאחסון
+ * לא מפיל את העמוד**, גם כשהוא חסום, מלא, מגרסה אחרת או ערוך ביד. איך זה נראה בעמוד — ``tests/test_home_page_browser.py``.
+ */
+import assert from 'node:assert/strict';
+import { createChanges } from '../webapp/static_build/home-notes/changes.mjs';
+
+const KEY = 'ck-home-notes';
+const COLORS = { yellow: {}, ivory: {} };
+const NOTES = [
+  { id: 'a', color: 'yellow', title: 'שם', text: 'מקור' },
+  { id: 'b', color: 'ivory', title: '', text: 'שני' },
+];
+
+/** אחסון בזיכרון. ``broken`` — ``read``/``write``: הפעולה זורקת; ``gone``: הגישה עצמה זורקת, כמו כשחוסמים cookies. */
+function storage(initial, broken) {
+  const data = new Map(initial === undefined ? [] : [[KEY, initial]]);
+  const boom = () => { throw new Error('denied'); };
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    get: () => (broken === 'gone' ? boom() : {
+      getItem: (key) => (broken === 'read' ? boom() : data.get(key) ?? null),
+      setItem: (key, value) => (broken === 'write' ? boom() : data.set(key, value)),
+      removeItem: (key) => data.delete(key),
+    }),
+  });
+  return () => (data.has(KEY) ? JSON.parse(data.get(KEY)) : null);
+}
+
+let passed = 0;
+let failed = 0;
+function check(name, run) {
+  try {
+    run();
+    passed += 1;
+    console.log(`  ✓ ${name}`);
+  } catch (error) {
+    failed += 1;
+    console.log(`  ✗ ${name}\n      ${error.message}`);
+  }
+}
+
+console.log('home-notes:');
+
+check('נשמר רק השדה שהשתנה, ושדה שחזר למקור יורד', () => {
+  const stored = storage();
+  const changes = createChanges(NOTES, COLORS);
+  assert.equal(changes.any(), false);
+  changes.set('a', { title: 'אחר' });
+  changes.set('a', { x: 30, y: 0 });
+  assert.deepEqual(stored(), { a: { title: 'אחר', x: 30 } });
+  changes.set('a', { title: 'שם', x: 0 });
+  assert.equal(stored(), null, 'פתק שחזר כולו למקור לא משאיר כלום באחסון');
+  assert.equal(changes.changed('a'), false);
+});
+
+check('תיקון נוסח שלנו מגיע גם למי ששינה משהו אחר באותו פתק', () => {
+  storage(JSON.stringify({ a: { color: 'ivory' } }));
+  const fixed = [{ ...NOTES[0], text: 'נוסח מתוקן' }, NOTES[1]];
+  const now = createChanges(fixed, COLORS).now('a');
+  assert.equal(now.text, 'נוסח מתוקן');
+  assert.equal(now.color, 'ivory');
+});
+
+check('ומי ששמר בדיוק את הנוסח החדש כבר לא נחשב כמי ששינה', () => {
+  storage(JSON.stringify({ a: { text: 'נוסח מתוקן' } }));
+  assert.equal(createChanges([{ ...NOTES[0], text: 'נוסח מתוקן' }], COLORS).any(), false);
+});
+
+check('שדה לא תקין לא נקרא, והתקינים שלידו כן', () => {
+  storage(JSON.stringify({
+    a: { title: 7, color: 'mauve', x: '12', y: 40, off: 'yes', text: ['x'], extra: 1 }, b: 'x', nobody: { off: true },
+  }));
+  const changes = createChanges(NOTES, COLORS);
+  assert.deepEqual(changes.now('a'), { ...NOTES[0], x: 0, y: 40, off: false });
+  assert.equal(changes.changed('b'), false);
+});
+
+check('צבע בשם של מאפיין מובנה אינו צבע', () => {
+  storage(JSON.stringify({ a: { color: 'constructor' } }));
+  assert.equal(createChanges(NOTES, COLORS).changed('a'), false);
+});
+
+for (const [name, initial] of [['לא JSON', '{oops'], ['null', 'null'], ['מספר', '5'], ['מערך', '[{"off":true}]']]) {
+  check(`אחסון פגום (${name}) — כמו ביקור ראשון`, () => {
+    storage(initial);
+    assert.equal(createChanges(NOTES, COLORS).any(), false);
+  });
+}
+
+for (const broken of ['gone', 'read', 'write']) {
+  check(`אחסון חסום או מלא (${broken}) — העמוד עובד, ורק לא זוכר`, () => {
+    storage(undefined, broken);
+    const changes = createChanges(NOTES, COLORS);
+    changes.set('a', { off: true });
+    assert.equal(changes.now('a').off, true);
+    changes.reset(['a']);
+    assert.equal(changes.any(), false);
+  });
+}
+
+console.log(`\n${passed} עברו, ${failed} נכשלו`);
+process.exit(failed === 0 ? 0 : 1);

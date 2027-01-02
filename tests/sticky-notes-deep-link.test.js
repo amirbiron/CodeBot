@@ -27,6 +27,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // **מנוע התצוגה של הפתק נטען לפני המודול, כמו בכל תבנית** (``sticky-md-render.js``): המודול קורא
 // ממנו את העזרים ואת הפרסר בטעינה, ובלעדיו הוא נעצר ב-``TypeError`` לפני שהוא מגדיר משהו.
 const ENGINE_PATH = path.join(__dirname, '..', 'webapp', 'static', 'js', 'sticky-md-render.js');
+// ואחריו הנייר של הפתק — הפלטה, הבורר וההתפוררות (``utils/note-paper.js``) — שהמודול קורא ממנו בטעינה באותה צורה.
+const NOTE_PAPER_PATH = path.join(__dirname, '..', 'webapp', 'static', 'js', 'utils', 'note-paper.js');
 const MODULE_PATH = path.join(__dirname, '..', 'webapp', 'static', 'js', 'sticky-notes.js');
 const SRC = fs.readFileSync(MODULE_PATH, 'utf8');
 
@@ -94,6 +96,7 @@ function makeSandbox(href) {
   sandbox.window.document = sandbox.document;
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(ENGINE_PATH, 'utf8'), sandbox);
+  vm.runInContext(fs.readFileSync(NOTE_PAPER_PATH, 'utf8'), sandbox);
   vm.runInContext(SRC, sandbox);
   return sandbox;
 }

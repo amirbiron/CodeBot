@@ -1,5 +1,5 @@
 // ההגדרות של esbuild לכל קובץ שנבנה מ-``webapp/static_build`` ונשמר בגיט — מקור אחד לסקריפטים שבונים
-// (``build-md-preview.mjs``, ``build-cm.mjs``) ולטסט שמוודא שהקבצים שבריפו נבנו מהקוד שבריפו
+// (``build-md-preview.mjs``, ``build-cm.mjs``, ``build-home-notes.mjs``) ולטסט שמוודא שהקבצים שבריפו נבנו מהקוד שבריפו
 // (``tests/static-bundles-fresh.test.js``).
 //
 // **למה הטסט.** שום דבר לא בונה את הקבצים האלה אוטומטית: בונים ביד ושומרים בגיט, והדפדפן מקבל את מה שנשמר. עד דצמבר
@@ -14,9 +14,12 @@
 //   רק כאן.
 // - **highlight.js פעמיים.** הוא בתוך ``md_preview.bundle.js``, ולבדו ב-``code_tokens.bundle.js``: העמודים עם פתקים צריכים
 //   רק את הזיהוי של הערות ומחרוזות, ולא את כל תצוגת המסמך. שניהם נבנים מאותה חבילה, ולכן הגרסה זהה.
+// - **עמוד הבית — הסקריפט, העיצוב וגם ה-HTML של הפתקים.** הפתקים שם בנויים מהקבצים של הפתקים במוצר, ולכן שינוי במנוע,
+//   ב-``note-paper.js`` או ב-``sticky-notes.css`` דורש גם ``npm run build-home``. הטסט אומר את זה.
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { homeNotesTemplate as renderHomeNotes } from './home-notes/server-html.mjs';
 import { mermaidLabelWrapFix } from './mermaid-label-wrap-fix.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -88,4 +91,31 @@ export const mdPreviewStyles = {
   assetNames: 'fonts/[name]-[hash]',
   banner: { css: '/* Built for md_preview without CDN. Do not edit directly. */' },
   sourcemap: true,
+};
+
+/** עמוד הבית: המנוע והנייר של הפתקים, והעמוד עצמו. ההסבר — ``docs/webapp/home-page.rst``. */
+export const homeNotesScript = {
+  ...SCRIPT,
+  entryPoints: [source('home-notes/entry.js')],
+  outfile: output('js/home_notes.bundle.js'),
+  // ``??=``, שדות פרטיים ו-``Array.at``: דפדפנים מ-2022 והלאה, כמו ה-CSS של העמוד.
+  target: ['es2022'],
+  banner: { js: BANNER },
+};
+
+/** העיצוב של עמוד הבית, עם הפתק כמו במוצר. קובצי הגופן נשארים איפה שהם: הכתובות שלהם יחסיות לתיקייה של הפלט. */
+export const homeNotesStyles = {
+  absWorkingDir: ROOT,
+  entryPoints: [source('home-notes/entry.css')],
+  outfile: output('css/home_notes.bundle.css'),
+  bundle: true,
+  minify: true,
+  external: ['*.woff2'],
+  banner: { css: BANNER },
+};
+
+/** ה-HTML של הפתקים. לא esbuild: המנוע רץ ב-node, והתוצאה היא תבנית של Jinja. */
+export const homeNotesTemplate = {
+  outfile: path.join(ROOT, 'webapp/templates/_home_notes.html'),
+  render: () => renderHomeNotes(ROOT),
 };
